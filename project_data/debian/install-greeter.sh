@@ -128,6 +128,16 @@ enable_greeter() {
   committed=1
 }
 
+# Give the login screen its reader back if the entry of Orca did not return.
+rollback_disable() {
+  status=$?
+  trap - EXIT HUP INT TERM
+  if [ ! -e "$entry" ] && [ ! -L "$entry" ] && [ -f "$runtime/greeter.desktop" ]; then
+    install -m 644 "$runtime/greeter.desktop" "$entry"
+  fi
+  exit "$status"
+}
+
 # Remove only the entry installed by this script and restore Orca.
 disable_greeter() {
   if [ "$(dpkg-divert --truename "$entry")" = "$entry" ]; then
@@ -151,12 +161,11 @@ disable_greeter() {
       explain "La entrada cambió después de instalarla y no la toco: $entry"
       return 1
     fi
+    trap rollback_disable EXIT
+    trap 'exit 143' HUP INT TERM
     rm -- "$entry"
   fi
   if ! dpkg-divert --local --rename --remove --divert "$backup" "$entry"; then
-    if [ ! -e "$entry" ]; then
-      install -m 644 "$runtime/greeter.desktop" "$entry"
-    fi
     explain "No pude devolver la entrada de Orca, así que la pantalla de ingreso sigue con blindtext."
     return 1
   fi

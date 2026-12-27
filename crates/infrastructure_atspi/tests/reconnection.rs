@@ -200,22 +200,21 @@ mod linux {
         // the bus dies: it is announced only once and attempts against the old address fail
         first_element.terminate_process();
         let mut events = 0;
+        let lost = Instant::now();
         assert_eq!(until_notice(&mut live, &mut events), Some(NoticeBus::Lost));
         assert_eq!(live.current_status(), BusState::Lost);
-        let hasta = Instant::now() + Duration::from_millis(600);
-        while Instant::now() < hasta {
-            assert_eq!(live.manage(Instant::now()), None);
-            live.wait_until_ready(Instant::now() + Duration::from_millis(20));
+        // each attempt waits twice as much as the one before, up to 200 ms
+        for (attempt, least) in (1..).zip([50, 150, 350, 550, 750]) {
+            while live.service_ref().summary_statistics().reconnections_failed < attempt {
+                assert!(
+                    lost.elapsed() < Duration::from_secs(20),
+                    "it does not try again"
+                );
+                assert_eq!(live.manage(Instant::now()), None);
+                live.wait_until_ready(Instant::now() + Duration::from_millis(20));
+            }
+            assert!(lost.elapsed() >= Duration::from_millis(least), "{attempt}");
         }
-        let failed_attempts = live.service_ref().summary_statistics().reconnections_failed;
-        assert!(
-            failed_attempts >= 2,
-            "reintenta con espera, no en bucle: {failed_attempts}"
-        );
-        assert!(
-            failed_attempts <= 20,
-            "la espera crece y no hay bucle ocupado: {failed_attempts}"
-        );
 
         // the bus returns with another address
         let second_item = BusPrivate::new_item();

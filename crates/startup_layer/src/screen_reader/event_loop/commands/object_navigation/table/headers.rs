@@ -53,7 +53,7 @@ impl ReaderLoop {
         if !self
             .live
             .service()
-            .advance_table_headers(&mut visit.request, visit.table.bus.as_str())
+            .advance_table_headers(&mut visit.request, visit.table.reference())
         {
             self.commands.navigation.table.headers = Some(visit);
             return Ok(());

@@ -175,7 +175,9 @@ impl<W: Write> FormatSpeech<'_, W> {
     ) -> fmt::Result {
         let language = self.language;
         let label = language.text("Fuente", "Font");
-        if format.family.is_empty() {
+        if previous.is_some_and(|p| p.family == format.family) {
+            // what goes on being the same is no news
+        } else if format.family.is_empty() {
             self.missing(label, previous.map(|p| !p.family.is_empty()))?;
         } else {
             self.label(label)?;
@@ -185,6 +187,9 @@ impl<W: Write> FormatSpeech<'_, W> {
         let Some(size) = format.size_in_points else {
             return self.missing(label, previous.map(|p| p.size_in_points.is_some()));
         };
+        if previous.is_some_and(|p| p.size_in_points == Some(size)) {
+            return Ok(());
+        }
         self.label(label)?;
         self.number(size)
     }
@@ -207,7 +212,9 @@ impl<W: Write> FormatSpeech<'_, W> {
     ) -> fmt::Result {
         let language = self.language;
         let label = language.text("Peso", "Weight");
-        if let Some(weight) = format.weight {
+        if previous.is_some_and(|p| p.weight == format.weight) {
+            // the same weight goes on
+        } else if let Some(weight) = format.weight {
             self.label(label)?;
             match weight {
                 400 => self.output.write_str("normal"),
@@ -221,6 +228,9 @@ impl<W: Write> FormatSpeech<'_, W> {
         let Some(style) = format.style else {
             return self.missing(label, previous.map(|p| p.style.is_some()));
         };
+        if previous.is_some_and(|p| p.style == Some(style)) {
+            return Ok(());
+        }
         self.label(label)?;
         self.output.write_str(style_name(style, language))
     }
@@ -228,12 +238,12 @@ impl<W: Write> FormatSpeech<'_, W> {
     // Report the presence or removal of an underline or strikethrough.
     fn decoration(&mut self, current: TextDecoration, previous: TextDecoration) -> fmt::Result {
         let language = self.language;
-        if current.underline.is_some() || previous.underline.is_some() {
+        if current.underline != previous.underline {
             self.label(language.text("Subrayado", "Underline"))?;
             self.output
                 .write_str(underline_name(current.underline, language))?;
         }
-        if current.struck_through || previous.struck_through {
+        if current.struck_through != previous.struck_through {
             self.label(language.text("Tachado", "Strikethrough"))?;
             self.output.write_str(if current.struck_through {
                 language.text("sí", "yes")
@@ -267,6 +277,28 @@ fn style_name(style: FontStyle, language: SessionLanguage) -> &'static str {
 mod tests {
     use super::*;
     use domain::{CharacterValidity, FontEffect};
+
+    // Only what changes is told, although the rest of the format is also there.
+    #[test]
+    fn what_goes_on_being_the_same_is_not_told() {
+        let of_weight = |weight| {
+            let mut format = CharacterFormat::default();
+            std::fmt::Write::write_str(&mut format.typography.family, "Sans").unwrap();
+            format.typography.weight = Some(weight);
+            format.typography.size_in_points = Some(12.0);
+            format
+        };
+        let (before, bold) = (of_weight(400), of_weight(700));
+        let told = |current: &CharacterFormat, previous| {
+            let mut output = String::new();
+            let language = SessionLanguage::Spanish;
+            write_character_format(&mut output, current, previous, language).unwrap();
+            output
+        };
+        assert_eq!(told(&before, Some(&before)), "");
+        assert_eq!(told(&bold, Some(&before)), "Peso, negrita.");
+        assert!(told(&bold, None).contains("Sans"));
+    }
 
     // Read the marker on request and announce entering and leaving the run.
     #[test]

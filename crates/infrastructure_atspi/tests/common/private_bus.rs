@@ -4,6 +4,11 @@
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::channel;
+use std::time::Duration;
+
+/// Time for the daemon to say its address.
+const STARTUP: Duration = Duration::from_secs(10);
 
 /// a private session bus that is killed when dropped.
 pub struct BusPrivate {
@@ -13,20 +18,28 @@ pub struct BusPrivate {
 
 impl BusPrivate {
     pub fn new_item() -> Self {
-        let mut child = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("hace falta dbus-daemon");
-        let output_result = child.stdout.take().expect("salida del daemon");
-        let mut direction_value = String::new();
-        BufReader::new(output_result)
-            .read_line(&mut direction_value)
-            .expect("dirección del daemon");
-        Self {
-            child,
-            direction_value: direction_value.trim().to_owned(),
-        }
+        let mut daemon = Command::new("dbus-daemon");
+        daemon.args(["--session", "--nofork", "--print-address=1"]);
+        Self::start(&mut daemon, STARTUP).expect("dirección del daemon")
+    }
+
+    /// Starts a daemon. One that does not say its address in time is killed.
+    fn start(daemon: &mut Command, limit: Duration) -> Option<Self> {
+        let child = daemon.stdout(Stdio::piped()).spawn();
+        let mut bus = Self {
+            child: child.expect("hace falta dbus-daemon"),
+            direction_value: String::new(),
+        };
+        let output_result = bus.child.stdout.take()?;
+        let (said, heard) = channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let read = BufReader::new(output_result).read_line(&mut line);
+            let _ = said.send(read.map(|_| line));
+        });
+        let line = heard.recv_timeout(limit).ok()?.ok()?;
+        line.trim().clone_into(&mut bus.direction_value);
+        (!bus.direction_value.is_empty()).then_some(bus)
     }
 }
 
@@ -42,5 +55,18 @@ impl Drop for BusPrivate {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn a_daemon_without_an_address_is_not_waited_for() {
+    for script in [
+        "exec sleep 60",
+        "echo; exec sleep 60",
+        "printf '\\377\\n'; exec sleep 60",
+    ] {
+        let mut daemon = Command::new("sh");
+        daemon.args(["-c", script]);
+        assert!(BusPrivate::start(&mut daemon, Duration::from_millis(300)).is_none());
     }
 }

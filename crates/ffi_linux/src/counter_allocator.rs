@@ -114,6 +114,8 @@ fn register_reserve() {
 /// ```
 #[must_use]
 pub struct GuardCountThread {
+    /// What the thread had counted before; the counter never goes back.
+    before: usize,
     _only_thread: PhantomData<Rc<()>>,
 }
 
@@ -122,8 +124,9 @@ impl GuardCountThread {
     #[must_use]
     pub fn complete(self) -> usize {
         let reservations = STATE_THREAD.with(|current_status| current_status.reservations.get());
+        let before = self.before;
         drop(self);
-        reservations
+        reservations.wrapping_sub(before)
     }
 }
 
@@ -149,9 +152,9 @@ pub fn start_count_thread() -> Option<GuardCountThread> {
             current_status
                 .generation
                 .set(current_status.generation.get() + 1);
-            current_status.reservations.set(0);
             current_status.measuring.set(true);
             Some(GuardCountThread {
+                before: current_status.reservations.get(),
                 _only_thread: PhantomData,
             })
         }
@@ -167,17 +170,11 @@ pub fn start_count_thread() -> Option<GuardCountThread> {
 #[must_use]
 pub fn count_reservations<T>(operation: impl FnOnce() -> T) -> (T, usize) {
     let (startup_state, active_previous, generation) = STATE_THREAD.with(|current_status| {
-        let active_previous = current_status.measuring.replace(true);
-        if active_previous {
-            (
-                current_status.reservations.get(),
-                active_previous,
-                current_status.generation.get(),
-            )
-        } else {
-            current_status.reservations.set(0);
-            (0, active_previous, current_status.generation.get())
-        }
+        (
+            current_status.reservations.get(),
+            current_status.measuring.replace(true),
+            current_status.generation.get(),
+        )
     });
     let guard = GuardMeasurement {
         active_previous,
@@ -370,6 +367,20 @@ mod test_suite {
         assert_eq!(reservations, 1);
         let following = start_count_thread().expect("el anidado no reactivó el contador");
         assert_eq!(following.complete(), 0);
+    }
+
+    // The operation closes the interval that it found and opens another one.
+    #[test]
+    fn a_new_interval_inside_a_nested_count_does_not_change_it() {
+        let guard = start_count_thread().expect("intervalo disponible");
+        black_box(Box::new(73_u64));
+        let (following, reservations) = count_reservations(|| {
+            assert_eq!(guard.complete(), 1);
+            start_count_thread().expect("intervalo disponible")
+        });
+        assert_eq!(reservations, 0);
+        black_box(Box::new(75_u64));
+        assert_eq!(following.complete(), 1);
     }
 
     #[test]

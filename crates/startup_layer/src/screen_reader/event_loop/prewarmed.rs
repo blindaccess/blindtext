@@ -87,11 +87,13 @@ pub(super) struct WindowsForPreheat {
 }
 
 impl WindowsForPreheat {
-    // Tell whether a window is the last one that was activated.
-    fn is_in_front(&self, window: ReferenceObject<'_>) -> bool {
-        self.foreground.as_ref().is_some_and(|front| {
-            (front.bus.as_str(), front.file_path.as_str()) == (window.sender, window.file_path)
-        })
+    // Forget a window that has left, if it is the last one that was activated.
+    fn leave(&mut self, window: ReferenceObject<'_>) {
+        let is_it = |known: &mut ReferenceWindow| {
+            (known.bus.as_str(), known.file_path.as_str()) == (window.sender, window.file_path)
+        };
+        self.foreground.take_if(is_it);
+        self.activated.take_if(is_it);
     }
 }
 
@@ -115,15 +117,11 @@ impl ReaderLoop {
         for (input_event, _, _) in self.verification_batch.displayable_with_time() {
             match (input_event.class_kind, input_event.value_type) {
                 ("Window", "Create") => creation = Some(input_event.accessible_object),
-                ("Window", "Destroy") if creation == Some(input_event.accessible_object) => {
-                    creation = None;
-                }
-                ("Window", "Deactivate" | "Close" | "Destroy")
-                    if self
-                        .windows_for_preheat
-                        .is_in_front(input_event.accessible_object) =>
-                {
-                    self.windows_for_preheat.foreground = None;
+                ("Window", value @ ("Deactivate" | "Close" | "Destroy")) => {
+                    // a window may be created, activated and destroyed in the same batch
+                    let window = input_event.accessible_object;
+                    creation = creation.filter(|new| value != "Destroy" || *new != window);
+                    self.windows_for_preheat.leave(window);
                 }
                 (class_kind, value_type) if is_activation(class_kind, value_type) => {
                     let (bus, file_path) = (

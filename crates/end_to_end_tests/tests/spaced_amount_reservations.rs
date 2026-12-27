@@ -175,7 +175,7 @@ fn prepared_silent_substitute_dictionary_does_not_reserve() {
     let (outcome, reservations) =
         count_reservations(|| normalize("USD 1 EUR 2 ARS 3", options, &mut output_result));
     assert_eq!(outcome, Ok(()));
-    assert_eq!(output_result, " uno EUR ARS 21 tres pesos argentinos");
+    assert_eq!(output_result, " un euro ARS 21 tres pesos argentinos");
     assert_eq!(reservations, 0);
     check_failures("USD 1 EUR 2 ARS 3", options);
 }

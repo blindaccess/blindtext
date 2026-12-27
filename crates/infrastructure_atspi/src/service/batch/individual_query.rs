@@ -90,7 +90,7 @@ pub(super) fn role_of(message: &MessageText<'_>) -> Role {
 }
 
 // The method that answers a query of the plan.
-fn method_of(search_query: Query) -> MethodIndividual<'static> {
+pub(super) fn method_of(search_query: Query) -> MethodIndividual<'static> {
     MethodIndividual {
         interface: search_query.interface(),
         member: search_query.member(),
@@ -225,10 +225,15 @@ impl ServiceMirror {
     }
 
     // Wait for a reply on the route that owns this request.
-    pub(super) fn wait_individual(&mut self, request: &RequestIndividual) -> bool {
+    pub(super) fn wait_individual(
+        &mut self,
+        request: &RequestIndividual,
+        patience: Duration,
+    ) -> bool {
+        let limit = request.upper_bound.min(Instant::now() + patience);
         request.active_state
             && session_for(&mut self.bus, &mut self.direct_routes, request.straight)
-                .is_some_and(|session| session.wait_results(request.upper_bound).unwrap_or(false))
+                .is_some_and(|session| session.wait_results(limit).unwrap_or(false))
     }
 
     /// Cancels the request and discards its later replies.

@@ -19,7 +19,7 @@ pub const LONG_HEADER_FIXED: usize = 16;
 pub const VERSION_PROTOCOL: u8 = 1;
 
 /// Position of the `UINT32` with the length of the field list.
-const POSITION_LONG_FIELDS: usize = 12;
+pub(crate) const POSITION_LONG_FIELDS: usize = 12;
 
 // Codes of the header fields.
 const FIELD_INVALID: u8 = 0;

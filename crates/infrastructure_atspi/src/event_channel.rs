@@ -222,6 +222,10 @@ impl EmitterEvents {
         ) {
             return true;
         }
+        // Nothing else brings back what has just appeared, which may be a notice.
+        if input_event.detail == "showing" && input_event.data1 != 0 {
+            return has_reserve_protected;
+        }
         match precedence(&KeyEvent::from(&input_event)) {
             Priority::Removal | Priority::MoreRemoval => {
                 has_reserve_protected && detect_notice(correspondence).is_some()

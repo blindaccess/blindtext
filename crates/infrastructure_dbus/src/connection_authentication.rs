@@ -489,10 +489,9 @@ mod test_suite {
         let mut connection = establish_connection(&direction_value)?;
         let worker = thread::spawn(move || -> io::Result<()> {
             let (mut stream, _) = server.accept()?;
-            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-            read_greeting(&mut stream)?;
-            thread::sleep(Duration::from_millis(100));
-            Ok(())
+            // says nothing until the client goes away, which may be before its greeting
+            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            io::copy(&mut stream, &mut io::sink()).map(|_| ())
         });
         let mut storage = [0; 64];
         let mut receiver = Reception::new_instance(&mut storage);
@@ -509,6 +508,7 @@ mod test_suite {
             outcome,
             Err(ErrorAuthenticationConnection::TimeoutExhausted)
         ));
+        drop(connection);
         worker
             .join()
             .map_err(|_| io::Error::other("falló el servidor de prueba"))??;
@@ -527,21 +527,10 @@ mod test_suite {
             stream.set_write_timeout(Some(Duration::from_secs(3)))?;
             read_greeting(&mut stream)?;
             stream.write_all(b"OK ffffffffffffffffffffffffffffffff\r\n")?;
-            stream.set_read_timeout(Some(Duration::from_millis(50)))?;
-            let mut data_record = [0; 1];
-            match stream.read(&mut data_record) {
-                Ok(0) => Ok(true),
-                Ok(_) => Ok(false),
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    Ok(true)
-                }
-                Err(error) => Err(error),
-            }
+            // until the client goes away nothing else may come, however late
+            let mut rest = Vec::new();
+            stream.read_to_end(&mut rest)?;
+            Ok(rest.is_empty())
         });
         let mut storage = [0; 64];
         let mut receiver = Reception::new_instance(&mut storage);
@@ -558,6 +547,7 @@ mod test_suite {
             outcome,
             Err(ErrorAuthenticationConnection::GuidNoMatches)
         ));
+        drop(connection);
         assert!(
             worker
                 .join()

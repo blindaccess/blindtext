@@ -9,6 +9,7 @@ use crate::generated::constants::{
 };
 use crate::generated::properties::read_property_org_a11y_atspi_table_ncolumns;
 use crate::input_event::ReferenceObject;
+use crate::mirror::Question;
 use crate::service::ServiceMirror;
 
 use super::CAPACITY_REFERENCE;
@@ -26,6 +27,8 @@ const CELL_BYTES: usize = 256;
 enum Stage {
     Columns,
     Cell,
+    /// What the cell is, before anything of it is read.
+    CellRole,
     Name,
     /// The first paragraph of a cell that is named by its coordinate, its role and its text.
     Child,
@@ -46,6 +49,9 @@ pub struct RequestTableRow {
     /// A cell whose text did not fit, or that did not come.
     cut_cell: bool,
     cell_path: TextFixed<CAPACITY_REFERENCE>,
+    /// The question that gave the role of the cell.
+    cell_role: Question,
+    paragraph: TextFixed<CAPACITY_REFERENCE>,
     child: RequestObjectChild,
     content: RequestText,
     cell: TextFixed<CELL_BYTES>,
@@ -69,6 +75,8 @@ impl RequestTableRow {
             more_columns: false,
             cut_cell: false,
             cell_path: TextFixed::new_item(),
+            cell_role: Question::default(),
+            paragraph: TextFixed::new_item(),
             child: RequestObjectChild::new_item(),
             content: RequestText::new_item(),
             cell: TextFixed::new_item(),
@@ -93,11 +101,12 @@ impl RequestTableRow {
     // Join the current cell to the row, unless it is empty.
     fn add_cell(&mut self) {
         self.cut_cell |= std::mem::take(&mut self.is_missing);
+        // its first words may be further than the spaces that fit
+        self.cut_cell |= self.cell.trimmed();
         let cell = self.cell.as_str().trim();
         if !cell.is_empty() {
             let separator = if self.text.is_empty() { "" } else { ", " };
             let _ = std::fmt::Write::write_fmt(&mut self.text, format_args!("{separator}{cell}"));
-            self.cut_cell |= self.cell.trimmed();
         }
     }
 }
@@ -144,6 +153,7 @@ impl ServiceMirror {
         request.stage = match request.stage {
             Stage::Columns => self.advance_row_columns(request),
             Stage::Cell => self.advance_row_cell(request),
+            Stage::CellRole => self.advance_row_cell_role(request),
             Stage::Name => self.advance_row_name(request),
             Stage::Child => self.advance_cell_child(request),
             Stage::Role => self.advance_cell_role(request),
@@ -197,27 +207,27 @@ impl ServiceMirror {
         }
     }
 
-    // Follows the cell's reference to its name.
+    // Follows the cell's reference to what it is.
     fn advance_row_cell(&mut self, request: &mut RequestTableRow) -> Stage {
         let mut path = TextFixed::<CAPACITY_REFERENCE>::new_item();
         let bus = request.bus;
         let reply = self.advance_individual(&mut request.request, |message| {
             read_path(message, bus.as_str(), &mut path)
         });
+        let cell = ReferenceObject {
+            sender: bus.as_str(),
+            file_path: path.as_str(),
+        };
         match reply {
             Ok(EndIndividual::InProgress) => Stage::Cell,
             Ok(EndIndividual::Response(Some(true)))
                 if self
-                    .start_individual(
-                        &mut request.request,
-                        bus.as_str(),
-                        path.as_str(),
-                        Query::TokenName,
-                    )
+                    .start_kept_individual(&mut request.request, cell, Query::Role)
                     .is_ok() =>
             {
                 request.cell_path = path;
-                Stage::Name
+                request.cell_role = request.request.question;
+                Stage::CellRole
             }
             reply => {
                 // An empty place of the table is not an answer that is missing.
@@ -225,6 +235,38 @@ impl ServiceMirror {
                 self.next_row_cell(request)
             }
         }
+    }
+
+    // Asks for the name once the cell is known to be public, which also counts for what is inside.
+    fn advance_row_cell_role(&mut self, request: &mut RequestTableRow) -> Stage {
+        let role = match self.advance_individual(&mut request.request, role_of) {
+            Ok(EndIndividual::InProgress) => return Stage::CellRole,
+            Ok(EndIndividual::Response(role)) => role,
+            _ => Role::Unknown,
+        };
+        let (bus, path) = (request.bus, request.cell_path);
+        if !role.is_private()
+            && !self.may_be_protected_cell(request)
+            && self
+                .start_individual(
+                    &mut request.request,
+                    bus.as_str(),
+                    path.as_str(),
+                    Query::TokenName,
+                )
+                .is_ok()
+        {
+            return Stage::Name;
+        }
+        // A password is left out on purpose, so nothing is missing.
+        request.cut_cell |= role != Role::FieldOfPassword;
+        self.next_row_cell(request)
+    }
+
+    // Tell whether the cell may be private since it was asked.
+    fn may_be_protected_cell(&self, request: &RequestTableRow) -> bool {
+        let (bus, path) = (request.bus.as_str(), request.cell_path.as_str());
+        self.mirror.may_be_protected(request.cell_role, bus, path)
     }
 
     // Adds the non-empty name and moves to the next column.
@@ -235,7 +277,9 @@ impl ServiceMirror {
         if matches!(reply, Ok(EndIndividual::InProgress)) {
             return Stage::Name;
         }
-        if !matches!(reply, Ok(EndIndividual::Response(true))) {
+        if !matches!(reply, Ok(EndIndividual::Response(true)))
+            || self.may_be_protected_cell(request)
+        {
             request.cell.clear();
             request.is_missing = true;
         }
@@ -271,7 +315,7 @@ impl ServiceMirror {
                     .start_kept_individual(&mut request.request, paragraph, Query::Role)
                     .is_ok()
                 {
-                    request.cell_path = path;
+                    request.paragraph = path;
                     return Stage::Role;
                 }
                 request.is_missing = true;
@@ -294,7 +338,7 @@ impl ServiceMirror {
         let public = !role.is_private() && !self.may_be_protected_paragraph(request);
         let paragraph = ReferenceObject {
             sender: request.bus.as_str(),
-            file_path: request.cell_path.as_str(),
+            file_path: request.paragraph.as_str(),
         };
         if public
             && self
@@ -308,11 +352,13 @@ impl ServiceMirror {
         self.next_row_cell(request)
     }
 
-    // Tell whether the paragraph may be a password since it was asked.
+    // Tell whether the paragraph or its cell may be private since they were asked.
     fn may_be_protected_paragraph(&self, request: &RequestTableRow) -> bool {
-        let (bus, path) = (request.bus.as_str(), request.cell_path.as_str());
-        self.mirror
-            .may_be_protected(request.request.question, bus, path)
+        let (bus, path) = (request.bus.as_str(), request.paragraph.as_str());
+        self.may_be_protected_cell(request)
+            || self
+                .mirror
+                .may_be_protected(request.request.question, bus, path)
     }
 
     // Say the text of the paragraph in place of the name of the cell.

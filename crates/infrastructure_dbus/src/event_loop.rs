@@ -11,6 +11,7 @@
 //! with [`EntradaConexion`], matches the replies with the table, and delivers signals to a function
 //! of the caller, on its own thread, without copying them and before decoding their body.
 
+use std::collections::VecDeque;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
@@ -181,8 +182,9 @@ pub struct LoopDbus {
     shared_value: Arc<Shared>,
     /// An order already taken from the ring and not yet served.
     brought_forward: Option<Order>,
-    /// The advanced order is a call that does not fit in the output queue.
-    blocked_item: bool,
+    /// The calls that do not fit in the output queue yet, in their order. There are never more than
+    /// the requests in flight.
+    waiting: VecDeque<RequestSent>,
     /// Results were delivered that the client does not know yet.
     results_new: bool,
     methods: Option<incoming_methods::IncomingMethods>,
@@ -233,7 +235,7 @@ impl LoopDbus {
             results: producer_results,
             shared_value,
             brought_forward: None,
-            blocked_item: false,
+            waiting: VecDeque::with_capacity(configuration.requests),
             results_new: false,
             methods: None,
         };
@@ -381,9 +383,6 @@ impl LoopDbus {
             if self.empty_output(wait_period, &mut writing_assembled)? == Output::ClosedState {
                 return Ok(ReasonEnd::ConnectionClosed);
             }
-            if self.blocked_item && self.fits_the_advanced() {
-                self.blocked_item = false;
-            }
             let (timeout_guard, halt) = guard();
             if halt {
                 return Ok(ReasonEnd::Stopped);
@@ -416,13 +415,16 @@ impl LoopDbus {
         }
     }
 
-    /// Serves the client's commands in the order they arrived. Stops if a call does not fit in the
-    /// output queue: it leaves it advanced and does not continue, so as not to reorder. Returns
-    /// `true` if it must terminate.
+    /// Serves the client's commands in the order they arrived. A call that does not fit in the
+    /// output queue holds the ones after it, but no cancellation. Returns `true` if it must
+    /// terminate.
     fn handle_commands(&mut self) -> bool {
-        if self.blocked_item {
-            return false;
-        }
+        let must_end = self.take_commands();
+        self.admit_waiting();
+        must_end
+    }
+
+    fn take_commands(&mut self) -> bool {
         for _ in 0..COMMANDS_PER_TURN {
             let order = match self.brought_forward.take() {
                 Some(order) => order,
@@ -436,13 +438,7 @@ impl LoopDbus {
             match order {
                 Order::Close => return true,
                 Order::Cancel(serial) => self.cancel(serial),
-                Order::Dispatch(request) => {
-                    if let Some(request) = self.admit_in_time(request) {
-                        self.brought_forward = Some(Order::Dispatch(request));
-                        self.blocked_item = true;
-                        return false;
-                    }
-                }
+                Order::Dispatch(request) => self.waiting.push_back(request),
             }
         }
         false
@@ -546,13 +542,12 @@ impl LoopDbus {
         Ok(())
     }
 
-    fn fits_the_advanced(&self) -> bool {
-        match &self.brought_forward {
-            Some(Order::Dispatch(request)) => {
-                self.output_result.len().saturating_sub(self.ready_state) >= request.length
-            }
-            _ => true,
-        }
+    // Whether the first call that waits can go to the output now.
+    fn fits_the_waiting(&self) -> bool {
+        let free = self.output_result.len().saturating_sub(self.ready_state);
+        self.waiting
+            .front()
+            .is_some_and(|request| self.ready_state == 0 || free >= request.length)
     }
 
     /// Before sleeping it announces that it is sleeping, and looks at the ring again: whoever
@@ -562,7 +557,8 @@ impl LoopDbus {
         self.shared_value.sleeping.store(true, Ordering::SeqCst);
         fence(Ordering::SeqCst);
         let there_is = self.shared_value.halt.load(Ordering::SeqCst)
-            || (!self.blocked_item && self.look_commands());
+            || self.fits_the_waiting()
+            || self.look_commands();
         if there_is {
             self.shared_value.sleeping.store(false, Ordering::SeqCst);
         }
@@ -614,16 +610,22 @@ impl LoopDbus {
     /// A first message that does not fit is skipped without being stored. A request whose reply it
     /// was ends as too long, and the rest goes on. Returns `true` if it skipped one.
     fn skip_exceeded(&mut self, input_entry: &mut InputConnection<'_>) -> Result<bool, ErrorLoop> {
-        let Some(response) = input_entry.skip_first_exceeded(classify_header)? else {
+        let Some(response) =
+            input_entry.skip_first_exceeded(|header| header.and_then(classify_header))?
+        else {
             return Ok(false);
         };
         if let Some((serial, _)) = response
-            && let Some(loading) = self.table.finish_work(serial)
+            && let Some((loading, is_late)) = self.take_answered(serial)
         {
             self.deliver(
                 serial,
                 loading.context,
-                EndRequest::OverLimit,
+                if is_late {
+                    EndRequest::Deadline
+                } else {
+                    EndRequest::OverLimit
+                },
                 0,
                 loading.buffer_data,
             );
@@ -637,13 +639,16 @@ impl LoopDbus {
         signals: &mut dyn FnMut(&MessageText<'_>),
     ) {
         if let Some((serial, end_point)) = classify_response(correspondence) {
-            if let Some(loading) = self.table.finish_work(serial) {
+            if let Some((loading, is_late)) = self.take_answered(serial) {
                 let Load {
                     context,
                     mut buffer_data,
                 } = loading;
                 let bytes = correspondence.bytes();
                 match buffer_data.get_mut(..bytes.len()) {
+                    _ if is_late => {
+                        self.deliver(serial, context, EndRequest::Deadline, 0, buffer_data);
+                    }
                     Some(destination) => {
                         destination.copy_from_slice(bytes);
                         self.deliver(serial, context, end_point, bytes.len(), buffer_data);
@@ -659,7 +664,13 @@ impl LoopDbus {
     /// On finishing: every request the loop knows, in the table, in the order ring or advanced,
     /// ends with `Cerrada` and returns its buffer.
     fn close_all(&mut self) {
-        if let Some(Order::Dispatch(request)) = self.brought_forward.take() {
+        self.take_commands();
+        while let Reading::Element(order) = self.orders.receive() {
+            if let Order::Dispatch(request) = order {
+                self.waiting.push_back(request);
+            }
+        }
+        while let Some(request) = self.waiting.pop_front() {
             self.deliver(
                 request.serial,
                 request.context,
@@ -667,17 +678,6 @@ impl LoopDbus {
                 0,
                 request.buffer_data,
             );
-        }
-        while let Reading::Element(order) = self.orders.receive() {
-            if let Order::Dispatch(request) = order {
-                self.deliver(
-                    request.serial,
-                    request.context,
-                    EndRequest::ClosedState,
-                    0,
-                    request.buffer_data,
-                );
-            }
         }
         while let Some((serial, loading)) = self.table.extract_any() {
             self.deliver(

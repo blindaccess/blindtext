@@ -178,11 +178,15 @@ mod linux {
 
     #[test]
     fn absent_neural_processor_returns_to_the_processor() {
-        // a computer that has one may speak with it
-        if !Path::new("/dev/accel").exists()
-            && let Some(plugin) = existing("BLINDTEXT_OPENVINO")
-        {
-            check("BLINDTEXT_ORT", &plugin, OpenVinoDevice::Npu, 1);
+        // `BLINDTEXT_OPENVINO_NPU` says that this computer speaks with its own, without going back
+        let has_one = std::env::var_os("BLINDTEXT_OPENVINO_NPU").is_some();
+        if let Some(plugin) = existing("BLINDTEXT_OPENVINO") {
+            check(
+                "BLINDTEXT_ORT",
+                &plugin,
+                OpenVinoDevice::Npu,
+                u32::from(!has_one),
+            );
         }
     }
 

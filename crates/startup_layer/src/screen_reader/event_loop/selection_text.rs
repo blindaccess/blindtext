@@ -295,7 +295,7 @@ impl ReaderLoop {
                 self.resolve_selection(Disambiguation::NoSelection, pending.hour)
             }
             StateSelectionText::Quantity(1) => {
-                self.request_selection(QuerySelectionText::FirstRange, pending);
+                self.request_first_range(pending);
                 Ok(())
             }
             StateSelectionText::Quantity(quantity) => {
@@ -351,8 +351,9 @@ impl ReaderLoop {
     fn say_selection(&mut self, hour: Instant, notice: Notice) -> Result<(), Box<dyn Error>> {
         let delivered_value = self.indicator.nanos_de(hour);
         if self.follows_last_answer(delivered_value) {
-            if self.retry.pending().is_none() {
-                self.write_selection(notice)?;
+            self.write_selection(notice)?;
+            // a name that waits for the voice takes the selection with it
+            if !self.retry.add(self.phrase.as_str()) {
                 self.add_to_focus()?;
             }
             return Ok(());

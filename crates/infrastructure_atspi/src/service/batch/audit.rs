@@ -353,10 +353,7 @@ impl ServiceMirror {
                     request.sequence_length,
                     previous,
                 )
-                .filter(|_| {
-                    !(request.chromium || request.scope == ReviewScope::Document)
-                        || desde < end_point
-                });
+                .filter(|_| !request.chromium || desde < end_point);
                 request.save_line(view, range_extent, &spoken_text);
             }
         }

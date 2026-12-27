@@ -52,16 +52,25 @@ keep_blindtext() {
   if ! is_input_blindtext; then
     hide_autostart_orca || true
   fi
+  restore_reader_switches 2>/dev/null || say "No pude devolver el interruptor del lector de pantalla."
   if [ "$was_active" = active ] &&
     [ "$(administrator is-active blindtext.service 2>/dev/null)" != active ]; then
-    administrator restart blindtext.service >/dev/null 2>&1 || true
+    administrator restart blindtext.service >/dev/null 2>&1 && sleep 3
   fi
-  say "No desinstalé nada: blindtext sigue funcionando."
+  if [ "$was_active" != active ]; then
+    say "No desinstalé nada. blindtext sigue cerrado, como estaba."
+  elif [ "$(administrator is-active blindtext.service 2>/dev/null)" = active ]; then
+    say "No desinstalé nada: blindtext sigue funcionando."
+  else
+    say "No desinstalé nada, pero blindtext no volvió a arrancar."
+    say "Para tener voz, apretá Alt+F2, escribí orca --replace y apretá Enter."
+  fi
   exit 1
 }
 
 say "Desinstalando blindtext."
 was_active=$(administrator is-active blindtext.service 2>/dev/null)
+note_reader_switches
 previous=
 [ ! -f "$state_orca" ] || previous=$(sed -n 1p "$state_orca")
 
@@ -127,8 +136,12 @@ if [ -f "$state_toolkit" ]; then
 fi
 
 # VS Code returns to how it was before installing.
-if [ -d "$HOME/.config/blindtext/vscode-before" ] && command -v python3 >/dev/null 2>&1; then
-  python3 -I "$directory/vscode-accessibility.py" restore || true
+if [ -d "$HOME/.config/blindtext/vscode-before" ]; then
+  if ! command -v python3 >/dev/null 2>&1; then
+    leave_pending "Falta python3 para devolver los ajustes de VS Code."
+  elif ! python3 -I "$directory/vscode-accessibility.py" restore; then
+    leave_pending "No pude devolver los ajustes de VS Code."
+  fi
 fi
 
 if [ "$incomplete" -eq 0 ]; then

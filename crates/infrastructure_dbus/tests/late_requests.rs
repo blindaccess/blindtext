@@ -86,16 +86,18 @@ mod linux {
     fn a_request_that_waits_for_space_ends_in_time_and_is_not_sent_late() -> Outcome<()> {
         let (thread, mut client, mut peer) = connect()?;
         // the peer does not read, so at some point nothing else can go out
-        let mut sent = 0;
+        let mut sent = Vec::new();
         while client_accepts(&mut client, &mut sent)? {}
         assert_eq!(
-            count_ended(&mut client, sent)?,
-            sent,
+            count_ended(&mut client, sent.len())?,
+            sent.len(),
             "every request has to end"
         );
         // the peer reads again: what expired without going out is not sent any more
         let before = arrived(&mut peer)?;
-        assert!(!before.is_empty() && before.len() < sent);
+        assert!(!before.is_empty() && before.len() < sent.len());
+        // the ones that went out in time are the first ones, without any other after them
+        assert_eq!(before, sent[..before.len()]);
         let last = send(&mut client, None)?;
         assert_eq!(arrived(&mut peer)?, [last]);
         thread.stop_and_wait()?;
@@ -119,13 +121,14 @@ mod linux {
     }
 
     // Send one more request, or tell that the queue has been full for a while.
-    fn client_accepts(client: &mut ClientLoop, sent: &mut usize) -> Outcome<bool> {
+    fn client_accepts(client: &mut ClientLoop, sent: &mut Vec<u32>) -> Outcome<bool> {
         for _ in 0..50 {
             match send(client, Some(DEADLINE)) {
-                Ok(_) => {
-                    *sent += 1;
+                Ok(serial) => {
+                    sent.push(serial);
                     return Ok(true);
                 }
+                Err(ErrorLoop::RequestsInFlight) => return Ok(false),
                 Err(ErrorLoop::CommandsFull) => thread::sleep(Duration::from_millis(1)),
                 Err(error) => return Err(error.into()),
             }

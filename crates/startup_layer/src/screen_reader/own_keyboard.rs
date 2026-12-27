@@ -189,7 +189,7 @@ fn move_keys(
             attend(event.token, &mut keyboards, &mut monitor)?;
         }
         shared.store(monitor.locks());
-        recover(&epoll, &mut keyboards, &monitor, expired)?;
+        recover(&epoll, &mut keyboards, &mut monitor, expired)?;
         if keyboards.has_captured() {
             shared.captured.store(true, Ordering::Release);
         }
@@ -206,13 +206,13 @@ fn move_keys(
 fn recover(
     epoll: &WaitEpoll,
     keyboards: &mut KeyboardSet,
-    monitor: &OwnMonitor<'_>,
+    monitor: &mut OwnMonitor<'_>,
     expired: bool,
-) -> Result<(), ErrorKeyboardSet> {
+) -> Result<(), ErrorOwnKeyboard> {
     if expired && !monitor.has_keyboard() {
         keyboards.wake_compositor()?;
     }
-    keyboards.retry(epoll)
+    keyboards.retry(epoll, &mut |change| press(monitor, change))
 }
 
 /// Longest wait: the next capture or the next attempt to wake the compositor.

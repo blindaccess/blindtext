@@ -60,8 +60,9 @@ impl ReaderLoop {
 
     // Keep the announcements whose object has no known role yet.
     fn hold_unknown_announcements(&mut self) {
-        let mut unknown: [Option<(Address, (Phrase, ClassAnnouncement))>; ANNOUNCEMENTS_PER_BATCH] =
-            std::array::from_fn(|_| None);
+        let mut unknown: [Option<((Address, Phrase), ClassAnnouncement)>; ANNOUNCEMENTS_PER_BATCH] =
+            [None; ANNOUNCEMENTS_PER_BATCH];
+        let mut lost = 0;
         let mirror = self.live.service_ref().mirror();
         let events = self
             .verification_batch
@@ -70,15 +71,17 @@ impl ReaderLoop {
             .filter(|(event, _)| role_missing(mirror, event.accessible_object))
             .filter_map(|(event, _)| {
                 let source = Address::from_reference(event.accessible_object)?;
-                Some((source, announcement_text(&event, class_of(event.data1))?))
+                let (phrase, class) = announcement_text(&event, class_of(event.data1))?;
+                Some(((source, phrase), class))
             });
-        for (slot, announcement) in unknown.iter_mut().zip(events) {
-            *slot = Some(announcement);
+        for announcement in events {
+            lost += u32::from(!take_place(&mut unknown, announcement));
         }
-        for (source, announcement) in unknown.into_iter().flatten() {
+        for ((source, phrase), class) in unknown.into_iter().flatten() {
             let held = &mut self.announcement.unknown_sources;
-            held.hold(self.live.service(), &source, &announcement);
+            lost += u32::from(!held.hold(self.live.service(), &source, (phrase, class)));
         }
+        self.counters.rejections_queue += lost;
     }
 
     /// Say the held announcements whose object turned out to be public.

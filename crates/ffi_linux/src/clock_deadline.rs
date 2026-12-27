@@ -81,11 +81,19 @@ fn a_timespec(duration: Duration) -> Timespec {
 mod test_suite {
     use std::time::{Duration, Instant};
 
+    use rustix::io::Errno;
+
     use super::ClockTimeout;
     use crate::{InterestSocket, wait_socket};
 
     fn wait_until_ready(clock: &ClockTimeout, deadline: Duration) -> bool {
         wait_socket(clock, InterestSocket::Reading, Instant::now() + deadline).is_ok()
+    }
+
+    /// Checks that the whole time passed without a shot. Another error is not silence.
+    fn stays_silent(clock: &ClockTimeout, time: Duration) -> bool {
+        let limit = Instant::now() + time;
+        wait_socket(clock, InterestSocket::Reading, limit) == Err(Errno::TIMEDOUT)
     }
 
     #[test]
@@ -97,7 +105,7 @@ mod test_suite {
         assert!(clock.consume()?);
         assert!(!clock.consume()?, "el disparo se consume una sola vez");
         assert!(
-            !wait_until_ready(&clock, Duration::from_millis(30)),
+            stays_silent(&clock, Duration::from_millis(30)),
             "no se repite"
         );
         Ok(())
@@ -113,7 +121,7 @@ mod test_suite {
 
         clock.assemble(Some(Duration::from_millis(20)))?;
         clock.assemble(None)?;
-        assert!(!wait_until_ready(&clock, Duration::from_millis(80)));
+        assert!(stays_silent(&clock, Duration::from_millis(80)));
         Ok(())
     }
 

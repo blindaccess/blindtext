@@ -93,6 +93,11 @@ impl ReaderLoop {
         Some(self.visit_table(TableIntent::Move(direction)))
     }
 
+    // Tell whether the arrows with the reader key go through the cells of a table.
+    pub(in crate::screen_reader::event_loop) const fn goes_through_table(&self) -> bool {
+        self.commands.navigation.table.active
+    }
+
     // Activates the table arrows only if a candidate was found.
     fn toggle_table_navigation(&mut self) -> Result<(), Box<dyn Error>> {
         let cause = self.origin_state.of_source(self.indicator.now_ns());

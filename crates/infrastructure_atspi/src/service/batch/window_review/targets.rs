@@ -69,7 +69,7 @@ fn refresh_window_targets(
     }
 }
 
-// Tell whether all that is around an object is known and is not a password.
+// Tell whether all that is around an object is known and is not private.
 fn is_public_inside(mirror: &Mirror, id: ObjectId, root: ObjectId) -> bool {
     document_order_in(mirror, id, root, &mut [(0, 0); HEIGHT_MAXIMUM]).is_some()
 }
@@ -176,10 +176,7 @@ pub(in super::super) fn document_order_in<'a>(
             return Some(&steps[cursor..]);
         }
         let view = mirror.accessible_object(current)?;
-        if view.role == Role::FieldOfPassword
-            || view.defunct()
-            || view.obsolete(option_flags::OBSOLETE_ROLE)
-        {
+        if view.role.is_private() || view.defunct() || view.obsolete(option_flags::OBSOLETE_ROLE) {
             return None;
         }
         let index = view

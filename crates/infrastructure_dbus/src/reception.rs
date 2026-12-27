@@ -264,6 +264,19 @@ impl<'a> Reception<'a> {
             .map(|header_state| (length, header_state)))
     }
 
+    /// Whether the header of the first message is larger than the whole buffer.
+    ///
+    /// # Errors
+    /// Returns the fixed-header errors.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn has_endless_header(&self) -> Result<bool, ErrorReception> {
+        let StateReception::Surpassed { .. } = self.current_status()? else {
+            return Ok(false);
+        };
+        let fixed = HeaderFixed::read_from(self.bytes_pending())?;
+        Ok(fixed.start_body > self.buffer_data.len())
+    }
+
     /// Forgets the first message, which is larger than the buffer, and the bytes of it that have
     /// already arrived. The ones still missing are discarded when read, without being stored. Does
     /// not reserve memory.
@@ -352,9 +365,6 @@ impl<'a> Reception<'a> {
             // A message that does not fit in the whole buffer is not accumulated: only its header
             // is stored, to know whose it is, and the rest is skipped.
             if masthead.long_total > self.buffer_data.len() {
-                if masthead.start_body > self.buffer_data.len() {
-                    return Err(self.error_capacity(masthead.long_total));
-                }
                 self.surpassed = Some(masthead.long_total);
                 self.end_frame = Some(self.following.saturating_add(masthead.start_body));
                 continue;

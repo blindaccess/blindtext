@@ -178,8 +178,13 @@ impl DocumentLinks {
             return true;
         }
         let path = self.request.path_anchor();
-        let Some(mut target) = public_child(service.mirror(), marker, path) else {
-            return true;
+        let mut target = match public_child(service.mirror(), marker, path) {
+            Ok(target) => target,
+            Err(LeftOut::Excluded) => return true,
+            Err(LeftOut::Unknown) => {
+                self.leave(marker);
+                return true;
+            }
         };
         // A name that an event brought meanwhile is newer than the answer.
         let is_old = has_old_name(service.mirror(), target.object);
@@ -262,30 +267,43 @@ fn has_old_name(mirror: &Mirror, object: ObjectId) -> bool {
     view.is_some_and(|view| view.obsolete(option_flags::OBSOLETE_NAME))
 }
 
+/// Why the object of a marker is not read.
+#[derive(Debug)]
+enum LeftOut {
+    /// It is not to be read.
+    Excluded,
+    /// Its card has not come yet.
+    Unknown,
+}
+
 // Verifies the parent relationship and excludes password fields.
-fn public_child(mirror: &Mirror, marker: EmbeddedPoint, path: &str) -> Option<EmbeddedTarget> {
+fn public_child(
+    mirror: &Mirror,
+    marker: EmbeddedPoint,
+    path: &str,
+) -> Result<EmbeddedTarget, LeftOut> {
     let point = marker.point;
-    let (sender, _) = mirror.reference(point.object)?;
-    let object = mirror.id_de(sender, path)?;
-    let view = mirror.accessible_object(object)?;
+    let (sender, _) = mirror.reference(point.object).ok_or(LeftOut::Unknown)?;
+    let object = mirror.id_de(sender, path).ok_or(LeftOut::Unknown)?;
+    let view = mirror.accessible_object(object).ok_or(LeftOut::Unknown)?;
+    if view.obsolete(
+        option_flags::OBSOLETE_PARENT | option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES,
+    ) {
+        return Err(LeftOut::Unknown);
+    }
     if view.parent_node != Some(point.object)
-        || view.obsolete(
-            option_flags::OBSOLETE_PARENT
-                | option_flags::OBSOLETE_ROLE
-                | option_flags::OBSOLETE_STATES,
-        )
         || view.role.is_private()
         || !object_current(view.states)
     {
-        return None;
+        return Err(LeftOut::Excluded);
     }
     // Let a nonempty frame announce its title with its first content line.
     if view.role == Role::DocumentWeb && view.amount_children.is_some_and(|count| count > 0) {
-        return None;
+        return Err(LeftOut::Excluded);
     }
     let mut name = TextFixed::new_item();
     let _ = name.write_str(view.as_domain().object_name.unwrap_or_default());
-    Some(EmbeddedTarget {
+    Ok(EmbeddedTarget {
         marker,
         point,
         object,

@@ -25,6 +25,30 @@ fn range((start, end): (usize, usize)) -> RangeText {
     RangeText::new_item(start, end, end).unwrap()
 }
 
+// The place of a mark after an emoji is the one that the application gives.
+#[test]
+fn an_emoji_may_count_as_two() {
+    let mut walk = Walk::new_item();
+    let mut out = TextFixed::<64>::new_item();
+    walk.begin("/text", range((0, 3)));
+    assert_eq!(walk.need(&mut out), Need::Text(range((0, 3))));
+    walk.take_text("😀\u{fffc}", &mut out);
+    assert_eq!(walk.need(&mut out), Need::Object(2));
+    walk.enter(
+        &Selected {
+            path: "/link",
+            range: range((0, 1)),
+            is_block: false,
+            role: None,
+        },
+        &mut out,
+    );
+    walk.need(&mut out);
+    walk.take_text("a", &mut out);
+    assert_eq!(walk.need(&mut out), Need::Nothing);
+    assert_eq!(out.as_str(), "😀a");
+}
+
 fn find<'a>(root: &'a Node, path: &str) -> Option<&'a Node> {
     if root.path == path {
         return Some(root);

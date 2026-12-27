@@ -87,6 +87,6 @@ impl Watch {
             }
             *batches_of_unknowns -= 1;
         }
-        print_batch(output_result, service, (object.sender, object.file_path), 0)
+        print_batch(output_result, service, (object.sender, object.file_path), 0).map(|_| ())
     }
 }

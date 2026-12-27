@@ -16,7 +16,7 @@ GREETER = ROOT / "project_data/greeter"
 PLASMA = ROOT / "project_data/plasma/plasma-session.sh"
 # The programs of the system that the scripts use. Any other one is missing for them.
 TOOLS = ("cat", "chmod", "cksum", "cmp", "cp", "cut", "dirname", "env", "flock", "grep", "id", "install", "ln",
-         "mkdir", "mktemp", "mv", "nohup", "python3", "rm", "rmdir", "sed", "sh", "touch", "tr")
+         "mkdir", "mktemp", "mv", "nohup", "python3", "rm", "rmdir", "sed", "sh", "sort", "touch", "tr")
 
 
 # Read a tree of files as names and contents.
@@ -242,8 +242,7 @@ echo "(uint32 $answer,)"
     def test_a_step_that_fails_is_left_pending(self):
         plasma = self.home / ".config/blindtext/plasma-before"
         self.write(plasma, "false\n")
-        self.program("plasmashell", "exit 0")
-        self.program("kwriteconfig6", '[ ! -e "$HOME/stuck" ]')
+        self.plasma("true")
         self.program("rm", f'''for path in "$@"; do
   [ "$path" != "{self.reader}" ] || [ ! -e "$HOME/stuck" ] || exit 1
 done
@@ -256,6 +255,58 @@ exec {shutil.which("rm")} "$@"''')
         (self.home / "stuck").unlink()
         self.assertIn("quedó desinstalado", self.uninstall("false", ["false"]))
         self.assertFalse(plasma.exists() or self.state.exists() or self.reader.exists())
+
+    # Plasma keeps its switch in a file, and it cannot be changed while the home has "stuck".
+    def plasma(self, switch):
+        self.program("plasmashell", "exit 0")
+        self.write(self.home / "plasma", switch)
+        self.program("kreadconfig6", 'cat "$HOME/plasma"')
+        self.program("kwriteconfig6", '[ ! -e "$HOME/stuck" ] || exit 1\nfor value; do :; done\necho "$value" >"$HOME/plasma"')
+
+    # The switch that was on comes back on, although it was turned off meanwhile.
+    def test_the_switch_of_plasma_comes_back(self):
+        note = self.home / ".config/blindtext/plasma-before"
+        self.plasma("false")
+        self.program("orca", "exit 0")
+        self.write(note, "true\n")
+        self.write(self.home / "stuck", "")
+        self.assertIn("el interruptor de Plasma", self.uninstall("false", ["1"], status=1))
+        self.assertTrue(note.exists())
+        (self.home / "stuck").unlink()
+        self.uninstall("false", ["1"])
+        self.assertEqual((self.home / "plasma").read_text().strip(), "true")
+        self.assertFalse(note.exists())
+
+    # A note of Plasma that says nothing is not an account without a reader.
+    def test_an_unknown_switch_of_plasma_keeps_the_reader(self):
+        self.write(self.home / ".config/blindtext/plasma-before", "")
+        self.assertIn("No desinstalé nada", self.uninstall("false", ["false"], status=1))
+        self.assert_reader_stays()
+
+    # What had changed goes back, and a reader that is not there is not said to work.
+    def test_a_failed_removal_puts_the_switches_back(self):
+        self.program("cinnamon", "exit 0")
+        self.write(self.home / ".config/blindtext/cinnamon-antes", "false\n")
+        self.write(self.home / "locked", "")
+        self.assertIn("sigue funcionando", self.uninstall("false", ["false"], status=1))
+        self.assertEqual((self.home / "cinnamon-switch").read_text().strip(), "true")
+        self.program("systemctl", """[ "$2" != is-active ] || { [ -e "$HOME/asked" ] && echo failed || echo active; }
+touch "$HOME/asked" """)
+        output = self.uninstall("false", ["false"], status=1)
+        self.assertIn("no volvió a arrancar", output)
+        self.assertIn("orca --replace", output)
+
+    # The settings of an editor that cannot be read are left pending with their copy.
+    def test_the_settings_of_an_editor_are_left_pending(self):
+        copy = self.home / ".config/blindtext/vscode-before/.config/Code/User/settings.json"
+        settings = self.home / ".config/Code/User/settings.json"
+        self.write(copy, "{}\n")
+        self.write(settings, '{"editor.accessibilitySupport": ')
+        self.assertIn("los ajustes de VS Code", self.uninstall("false", ["false"], status=1))
+        self.assertTrue(copy.exists() and self.state.exists())
+        self.write(settings, '{"editor.accessibilitySupport": "on"}')
+        self.assertIn("quedó desinstalado", self.uninstall("false", ["false"]))
+        self.assertFalse(copy.exists())
 
     # The access to the keyboard is taken back, and what fails is tried again.
     def test_the_access_to_the_keyboard_is_taken_back(self):
@@ -359,6 +410,48 @@ if [ "$1" = install ]; then install_menu_extension '{source}'; else remove_menu_
         self.run_script(self.script, "install", status=1)
         self.assertEqual((self.copied / "extension.js").read_text(), "old")
 
+    # The two files change together, or none of them does.
+    def test_a_failed_publication_mixes_nothing(self):
+        self.run_script(self.script, "install", status=0)
+        package = self.home / "new"
+        for name in ("extension.js", "metadata.json"):
+            self.write(package / name, "newer")
+        script = self.script.read_text().replace(str(DEBIAN.parent / "cinnamon/blindtext-menu@blindtext"), str(package))
+        self.write(self.script, script)
+        before = contents(self.copied)
+        for failure in (1, 2):
+            self.fail_program("mv", failure)
+            with self.subTest(failure=failure):
+                self.run_script(self.script, "install", status=1)
+                self.assertEqual(contents(self.copied), before)
+        self.run_script(self.script, "install", status=0)
+        self.assertEqual(set(contents(self.copied).values()), {b"newer"})
+
+    # A copy made by hand, or one whose name or description the user has changed, is of the user.
+    def test_an_extension_of_the_user_is_not_replaced(self):
+        source = DEBIAN.parent / "cinnamon/blindtext-menu@blindtext"
+        shutil.copytree(source, self.copied)
+        self.write(self.copied / "extension.js", "mine")
+        self.run_script(self.script, "install", status=1)
+        self.run_script(self.script, "remove", status=0)
+        self.assertEqual((self.copied / "extension.js").read_text(), "mine")
+        shutil.copy(source / "extension.js", self.copied)
+        self.run_script(self.script, "install", status=0)
+        metadata = (self.copied / "metadata.json").read_text() + "\n"
+        self.write(self.copied / "metadata.json", metadata)
+        self.run_script(self.script, "remove", status=0)
+        self.assertEqual((self.copied / "metadata.json").read_text(), metadata)
+
+    # The notes of the version before only had the sum of the code.
+    def test_a_note_from_before_is_understood(self):
+        self.run_script(self.script, "install", status=0)
+        note = self.home / ".config/blindtext/cinnamon-menu"
+        self.write(note, note.read_text().splitlines(keepends=True)[0])
+        self.run_script(self.script, "install", status=0)
+        self.assertEqual(len(note.read_text().splitlines()), 2)
+        self.run_script(self.script, "remove", status=0)
+        self.assertFalse(self.copied.exists())
+
     # A list that was never written has its own form.
     def test_an_empty_list_is_understood(self):
         self.write(self.enabled, "@as []\n")
@@ -397,7 +490,11 @@ esac""")
         self.script = self.home / "keyboard.sh"
         self.write(self.script, f""". '{DEBIAN / "own-keyboard.sh"}'
 keyboard_rule="$HOME/rule"
-if [ "$1" = prepare ]; then prepare_own_keyboard "$HOME/source"; else remove_own_keyboard; fi
+case $1 in
+  prepare) prepare_own_keyboard "$HOME/source" ;;
+  undo) prepare_own_keyboard "$HOME/source" && undo_own_keyboard ;;
+  *) remove_own_keyboard ;;
+esac
 """)
 
     def state(self):
@@ -416,6 +513,22 @@ if [ "$1" = prepare ]; then prepare_own_keyboard "$HOME/source"; else remove_own
                 self.run_script(self.script, "remove", status=0)
                 # the rule that others in the group still use stays
                 self.assertEqual(self.state(), (members, rule))
+
+    # A user who was in the group left it, and a later installation adds them again.
+    def test_a_repair_joins_the_note_of_before(self):
+        note = self.home / ".config/blindtext/keyboard-access"
+        self.write(note, " rule\n")
+        self.write(self.rule, "rule")
+        self.write(self.members, "eva\n")
+        self.run_script(self.script, "undo", status=0)
+        self.assertEqual(self.state(), (["eva"], True))
+        self.assertEqual(note.read_text().split(), ["rule"])
+        self.run_script(self.script, "prepare", status=0)
+        self.assertEqual(self.state(), (["eva", "ana"], True))
+        self.write(self.members, "ana\n")
+        self.run_script(self.script, "remove", status=0)
+        self.assertEqual(self.state(), ([], False))
+        self.assertFalse(note.exists())
 
     # An account that has the group as its own still needs the rule.
     def test_a_group_may_have_members_that_it_does_not_name(self):
@@ -550,6 +663,32 @@ exec {shutil.which("cp")} "$@"''')
         self.manager("""grep -q old "$HOME/.local/bin/blindtext" && start || echo failed >"$HOME/service" """)
         self.assertIn("blindtext no arrancó", self.install(1))
         self.assert_installed("old", 8)
+
+    # A reader that the user had closed comes back in the next session, and Orca speaks in this one.
+    def test_a_closed_reader_keeps_its_start(self):
+        self.write(self.home / "service", "inactive\n")
+        self.program("orca", "exit 0")
+        self.program("gdbus", 'echo "(uint32 1,)"')
+        self.fail_program("install", 1)
+        self.assertIn("que estaba cerrada", self.install(1))
+        self.assertEqual({path.read_text() for path in self.installed}, {"old"})
+        self.assertEqual((self.home / "service").read_text(), "inactive\n")
+        self.assertIn("X-BlindText=true", (self.home / ".config/autostart/orca-autostart.desktop").read_text())
+
+    # Plasma does not answer the first time, and it is asked again in the next installation.
+    def test_a_failed_question_to_plasma_is_asked_again(self):
+        self.program("plasmashell", "exit 0")
+        self.program("kwriteconfig6", "exit 0")
+        for name in ("plasma-orca", "plasma-kaccess.conf"):
+            self.write(self.package / name, "")
+        note = self.home / ".config/blindtext/plasma-before"
+        self.program("kreadconfig6", "exit 1")
+        self.assertIn("el interruptor de lector de pantalla de Plasma", self.install(0))
+        self.assertFalse(note.exists())
+        self.write(note, "")
+        self.program("kreadconfig6", "echo false")
+        self.install(0)
+        self.assertEqual(note.read_text(), "false\n")
 
     # Nobody else can speak, so whatever is left of the reader is not stopped.
     def test_the_reader_only_stops_when_orca_reads(self):
@@ -747,6 +886,19 @@ esac''')
                 self.assertEqual(work.read_text(), "kept")
             shutil.rmtree(self.home / place)
 
+    # A model that the user kept beside the voice is not of the package.
+    def test_the_files_of_the_user_stay_beside_the_voice(self):
+        self.manager("exit 0")
+        voice = self.home / ".local/share/blindtext/voces/es_AR-daniela-high"
+        for name in ("es_AR-daniela-high.onnx.json", "transmision/es_AR-daniela-high.encoder.onnx",
+                     "transmision/es_AR-daniela-high.decoder.onnx", "transmision/mine"):
+            self.write(voice / name, name)
+        self.run_script(self.package / "desinstalar.sh", status=0)
+        self.assertEqual(set(contents(voice)), {"transmision/mine"})
+        (voice / "transmision/mine").unlink()
+        self.run_script(self.package / "desinstalar.sh", status=0)
+        self.assertFalse(voice.exists())
+
     # A preference that cannot be written is told, and it is not a success.
     def test_a_removal_that_does_not_end_says_so(self):
         self.manager("exit 1")
@@ -754,6 +906,48 @@ esac''')
         output = self.run_script(self.package / "desinstalar.sh", status=1)
         for problem in ("volver la preferencia", "El lector no arrancó", "quedó a medias"):
             self.assertIn(problem, output)
+
+
+class MateoTests(ScriptTests):
+    # A reader that speaks with another voice, and Mateo already built.
+    def setUp(self):
+        super().setUp()
+        built = self.home / ".local/opt/blindtext-rhvoice-1.18.5"
+        for name in ("lib/libRHVoice.so.5", "share/RHVoice/languages/Spanish/language.info",
+                     "share/RHVoice/voices/Mateo/voice.info"):
+            self.write(built / name, "")
+        self.preferences = self.home / ".config/blindtext/config.toml"
+        self.write(self.preferences, "daniela")
+        self.write(self.home / ".local/bin/blindtext", '''#!/bin/sh
+echo "$4" >"$HOME/.config/blindtext/config.toml"
+''', mode=0o755)
+        self.setting = self.home / ".config/systemd/user/blindtext.service.d/40-blindtext-mateo.conf"
+        self.write(self.home / "service", "active")
+
+    # A restart that fails, and one that is accepted but falls, bring back the voice of before.
+    def test_a_reader_that_does_not_stay_gets_its_voice_back(self):
+        for status in (0, 1):
+            self.program("systemctl", f'''shift
+case "$1" in
+  is-active) [ "$(cat "$HOME/service")" = active ] ;;
+  restart) if grep -q rhvoice "$HOME/.config/blindtext/config.toml"; then
+      echo failed >"$HOME/service"; exit {status}
+    fi
+    echo active >"$HOME/service" ;;
+esac''')
+            with self.subTest(status=status):
+                output = self.run_script(DEBIAN / "instalar-mateo.sh", status=1)
+                self.assertIn("volvió a hablar con la voz anterior", output)
+                self.assertEqual(self.preferences.read_text(), "daniela")
+                self.assertFalse(self.setting.exists())
+                self.assertEqual((self.home / "service").read_text().strip(), "active")
+
+    # Mateo stays when the reader does.
+    def test_mateo_stays_with_the_reader(self):
+        self.program("systemctl", "exit 0")
+        self.assertIn("Mateo quedó seleccionado", self.run_script(DEBIAN / "instalar-mateo.sh", status=0))
+        self.assertEqual(self.preferences.read_text().strip(), "rhvoice")
+        self.assertTrue(self.setting.exists())
 
 
 class ServiceScriptTests(ScriptTests):
@@ -812,6 +1006,34 @@ class LoginInstallerTests(ScriptTests):
         after = contents(self.system)
         after.pop("run/lock/blindtext-login.lock")
         self.assertEqual(after, before)
+
+
+    # Without SDDM a file of the administrator with that name is not of the package, and with it the
+    # installation stops before it.
+    def test_the_files_of_the_administrator_stay(self):
+        (self.system / "usr/share/sddm").rmdir()
+        settings = self.system / "etc/sddm.conf.d/90-blindtext.conf"
+        self.write(settings, "own")
+        script = self.package / "install-login-reader.sh"
+        self.install("first")
+        for _ in range(2):
+            self.run_script(script, "disable", status=0, DESTDIR=str(self.system))
+            self.assertEqual(settings.read_text(), "own")
+        self.assertFalse((self.system / "usr/local/libexec/blindtext-login").exists())
+        (self.system / "usr/share/sddm").mkdir()
+        self.assertIn("was not installed here", self.install("first", status=1))
+        self.assertEqual(settings.read_text(), "own")
+        settings.unlink()
+        self.install("first")
+        self.run_script(script, "disable", status=0, DESTDIR=str(self.system))
+        self.assertEqual(set(contents(self.system)), {"run/lock/blindtext-login.lock"})
+
+    # An installation from before has no list, and it is still removed whole.
+    def test_an_installation_without_a_list_is_removed(self):
+        self.install("first")
+        (self.system / "usr/local/libexec/blindtext-login/installed-files").unlink()
+        self.run_script(self.package / "install-login-reader.sh", "disable", status=0, DESTDIR=str(self.system))
+        self.assertEqual(set(contents(self.system)), {"run/lock/blindtext-login.lock"})
 
 
 class LoginStopTests(ScriptTests):
@@ -951,6 +1173,15 @@ esac""")
         self.assertIn("Ya hay otra versión instalada", self.refuse("enable"))
         self.entry.write_text("edited")
         self.assertIn("La entrada cambió", self.refuse("disable"))
+
+    # A removal that is cut after deleting the entry leaves the reader of the login screen.
+    def test_an_interrupted_removal_keeps_a_voice(self):
+        self.program("rm", f"""{shutil.which("rm")} "$@"
+kill -TERM "$PPID" """)
+        script = self.package / "install-greeter.sh"
+        self.run_script(script, "disable", status=143, DESTDIR=str(self.system))
+        self.assertEqual(self.entry.read_text(), "installed")
+        self.assertTrue((self.runtime / "greeter.desktop").exists())
 
 
 if __name__ == "__main__":

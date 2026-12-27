@@ -251,7 +251,13 @@ impl RelationsSpoken {
             .deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
-            self.cancel(service);
+            // only the text of a row tells it from the ones beside it, so it has more time
+            self.cancel_sources(service);
+            let until = self.row_name.deadline();
+            self.deadline = until.filter(|until| Instant::now() < *until);
+            if self.deadline.is_none() {
+                self.row_name.cancel(service);
+            }
         } else {
             self.tier.move_ahead(service);
             if let Some(accessible_label) =
@@ -282,12 +288,17 @@ impl RelationsSpoken {
     }
 
     pub(super) fn cancel(&mut self, service: &mut ServiceMirror) {
+        self.cancel_sources(service);
+        self.row_name.cancel(service);
+    }
+
+    // Stop asking everything but the text of a row.
+    fn cancel_sources(&mut self, service: &mut ServiceMirror) {
         self.object_name.cancel(service);
         self.details.cancel(service);
         self.error.cancel(service);
         self.tier.cancel(service);
         self.inverse_label.cancel(service);
-        self.row_name.cancel(service);
         self.typo.cancel(service);
     }
 

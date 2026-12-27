@@ -306,7 +306,7 @@ impl Mirror {
         id: ObjectId,
         input_event: &AtspiEvent<'_>,
     ) -> Effect {
-        let Some(adds) = is_addition(input_event.detail) else {
+        let Some(adds) = action_event::is_addition(input_event.detail) else {
             table.note_new_order(slot_index);
             return Effect::Stale(id);
         };
@@ -343,15 +343,6 @@ struct ChangeOfChildren {
     adds: bool,
 }
 
-/// Says whether the detail of a `children-changed` announces an addition or a removal.
-fn is_addition(detail: &str) -> Option<bool> {
-    match detail {
-        "add" => Some(true),
-        "remove" => Some(false),
-        _ => None,
-    }
-}
-
 /// Puts the child in its place: on addition it takes the parent and index carried by the event; on
 /// removal, if it was a child of this parent, it leaves the mirror.
 fn locate_child(table: &mut TableApplication, comp: &mut Shared, change_event: &ChangeOfChildren) {
@@ -365,6 +356,9 @@ fn locate_child(table: &mut TableApplication, comp: &mut Shared, change_event: &
             h.option_flags &= !(option_flags::OBSOLETE_PARENT
                 | option_flags::OBSOLETE_INDEX
                 | option_flags::PARENT_EXTERNAL);
+            // an answer that was on its way still says the place of before
+            h.late
+                .note_data(option_flags::OBSOLETE_PARENT | option_flags::OBSOLETE_INDEX);
         }
     } else if table
         .slot_index(child)

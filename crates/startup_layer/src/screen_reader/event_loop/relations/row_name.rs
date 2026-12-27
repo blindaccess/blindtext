@@ -1,14 +1,22 @@
 //! Names a list row after the labels it shows when the application leaves it unnamed.
 
+use std::time::{Duration, Instant};
+
 use domain::{AccessibleObject, Role};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{RequestRowLabels, ServiceMirror};
 
 use super::{TextContent, without_text};
 
+/// Time that each answer gives for the next one, and the longest of a whole row.
+const PATIENCE: Duration = Duration::from_millis(150);
+const LONGEST_NAME: Duration = Duration::from_millis(800);
+
 pub(super) struct RowName {
     request: RequestRowLabels,
     pending: bool,
+    deadline: Instant,
+    limit: Instant,
 }
 
 impl RowName {
@@ -16,7 +24,14 @@ impl RowName {
         Self {
             request: RequestRowLabels::new_item(),
             pending: false,
+            deadline: Instant::now(),
+            limit: Instant::now(),
         }
+    }
+
+    // When to stop waiting for the name, if it is on its way.
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.pending.then_some(self.deadline)
     }
 
     // Ask for the row content without waiting for it.
@@ -24,16 +39,22 @@ impl RowName {
         self.pending = service
             .start_row_labels(&mut self.request, row)
             .unwrap_or(false);
+        let now = Instant::now();
+        (self.deadline, self.limit) = (now + PATIENCE, now + LONGEST_NAME);
     }
 
     // Add each label to the name as it arrives.
     pub(super) fn move_ahead(&mut self, service: &mut ServiceMirror, name: &mut TextContent) {
-        if self.pending
-            && service
-                .advance_row_labels(&mut self.request, name)
-                .unwrap_or(true)
-        {
-            self.pending = false;
+        if !self.pending {
+            return;
+        }
+        let answers = self.request.answers();
+        let is_whole = service
+            .advance_row_labels(&mut self.request, name)
+            .unwrap_or(true);
+        self.pending = !is_whole;
+        if self.request.answers() != answers {
+            self.deadline = self.limit.min(Instant::now() + PATIENCE);
         }
     }
 

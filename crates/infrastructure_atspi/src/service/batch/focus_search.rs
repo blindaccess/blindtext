@@ -6,17 +6,18 @@ use std::time::{Duration, Instant};
 use domain::{State, StateSet, TextFixed, object_current};
 
 use super::CAPACITY_REFERENCE;
-use super::individual_query::{EndIndividual, RequestIndividual};
+use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, method_of};
 use super::object_child::{children_method, copy_children};
 use crate::batch::Query;
 use crate::input_event::ReferenceObject;
 use crate::service::{ErrorService, ServiceMirror};
-use crate::states::set_from_response;
+use crate::states::{can_request_children, set_from_response};
 
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
 const MAXIMUM_NODES: usize = 256;
-const MAXIMUM_CHILDREN: usize = 64;
-const SEARCH_TIMEOUT: Duration = Duration::from_secs(2);
+/// Time that each answer gives for the next one, and the longest of a whole search.
+const PATIENCE: Duration = Duration::from_secs(2);
+const LONGEST_SEARCH: Duration = Duration::from_secs(6);
 
 type Path = TextFixed<CAPACITY_REFERENCE>;
 
@@ -47,11 +48,16 @@ impl Level {
         let current = object_current(states);
         match self {
             Self::Content if current && states.includes(State::Focused) => Verdict::Focused,
-            Self::Content if current && states.includes(State::VisibleInScreen) => Verdict::Descend,
+            Self::Content if current && shows_children(states) => Verdict::Descend,
             Self::Window if current && states.includes(State::ActiveState) => Verdict::Descend,
             _ => Verdict::Skip,
         }
     }
+}
+
+// Whether an object shows children that can be read one by one. A table without an end gives none.
+fn shows_children(states: StateSet) -> bool {
+    states.includes(State::VisibleInScreen) && can_request_children(Some(states))
 }
 
 struct Node {
@@ -70,6 +76,8 @@ pub enum FocusSearchReply {
     Pending,
     Found,
     Exhausted,
+    /// The active window has not answered, so nobody knows where the focus is.
+    Unanswered,
 }
 
 /// Reusable storage for one bounded search with a single request in flight.
@@ -81,7 +89,12 @@ pub struct RequestFocusSearch {
     children: Vec<Path>,
     step: Step,
     remaining: usize,
+    /// The question had no room, so it is asked again.
+    is_unsent: bool,
+    /// The active window was found, and the search is inside it.
+    is_inside: bool,
     deadline: Instant,
+    limit: Instant,
 }
 
 impl RequestFocusSearch {
@@ -96,7 +109,19 @@ impl RequestFocusSearch {
             children: Vec::new(),
             step: Step::Children,
             remaining: 0,
+            is_unsent: false,
+            is_inside: false,
             deadline: Instant::now(),
+            limit: Instant::now(),
+        }
+    }
+
+    // What it means that the time is over. Only the active window has to have the focus.
+    const fn unanswered(&self) -> FocusSearchReply {
+        if self.is_inside {
+            FocusSearchReply::Unanswered
+        } else {
+            FocusSearchReply::Exhausted
         }
     }
 
@@ -121,7 +146,7 @@ impl ServiceMirror {
     /// Starts at the application root and replaces any earlier search.
     ///
     /// # Errors
-    /// The application left or its connection refused the request.
+    /// The application left.
     pub fn start_focus_search(
         &mut self,
         search: &mut RequestFocusSearch,
@@ -133,7 +158,9 @@ impl ServiceMirror {
         search.bus.clear();
         let _ = search.bus.write_str(bus);
         search.remaining = MAXIMUM_NODES;
-        search.deadline = Instant::now() + SEARCH_TIMEOUT;
+        search.is_inside = false;
+        search.deadline = Instant::now() + PATIENCE;
+        search.limit = Instant::now() + LONGEST_SEARCH;
         self.request_children(
             search,
             Node {
@@ -155,23 +182,37 @@ impl ServiceMirror {
         while let Some(node) = search.current.take() {
             if Instant::now() > search.deadline {
                 self.cancel_focus_search(search);
-                break;
+                return Ok(search.unanswered());
             }
-            let answered = match search.step {
-                Step::States => self.collect_states(search, node, found)?,
-                Step::Children => self.collect_children(search, node)?,
-            };
-            if let Some(reply) = answered {
+            if let Some(reply) = self.follow_search_step(search, node, found)? {
                 return Ok(reply);
             }
         }
         Ok(FocusSearchReply::Exhausted)
     }
 
+    // Take the answer about a node, or ask again if the question had no room.
+    fn follow_search_step(
+        &mut self,
+        search: &mut RequestFocusSearch,
+        node: Node,
+        found: &mut Path,
+    ) -> Result<Option<FocusSearchReply>, ErrorService> {
+        if search.is_unsent {
+            self.send_search_step(search, node)?;
+            return Ok(search.is_unsent.then_some(FocusSearchReply::Pending));
+        }
+        match search.step {
+            Step::States => self.collect_states(search, node, found),
+            Step::Children => self.collect_children(search, node),
+        }
+    }
+
     /// Cancels the request in flight and forgets the pending nodes.
     pub fn cancel_focus_search(&mut self, search: &mut RequestFocusSearch) {
         self.cancel_individual(&mut search.request);
         search.current = None;
+        search.is_unsent = false;
         search.pending.clear();
     }
 
@@ -196,7 +237,10 @@ impl ServiceMirror {
                 search.pending.clear();
                 return Ok(Some(FocusSearchReply::Found));
             }
-            Verdict::Descend => self.request_children(search, node)?,
+            Verdict::Descend => {
+                search.is_inside |= node.level == Level::Window;
+                self.request_children(search, node)?;
+            }
             Verdict::Skip => self.request_next(search)?,
         }
         Ok(None)
@@ -209,7 +253,8 @@ impl ServiceMirror {
         node: Node,
     ) -> Result<Option<FocusSearchReply>, ErrorService> {
         search.children.clear();
-        search.children.resize(MAXIMUM_CHILDREN, Path::new_item());
+        // only the ones that can still be asked, which may be all of them
+        search.children.resize(search.remaining, Path::new_item());
         let RequestFocusSearch {
             request,
             bus,
@@ -233,15 +278,8 @@ impl ServiceMirror {
         let Some(node) = search.take_next() else {
             return Ok(());
         };
-        self.start_individual(
-            &mut search.request,
-            search.bus.as_str(),
-            node.path.as_str(),
-            Query::States,
-        )?;
         search.step = Step::States;
-        search.current = Some(node);
-        Ok(())
+        self.send_search_step(search, node)
     }
 
     // Ask for the children of the node being entered.
@@ -250,12 +288,32 @@ impl ServiceMirror {
         search: &mut RequestFocusSearch,
         node: Node,
     ) -> Result<(), ErrorService> {
-        let parent = ReferenceObject {
+        search.step = Step::Children;
+        self.send_search_step(search, node)
+    }
+
+    // Ask what the step needs to know of a node. Without room for the question, it waits.
+    fn send_search_step(
+        &mut self,
+        search: &mut RequestFocusSearch,
+        node: Node,
+    ) -> Result<(), ErrorService> {
+        let source = ReferenceObject {
             sender: search.bus.as_str(),
             file_path: node.path.as_str(),
         };
-        self.send_individual(&mut search.request, parent, children_method())?;
-        search.step = Step::Children;
+        let method: MethodIndividual<'_> = match search.step {
+            Step::States => method_of(Query::States),
+            Step::Children => children_method(),
+        };
+        // the time is the one of the search, which an application that starts may need
+        let timeout = super::PATIENT_TIMEOUT;
+        let sent = self.send_individual_with_timeout(&mut search.request, source, method, timeout);
+        search.is_unsent = matches!(sent, Err(ErrorService::Session(_)));
+        if !search.is_unsent {
+            sent?;
+            search.deadline = search.limit.min(Instant::now() + PATIENCE);
+        }
         search.current = Some(node);
         Ok(())
     }
@@ -288,6 +346,11 @@ mod test_suite {
         assert_eq!(Level::Content.judge(stale), Verdict::Skip);
         let field = states(&[State::Focused, State::VisibleInScreen]);
         assert_eq!(Level::Content.judge(field), Verdict::Focused);
+        // a table of a hundred thousand rows would give them all
+        let mut table = vec![State::VisibleInScreen, State::ManagesDescendants];
+        assert_eq!(Level::Content.judge(states(&table)), Verdict::Skip);
+        table.push(State::Focused);
+        assert_eq!(Level::Content.judge(states(&table)), Verdict::Focused);
     }
 
     #[test]

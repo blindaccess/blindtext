@@ -239,7 +239,8 @@ impl ReaderLoop {
             Ok(StateStream::Found) => {
                 self.read_reverse_current();
             }
-            _ => self.end_say_all(),
+            Ok(StateStream::WithoutStream) => self.end_say_all(),
+            Ok(StateStream::Unsuccessful) | Err(_) => self.break_say_all(),
         }
     }
 

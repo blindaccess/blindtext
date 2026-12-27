@@ -50,7 +50,8 @@ pub(in super::super) fn write_part<'a>(
 }
 
 // Skip the separator that a sentence left out. A line may have none, so its next character is asked.
-fn place_after(end: i32, has_separator: bool, granularity: TextGranularity) -> i32 {
+fn place_after(end: i32, text: &str, granularity: TextGranularity) -> i32 {
+    let has_separator = text.ends_with(char::is_whitespace);
     let skips = !has_separator && granularity != TextGranularity::Line;
     end.saturating_add(i32::from(skips))
 }
@@ -157,8 +158,7 @@ impl ReaderLoop {
             let length = i32::try_from(part.chars().count())?;
             say.advance(start.saturating_add(length), Some(end_point));
         } else {
-            let has_separator = spoken_text.len() != text_line.len();
-            let following = place_after(end_point, has_separator, granularity);
+            let following = place_after(end_point, spoken_text, granularity);
             say.advance(following.max(displacement.saturating_add(1)), None);
         }
         self.queue_reading_part()
@@ -233,8 +233,18 @@ impl ReaderLoop {
                 say.granularity = TextGranularity::Line;
                 self.request_line_say_all();
             }
-            (TextGranularity::Character, _) => self.request_next_object(),
+            (TextGranularity::Character, _) => self.leave_checked_object(),
             _ => self.break_say_all(),
+        }
+    }
+
+    // Go on after an object whose next character does not come. Without an answer nobody knows
+    // whether that was its end.
+    fn leave_checked_object(&mut self) {
+        if self.spoken_text.request.is_unanswered() {
+            self.break_say_all();
+        } else {
+            self.request_next_object();
         }
     }
 
@@ -290,10 +300,12 @@ mod test_suite {
     // The line [0, 3) of "abcXdef" is followed by a line with only the letter at 3.
     #[test]
     fn a_line_without_separator_loses_no_letter() {
-        assert_eq!(place_after(3, false, TextGranularity::Line), 3);
-        assert_eq!(place_after(4, true, TextGranularity::Line), 4);
-        assert_eq!(place_after(11, false, TextGranularity::Sentence), 12);
-        assert_eq!(place_after(12, true, TextGranularity::Sentence), 12);
+        assert_eq!(place_after(3, "abc", TextGranularity::Line), 3);
+        assert_eq!(place_after(4, "abc\n", TextGranularity::Line), 4);
+        assert_eq!(place_after(4, "One.", TextGranularity::Sentence), 5);
+        assert_eq!(place_after(5, "One.\n", TextGranularity::Sentence), 5);
+        // the space already came, so the next sentence may be the only letter after it
+        assert_eq!(place_after(5, "One. ", TextGranularity::Sentence), 5);
     }
 
     // Numbers grow when they are written as words, so the part shrinks until it fits.

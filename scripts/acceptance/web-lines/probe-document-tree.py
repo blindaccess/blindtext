@@ -50,6 +50,28 @@ def document_tree(accessible, depth=0):
     }
 
 
+# Tells whether every text of the tree has its place in the window.
+def is_placed(tree):
+    if tree is None:
+        return True
+    bounds = tree.get("bounds")
+    is_text = tree["role"] == "paragraph" and bounds is not None
+    return (not is_text or bounds[2] > 0) and all(map(is_placed, tree.get("children", [])))
+
+
+# Records the tree once the browser has given its places, or as it is after a while without them.
+def record(source, attempts):
+    try:
+        tree = document_tree(source)
+        if attempts > 0 and not is_placed(tree):
+            GLib.timeout_add(100, record, source, attempts - 1)
+        else:
+            print(json.dumps({"document": tree}, ensure_ascii=False), flush=True)
+    except (GLib.Error, TypeError) as error:
+        print(f"probe: {error}", flush=True)
+    return False
+
+
 # Records the page tree when focusing its home button.
 def focused(event):
     try:
@@ -60,8 +82,7 @@ def focused(event):
             if source is None:
                 return
             if source.get_role() == Atspi.Role.DOCUMENT_WEB:
-                print(json.dumps({"document": document_tree(source)}, ensure_ascii=False),
-                      flush=True)
+                record(source, 30)
                 return
             source = source.get_parent()
     except (GLib.Error, TypeError) as error:

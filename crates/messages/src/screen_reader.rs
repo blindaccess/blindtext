@@ -478,37 +478,77 @@ pub fn write_dynamic_headers(
     }
 }
 
-/// Writes the names of the headers the table published.
+/// Writes the names of the headers the table published. An empty one does not exist, and one that is
+/// not given could not be read.
 /// # Errors
 /// Propagates the destination's write error.
 pub fn write_table_headers(
     out: &mut impl std::fmt::Write,
-    row: &str,
-    column: &str,
+    row: Option<&str>,
+    column: Option<&str>,
     language: SessionLanguage,
 ) -> std::fmt::Result {
-    let row = row.trim();
-    let column = column.trim();
-    if row.is_empty() && column.is_empty() {
+    let (row, column) = (row.map(str::trim), column.map(str::trim));
+    if row == Some("") && column == Some("") {
         return out
             .write_str(language.text("Sin encabezados disponibles.", "No headers available."));
     }
-    if !row.is_empty() {
-        write!(out, "{} {row}.", language.text("Fila", "Row"))?;
+    let unread_row = language.text(
+        "No se pudo leer el encabezado de la fila.",
+        "Could not read the row header.",
+    );
+    let unread_column = language.text(
+        "No se pudo leer el encabezado de la columna.",
+        "Could not read the column header.",
+    );
+    write_header(out, row, language.text("Fila", "Row"), unread_row)?;
+    if row != Some("") && column != Some("") {
+        out.write_char(' ')?;
     }
-    if !column.is_empty() {
-        if !row.is_empty() {
-            out.write_char(' ')?;
-        }
-        write!(out, "{} {column}.", language.text("Columna", "Column"))?;
+    write_header(
+        out,
+        column,
+        language.text("Columna", "Column"),
+        unread_column,
+    )
+}
+
+// Write one header with its kind, or that it could not be read.
+fn write_header(
+    out: &mut impl std::fmt::Write,
+    name: Option<&str>,
+    kind: &str,
+    unread: &str,
+) -> std::fmt::Result {
+    match name {
+        Some("") => Ok(()),
+        Some(name) => write!(out, "{kind} {name}."),
+        None => out.write_str(unread),
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DynamicHeadersNotice, write_dynamic_headers};
+    use super::{DynamicHeadersNotice, write_dynamic_headers, write_table_headers};
     use crate::language::SessionLanguage;
+
+    // A header that was not read is told apart from one that does not exist.
+    #[test]
+    fn a_header_that_was_not_read_is_told() {
+        let say = |row, column| {
+            let mut out = String::new();
+            write_table_headers(&mut out, row, column, SessionLanguage::Spanish).unwrap();
+            out
+        };
+        assert_eq!(
+            say(Some("Enero"), Some("Total")),
+            "Fila Enero. Columna Total."
+        );
+        assert_eq!(say(Some(""), Some("")), "Sin encabezados disponibles.");
+        let missing = "No se pudo leer el encabezado de la columna.";
+        assert_eq!(say(Some("Enero"), None), format!("Fila Enero. {missing}"));
+        assert_eq!(say(Some(""), None), missing);
+    }
 
     #[test]
     fn counts_fixed_headers_from_one() {

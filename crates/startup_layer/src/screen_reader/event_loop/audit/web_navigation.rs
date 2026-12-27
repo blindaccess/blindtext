@@ -204,6 +204,7 @@ impl ReaderLoop {
         &mut self,
         input: &ClientOfInput,
     ) -> Result<(), Box<dyn Error>> {
+        input.follow_table(self.goes_through_table());
         if self.voice.silence.sleeping {
             input.request_web_navigation(false)?;
             return Ok(());

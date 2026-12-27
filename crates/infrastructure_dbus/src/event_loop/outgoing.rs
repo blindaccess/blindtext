@@ -35,17 +35,21 @@ impl Outgoing {
         });
     }
 
-    // Forget the messages that went out, and note how much is left of the first one.
-    fn note_sent(&mut self, mut bytes: usize) {
+    // Forget the messages that went out, and note how much is left of the first one. Gives how many
+    // answers are gone.
+    fn note_sent(&mut self, mut bytes: usize) -> usize {
+        let mut answers = 0_usize;
         while let Some(frame) = self.0.front_mut().filter(|_| bytes > 0) {
             if frame.left > bytes {
                 frame.left = frame.left.saturating_sub(bytes);
                 frame.is_whole = false;
-                return;
+                return answers;
             }
             bytes = bytes.saturating_sub(frame.left);
+            answers = answers.saturating_add(usize::from(frame.serial.is_none()));
             self.0.pop_front();
         }
+        answers
     }
 
     // Take out a request of which nothing has gone, and tell its place in the output. One that
@@ -76,6 +80,16 @@ impl LoopDbus {
     }
 
     pub(super) fn cancel(&mut self, serial: u32) {
+        if let Some(request) = self.retire_waiting(serial) {
+            self.deliver(
+                serial,
+                request.context,
+                EndRequest::CancelledRequest,
+                0,
+                request.buffer_data,
+            );
+            return;
+        }
         // If it has already finished, its result has already come out or will come out through the
         // normal path.
         if let Some(loading) = self.table.finish_work(serial) {
@@ -99,6 +113,7 @@ impl LoopDbus {
         writing_assembled: &mut bool,
     ) -> Result<Output, ErrorLoop> {
         let mut delivered_message = 0;
+        let mut state = Output::Open;
         while delivered_message < self.ready_state {
             let project_data = self
                 .output_result
@@ -108,7 +123,10 @@ impl LoopDbus {
                 Ok(0) | Err(Errno::AGAIN) => break,
                 Ok(quantity) => delivered_message = delivered_message.saturating_add(quantity),
                 Err(Errno::INTR) => {}
-                Err(Errno::PIPE | Errno::CONNRESET) => return Ok(Output::ClosedState),
+                Err(Errno::PIPE | Errno::CONNRESET) => {
+                    state = Output::ClosedState;
+                    break;
+                }
                 Err(error) => return Err(error.into()),
             }
         }
@@ -116,15 +134,20 @@ impl LoopDbus {
             self.output_result
                 .copy_within(delivered_message..self.ready_state, 0);
             self.ready_state = self.ready_state.saturating_sub(delivered_message);
-            self.outgoing.note_sent(delivered_message);
+            // what went out is confirmed also if the connection has just ended
+            let answers = self.outgoing.note_sent(delivered_message);
+            self.confirm_method_replies(answers);
         }
+        if state == Output::ClosedState {
+            return Ok(state);
+        }
+        self.answer_held();
         let pending = self.ready_state > 0;
         if pending != *writing_assembled {
             wait_period.change(self.connection.as_fd(), TOKEN_SOCKET, pending)?;
             *writing_assembled = pending;
         }
-        self.confirm_method_replies();
-        Ok(Output::Open)
+        Ok(state)
     }
 }
 
@@ -141,12 +164,18 @@ mod tests {
         }
         assert_eq!(outgoing.retire(2), Some(10..30));
         assert_eq!(outgoing.retire(2), None);
-        outgoing.note_sent(12);
+        assert_eq!(outgoing.note_sent(12), 0);
         // the first one is gone and the answer is half sent
         assert_eq!(outgoing.retire(1), None);
         assert_eq!(outgoing.retire(3), Some(3..33));
-        outgoing.note_sent(3);
+        assert_eq!(outgoing.note_sent(3), 1);
         assert!(outgoing.0.is_empty());
+        // an answer is confirmed when it is gone, whatever happens to the ones after it
+        for length in [10, 20, 5] {
+            outgoing.push(None, length);
+        }
+        assert_eq!(outgoing.note_sent(12), 1);
+        assert_eq!(outgoing.note_sent(23), 2);
     }
 
     #[test]
@@ -154,7 +183,7 @@ mod tests {
         let mut outgoing = Outgoing::new();
         outgoing.push(Some(1), 10);
         outgoing.push(Some(2), 10);
-        outgoing.note_sent(4);
+        assert_eq!(outgoing.note_sent(4), 0);
         assert_eq!(outgoing.retire(1), None);
         assert_eq!(outgoing.retire(2), Some(6..16));
     }
@@ -178,7 +207,7 @@ mod tests {
             message_of(crate::TypeMessage::ReturnMethod, serial, Some(call), output)
         }
 
-        fn replies_flushed(&mut self) {}
+        fn replies_sent(&mut self, _count: usize) {}
     }
 
     // A message without a body.
@@ -202,10 +231,9 @@ mod tests {
         Ok(message.complete()?.len())
     }
 
-    // Calls that nobody answers leave nothing in the queue, and the next answer goes out as usual.
+    // A loop that nobody runs, its client and the other side of its connection.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn ignored_calls_leave_nothing_to_send() {
+    fn event_loop() -> (LoopDbus, crate::ClientLoop, std::os::unix::net::UnixStream) {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("bus.sock");
         let server = std::os::unix::net::UnixListener::bind(&path).unwrap();
@@ -213,14 +241,111 @@ mod tests {
         let address = format!("unix:path={}", path.display());
         let mut connection =
             crate::ConnectionUnix::establish_connection(&address, deadline).unwrap();
-        let _peer = server.accept().unwrap();
+        let (peer, _) = server.accept().unwrap();
         assert!(connection.confirm_connection().unwrap());
         let mut storage = [0_u8; 256];
         let reception = crate::Reception::new_instance(&mut storage);
         let input = crate::InputConnection::new_instance(reception, false);
         let configuration = super::super::ConfigurationLoop::default();
-        let (mut event_loop, _client) =
-            LoopDbus::new_item(configuration, connection, &input).unwrap();
+        let (event_loop, client) = LoopDbus::new_item(configuration, connection, &input).unwrap();
+        (event_loop, client, peer)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn ask(
+        client: &mut crate::ClientLoop,
+        context: u64,
+        time: Option<u64>,
+    ) -> crate::IdentifierRequest {
+        let time = time.map(std::time::Duration::from_millis);
+        client
+            .send_request(context, time, |buffer, serial| {
+                message_of(crate::TypeMessage::CallMethod, serial, None, buffer)
+            })
+            .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn ended(client: &mut crate::ClientLoop) -> Vec<(u64, EndRequest)> {
+        let mut ended = Vec::new();
+        client.gather(|request| ended.push((request.context(), request.end_point())));
+        ended
+    }
+
+    // While nothing can go out, a short request ends in its time behind a long one, and the long
+    // one can be cancelled and the loop closed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_output_holds_no_deadline_and_no_cancellation() {
+        let (mut event_loop, mut client, _peer) = event_loop();
+        let full = event_loop.output_result.len();
+        event_loop.note_queued(u32::MAX, full);
+        let long = ask(&mut client, 1, None);
+        ask(&mut client, 2, Some(20));
+        assert!(!event_loop.handle_commands());
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        event_loop.expire_deadlines();
+        assert_eq!(ended(&mut client), [(2, EndRequest::Deadline)]);
+        client.cancel(long).unwrap();
+        assert!(!event_loop.handle_commands());
+        assert_eq!(ended(&mut client), [(1, EndRequest::CancelledRequest)]);
+        client.shut().unwrap();
+        assert!(event_loop.handle_commands());
+    }
+
+    // An answer that comes after its time does not win because the clock was looked at later.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_late_answer_is_not_an_answer() {
+        let (mut event_loop, mut client, _peer) = event_loop();
+        let mut buffer = [0_u8; 256];
+        for (context, time, pause, end) in [
+            (1, 10, 15, EndRequest::Deadline),
+            (2, 5_000, 0, EndRequest::Response),
+        ] {
+            let serial = ask(&mut client, context, Some(time)).serial();
+            assert!(!event_loop.handle_commands());
+            std::thread::sleep(std::time::Duration::from_millis(pause));
+            let kind = crate::TypeMessage::ReturnMethod;
+            let length = message_of(kind, 1, Some(serial), &mut buffer).unwrap();
+            let answer = crate::MessageText::decode_message(&buffer[..length]).unwrap();
+            event_loop.dispatch(&answer, &mut |_| {});
+            event_loop.expire_deadlines();
+            assert_eq!(ended(&mut client), [(context, end)]);
+        }
+    }
+
+    // A call whose answer does not fit is answered when there is room.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_call_without_room_waits_for_its_answer() {
+        let (mut event_loop, _client, _peer) = event_loop();
+        event_loop.methods = Some(super::super::incoming_methods::IncomingMethods::new(
+            Answering,
+        ));
+        let full = event_loop.output_result.len();
+        event_loop.note_queued(u32::MAX, full);
+        let mut call = [0_u8; 256];
+        for serial in [2, 3] {
+            let kind = crate::TypeMessage::CallMethod;
+            let length = message_of(kind, serial, None, &mut call).unwrap();
+            let message = crate::MessageText::decode_message(&call[..length]).unwrap();
+            event_loop.dispatch_incoming(&message, &mut |_| {});
+        }
+        assert_eq!(event_loop.outgoing.0.len(), 1);
+        event_loop.retire_unsent(u32::MAX);
+        event_loop.answer_held();
+        assert_eq!(event_loop.outgoing.0.len(), 2);
+        let answer = &event_loop.output_result[..event_loop.ready_state];
+        let answer = crate::MessageText::decode_message(answer).unwrap();
+        assert_eq!(answer.masthead().data_fields.serial_response, Some(2));
+    }
+
+    // Calls that nobody answers leave nothing in the queue, and the next answer goes out as usual.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ignored_calls_leave_nothing_to_send() {
+        let (mut event_loop, _client, _peer) = event_loop();
         event_loop.methods = Some(super::super::incoming_methods::IncomingMethods::new(
             Answering,
         ));

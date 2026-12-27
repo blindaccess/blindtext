@@ -56,11 +56,11 @@ pub enum Privacy {
     Public,
     /// One of them has another role now, and nobody has asked which.
     InDoubt,
-    /// One of them is a password.
+    /// One of them is a password, or nobody knows what it is.
     Private,
 }
 
-/// Looks for a password from an object upwards.
+/// Looks for a private role from an object upwards.
 #[must_use]
 pub fn privacy_of(mirror: &Mirror, id: ObjectId) -> Privacy {
     let mut privacy = Privacy::Public;
@@ -69,10 +69,11 @@ pub fn privacy_of(mirror: &Mirror, id: ObjectId) -> Privacy {
         let Some(view) = next.and_then(|id| mirror.accessible_object(id)) else {
             break;
         };
-        if view.role == Role::FieldOfPassword {
+        let is_old = view.obsolete(option_flags::OBSOLETE_ROLE);
+        if view.role == Role::FieldOfPassword || !is_old && view.role.is_private() {
             return Privacy::Private;
         }
-        if view.obsolete(option_flags::OBSOLETE_ROLE) {
+        if is_old {
             privacy = Privacy::InDoubt;
         }
         next = view.parent_node;

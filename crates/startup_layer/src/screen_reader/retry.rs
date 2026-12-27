@@ -87,6 +87,14 @@ impl Retry {
         });
     }
 
+    /// Adds what goes after the pending text. Tells whether there was one.
+    pub fn add(&mut self, phrase: &str) -> bool {
+        if self.pending.is_some() {
+            let _ = write!(self.phrase, " {phrase}");
+        }
+        self.pending.is_some()
+    }
+
     /// The engine accepted the pending text.
     pub fn approve(&mut self) -> Option<Pending> {
         self.pending.take()
@@ -108,6 +116,16 @@ mod test_suite {
         assert_eq!(retry.phrase(), "Accept");
         assert_eq!(retry.approve().map(Pending::cause), Some(1));
         assert_eq!(retry.pending(), None);
+    }
+
+    // A field selects its text while its name still waits for the voice.
+    #[test]
+    fn what_goes_after_the_pending_text_waits_with_it() {
+        let mut retry = Retry::new_item();
+        assert!(!retry.add("Selected."));
+        retry.reject("Search.", 1, (false, false));
+        assert!(retry.add("Selected."));
+        assert_eq!(retry.phrase(), "Search. Selected.");
     }
 
     #[test]

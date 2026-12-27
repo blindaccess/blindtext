@@ -226,7 +226,7 @@ fn decoding_invalid_messages_does_not_allocate() {
         }
         declined_values
     });
-    assert!(declined_values >= 8, "solo se rechazaron {declined_values}");
+    assert_eq!(declined_values, messages.len());
     assert_eq!(reservations, 0);
 }
 
@@ -429,17 +429,26 @@ mod event_loop {
         ReasonEnd, Reception, StringValue, TypeMessage, WriterMessage,
     };
 
-    /// Fake server: reads the call, sends a signal and then the reply, and waits for the close.
-    fn manage(mut couple: UnixStream) -> Result<(), Box<dyn Error + Send + Sync>> {
+    /// Reads the call, unless the loop closes without sending it.
+    fn serial_of_the_call(peer: &mut UnixStream) -> Result<u32, Box<dyn Error + Send + Sync>> {
+        peer.set_read_timeout(Some(Duration::from_secs(10)))?;
         let mut storage = [0_u8; 1024];
         let mut reception = Reception::new_instance(&mut storage);
-        let serial = loop {
-            let read_values = couple.read(reception.space_free())?;
-            reception.confirm(read_values)?;
-            if let Some(bytes) = reception.first_message()? {
-                break MessageText::decode_message(bytes)?.masthead().fixed.serial;
+        loop {
+            let count = peer.read(reception.space_free())?;
+            if count == 0 {
+                return Err("the loop closed without sending the call".into());
             }
-        };
+            reception.confirm(count)?;
+            if let Some(bytes) = reception.first_message()? {
+                return Ok(MessageText::decode_message(bytes)?.masthead().fixed.serial);
+            }
+        }
+    }
+
+    /// Fake server: reads the call, sends a signal and then the reply, and waits for the close.
+    fn manage(mut couple: UnixStream) -> Result<(), Box<dyn Error + Send + Sync>> {
+        let serial = serial_of_the_call(&mut couple)?;
         let mut buffer_data = [0_u8; 512];
         let mut event_signal = DataFields::event_signal(
             DirectoryPath::new_instance(b"/org/blindtext")?,
@@ -537,11 +546,11 @@ mod event_loop {
                     break;
                 }
             }
-            (delivered_message && client.shut().is_ok(), end_point)
+            (client.shut().is_ok() && delivered_message, end_point)
         });
         let (reason_code, reservations_loop) = thread_loop.join().unwrap();
-        false_value.join().unwrap().unwrap();
         assert!(delivered_message);
+        false_value.join().unwrap().unwrap();
         assert_eq!(end_point, Some(EndRequest::Response));
         assert_eq!(reason_code.ok(), Some(ReasonEnd::Stopped));
         assert_eq!(signals.load(Ordering::Relaxed), 1);

@@ -2,18 +2,17 @@
 
 use infrastructure_atspi::service::{AtspiServiceConfig, ServiceMirror};
 
-use super::Outcome;
 use super::linux::micros;
 use crate::diagnostics::output_result::{Output, number};
 use crate::diagnostics::texts;
 
-/// Asks for the batch of an object and tells what it cost.
+/// Asks for the batch of an object and tells what it cost. Gives whether it was answered.
 pub(super) fn print_batch(
     output_result: &mut Output<'_>,
     service: &mut ServiceMirror,
     (bus, file_path): (&str, &str),
     repetition: usize,
-) -> Outcome {
+) -> Result<bool, Box<dyn std::error::Error>> {
     // The deadline this batch gets: the application's adapted one, or the ceiling without history.
     let deadline = service.latencies().iter().find(|l| l.bus == bus).map_or(
         AtspiServiceConfig::with_environment(None).timeout_batch,
@@ -23,7 +22,9 @@ pub(super) fn print_batch(
         ("objeto", format!("{bus}{file_path}").into()),
         ("repeticion", number(repetition)),
     ];
-    match service.batch_focus(bus, file_path) {
+    let batch = service.batch_focus(bus, file_path);
+    let is_answered = batch.is_ok();
+    match batch {
         Ok(batch) => {
             let mirror = service.mirror();
             let view = mirror
@@ -48,5 +49,5 @@ pub(super) fn print_batch(
         Err(error) => fields.push(("fallo", error.to_string().into())),
     }
     output_result.text_line(texts::TYPE_BATCH, &fields)?;
-    Ok(())
+    Ok(is_answered)
 }

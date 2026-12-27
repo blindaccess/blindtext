@@ -11,6 +11,7 @@
 //! path does not reserve memory.
 
 mod inner_source;
+mod insistence;
 mod navigation_key;
 mod phrase;
 
@@ -25,6 +26,7 @@ use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{RequestText, StateText, TextGranularity};
 use infrastructure_speech::ErrorEngineSpeech;
 
+use self::insistence::Insistence;
 use self::navigation_key::{Navigation, NavigationKeys};
 use super::ReaderLoop;
 use super::relations::Destination;
@@ -66,6 +68,8 @@ pub(super) struct TextCursor {
     pub cause: u32,
     /// the movement whose text is awaited: cause, granularity and offset.
     pub in_progress: Option<(u32, TextGranularity, i32)>,
+    /// The place that is asked once more if the application does not give its text.
+    insistence: Insistence,
     /// Whose text was asked for a movement. The cursor may go to another object meanwhile.
     asked: Option<Destination>,
     /// the text request, reused movement by movement.
@@ -90,6 +94,7 @@ impl TextCursor {
             say_everything: false,
             cause: 0,
             in_progress: None,
+            insistence: Insistence::default(),
             asked: None,
             request: RequestText::new_item(),
             buffer: TextFixed::new_item(),
@@ -101,6 +106,7 @@ impl TextCursor {
         self.movement_pending = None;
         self.movement_alone = None;
         self.cursor = None;
+        self.insistence = Insistence::default();
         self.inner.forget();
     }
 }
@@ -218,20 +224,21 @@ impl ReaderLoop {
             movement.displacement,
             navigation.granularity,
         );
-        match outcome {
-            Ok(()) => {
-                self.spoken_text.in_progress =
-                    Some((cause, navigation.granularity, movement.displacement));
-                self.spoken_text.asked = Some(source);
-            }
-            Err(_) => self.counters.texts_failed += 1,
+        self.spoken_text.insistence.note(movement, navigation);
+        if outcome.is_ok() {
+            self.spoken_text.in_progress =
+                Some((cause, navigation.granularity, movement.displacement));
+            self.spoken_text.asked = Some(source);
+        } else {
+            self.counters.texts_failed += 1;
+            self.spoken_text.insistence.ask_later();
         }
     }
 
     /// collects the text request without blocking; when it arrives, says it.
     pub(super) fn advance_text_cursor(&mut self) -> Result<(), Box<dyn Error>> {
         let Some((cause, granularity, displacement)) = self.spoken_text.in_progress else {
-            return Ok(());
+            return self.insist_on_place();
         };
         if !self.asked_text_allowed() {
             if self.spoken_text.say_everything {
@@ -266,8 +273,9 @@ impl ReaderLoop {
                 if self.spoken_text.say_everything {
                     self.spoken_text.say_everything = false;
                     self.say_all_failed(granularity);
+                    return Ok(());
                 }
-                Ok(())
+                self.insist_without_answer()
             }
         }
     }
@@ -291,6 +299,7 @@ impl ReaderLoop {
     /// cancels the request in flight, if there is one.
     pub(super) fn cancel_text_cursor(&mut self) {
         self.spoken_text.in_progress = None;
+        self.spoken_text.insistence = Insistence::default();
         self.spoken_text.say_everything = false;
         self.spoken_text.movement_pending = None;
         self.spoken_text.movement_next = None;

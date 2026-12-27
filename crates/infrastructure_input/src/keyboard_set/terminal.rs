@@ -104,9 +104,10 @@ fn session_is_ours(number: u32, user: u32, home: Option<u32>) -> Option<bool> {
     Some(is_visible && is_served && !leaves_for_console(&visible, home))
 }
 
-/// Whether the visible session is a text login of another terminal, where no desktop has moved.
+/// Whether the visible session is a text login that is not the one of this process. No desktop has
+/// moved there, and without a known home nobody has said that the reader was started in it.
 fn leaves_for_console(visible: &Session, home: Option<u32>) -> bool {
-    !visible.graphical && home.is_some_and(|home| home != visible.terminal)
+    !visible.graphical && home != Some(visible.terminal)
 }
 
 /// The terminals of the desktops of a user, or nothing if one of the sessions cannot be read whole.
@@ -218,7 +219,8 @@ mod test_suite {
         assert!(leaves_for_console(&session(3, false), Some(2)));
         assert!(!leaves_for_console(&session(2, false), Some(2)));
         assert!(!leaves_for_console(&session(3, true), Some(2)));
-        assert!(!leaves_for_console(&session(3, false), None));
+        assert!(leaves_for_console(&session(3, false), None));
+        assert!(!leaves_for_console(&session(3, true), None));
     }
 
     // The desktop of this process may be the one whose record cannot be read.

@@ -175,6 +175,13 @@ fn items_unsupported_by_fast_path_use_full_path() {
     };
     assert!(!is_text_simple("árbol +", &with_all));
     assert_eq!(text_with("árbol +", with_all), "árbol más");
+    // a letter that is also a symbol has the same name with and without other signs
+    assert_eq!(text_with("valor µ", with_all), "valor símbolo de micro");
+    assert_eq!(
+        text_with("valor µ.", with_all),
+        "valor símbolo de micro punto"
+    );
+    assert!(is_text_simple("valor µ", &per_default));
 }
 
 #[test]

@@ -20,14 +20,14 @@ impl ServiceMirror {
     }
 
     /// The application answered or sent a signal. What it did not say while it was busy, such as
-    /// its toolkit, is asked again.
+    /// its toolkit or its address, is asked again.
     pub(crate) fn give_life(&mut self, bus: &str) {
         let unnamed = |service: &Self| {
             let label = service.label_of(bus);
             label.and_then(|label| label.toolkit()).is_none()
         };
         if self.restore_health(bus)
-            && unnamed(self)
+            && (self.deferred_registration.take_unfinished(bus) || unnamed(self))
             && self.mirror.application_layer(bus).is_some()
             && !self.deferred_registration.incorporating(bus)
         {

@@ -21,6 +21,8 @@ use super::unsaid::Scope;
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 /// Least time between two phrases, whatever their bars.
 const PHRASE_GAP: Duration = Duration::from_secs(2);
+/// The wait for a question that does not fit among those in flight.
+const PAUSE_WITHOUT_ROOM: Duration = Duration::from_millis(50);
 const RECENT_BARS: usize = 16;
 
 #[derive(Clone, Copy)]
@@ -37,6 +39,8 @@ pub(in super::super) struct ProgressBars {
     card: Box<BatchFocus>,
     pending: Option<Asked>,
     queued: Vec<ObjectId>,
+    /// A question had no room, so the next one waits until then.
+    ask_at: Option<Instant>,
     spoken: SpokenBars,
 }
 
@@ -62,6 +66,7 @@ impl ProgressBars {
             card: Box::new(BatchFocus::new_item()),
             pending: None,
             queued: Vec::with_capacity(RECENT_BARS),
+            ask_at: None,
             spoken: SpokenBars::new_item(),
         }
     }
@@ -73,8 +78,18 @@ impl ProgressBars {
         }
     }
 
+    // Keep a bar whose question had no room. It may be its last change.
+    fn ask_later(&mut self, object: ObjectId) {
+        self.enqueue(object);
+        self.ask_at = Some(Instant::now() + PAUSE_WITHOUT_ROOM);
+    }
+
     // Take the next bar to ask, or the one whose end is still to be told.
     fn next_bar(&mut self, now: Instant) -> Option<ObjectId> {
+        if self.ask_at.is_some_and(|when| now < when) {
+            return None;
+        }
+        self.ask_at = None;
         if self.queued.is_empty() {
             self.spoken.ended_bar(now)
         } else {
@@ -195,6 +210,9 @@ impl ReaderLoop {
         } else {
             let sent = service.start_progress(&mut progress.request, source);
             progress.pending = sent.is_ok().then_some(Asked::Value(object));
+        }
+        if progress.pending.is_none() {
+            progress.ask_later(object);
         }
     }
 

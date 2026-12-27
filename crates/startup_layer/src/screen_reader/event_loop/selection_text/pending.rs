@@ -12,6 +12,8 @@ use super::SelectionText;
 /// The wait before asking again for a range that came empty, doubled each time.
 const FIRST_RETRY: Duration = Duration::from_millis(3);
 const MAXIMUM_ATTEMPTS: u8 = 4;
+/// The wait for a question that does not fit among those in flight.
+const PAUSE_WITHOUT_ROOM: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Copy)]
 pub(super) struct Pending {
@@ -78,6 +80,12 @@ impl SelectionText {
         }
     }
 
+    // Ask later a question that had no room. The application has not refused it.
+    pub(super) fn ask_when_room(&mut self, pending: Pending) {
+        let next = Pending::in_focus(pending.hour, pending.attempts);
+        self.again = Some((Instant::now() + PAUSE_WITHOUT_ROOM, next));
+    }
+
     // When the reader has to wake up to ask again. The answer on its way wakes it up before.
     pub(in super::super) fn deadline(&self) -> Option<Instant> {
         self.again
@@ -102,6 +110,13 @@ impl ReaderLoop {
         self.say_selection_read(pending)
     }
 
+    // Ask for the range of the only selection, now or when there is room.
+    pub(super) fn request_first_range(&mut self, pending: Pending) {
+        if !self.request_selection(QuerySelectionText::FirstRange, pending) {
+            self.announcement.selection.ask_when_room(pending);
+        }
+    }
+
     // Ask again when it is time, if the focus is still the same.
     pub(super) fn repeat_selection_question(&mut self, now: Instant) {
         let due = self
@@ -111,8 +126,9 @@ impl ReaderLoop {
             .take_if(|(when, _)| *when <= now);
         if let Some((_, pending)) = due
             && self.selection_continues_current(pending)
+            && !self.request_selection(QuerySelectionText::Quantity, pending)
         {
-            self.request_selection(QuerySelectionText::Quantity, pending);
+            self.announcement.selection.ask_when_room(pending);
         }
     }
 }

@@ -24,6 +24,8 @@ pub(super) struct AdditionDeferred {
     course: Option<AdditionInProgress>,
     straight: Option<ConnectionPending>,
     arrivals: VecDeque<String>,
+    /// Applications that did not say their own address in time, to ask them when they answer again.
+    unfinished: Vec<String>,
     greatest: usize,
 }
 
@@ -52,6 +54,7 @@ impl AdditionDeferred {
             course: None,
             straight: None,
             arrivals: VecDeque::with_capacity(greatest),
+            unfinished: Vec::new(),
             greatest,
         }
     }
@@ -62,6 +65,22 @@ impl AdditionDeferred {
             self.arrivals.push_back(bus.to_owned());
             thread::current().unpark();
         }
+    }
+
+    // Leave an application for when it answers again.
+    fn leave_unfinished(&mut self, bus: &str) {
+        if !self.unfinished.iter().any(|other| other == bus) {
+            self.unfinished.push(bus.to_owned());
+        }
+    }
+
+    /// Tells whether an application was left unfinished, and forgets it.
+    pub(super) fn take_unfinished(&mut self, bus: &str) -> bool {
+        let place = self.unfinished.iter().position(|other| other == bus);
+        place.is_some_and(|place| {
+            self.unfinished.swap_remove(place);
+            true
+        })
     }
 
     /// The queue holds at most one entry per application registered in the mirror.
@@ -78,6 +97,7 @@ impl AdditionDeferred {
     pub(super) fn withdraw(&mut self, session: &mut SessionBus, bus: &str) {
         self.pending_items.retain(|other_item| other_item != bus);
         self.arrivals.retain(|arrival| arrival != bus);
+        self.unfinished.retain(|other| other != bus);
         if let Some(course) = self.course.take_if(|course| course.bus == bus)
             && let Some(request) = course.request
         {
@@ -91,6 +111,7 @@ impl AdditionDeferred {
     pub(super) fn replace_session(&mut self) {
         self.pending_items.clear();
         self.arrivals.clear();
+        self.unfinished.clear();
         self.course = None;
         if let Some(straight) = self.straight.as_mut() {
             straight.dropped_item = true;
@@ -217,7 +238,13 @@ impl ServiceMirror {
             }
             Err(ErrorSession::WithoutResponse(EndRequest::Deadline)) => {
                 self.mark_without_response(&addition.bus);
-                self.remember_without_cache(&addition.bus);
+                if matches!(addition.step, StepAddition::Direction) {
+                    // its own connection is optional, and it may have the focus already
+                    self.deferred_registration.leave_unfinished(&addition.bus);
+                    self.deferred_registration.note_arrival(&addition.bus);
+                } else {
+                    self.remember_without_cache(&addition.bus);
+                }
                 self.wake_if_there_is_additions();
                 return;
             }

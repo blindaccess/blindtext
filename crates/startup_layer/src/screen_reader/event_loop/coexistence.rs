@@ -6,7 +6,6 @@
 
 use std::time::Instant;
 
-use concurrency::Reading;
 use domain::{Occurrence, Reaction, StateKeyboard};
 use infrastructure_wayland::coexistence::Watcher;
 use infrastructure_wayland::{ErrorMonitorKeyboard, ErrorStartInput};
@@ -117,17 +116,13 @@ impl ReaderLoop {
         let Some(link) = coexistence.link.as_mut() else {
             return;
         };
-        loop {
-            match link.clipboard_changes.receive() {
-                Reading::Element(hour) => {
-                    self.value_copy.last_change = Some(self.indicator.nanos_de(hour));
-                }
-                Reading::Blank => return,
-                Reading::Disconnected => {
-                    coexistence.renewal.note_loss(Instant::now());
-                    return;
-                }
-            }
+        if let Some(hour) = link.watcher.last_copy() {
+            self.value_copy.last_change = Some(self.indicator.nanos_de(hour));
+        }
+        if link.watcher.is_closed() {
+            coexistence.renewal.note_loss(Instant::now());
+        } else {
+            link.watcher.keep_copies_watched();
         }
     }
 

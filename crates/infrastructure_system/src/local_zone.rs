@@ -60,7 +60,13 @@ pub fn local_offset(now: i64) -> io::Result<i32> {
 pub fn local_offset_in(file_path: &Path, now: i64) -> io::Result<i32> {
     let bytes = match ffi_linux::read_regular(file_path, MAXIMUM_ZONE) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        // a link that leads nowhere is a zone that cannot be read, and not a missing one
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                && std::fs::symlink_metadata(file_path).is_err() =>
+        {
+            return Ok(0);
+        }
         Err(error) => return Err(error),
     };
     offset_of(&bytes, now)

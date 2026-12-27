@@ -258,6 +258,16 @@ impl<C> TableRequests<C> {
             .map(|(_, loading)| loading)
     }
 
+    /// Tells whether the time of a request in flight has passed.
+    #[must_use]
+    pub fn has_expired(&self, serial: u32, currently: Instant) -> bool {
+        decompose(serial, self.buffer_capacity)
+            .and_then(|(item_index, _)| self.slots.get(item_index))
+            .filter(|slot_index| slot_index.serial == serial)
+            .and_then(|slot_index| slot_index.expiry)
+            .is_some_and(|expiry| expiry <= currently)
+    }
+
     /// Removes any request in flight, to finish them all when the connection closes.
     pub fn extract_any(&mut self) -> Option<(u32, C)> {
         let item_index = self
@@ -466,12 +476,29 @@ mod test_suite {
 
     #[test]
     fn signal_or_method_call_is_not_a_response() {
-        let mut buffer_data = [0_u8; 256];
-        let bytes = crate::RequestBus::Hello
-            .author(&mut buffer_data, crate::OrderBytes::Small, 5)
-            .unwrap();
-        let correspondence = MessageText::decode_message(bytes).unwrap();
-        assert!(classify_response(&correspondence).is_none());
+        let (mut emitter, mut table) = couple(4);
+        let (_, id) = register_entry(&mut emitter, &mut table, 30, None);
+        // both say that they answer the request that waits, and neither can
+        let fields = crate::DataFields {
+            file_path: Some(crate::DirectoryPath::new_instance(b"/").unwrap()),
+            interface: Some(crate::StringValue::of_text("org.example.I")),
+            member: Some(crate::StringValue::of_text("Ping")),
+            serial_response: Some(id.serial()),
+            ..crate::DataFields::default()
+        };
+        for kind in [TypeMessage::Signal, TypeMessage::CallMethod] {
+            let mut buffer = [0_u8; 256];
+            let (order, flags) = (crate::OrderBytes::Small, crate::Flags::default());
+            let message =
+                crate::WriterMessage::new_item(&mut buffer, order, kind, flags, 5, &fields)
+                    .unwrap();
+            assert_eq!(dispatch(&mut table, message.complete().unwrap()), None);
+        }
+        let answer = response_to(id.serial(), false);
+        assert_eq!(
+            dispatch(&mut table, &answer),
+            Some((30, EndRequest::Response))
+        );
     }
 
     #[test]

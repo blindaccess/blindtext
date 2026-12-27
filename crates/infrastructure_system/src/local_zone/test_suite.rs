@@ -134,3 +134,17 @@ fn the_installed_cordoba_zone_is_three_hours_west() {
         -3 * 3600
     );
 }
+
+// A computer without a zone is in UTC, and one whose zone is lost does not know the time.
+#[test]
+#[cfg(unix)]
+fn a_link_that_leads_nowhere_is_not_utc() {
+    let folder = std::env::temp_dir().join(format!("lost-zone-{}", std::process::id()));
+    std::fs::create_dir(&folder).expect("a new folder");
+    let link = folder.join("localtime");
+    assert_eq!(local_offset_in(&link, 0).expect("no zone"), 0);
+    std::os::unix::fs::symlink(folder.join("missing"), &link).expect("a link");
+    let error = local_offset_in(&link, 0).expect_err("a broken link");
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    std::fs::remove_dir_all(&folder).expect("the folder goes away");
+}

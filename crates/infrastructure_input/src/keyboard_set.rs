@@ -5,19 +5,21 @@
 use std::time::{Duration, Instant};
 
 use ffi_linux::{
-    CaptureInput, DeviceInput, Errno, ErrorEmptyingVirtual, ErrorReadingInput, EventInputRaw,
-    MAX_EVENTS_INPUT, WaitEpoll,
+    DeviceInput, Errno, ErrorEmptyingVirtual, ErrorReadingInput, EventInputRaw, MAX_EVENTS_INPUT,
+    WaitEpoll,
 };
 use thiserror::Error;
 
 use crate::{ErrorMonitorKeyboards, MonitorKeyboards};
 
 mod attempt;
+mod following;
 mod held;
 mod output;
 mod terminal;
 
-use attempt::{Attempt, capture};
+use attempt::{Attempt, OwnInput, capture};
+use following::has_passing_problem;
 pub use held::KeyChange;
 use held::{HeldKeys, Meaning, is_press, last_changes};
 use output::Output;
@@ -52,7 +54,7 @@ pub enum ErrorKeyboardSet {
 /// One keyboard that only this process reads.
 struct Captured {
     index: u32,
-    input: CaptureInput,
+    input: OwnInput,
     held: HeldKeys,
 }
 
@@ -63,6 +65,8 @@ pub struct KeyboardSet {
     terminal: Terminal,
     captured: Vec<Captured>,
     waiting: Vec<u32>,
+    /// A device could not be asked for a moment, and nothing else will tell when it can.
+    is_exploring: bool,
     next_attempt: Instant,
 }
 
@@ -73,8 +77,10 @@ impl KeyboardSet {
     /// The user cannot read any keyboard or write to `uinput`, or has no virtual terminal.
     pub fn open(epoll: &WaitEpoll) -> Result<Self, ErrorKeyboardSet> {
         let mut inventory = MonitorKeyboards::open_resource()?;
-        let found = inventory.inspect()?.registrations;
-        if found.is_empty() {
+        let report = inventory.inspect()?;
+        let is_exploring = has_passing_problem(&report);
+        let found = report.registrations;
+        if found.is_empty() && !is_exploring {
             return Err(ErrorKeyboardSet::NoKeyboard);
         }
         let terminal = Terminal::open().map_err(|_| ErrorKeyboardSet::NoTerminal)?;
@@ -90,6 +96,7 @@ impl KeyboardSet {
             terminal,
             captured: Vec::with_capacity(found.len()),
             waiting: found.iter().map(|keyboard| keyboard.item_index).collect(),
+            is_exploring,
             next_attempt: Instant::now() + SETTLING,
         })
     }
@@ -104,7 +111,12 @@ impl KeyboardSet {
     #[must_use]
     pub fn deadline(&self) -> Option<Duration> {
         let remaining = self.next_attempt.saturating_duration_since(Instant::now());
-        (!self.waiting.is_empty()).then_some(remaining)
+        self.has_pending().then_some(remaining)
+    }
+
+    /// Whether a keyboard waits for another attempt, or its device for another question.
+    const fn has_pending(&self) -> bool {
+        !self.waiting.is_empty() || self.is_exploring
     }
 
     /// Taps a key without meaning, only while this user's terminal is visible.
@@ -124,12 +136,28 @@ impl KeyboardSet {
     /// Captures the keyboards that are idle, only while this user's terminal is visible.
     ///
     /// # Errors
-    /// The new descriptor cannot be watched.
-    pub fn retry(&mut self, epoll: &WaitEpoll) -> Result<(), ErrorKeyboardSet> {
-        if self.waiting.is_empty() || Instant::now() < self.next_attempt {
+    /// The new descriptor cannot be watched, or `decide` failed with a key that a lost keyboard held.
+    pub fn retry<E: From<ErrorKeyboardSet>>(
+        &mut self,
+        epoll: &WaitEpoll,
+        decide: &mut impl FnMut(KeyChange) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        if !self.has_pending() || Instant::now() < self.next_attempt {
             return Ok(());
         }
         self.next_attempt = Instant::now() + RETRY;
+        // a question that fails again waits for the next attempt
+        if self.is_exploring
+            && let Ok(report) = self.inventory.retry_exploration()
+        {
+            self.is_exploring = has_passing_problem(&report);
+            self.follow_report(&report, decide)?;
+        }
+        Ok(self.capture_waiting(epoll)?)
+    }
+
+    /// Captures the keyboards that wait and are idle.
+    fn capture_waiting(&mut self, epoll: &WaitEpoll) -> Result<(), ErrorKeyboardSet> {
         if !self.terminal.is_ours() {
             return Ok(());
         }
@@ -298,29 +326,10 @@ impl KeyboardSet {
         }
         Ok(())
     }
-
-    /// Follows the keyboards that appear and disappear.
-    fn follow_inventory<E: From<ErrorKeyboardSet>>(
-        &mut self,
-        decide: &mut impl FnMut(KeyChange) -> Result<bool, E>,
-    ) -> Result<(), E> {
-        let report = self.inventory.inspect().map_err(ErrorKeyboardSet::from)?;
-        for removed in report.removals {
-            let index = removed.item_index;
-            self.waiting.retain(|waiting| *waiting != index);
-            let position = self.captured.iter().position(|held| held.index == index);
-            if let Some(position) = position {
-                self.lose(position, decide)?;
-            }
-        }
-        let added = report.registrations.iter().map(|added| added.item_index);
-        self.waiting.extend(added);
-        Ok(())
-    }
 }
 
 /// Adds what a keyboard still has. It is captured, so nobody else received those keys.
-fn read_the_rest(input: &mut CaptureInput, events: &mut Vec<EventInputRaw>) {
+fn read_the_rest(input: &mut OwnInput, events: &mut Vec<EventInputRaw>) {
     let mut batch = [EventInputRaw::default(); MAX_EVENTS_INPUT];
     for _ in 0..LAST_READS {
         match input.read_from(&mut batch) {

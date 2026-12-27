@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
-use domain::{ClassAnnouncement, ObjectId, Priority, priority_of};
+use domain::{ClassAnnouncement, ObjectId, Priority, object_current, priority_of};
 use infrastructure_atspi::navigation_target::WebPlace;
 use infrastructure_speech::ErrorEngineSpeech;
 
@@ -34,6 +34,20 @@ pub(in super::super) enum Scope {
     Page(ObjectId),
     /// An application, by the mark of its name in the bus.
     Application(u64),
+    /// The object that has the focus.
+    Object(ObjectId),
+    /// A window without a focus, until something takes it.
+    Window(ObjectId),
+    /// The switcher of the desktop, while it is open.
+    Switcher,
+}
+
+/// Where the user is now.
+#[derive(Clone, Copy)]
+struct Here {
+    place: WebPlace,
+    application: Scope,
+    focus: Option<ObjectId>,
 }
 
 impl Scope {
@@ -124,18 +138,39 @@ impl UnsaidAnnouncements {
 
     // Leave what other pages and applications wanted to say, once the focus is known to be in this
     // one or in none.
-    fn stay_in(&mut self, place: WebPlace, application: Scope, now: Instant) {
-        let is_here = |scope, since| match (scope, place) {
-            (Scope::Anywhere, _) => true,
+    fn stay_in(&mut self, here: Here, now: Instant) {
+        let is_here = |scope, since| match (scope, here.place) {
+            (Scope::Anywhere | Scope::Window(_) | Scope::Switcher, _) => true,
+            (Scope::Object(object), _) => here.focus == Some(object),
             (Scope::Page(_), WebPlace::Unknown) => {
                 now.saturating_duration_since(since) < LONGEST_HOLD
             }
             (Scope::Page(page), WebPlace::Inside(document)) => page == document,
             (Scope::Page(_), WebPlace::Outside) => false,
-            (Scope::Application(_), _) => scope == application,
+            (Scope::Application(_), _) => scope == here.application,
         };
         self.waiting
             .retain(|unsaid| is_here(unsaid.scope, unsaid.since));
+    }
+
+    /// Leaves what waited in a place that is over.
+    pub(in super::super) fn leave(&mut self, scope: Scope) {
+        self.waiting.retain(|unsaid| unsaid.scope != scope);
+    }
+
+    /// Leaves the windows that waited, or only the ones that are not in front any more.
+    pub(in super::super) fn leave_windows(&mut self, is_in_front: impl Fn(ObjectId) -> bool) {
+        self.waiting
+            .retain(|unsaid| !matches!(unsaid.scope, Scope::Window(id) if !is_in_front(id)));
+    }
+
+    pub(in super::super) fn leave_all(&mut self) {
+        self.waiting.clear();
+    }
+
+    /// Tells whether something still waits for the voice.
+    pub(in super::super) fn is_waiting(&self) -> bool {
+        !self.waiting.is_empty()
     }
 
     // Tell whether one more can wait.
@@ -199,6 +234,25 @@ impl ReaderLoop {
         Ok(is_kept)
     }
 
+    /// Keeps a notice that the voice has refused for when there is room.
+    pub(in super::super) fn keep_unsaid(&mut self, scope: Scope, phrase: &str) {
+        let class_kind = if matches!(scope, Scope::Window(_)) {
+            ClassAnnouncement::WindowWithoutFocus
+        } else {
+            ClassAnnouncement::Notice
+        };
+        let key = self.origin_state.last_key().map(|key| key.cause);
+        let unsaid = &mut self.announcement.unsaid;
+        let is_kept = unsaid.keep(phrase, class_kind, (key, scope));
+        self.counters.rejections_queue += u32::from(!is_kept);
+    }
+
+    // Tell whether a window that waits to be said is still there and nobody has left it.
+    fn is_window_shown(&self, window: ObjectId) -> bool {
+        let view = self.live.service_ref().mirror().accessible_object(window);
+        !self.announcement.was_left(window) && view.is_some_and(|view| object_current(view.states))
+    }
+
     /// Give the voice what it had no room for.
     pub(super) fn advance_unsaid(&mut self) -> Result<(), Box<dyn Error>> {
         if self.announcement.unsaid.waiting.is_empty() {
@@ -206,10 +260,15 @@ impl ReaderLoop {
         }
         let key = self.origin_state.last_key().map(|key| key.cause);
         let place = self.page_of_focus();
-        let application = Scope::of_application(self.bus.as_str());
-        self.announcement
-            .unsaid
-            .stay_in(place, application, Instant::now());
+        let here = Here {
+            place,
+            application: Scope::of_application(self.bus.as_str()),
+            focus: self.focus_current(),
+        };
+        let mut unsaid = std::mem::take(&mut self.announcement.unsaid);
+        unsaid.leave_windows(|window| self.is_window_shown(window));
+        unsaid.stay_in(here, Instant::now());
+        self.announcement.unsaid = unsaid;
         while let Some(unsaid) = self.announcement.unsaid.take_next(key, place) {
             if !self.send_announcement(unsaid.phrase.as_str(), unsaid.class_kind, 0)? {
                 self.announcement.unsaid.waiting.push_front(unsaid);
@@ -321,7 +380,13 @@ mod test_suite {
             ] {
                 assert!(unsaid.keep(phrase, polite, (None, scope)));
             }
-            unsaid.stay_in(place, application, Instant::now());
+            let focus = None;
+            let here = Here {
+                place,
+                application,
+                focus,
+            };
+            unsaid.stay_in(here, Instant::now());
             let taken = std::iter::from_fn(|| unsaid.take_next(None, place));
             let taken: Vec<_> = taken.map(|unsaid| unsaid.phrase).collect();
             let phrases = taken.iter().map(NoticeText::as_str).collect::<Vec<_>>();
@@ -340,9 +405,40 @@ mod test_suite {
         let mut unsaid = UnsaidAnnouncements::default();
         assert!(unsaid.keep("Page.", polite, (None, Scope::Page(page(1)))));
         for (after, held) in [(LONGEST_HOLD / 2, 1), (LONGEST_HOLD * 2, 0)] {
-            unsaid.stay_in(WebPlace::Unknown, own, Instant::now() + after);
+            let here = Here {
+                place: WebPlace::Unknown,
+                application: own,
+                focus: None,
+            };
+            unsaid.stay_in(here, Instant::now() + after);
             assert_eq!(unsaid.waiting.len(), held);
         }
+    }
+
+    // What belongs to a control, to a window or to the switcher goes away with it.
+    #[test]
+    fn what_waits_goes_away_with_its_owner() {
+        let object = |id| ObjectId::new_item(id).unwrap();
+        let class = ClassAnnouncement::ContinuationFocus;
+        let mut unsaid = UnsaidAnnouncements::default();
+        for scope in [
+            Scope::Object(object(1)),
+            Scope::Window(object(2)),
+            Scope::Switcher,
+        ] {
+            assert!(unsaid.keep("Text.", class, (None, scope)));
+        }
+        let here = |id| Here {
+            place: WebPlace::Outside,
+            application: Scope::of_application(":1.7"),
+            focus: Some(object(id)),
+        };
+        unsaid.stay_in(here(1), Instant::now());
+        assert_eq!(unsaid.waiting.len(), 3);
+        unsaid.stay_in(here(9), Instant::now());
+        unsaid.leave_windows(|window| window != object(2));
+        unsaid.leave(Scope::Switcher);
+        assert!(!unsaid.is_waiting());
     }
 
     #[test]

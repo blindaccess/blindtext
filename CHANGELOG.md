@@ -1,5 +1,17 @@
 # Cambios
 
+## 1.08.10
+
+- Los instaladores dejan todo como estaba si algo falla, y no tocan lo que no pusieron. También los de las voces.
+- Ningún nombre ni texto de un campo privado se dice por el camino de una fila, un encabezado o una selección.
+- No se pierden notificaciones breves, largas o que llegan con muchas otras.
+- El foco se vuelve a preguntar si el programa tarda, y si no se puede leer, se dice.
+- Una flecha siempre tiene respuesta: el texto, o «No disponible».
+- En una tabla, la flecha hacia abajo sigue mientras se mantiene apretada. Un encabezado que no se pudo leer se avisa.
+- El teclado propio no pierde la tecla que se aprieta justo cuando el lector lo toma.
+- El lector sigue atendiendo las teclas mientras se vuelve a conectar con la sesión.
+- Corregidos 122 hallazgos de las últimas lecturas, y las pruebas que podían aprobar sin comprobar nada.
+
 ## 1.08.09
 
 - Leer todo no se saltea oraciones, no vuelve al principio si algo falla y avisa si la lectura se corta.

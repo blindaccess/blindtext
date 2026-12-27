@@ -11,6 +11,7 @@ use infrastructure_atspi::service::{
 };
 
 use super::super::{ReaderLoop, overview::name_application, relations::Destination};
+use super::unsaid::Scope;
 
 const REFERENCE_BYTES: usize = 256;
 const NAME_BYTES: usize = 256;
@@ -19,7 +20,7 @@ const LABEL_PATH: [i32; 2] = [0, 1];
 
 /// How long a choice waits to be asked. Its application may not be known yet, and the desktop has no
 /// room for another question while its switcher opens.
-const LONGEST_WAIT: Duration = Duration::from_secs(1);
+const LONGEST_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub(in super::super) struct AppSwitcher {
@@ -56,8 +57,11 @@ impl ReaderLoop {
                     .take_if(|(chosen, _)| chosen.reference().sender != source.sender);
             }
         }
-        if is_new && let Some(mut previous) = switcher.step.take() {
-            cancel_step(self.live.service(), &mut previous);
+        if is_new {
+            self.announcement.unsaid.leave(Scope::Switcher);
+            if let Some(mut previous) = self.announcement.switcher.step.take() {
+                cancel_step(self.live.service(), &mut previous);
+            }
         }
     }
 
@@ -119,7 +123,10 @@ impl ReaderLoop {
                 match service.advance_name_related(request, &mut name) {
                     Ok(RelatedNameState::InProgress) => {}
                     Ok(RelatedNameState::Completed) if !name.as_str().trim().is_empty() => {
-                        return self.speak_announcement(name.as_str(), ClassAnnouncement::Focus);
+                        let class = ClassAnnouncement::Focus;
+                        return self
+                            .speak_in(Scope::Switcher, name.as_str(), class)
+                            .map(|_| ());
                     }
                     _ => return Ok(()),
                 }
@@ -132,7 +139,13 @@ impl ReaderLoop {
     /// Forget a name that did not arrive before the focus of the chosen window.
     pub(in super::super) fn leave_app_switcher(&mut self) {
         let mirror = self.live.service_ref().mirror();
-        if !is_gnome_shell(name_application(mirror, self.bus.as_str())) {
+        let name = name_application(mirror, self.bus.as_str());
+        // the desktop may take the focus before anybody knows its name
+        let is_from_here = |(choice, _): &(Destination, Instant)| {
+            name.is_none() && choice.reference().sender == self.bus.as_str()
+        };
+        let choice = self.announcement.switcher.choice.as_ref();
+        if !is_gnome_shell(name) && !choice.is_some_and(is_from_here) {
             self.discard_app_switcher();
         }
     }
@@ -140,6 +153,7 @@ impl ReaderLoop {
     /// Discards the request from the previous connection.
     pub(super) fn discard_app_switcher(&mut self) {
         self.announcement.switcher.choice = None;
+        self.announcement.unsaid.leave(Scope::Switcher);
         if let Some(mut step) = self.announcement.switcher.step.take() {
             cancel_step(self.live.service(), &mut step);
         }

@@ -112,9 +112,20 @@ impl ServiceMirror {
             self.cancel_link(&mut request.objects.link);
             self.cancel_individual(&mut request.individual);
             request.objects.walk.give_up();
+            if self.left_a_private_object(request) {
+                out.clear();
+                request.objects.step = Step::Rest;
+                return Ok(StateSelectionText::Unsuccessful);
+            }
             return Ok(request.objects.finish());
         }
-        Ok(match self.take_answer(request, out)? {
+        let mut turn = self.take_answer(request, out)?;
+        if self.left_a_private_object(request) {
+            self.cancel_link(&mut request.objects.link);
+            self.cancel_individual(&mut request.individual);
+            turn = Turn::Refuse;
+        }
+        Ok(match turn {
             Turn::Wait => StateSelectionText::InProgress,
             Turn::GoOn => self.ask_objects(request, out),
             Turn::Refuse => {
@@ -124,6 +135,13 @@ impl ServiceMirror {
                 StateSelectionText::Unsuccessful
             }
         })
+    }
+
+    // Tell whether an object that already gave its text may be private now.
+    fn left_a_private_object(&self, request: &RequestSelectionText) -> bool {
+        let bus = request.bus.as_str();
+        let mut left = request.objects.walk.left();
+        left.any(|(role, path)| self.mirror.took_private_role(role, bus, path))
     }
 
     fn take_answer<const N: usize>(

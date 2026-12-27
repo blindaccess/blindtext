@@ -4,6 +4,7 @@
 
 use domain::{Role, State};
 use infrastructure_atspi::batch::{ErrorBatch, Query, apply_response};
+use infrastructure_atspi::mirror::table::option_flags;
 use infrastructure_atspi::mirror::{LimitsMirror, Mirror};
 use infrastructure_dbus::{
     DataFields, DirectoryPath, Flags, MessageText, MethodSignature, OrderBytes, TypeMessage,
@@ -63,10 +64,9 @@ fn apply(mirror: &mut Mirror, search_query: Query, bytes: &[u8]) -> Result<(), E
     apply_response(search_query, &correspondence, &mut editor, &mut draft)
 }
 
-#[test]
-fn seven_queries_complete_unknown_object() {
-    let mut mirror = mirror();
-    let index_card = return_code("a{sv}", |e| {
+// A whole card of a button, with a parent or without it.
+fn card(parent: Option<&str>) -> Vec<u8> {
+    return_code("a{sv}", |e| {
         let listing = e.open_list(value_type("(sv)")).unwrap();
         for (keycode, input_value) in [("Name", "Aceptar"), ("Description", "acepta")] {
             e.open_structure().unwrap();
@@ -76,12 +76,14 @@ fn seven_queries_complete_unknown_object() {
             e.close_variant();
             e.close_structure();
         }
-        e.open_structure().unwrap();
-        e.write_string("Parent").unwrap();
-        e.open_variant(value_type("(so)")).unwrap();
-        reference(e, BUS, "/padre");
-        e.close_variant();
-        e.close_structure();
+        if let Some(parent) = parent {
+            e.open_structure().unwrap();
+            e.write_string("Parent").unwrap();
+            e.open_variant(value_type("(so)")).unwrap();
+            reference(e, BUS, parent);
+            e.close_variant();
+            e.close_structure();
+        }
         e.open_structure().unwrap();
         e.write_string("ChildCount").unwrap();
         e.open_variant(value_type("i")).unwrap();
@@ -89,19 +91,20 @@ fn seven_queries_complete_unknown_object() {
         e.close_variant();
         e.close_structure();
         e.close_list(listing).unwrap();
-    });
-    apply(&mut mirror, Query::EntryRecord, &index_card).unwrap();
-    let item_index = return_code("i", |e| e.write_i32(2).unwrap());
-    apply(&mut mirror, Query::TableIndex, &item_index).unwrap();
+    })
+}
+
+// Answer the role, the states and the interfaces of a focused button.
+fn say_what_it_is(mirror: &mut Mirror) {
     let role = return_code("u", |e| e.write_u32(43).unwrap());
-    apply(&mut mirror, Query::Role, &role).unwrap();
+    apply(mirror, Query::Role, &role).unwrap();
     let states = return_code("au", |e| {
         let listing = e.open_list(value_type("u")).unwrap();
         e.write_u32(1 << 12).unwrap();
         e.write_u32(0).unwrap();
         e.close_list(listing).unwrap();
     });
-    apply(&mut mirror, Query::States, &states).unwrap();
+    apply(mirror, Query::States, &states).unwrap();
     let interfaces = return_code("as", |e| {
         let listing = e.open_list(value_type("s")).unwrap();
         e.write_string("org.a11y.atspi.Accessible").unwrap();
@@ -109,7 +112,16 @@ fn seven_queries_complete_unknown_object() {
         e.write_string("org.gtk.Desconocida").unwrap();
         e.close_list(listing).unwrap();
     });
-    apply(&mut mirror, Query::Interfaces, &interfaces).unwrap();
+    apply(mirror, Query::Interfaces, &interfaces).unwrap();
+}
+
+#[test]
+fn seven_queries_complete_unknown_object() {
+    let mut mirror = mirror();
+    apply(&mut mirror, Query::EntryRecord, &card(Some("/padre"))).unwrap();
+    let item_index = return_code("i", |e| e.write_i32(2).unwrap());
+    apply(&mut mirror, Query::TableIndex, &item_index).unwrap();
+    say_what_it_is(&mut mirror);
     let attributes = return_code("a{ss}", |e| {
         let listing = e.open_list(value_type("(ss)")).unwrap();
         e.open_structure().unwrap();
@@ -211,11 +223,20 @@ fn null_relation_destination_is_ignored_and_batch_continues() {
 #[test]
 fn parentless_accessible_leaves_old_parent_stale() {
     let mut mirror = mirror();
-    let empties = return_code("a{sv}", |e| {
-        let listing = e.open_list(value_type("(sv)")).unwrap();
-        e.close_list(listing).unwrap();
-    });
-    apply(&mut mirror, Query::EntryRecord, &empties).unwrap();
+    apply(&mut mirror, Query::EntryRecord, &card(Some("/padre"))).unwrap();
+    say_what_it_is(&mut mirror);
+    let id = mirror.id_de(BUS, "/o").unwrap();
+    let parent = mirror.id_de(BUS, "/padre");
+    assert!(parent.is_some());
+    let view = mirror.accessible_object(id).unwrap();
+    assert_eq!(view.parent_node, parent);
+    assert!(!view.obsolete(option_flags::OBSOLETE_PARENT));
+
+    // the same card without its parent says nothing of it, and what was known is only a memory
+    apply(&mut mirror, Query::EntryRecord, &card(None)).unwrap();
+    let view = mirror.accessible_object(id).unwrap();
+    assert!(view.obsolete(option_flags::OBSOLETE_PARENT));
+    assert!(!view.obsolete(option_flags::OBSOLETE_NAME));
     assert!(mirror.plan_query(BUS, "/o", false).index_card);
 }
 

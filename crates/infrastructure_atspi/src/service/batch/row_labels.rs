@@ -7,6 +7,7 @@ use infrastructure_dbus::{Amount, MessageText};
 
 use crate::batch::Query;
 use crate::input_event::ReferenceObject;
+use crate::mirror::Question;
 use crate::service::{ErrorService, ServiceMirror};
 use crate::states::set_from_response;
 
@@ -15,8 +16,9 @@ use super::individual_query::{EndIndividual, RequestIndividual};
 use super::notification_text::append_name;
 use super::object_child::{children_method, copy_children, names_object};
 
-const MAXIMUM_PENDING: usize = 16;
 const MAXIMUM_VISITED: usize = 24;
+// All that can still be visited.
+const MAXIMUM_PENDING: usize = MAXIMUM_VISITED;
 
 type Path = TextFixed<CAPACITY_REFERENCE>;
 
@@ -44,6 +46,9 @@ pub struct RequestRowLabels {
     length: usize,
     visited: usize,
     step: Step,
+    answers: u32,
+    /// The labels and the containers that were read, with the question that gave their role.
+    read: [(Question, Path); MAXIMUM_VISITED],
 }
 
 impl RequestRowLabels {
@@ -58,6 +63,19 @@ impl RequestRowLabels {
             length: 0,
             visited: 0,
             step: Step::Children,
+            answers: 0,
+            read: [(Question::default(), Path::new_item()); MAXIMUM_VISITED],
+        }
+    }
+
+    // Keep the node whose role is being asked.
+    fn note_role(&mut self) {
+        if let Some(place) = self
+            .visited
+            .checked_sub(1)
+            .and_then(|last| self.read.get_mut(last))
+        {
+            *place = (self.request.question, self.current);
         }
     }
 
@@ -75,15 +93,20 @@ impl RequestRowLabels {
         true
     }
 
-    // Stack the children so that the first one is taken first.
+    // Stack the children so that the first one is taken first. Without room, the last ones stay out.
     fn stack_children(&mut self, paths: &[Path]) {
         let count = paths.iter().take_while(|path| !path.is_empty()).count();
-        for path in paths[..count].iter().rev() {
-            if self.length < MAXIMUM_PENDING {
-                self.pending[self.length] = *path;
-                self.length += 1;
-            }
+        let room = count.min(MAXIMUM_PENDING - self.length);
+        for path in paths[..room].iter().rev() {
+            self.pending[self.length] = *path;
+            self.length += 1;
         }
+    }
+
+    /// How many answers have come, which tells whether the application goes on answering.
+    #[must_use]
+    pub const fn answers(&self) -> u32 {
+        self.answers
     }
 }
 
@@ -104,6 +127,7 @@ impl ServiceMirror {
         let _ = pending.current.write_str(row.file_path);
         pending.length = 0;
         pending.visited = 0;
+        pending.read.fill((Question::default(), Path::new_item()));
         if pending.sender.trimmed() || pending.current.trimmed() || !names_object(row.file_path) {
             return Ok(false);
         }
@@ -123,6 +147,12 @@ impl ServiceMirror {
         let Some(outcome) = self.collect_row_step(pending, text)? else {
             return Ok(false);
         };
+        pending.answers = pending.answers.wrapping_add(1);
+        // The words of a part that is now a password cannot be told apart from the others.
+        if self.row_became_private(pending) {
+            text.clear();
+            return Ok(true);
+        }
         let step = match outcome {
             Outcome::Continue(step) => step,
             Outcome::NextNode if pending.next_node() => Step::States,
@@ -130,6 +160,15 @@ impl ServiceMirror {
         };
         self.send_row_step(pending, step)?;
         Ok(false)
+    }
+
+    // Tell whether any part that was read may have taken a private role since it was asked.
+    fn row_became_private(&self, pending: &RequestRowLabels) -> bool {
+        let bus = pending.sender.as_str();
+        pending.read[..pending.visited]
+            .iter()
+            .filter(|(_, path)| !path.is_empty())
+            .any(|(question, path)| self.mirror.took_private_role(*question, bus, path.as_str()))
     }
 
     /// Drop the walk when another object takes the focus.
@@ -155,7 +194,15 @@ impl ServiceMirror {
                 return self.send_individual(&mut pending.request, node, children_method());
             }
             Step::States => Query::States,
-            Step::Role => Query::Role,
+            Step::Role => {
+                let node = ReferenceObject {
+                    sender: bus,
+                    file_path,
+                };
+                self.start_kept_individual(&mut pending.request, node, Query::Role)?;
+                pending.note_role();
+                return Ok(());
+            }
             Step::Name => Query::TokenName,
         };
         self.start_individual(&mut pending.request, bus, file_path, query)
@@ -237,6 +284,17 @@ mod test_suite {
             assert_eq!(row.current.as_str(), expected);
         }
         assert!(!row.next_node());
+    }
+
+    // The first label says which row it is, and it is not the one left out.
+    #[test]
+    fn a_full_stack_keeps_the_first_labels() {
+        let mut row = RequestRowLabels::new_item();
+        let siblings: Vec<_> = (0..MAXIMUM_PENDING - 1).map(|_| path("/last")).collect();
+        row.stack_children(&siblings);
+        row.stack_children(&[path("/first"), path("/second")]);
+        assert!(row.next_node());
+        assert_eq!(row.current.as_str(), "/first");
     }
 
     // A row with endless children cannot hold the focus.

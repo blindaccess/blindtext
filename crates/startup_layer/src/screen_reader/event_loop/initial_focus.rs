@@ -1,10 +1,12 @@
 //! Announces the focus of applications that were already focused when they registered.
 
 use std::collections::VecDeque;
+use std::error::Error;
 use std::fmt::Write as _;
 
 use domain::TextFixed;
 use infrastructure_atspi::service::{FocusSearchReply, RequestFocusSearch};
+use messages::command_notice::CommandNotice;
 
 use super::{CAPACITY_REFERENCE, ReaderLoop};
 
@@ -39,19 +41,29 @@ impl ReaderLoop {
     }
 
     // Advance one search without waiting for the application.
-    pub(super) fn advance_initial_focus(&mut self) {
+    pub(super) fn advance_initial_focus(&mut self) -> Result<(), Box<dyn Error>> {
+        if !self.follow_initial_focus() {
+            return Ok(());
+        }
+        let notice = CommandNotice::UnknownFocus.text(self.voice.language());
+        self.journal.note(0, notice);
+        self.queue_notice(notice)
+    }
+
+    // Go on with the search. Tells whether the active window did not answer.
+    fn follow_initial_focus(&mut self) -> bool {
         let service = self.live.service();
         let initial = &mut self.announcement.initial_focus;
         while let Some(bus) = service.take_arrival() {
             initial.waiting.push_back(bus);
         }
         if self.announcement.rescue_focus.in_progress() {
-            return;
+            return false;
         }
         loop {
             if initial.searching.is_none() {
                 let Some(bus) = initial.waiting.pop_front() else {
-                    return;
+                    return false;
                 };
                 // A focus event from this application already said more.
                 if bus == self.bus.as_str()
@@ -67,14 +79,18 @@ impl ReaderLoop {
             }
             let mut path = TextFixed::new_item();
             match service.advance_focus_search(&mut initial.request, &mut path) {
-                Ok(FocusSearchReply::Pending) => return,
+                Ok(FocusSearchReply::Pending) => return false,
                 Ok(FocusSearchReply::Found) => {
                     let Some(bus) = initial.searching.take() else {
-                        return;
+                        return false;
                     };
                     initial.waiting.clear();
                     self.confirm_found_focus(bus.as_str(), path.as_str());
-                    return;
+                    return false;
+                }
+                Ok(FocusSearchReply::Unanswered) => {
+                    initial.searching = None;
+                    return true;
                 }
                 Ok(FocusSearchReply::Exhausted) | Err(_) => initial.searching = None,
             }

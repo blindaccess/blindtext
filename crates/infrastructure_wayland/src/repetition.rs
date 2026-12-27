@@ -185,6 +185,12 @@ impl Repeater {
         Ok(true)
     }
 
+    /// Whether the compositor took the last key without a reader key.
+    #[must_use]
+    pub const fn is_alone(&self) -> bool {
+        self.alone
+    }
+
     /// Says whether the compositor takes the next key although no reader key is down.
     pub const fn press_alone(&mut self, alone: bool) {
         self.alone = alone;

@@ -23,10 +23,52 @@ const MAXIMUM_WAITING: usize = 16;
 #[derive(Default)]
 pub(in super::super) struct Notifications {
     slots: [NotificationSlot; MAXIMUM_REQUESTS],
-    waiting: VecDeque<(Destination, AccessibleNotice)>,
-    /// How many requests have been sent, which gives each notice its turn.
-    asked: u64,
+    waiting: WaitingNotices,
+    /// How many notices have come, which gives each one its turn.
+    seen: u64,
     history: history::NotificationHistory,
+}
+
+/// The notices that wait to be asked. The ones that are surely notices go before the objects of the
+/// desktop that nobody knows yet, and take their place if there is no other.
+#[derive(Default)]
+struct WaitingNotices(VecDeque<WaitingNotice>);
+
+struct WaitingNotice {
+    source: Destination,
+    notice: AccessibleNotice,
+    is_sure: bool,
+    turn: u64,
+}
+
+impl WaitingNotices {
+    fn has(&self, source: ReferenceObject<'_>) -> bool {
+        self.0
+            .iter()
+            .any(|waiting| waiting.source.reference() == source)
+    }
+
+    // Take the first one whose application can be asked. A busy one does not hold the others.
+    fn take(&mut self, has_room: impl Fn(&str) -> bool) -> Option<WaitingNotice> {
+        let mut waiting = self.0.iter();
+        let place = waiting.position(|notice| has_room(notice.source.reference().sender))?;
+        self.0.remove(place)
+    }
+
+    // Keep a notice. Tells whether nothing was lost.
+    fn keep(&mut self, notice: WaitingNotice) -> bool {
+        let is_full = self.0.len() == MAXIMUM_WAITING;
+        let sure = self.0.iter().take_while(|waiting| waiting.is_sure).count();
+        if is_full && (!notice.is_sure || sure == self.0.len()) {
+            return false;
+        }
+        if is_full {
+            self.0.pop_back();
+        }
+        let place = if notice.is_sure { sure } else { self.0.len() };
+        self.0.insert(place, notice);
+        !is_full
+    }
 }
 
 struct NotificationSlot {
@@ -58,23 +100,24 @@ impl ReaderLoop {
                 continue;
             };
             let source = event.accessible_object;
+            let is_sure = has_known_role(service, source);
             let is_known = notifications
                 .slots
                 .iter()
                 .any(|slot| slot.request.matches(source))
-                || notifications
-                    .waiting
-                    .iter()
-                    .any(|(waiting, _)| waiting.reference() == source);
+                || notifications.waiting.has(source);
             if is_known {
                 continue;
             }
-            if notifications.waiting.len() == MAXIMUM_WAITING {
-                self.counters.rejections_queue += 1;
-                break;
-            }
             if let Some(source) = Destination::desde(source) {
-                notifications.waiting.push_back((source, notice));
+                notifications.seen += 1;
+                let waiting = WaitingNotice {
+                    source,
+                    notice,
+                    is_sure,
+                    turn: notifications.seen,
+                };
+                self.counters.rejections_queue += u32::from(!notifications.waiting.keep(waiting));
             }
         }
         self.request_waiting_notices();
@@ -83,23 +126,16 @@ impl ReaderLoop {
     // Ask the text of the notices that wait, while there is a place for another request. A desktop
     // that opens something shows many objects at once, and what the user does goes before them.
     fn request_waiting_notices(&mut self) {
-        let Notifications {
-            slots,
-            waiting,
-            asked,
-            ..
-        } = &mut self.announcement.notifications;
+        let Notifications { slots, waiting, .. } = &mut self.announcement.notifications;
         for slot in slots.iter_mut().filter(|slot| !slot.request.active_state()) {
             let service = self.live.service_ref();
-            let Some((source, notice)) = waiting.pop_front_if(|(source, _)| {
-                service.has_room_for_notices(source.reference().sender)
-            }) else {
+            let Some(next) = waiting.take(|bus| service.has_room_for_notices(bus)) else {
                 return;
             };
+            let (source, notice) = (next.source, next.notice);
             slot.text.clear();
             slot.notice = notice;
-            *asked += 1;
-            slot.turn = *asked;
+            slot.turn = next.turn;
             let _ = self.live.service().start_notification(
                 &mut slot.request,
                 source.reference(),
@@ -157,7 +193,7 @@ impl ReaderLoop {
 
     /// Discards requests from the previous connection.
     pub(super) fn discard_notifications(&mut self) {
-        self.announcement.notifications.waiting.clear();
+        self.announcement.notifications.waiting.0.clear();
         let service = self.live.service();
         for slot in &mut self.announcement.notifications.slots {
             service.cancel_notification(&mut slot.request);
@@ -213,6 +249,15 @@ fn notice_of_object(
     }
 }
 
+// Tell whether the mirror knows what an object is now.
+fn has_known_role(service: &ServiceMirror, source: ReferenceObject<'_>) -> bool {
+    let mirror = service.mirror();
+    mirror
+        .id_de(source.sender, source.file_path)
+        .and_then(|id| mirror.accessible_object(id))
+        .is_some_and(|view| !view.obsolete(option_flags::OBSOLETE_ROLE) && !view.role.is_private())
+}
+
 /// Leave top-level alerts and panels to the normal focus path.
 fn has_notice_parent(
     service: &ServiceMirror,
@@ -245,4 +290,67 @@ fn notice_of_role(
             .as_ref()
             .is_some_and(LabelApplication::is_gtk))
     .then_some(notice)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn waiting(path: &str, is_sure: bool) -> WaitingNotice {
+        let source = ReferenceObject {
+            sender: ":1.1",
+            file_path: path,
+        };
+        WaitingNotice {
+            source: Destination::desde(source).unwrap(),
+            notice: AccessibleNotice::DesktopNotification,
+            is_sure,
+            turn: 0,
+        }
+    }
+
+    // The first notice waits for its busy application, and the one after it does not wait for it.
+    #[test]
+    fn a_busy_application_does_not_hold_the_others() {
+        let mut notices = WaitingNotices::default();
+        let mut busy = waiting("/busy", true);
+        busy.source = Destination::desde(ReferenceObject {
+            sender: ":1.9",
+            file_path: "/busy",
+        })
+        .unwrap();
+        for notice in [busy, waiting("/free", true)] {
+            assert!(notices.keep(notice));
+        }
+        let taken = notices.take(|bus| bus != ":1.9").unwrap();
+        assert_eq!(taken.source.reference().file_path, "/free");
+        assert!(notices.take(|bus| bus != ":1.9").is_none());
+        assert!(notices.take(|_| true).is_some());
+    }
+
+    // A desktop shows many unknown objects at once, and the only real notice comes the last.
+    #[test]
+    fn a_sure_notice_always_has_a_place() {
+        let mut notices = WaitingNotices::default();
+        for index in 0..MAXIMUM_WAITING {
+            assert!(notices.keep(waiting(&format!("/{index}"), false)));
+        }
+        assert!(!notices.keep(waiting("/unknown", false)));
+        for path in ["/first", "/second"] {
+            assert!(!notices.keep(waiting(path, true)));
+        }
+        let paths: Vec<_> = notices.0.iter().map(|notice| notice.source).collect();
+        let paths: Vec<_> = paths
+            .iter()
+            .map(|path| path.reference().file_path)
+            .collect();
+        assert_eq!(paths[..3], ["/first", "/second", "/0"]);
+        assert_eq!(paths.len(), MAXIMUM_WAITING);
+        // among sure ones the first that came stay
+        for index in 0..MAXIMUM_WAITING {
+            notices.keep(waiting(&format!("/sure{index}"), true));
+        }
+        assert!(notices.0.iter().all(|notice| notice.is_sure));
+        assert!(notices.has(waiting("/first", true).source.reference()));
+    }
 }

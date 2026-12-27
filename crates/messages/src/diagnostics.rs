@@ -54,6 +54,7 @@ pub const HANDLER_RECOVERY: &str = "avanzar_registro";
 pub const TYPE_MIRROR_APPLICATION: &str = "espejo_aplicacion";
 pub const TYPE_OBJECT: &str = "objeto";
 pub const TYPE_BATCH: &str = "lote";
+pub const NO_BATCH_ANSWERED: &str = "ningún lote tuvo respuesta";
 pub const TYPE_ROUND_TRIPS: &str = "viajes";
 pub const TYPE_SLOW: &str = "aplicacion_lenta";
 pub const TYPE_SERVICE: &str = "servicio";

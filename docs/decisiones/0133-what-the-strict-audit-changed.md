@@ -149,9 +149,15 @@ The last readings added these:
   words.
 - An answer that has no room in the voice waits, unless something newer was asked or said.
 - A text that does not fit ends in a whole word and says that there is more.
-- Nothing is said of a state from the lack of another one.
+- Nothing is said of a state from the lack of another one, except that an expandable object that is not
+  expanded is collapsed. GTK never tells that state, and without it closing a branch would be silent.
 - A question that an application had no room for is asked again. Notices leave half of each connection
   for what the user does, also those of the desktop.
+- An installer notes what it adds and takes away only that. What fails goes back, also the voice.
+- What waits for the voice belongs to a control, a window, a page or an application, and goes away with it.
+- A time that passes without an answer is not a refusal. It is asked again, and then the reader says that it
+  could not know.
+- A test that did nothing does not pass.
 
 ## Why
 

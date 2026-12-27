@@ -79,6 +79,31 @@ if ! prepared_item "$name_prefix"; then
   fi
 fi
 
+# Keep the voice of now until Mateo speaks.
+preferences="${XDG_CONFIG_HOME:-$HOME/.config}/blindtext/config.toml"
+saved=$(mktemp -d)
+trap 'rm -rf -- "$saved" ${temporary:+"$temporary"}' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+for kept in "$preferences" "$setting"; do
+  [ ! -f "$kept" ] || cp -p -- "$kept" "$saved/"
+done
+
+# Put back the voice of before, writing through a link that leads to the preferences.
+restore_voice() {
+  for kept in "$preferences" "$setting"; do
+    if [ -f "$saved/${kept##*/}" ]; then cp -- "$saved/${kept##*/}" "$kept"; else rm -f -- "$kept"; fi
+  done
+  systemctl --user daemon-reload
+}
+
+# Start the reader again and tell whether it stays.
+restart_reader() {
+  systemctl --user reset-failed blindtext.service 2>/dev/null || true
+  systemctl --user restart blindtext.service && sleep 3 &&
+    systemctl --user is-active --quiet blindtext.service
+}
+
 mkdir -p -- "$unit"
 temporary_setting=$(mktemp "$setting.XXXXXXXX")
 if ! printf '%s\n' \
@@ -91,9 +116,21 @@ if ! printf '%s\n' \
   exit 1
 fi
 
-systemctl --user daemon-reload
-"$blindtext" config poner voz rhvoice
-if systemctl --user is-active --quiet blindtext.service; then
-  systemctl --user restart blindtext.service
+was_active=0
+! systemctl --user is-active --quiet blindtext.service || was_active=1
+if ! systemctl --user daemon-reload || ! "$blindtext" config poner voz rhvoice; then
+  restore_voice || true
+  say "No se pudo elegir a Mateo. Se conserva la voz anterior."
+  exit 1
+fi
+if [ "$was_active" -eq 1 ] && ! restart_reader; then
+  say "El lector no quedó andando con Mateo. Vuelvo a la voz anterior."
+  restore_voice || say "No se pudo devolver toda la configuración anterior."
+  if restart_reader; then
+    say "El lector volvió a hablar con la voz anterior."
+  else
+    say "El lector no arrancó. Apretá Alt+F2, escribí orca --replace y apretá Enter."
+  fi
+  exit 1
 fi
 say "Mateo quedó seleccionado. Si RHVoice no puede hablar, BlindText avisa y usa eSpeak."

@@ -196,6 +196,21 @@ impl ReviewCursor {
     }
 }
 
+impl ReviewRows {
+    /// Moves the cursor from a space to the unit after it, which is the one that is read, so that
+    /// the next one is not the same.
+    pub fn rest(&self, cursor: &mut ReviewCursor, unit: ReviewUnit) {
+        let Some(row) = self.0.get(cursor.row) else {
+            return;
+        };
+        let spans = text_spans(row, unit);
+        let index = spans.partition_point(|span| span.end <= cursor.offset);
+        if let Some(span) = spans.get(index) {
+            cursor.offset = cursor.offset.max(span.start);
+        }
+    }
+}
+
 // Fingerprint a line without retaining its contents.
 fn line_fingerprint(text: &str) -> u64 {
     let mut fingerprint = DefaultHasher::new();
@@ -270,6 +285,21 @@ mod tests {
 
     use super::super::tests::{fragment, point};
     use super::{ReviewCursor, ReviewRows, ReviewUnit};
+
+    // From the space between two words the current one and the next one are not the same.
+    #[test]
+    fn a_word_is_not_read_twice_from_a_space() {
+        let rows = ReviewRows::from_fragments([fragment("  one two three", None, point(1, 0))]);
+        let mut cursor = ReviewCursor::default();
+        for expected in ["one", "two", "three"] {
+            rows.rest(&mut cursor, ReviewUnit::Word);
+            assert_eq!(cursor.read(&rows, ReviewUnit::Word), Some(expected));
+            assert_eq!(
+                cursor.step(&rows, ReviewUnit::Word, Next),
+                expected != "three"
+            );
+        }
+    }
 
     // The word crosses empty lines. The line keeps them.
     #[test]

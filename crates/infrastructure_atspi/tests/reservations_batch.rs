@@ -58,7 +58,8 @@ mod linux {
         .unwrap()
     }
 
-    /// runs a batch until it ends, reusing the storage of the same `lote`.
+    /// runs a batch until it ends, reusing the storage of the same `lote`. One that asked nothing, or
+    /// that ended by its deadline, says nothing of what a batch costs.
     fn run_batch(
         service: &mut ServiceMirror,
         batch: &mut infrastructure_atspi::service::BatchFocus,
@@ -66,7 +67,10 @@ mod linux {
         loop {
             match service.advance_batch_focus(batch).unwrap() {
                 StateBatchFocus::InProgress => {}
-                StateBatchFocus::Completed(_) => return,
+                StateBatchFocus::Completed(result) => {
+                    assert!(!result.deadline_elapsed && result.round_trips > 0);
+                    return;
+                }
             }
         }
     }

@@ -286,3 +286,31 @@ fn recognizes_final_code_and_preserves_prefix_precedence() {
         );
     }
 }
+
+// A number with its own pronunciation takes no currency, so the one before keeps it.
+#[test]
+fn a_number_of_the_dictionary_leaves_the_currency_to_the_one_before() {
+    let dictionary = PronunciationDictionary::new_item(&[DictionaryEntry {
+        original: "3",
+        pronunciation: "tres especial",
+    }]);
+    let base = NormalizationOptions::default();
+    for options in [
+        NormalizationOptions {
+            dictionary_global: &dictionary,
+            ..base
+        },
+        NormalizationOptions {
+            dictionary_application: &dictionary,
+            ..base
+        },
+    ] {
+        for (text, expected) in [
+            ("2 USD 3", "dos dólares estadounidenses tres especial"),
+            ("2 USD 3.", "dos dólares estadounidenses tres especial."),
+            ("2 USD 4", "dos cuatro dólares estadounidenses"),
+        ] {
+            assert_eq!(spoken_text(text, options), expected, "{text}");
+        }
+    }
+}

@@ -116,7 +116,7 @@ fi
 # Cinnamon does not give the keys to a reader, so this user gets the access that the reader needs.
 access_added=0
 undo_access() {
-  [ "$access_added" -eq 0 ] || remove_own_keyboard || say "No pude quitar el permiso del teclado."
+  [ "$access_added" -eq 0 ] || undo_own_keyboard || say "No pude quitar el permiso del teclado."
 }
 if needs_own_keyboard && ! has_own_keyboard; then
   say "Cinnamon no le pasa las teclas a los lectores."
@@ -279,6 +279,15 @@ if ! install_version; then
   fi
   if [ "$restored" -eq 1 ] && previous_speaks; then
     say "Volví a la versión que tenías, y está funcionando."
+    say "Para ver qué falló: journalctl --user -u blindtext -n 40."
+    exit 1
+  fi
+  # A reader that the user had closed stays closed, and it comes back in the next session as before.
+  if [ "$restored" -eq 1 ] && [ "$was_active" != active ]; then
+    administrator stop blindtext.service >/dev/null 2>&1
+    administrator daemon-reload >/dev/null 2>&1 || true
+    say "Volví a la versión que tenías, que estaba cerrada. Va a arrancar cuando vuelvas a entrar."
+    start_orca || say "Para tener voz ahora, apretá Alt+F2, escribí orca --replace y apretá Enter."
     say "Para ver qué falló: journalctl --user -u blindtext -n 40."
     exit 1
   fi

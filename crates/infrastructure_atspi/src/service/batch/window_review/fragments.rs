@@ -54,9 +54,26 @@ impl<'a> DocumentFragments<'a> {
                 fragment.continues_line = true;
             }
             if segments.peek().is_some() {
+                let previous = self.output.len();
                 self.append_target(&mut fragment, depth);
+                if self.output.len() == previous {
+                    self.separate(&fragment);
+                }
                 fragment.source.offset += 1;
             }
+        }
+    }
+
+    // Keeps apart the words around an object that gives nothing, which would become only one.
+    fn separate(&mut self, fragment: &ReviewFragment<'a>) {
+        let is_joined = |last: &ReviewFragment<'_>| !last.text.ends_with(char::is_whitespace);
+        if fragment.continues_line && self.output.last().is_some_and(is_joined) {
+            self.output.push(ReviewFragment {
+                text: " ",
+                window_position: fragment.window_position,
+                source: fragment.source,
+                continues_line: true,
+            });
         }
     }
 

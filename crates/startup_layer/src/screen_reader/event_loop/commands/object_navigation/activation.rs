@@ -119,7 +119,10 @@ impl ReaderLoop {
             return self.finish_object_activation(operation.cause, false);
         }
         let entries = operation.actions.entries();
-        let Some(action) = default_activation_index(entries.iter().map(AvailableAction::name))
+        // one that is missing could be another one with the same right
+        let names = entries.iter().map(AvailableAction::whole_name);
+        let Some(action) = default_activation_index(names)
+            .filter(|_| operation.actions.is_whole())
             .and_then(|index| entries.get(index).copied())
         else {
             return self.finish_object_activation(operation.cause, false);

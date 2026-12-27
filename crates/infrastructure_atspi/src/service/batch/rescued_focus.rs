@@ -1,5 +1,7 @@
 //! Asynchronous confirmation of the real state of a recovered focus.
 
+use std::time::Duration;
+
 use domain::{State, object_current};
 
 use super::individual_query::{EndIndividual, RequestIndividual};
@@ -13,7 +15,10 @@ use crate::states::set_from_response;
 pub enum StateFocusRescued {
     InProgress,
     ConfirmedItem,
+    /// The object says that it does not have the focus.
     Discarded,
+    /// Nobody knows, because the application gave no answer.
+    Unanswered,
 }
 
 /// Reusable storage to confirm a recovered focus.
@@ -37,7 +42,7 @@ impl ServiceMirror {
         request: &mut RequestFocusRescued,
         accessible_object: ReferenceObject<'_>,
     ) -> Result<(), ErrorService> {
-        self.start_kept_individual(&mut request.0, accessible_object, Query::States)
+        self.start_patient_individual(&mut request.0, accessible_object, Query::States)
     }
 
     /// Collects the reply and stores the states if they are valid.
@@ -55,7 +60,7 @@ impl ServiceMirror {
             EndIndividual::InProgress => return Ok(StateFocusRescued::InProgress),
             EndIndividual::Response(Some(states)) => states,
             EndIndividual::Response(None) | EndIndividual::Unsuccessful => {
-                return Ok(StateFocusRescued::Discarded);
+                return Ok(StateFocusRescued::Unanswered);
             }
         };
         let states = self
@@ -72,10 +77,14 @@ impl ServiceMirror {
         )
     }
 
-    /// Wait for a reply or the existing request deadline during startup.
+    /// Wait for a reply during startup, but no longer than this.
     #[must_use]
-    pub fn wait_focus_rescued(&mut self, request: &RequestFocusRescued) -> bool {
-        self.wait_individual(&request.0)
+    pub fn wait_focus_rescued(
+        &mut self,
+        request: &RequestFocusRescued,
+        patience: Duration,
+    ) -> bool {
+        self.wait_individual(&request.0, patience)
     }
 
     /// Cancels the request and discards its later replies.

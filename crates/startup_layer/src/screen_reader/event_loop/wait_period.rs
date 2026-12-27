@@ -29,6 +29,8 @@ pub struct WaitLoop {
     streak_rotation: bool,
     /// Since when nothing is left to give to the sound card.
     quiet_from: Option<Instant>,
+    /// Since when a run with a limit has had all its focuses.
+    reached: Option<Instant>,
 }
 
 impl WaitLoop {
@@ -39,6 +41,7 @@ impl WaitLoop {
             without_work_from: None,
             streak_rotation: false,
             quiet_from: None,
+            reached: None,
         }
     }
 
@@ -121,7 +124,8 @@ impl ReaderLoop {
     pub(super) fn timeout_shutdown(&self, upper_bound: Option<u32>) -> Option<Instant> {
         upper_bound
             .filter(|upper_bound| self.counters.attended_focuses() >= *upper_bound)
-            .map(|_| self.last_order + TIMEOUT_SHUTDOWN)
+            .and(self.wait_period.reached)
+            .map(|reached| reached + TIMEOUT_SHUTDOWN)
     }
 
     // The reader that was asked to close waits for its last phrase, but not for ever.
@@ -129,7 +133,8 @@ impl ReaderLoop {
         self.commands.exit_request.is_some_and(|since| {
             !stream_available
                 || since.elapsed() > TIMEOUT_SHUTDOWN
-                || self.wait_period.has_faded(self.voice.sounds())
+                || !self.announcement.unsaid.is_waiting()
+                    && self.wait_period.has_faded(self.voice.sounds())
         })
     }
 
@@ -139,11 +144,15 @@ impl ReaderLoop {
         let Some(upper_bound) = upper_bound else {
             return false;
         };
-        self.counters.attended_focuses() >= upper_bound
-            && self.retry.pending().is_none()
-            && self.batch.is_none()
-            && (self.wait_period.has_faded(self.voice.sounds())
-                || self.last_order.elapsed() > TIMEOUT_SHUTDOWN)
+        if self.counters.attended_focuses() < upper_bound {
+            return false;
+        }
+        // what is still to be said does not hold the end for ever
+        let reached = *self.wait_period.reached.get_or_insert_with(Instant::now);
+        reached.elapsed() > TIMEOUT_SHUTDOWN
+            || self.retry.pending().is_none()
+                && self.batch.is_none()
+                && self.wait_period.has_faded(self.voice.sounds())
     }
 }
 

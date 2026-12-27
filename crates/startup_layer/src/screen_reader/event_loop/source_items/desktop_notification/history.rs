@@ -51,6 +51,10 @@ impl NotificationHistory {
     // selection if it is still available.
     pub(super) fn remember(&mut self, text: &NotificationText, turn: u64) {
         if self.entries.len() == MAXIMUM_NOTIFICATIONS {
+            // one that came before all of them, and was answered late, is the one that leaves
+            if self.entries.front().is_some_and(|(first, _)| turn < *first) {
+                return;
+            }
             self.entries.pop_front();
             self.selected = self.selected.and_then(|index| index.checked_sub(1));
         }
@@ -168,6 +172,20 @@ mod tests {
         let _ = phrase.write_str(text);
         let turn = history.entries.back().map_or(0, |(last, _)| last + 1);
         history.remember(&phrase, turn);
+    }
+
+    // With the list full, one that was answered late does not take the place of a newer one.
+    #[test]
+    fn a_late_answer_does_not_push_a_newer_notice_out() {
+        let mut history = NotificationHistory::default();
+        for turn in 2..22 {
+            history.remember(&NotificationText::new_item(), turn);
+        }
+        history.selected = Some(0);
+        history.remember(&NotificationText::new_item(), 1);
+        let turns: Vec<_> = history.entries.iter().map(|(turn, _)| *turn).collect();
+        assert_eq!(turns, (2..22).collect::<Vec<_>>());
+        assert_eq!(history.selected, Some(0));
     }
 
     #[test]

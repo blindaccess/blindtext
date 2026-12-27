@@ -61,6 +61,25 @@ change_reader_gnome() { # GNOME [CINNAMON]
     [ "$(gsettings get org.gnome.desktop.a11y.applications screen-reader-enabled)" = "$1" ]
 }
 
+# Note the switches of the readers as they are now, to put them back if nothing changes in the end.
+note_reader_switches() {
+  switch_cinnamon=
+  ! command -v cinnamon >/dev/null 2>&1 ||
+    switch_cinnamon=$(gsettings get org.cinnamon.desktop.a11y.applications screen-reader-enabled 2>/dev/null)
+  switch_gnome=$(gsettings get org.gnome.desktop.a11y.applications screen-reader-enabled 2>/dev/null)
+}
+
+# Put back the switches that were noted.
+restore_reader_switches() {
+  put_back_switch org.cinnamon.desktop.a11y.applications "$switch_cinnamon" &&
+    put_back_switch org.gnome.desktop.a11y.applications "$switch_gnome"
+}
+
+# Write a switch that had a clear value.
+put_back_switch() { # SCHEMA VALUE
+  case $2 in true | false) gsettings set "$1" screen-reader-enabled "$2" ;; esac
+}
+
 # Tell whether the user has at most one desktop open.
 only_desktop() {
   desktops=0

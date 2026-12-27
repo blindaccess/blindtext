@@ -36,6 +36,7 @@ pub struct EventValue<'a> {
     pub interface: &'a str,
     pub member: &'a str,
     pub sender: Option<&'a str>,
+    pub path: &'a [u8],
     pub signature: &'a [u8],
     pub detail: &'a str,
     /// Text of the value. Without it the value is a number.
@@ -49,6 +50,7 @@ impl Default for EventValue<'_> {
             interface: "org.a11y.atspi.Event.Object",
             member: "StateChanged",
             sender: Some(SENDER),
+            path: PATH_OBJECT,
             signature: b"siiva{sv}",
             detail: "focused",
             text: None,
@@ -71,7 +73,7 @@ pub fn signal_event_with_place(
 ) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; place];
     let mut data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(PATH_OBJECT).unwrap(),
+        DirectoryPath::new_instance(input_event.path).unwrap(),
         input_event.interface,
         input_event.member,
         MethodSignature::new_instance(input_event.signature).unwrap(),

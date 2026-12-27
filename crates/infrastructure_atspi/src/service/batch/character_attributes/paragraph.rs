@@ -24,7 +24,7 @@ pub(super) fn save_extended(value_format: &mut CharacterFormat, keycode: &str, i
 fn save_style_name(value_format: &mut CharacterFormat, input_value: &str) {
     let style_name = &mut value_format.paragraph.style_name;
     style_name.clear();
-    if style_name.write_str(input_value.trim()).is_err() {
+    if style_name.write_str(input_value.trim()).is_err() || style_name.trimmed() {
         style_name.clear();
     }
 }

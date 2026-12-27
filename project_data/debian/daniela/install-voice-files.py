@@ -15,6 +15,9 @@ from typing import NamedTuple
 from piper_profile_metadata import CPU_THREADS, VOICE_NAME, file_identity, machine_identity
 
 
+VOICE_CHECK = "blindtext-voice-check.service"
+
+
 # Keep a local copy of the old directory entry until activation succeeds.
 class StagedFile(NamedTuple):
     destination: Path
@@ -50,7 +53,7 @@ def restore_file(staged):
         staged.backup.replace(staged.destination)
 
 
-# Use only the installed paths expected by the reader.
+# Use only the installed paths expected by the reader. The ones that are measured go first.
 def installation_files(args):
     yield (args.package / "onnxruntime/libonnxruntime.so.1.31.1",
            args.library / "libonnxruntime.so", 0o644)
@@ -59,11 +62,18 @@ def installation_files(args):
                  "transmision/es_AR-daniela-high.decoder.onnx"):
         yield args.package / "voz" / name, args.voices / name, 0o644
     yield args.profile, args.state_directory / "hardware_profile.toml", 0o600
+    yield args.profile.with_name("measured.toml"), args.state_directory / "measured.toml", 0o600
+    # the measuring tools stay, so that a change of machine, driver or voice is measured again
+    benchmark = args.package / "benchmark"
+    for tool in sorted(benchmark.glob("*.py")):
+        yield tool, args.library / "daniela" / tool.name, 0o644
+    yield benchmark / "piper_benchmark", args.library / "daniela/piper_benchmark", 0o755
+    yield benchmark / VOICE_CHECK, args.units / VOICE_CHECK, 0o644
 
 
 # Verify that the bytes about to be activated are the ones measured.
 def verify_qualified_files(staged_files):
-    runtime, *models, profile = staged_files
+    runtime, *models, profile = staged_files[:5]
     with profile.replacement.open("rb") as stream:
         measurement = tomllib.load(stream)
     if (measurement.get("version"), measurement.get("voice")) != (1, VOICE_NAME):
@@ -99,7 +109,7 @@ def activate_voice(args):
 # Resolve the package and user paths passed by the non-root installer.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("package", "library", "voices", "state_directory", "profile", "blindtext"):
+    for name in ("package", "library", "voices", "state_directory", "profile", "units", "blindtext"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
     try:

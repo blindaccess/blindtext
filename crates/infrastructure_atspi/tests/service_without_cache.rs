@@ -309,6 +309,12 @@ mod linux {
             .unwrap()
     }
 
+    // Waits a bit more than the first pause. The ones after it are longer.
+    fn is_omitted_after_a_pause(service: &ServiceMirror, bus: &str) -> bool {
+        std::thread::sleep(PAUSE + Duration::from_millis(100));
+        service.omitted_item(bus)
+    }
+
     fn time_elapsed<T>(work: impl FnOnce() -> T) -> (T, Duration) {
         let startup_state = Instant::now();
         let outcome = work();
@@ -367,8 +373,7 @@ mod linux {
         assert_eq!(omitted_items, [hung.as_str()]);
 
         // after the pause it is tested once: it costs the batch deadline and the pause doubles
-        std::thread::sleep(PAUSE + Duration::from_millis(100));
-        assert!(!service.omitted_item(&hung));
+        assert!(!is_omitted_after_a_pause(&service, &hung));
         let (batch, wait_period) = time_elapsed(|| service.batch_focus(&hung, OBJECT).unwrap());
         assert!(batch.deadline_elapsed);
         assert!(wait_period >= MINIMUM_BATCH, "{wait_period:?}");
@@ -380,6 +385,7 @@ mod linux {
         assert_eq!(latency.expired_items, 1);
         assert!(latency.without_response());
 
+        assert!(is_omitted_after_a_pause(&service, &hung));
         // It answers again, so it is tried without waiting for the pause.
         execute_processing(&mut service, &event_of(&hung));
         assert!(!service.omitted_item(&hung));

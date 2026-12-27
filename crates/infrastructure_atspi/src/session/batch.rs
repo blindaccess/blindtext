@@ -130,9 +130,9 @@ impl SessionBus {
         self.client.is_closed()
     }
 
-    /// Whether at least half of the requests that fit at once are free.
+    /// Whether half of the requests that fit at once are still free after another one.
     pub(crate) fn is_half_free(&self) -> bool {
-        2 * self.client.requests_in_flight() <= super::REQUESTS_SESSION
+        2 * (self.client.requests_in_flight() + 1) <= super::REQUESTS_SESSION
     }
 
     /// leaves `lote` ready with a new identifier and sends the first batch. if the batch was

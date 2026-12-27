@@ -92,8 +92,10 @@ impl ReaderSession {
     pub(super) fn reload(self) -> io::Error {
         // the new process would take the processor of this thread for all that it may use
         #[cfg(target_os = "linux")]
-        if let Some(processors) = &self.processors {
-            let _ = ffi_linux::set_thread(processors);
+        match self.processors.as_ref().map(ffi_linux::set_thread) {
+            Some(Ok(())) => {}
+            Some(Err(error)) => eprintln!("lector.afinidad: {error}"),
+            None => eprintln!("lector.afinidad: unknown"),
         }
         let mut arguments = std::env::args_os();
         let mut command = Command::new("/proc/self/exe");

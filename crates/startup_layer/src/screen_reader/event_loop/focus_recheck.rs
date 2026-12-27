@@ -149,6 +149,7 @@ impl ReaderLoop {
         };
         let mut text = NoticeText::new_item();
         let mirror = self.live.service_ref().mirror();
+        let scope = Scope::Object(view.id);
         web_metadata::append(&mut text, mirror, view.id, self.voice.language());
         let recheck = &mut self.announcement.rescue_focus.recheck;
         recheck.without_attributes = false;
@@ -156,7 +157,6 @@ impl ReaderLoop {
         if text.is_empty() || recheck.last_key != last_key {
             return Ok(());
         }
-        let scope = Scope::of_application(self.bus.as_str());
         self.speak_in(scope, text.as_str(), ClassAnnouncement::AnnouncementPolite)
             .map(|_| ())
     }

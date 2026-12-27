@@ -173,6 +173,7 @@ impl super::ReaderLoop {
         if self.retry.on_focus().is_some() {
             self.counters.pending_replaced += 1;
         }
+        self.announcement.unsaid.leave_windows(|_| false);
         self.voice.cut_off()?;
         Ok(())
     }

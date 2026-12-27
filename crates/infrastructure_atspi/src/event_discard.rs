@@ -138,10 +138,10 @@ fn replaceable(keycode: &KeyEvent<'_>) -> bool {
 }
 
 // Each value of these says something of its own. A page that starts and ends loading at once tells
-// that it is another load.
+// that it is another load, and what appears and hides at once may be a notice.
 fn keeps_each_value(keycode: &KeyEvent<'_>) -> bool {
     matches!(keycode.value_type, "LinkSelected" | "LineChanged")
-        || (keycode.value_type, keycode.detail) == ("StateChanged", "busy")
+        || keycode.value_type == "StateChanged" && matches!(keycode.detail, "busy" | "showing")
 }
 
 /// The new event overrides the old one.

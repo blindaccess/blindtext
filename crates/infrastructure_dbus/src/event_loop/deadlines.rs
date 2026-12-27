@@ -2,8 +2,8 @@
 
 use std::time::Instant;
 
-use super::{ErrorLoop, LoopDbus};
-use crate::loop_channels::{Order, RequestSent};
+use super::{ErrorLoop, Load, LoopDbus};
+use crate::loop_channels::RequestSent;
 use crate::request_table::EndRequest;
 
 impl LoopDbus {
@@ -16,13 +16,11 @@ impl LoopDbus {
         if upper_bound > currently {
             return;
         }
-        if self
-            .waiting_deadline()
-            .is_some_and(|deadline| deadline <= currently)
-            && let Some(Order::Dispatch(request)) = self.brought_forward.take()
-        {
-            self.blocked_item = false;
-            self.give_back_late(request);
+        let is_late = |request: &RequestSent| request.expiry.is_some_and(|it| it <= currently);
+        while let Some(place) = self.waiting.iter().position(is_late) {
+            if let Some(request) = self.waiting.remove(place) {
+                self.give_back_late(request);
+            }
         }
         while let Some((serial, loading)) = self.table.extract_expired(currently) {
             self.retire_unsent(serial);
@@ -37,8 +35,32 @@ impl LoopDbus {
         self.next_timeout = self.table.upcoming_expiry();
     }
 
+    // Send the calls that wait while they fit, in their order.
+    pub(super) fn admit_waiting(&mut self) {
+        while let Some(request) = self.waiting.pop_front() {
+            if let Some(request) = self.admit_in_time(request) {
+                self.waiting.push_front(request);
+                return;
+            }
+        }
+    }
+
+    // Take a call that waits for space out of the queue.
+    pub(super) fn retire_waiting(&mut self, serial: u32) -> Option<RequestSent> {
+        let is_it = |request: &RequestSent| request.serial == serial;
+        let place = self.waiting.iter().position(is_it)?;
+        self.waiting.remove(place)
+    }
+
+    // Take the request of an answer, and tell whether its time had already passed. The clock may
+    // come in the same turn as the answer, or after it.
+    pub(super) fn take_answered(&mut self, serial: u32) -> Option<(Load, bool)> {
+        let is_late = self.table.has_expired(serial, Instant::now());
+        Some((self.table.finish_work(serial)?, is_late))
+    }
+
     // Send a request, unless its time passed while others waited for space.
-    pub(super) fn admit_in_time(&mut self, request: RequestSent) -> Option<RequestSent> {
+    fn admit_in_time(&mut self, request: RequestSent) -> Option<RequestSent> {
         if request
             .expiry
             .is_some_and(|expiry| expiry <= Instant::now())
@@ -60,12 +82,12 @@ impl LoopDbus {
         );
     }
 
-    // When the request that does not fit yet has to end.
-    const fn waiting_deadline(&self) -> Option<Instant> {
-        match &self.brought_forward {
-            Some(Order::Dispatch(request)) => request.expiry,
-            _ => None,
-        }
+    // When the first of the requests that do not fit yet has to end.
+    fn waiting_deadline(&self) -> Option<Instant> {
+        self.waiting
+            .iter()
+            .filter_map(|request| request.expiry)
+            .min()
     }
 
     fn closest_deadline(&self) -> Option<Instant> {

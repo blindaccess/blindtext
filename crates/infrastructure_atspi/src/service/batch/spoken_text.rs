@@ -67,6 +67,8 @@ pub struct RequestText {
     source: Option<ObjectId>,
     upper_bound: Instant,
     active_state: bool,
+    /// The time passed without an answer, which is not a refusal.
+    unanswered: bool,
     search_query: QueryText,
     /// Offset where the received text begins.
     startup_state: i32,
@@ -75,6 +77,12 @@ pub struct RequestText {
 }
 
 impl RequestText {
+    /// Whether the last question ended without an answer.
+    #[must_use]
+    pub const fn is_unanswered(&self) -> bool {
+        self.unanswered
+    }
+
     /// Empty request, with its storage ready to be reused.
     #[must_use]
     pub fn new_item() -> Self {
@@ -84,6 +92,7 @@ impl RequestText {
             source: None,
             upper_bound: Instant::now(),
             active_state: false,
+            unanswered: false,
             search_query: QueryText::Fragment(0, TextGranularity::Character),
             startup_state: 0,
             end_point: 0,
@@ -306,6 +315,7 @@ impl ServiceMirror {
         }
         if Instant::now() > request.upper_bound {
             self.cancel_text(request);
+            request.unanswered = true;
             return Ok(StateText::Unsuccessful);
         }
         Ok(StateText::InProgress)
@@ -345,6 +355,7 @@ fn send(
     }
     request.upper_bound = Instant::now() + PATIENT_TIMEOUT;
     request.active_state = true;
+    request.unanswered = false;
     Ok(())
 }
 

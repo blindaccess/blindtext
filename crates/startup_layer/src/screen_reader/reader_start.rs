@@ -1,9 +1,8 @@
 //! Set up session bus ownership before mounting the voice and keyboard.
 
 use std::error::Error;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use concurrency::Consumer;
 use infrastructure_wayland::coexistence::{self, ReaderOwnershipError, Watcher};
 use messages::language::SessionLanguage;
 use messages::screen_reader::{reader_already_running, reader_ownership_failure};
@@ -24,9 +23,8 @@ pub(super) enum ReaderLaunch {
     Replace,
 }
 
-/// The connection with the session bus, and the clipboard changes that it brings.
+/// The connection with the session bus.
 pub(crate) struct SessionLink {
-    pub(super) clipboard_changes: Consumer<Instant>,
     pub(super) watcher: Watcher,
 }
 
@@ -89,20 +87,17 @@ pub(super) fn start_coexistence(
 fn connect_with_patience() -> Option<SessionLink> {
     std::env::var_os(SESSION_BUS)?;
     for _ in 1..CONNECTION_ATTEMPTS {
-        if let Some(connection) = connect() {
+        if let Some(connection) = connect(&std::thread::current()) {
             return Some(connection);
         }
         std::thread::sleep(CONNECTION_PAUSE);
     }
-    connect()
+    connect(&std::thread::current())
 }
 
-// Connect to the optional session bus before audio and input workers start.
-pub(super) fn connect() -> Option<SessionLink> {
+// Connect to the optional session bus, which wakes the thread of the reader.
+pub(super) fn connect(reader: &std::thread::Thread) -> Option<SessionLink> {
     std::env::var_os(SESSION_BUS)?;
-    let (changes, clipboard_changes) = coexistence::ring_of_notifications(8).ok()?;
-    Some(SessionLink {
-        clipboard_changes,
-        watcher: coexistence::watch(changes).ok()?,
-    })
+    let watcher = coexistence::watch(reader).ok()?;
+    Some(SessionLink { watcher })
 }

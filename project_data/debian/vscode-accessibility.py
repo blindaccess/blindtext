@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -114,9 +115,12 @@ def remove_key(text, key):
     return checked(before + text[end:], current)
 
 
-# Reads a file with its own line endings.
+# Reads a file with its own line endings. A pipe or a device would wait for ever.
 def read(path):
-    return path.read_bytes().decode("utf-8")
+    with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise OSError(f"{path} is not a file")
+        return source.read().decode("utf-8")
 
 
 # Gives the permissions of a file, or those of a new one.
@@ -129,13 +133,13 @@ def permissions(path):
 
 
 # Replaces a file at once, keeping its permissions and a link that leads to it.
-def write(path, text):
+def write(path, text, mode=None):
     target = path.resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=target.name + ".", dir=target.parent)
     try:
         with open(descriptor, "wb") as output:
-            os.fchmod(output.fileno(), permissions(target))
+            os.fchmod(output.fileno(), permissions(target) if mode is None else mode)
             output.write(text.encode("utf-8"))
         os.replace(temporary, target)
     except OSError:
@@ -144,12 +148,12 @@ def write(path, text):
 
 
 # Saves the file as it was, once, so restore can put it back.
-def back_up(path, backup):
+def back_up(path, backup, text):
     if backup.exists() or Path(str(backup) + ABSENT).exists():
         return
     backup.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copy2(path, backup)
+        write(backup, text, permissions(path))
     else:
         Path(str(backup) + ABSENT).touch()
 
@@ -160,7 +164,7 @@ def enable_file(path, backup, key, value):
     changed = set_key(text, key, value)
     if changed == text:
         return False
-    back_up(path, backup)
+    back_up(path, backup, text)
     write(path, changed)
     return True
 

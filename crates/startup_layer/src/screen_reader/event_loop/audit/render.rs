@@ -85,6 +85,7 @@ impl ReaderLoop {
         if audit.cursor.read(&audit.rows, action.unit).is_none() {
             return Ok(());
         }
+        audit.rows.rest(&mut audit.cursor, action.unit);
         audit.last_unit = action.unit;
         self.phrase.clear();
         if let Some(notice) = notice {

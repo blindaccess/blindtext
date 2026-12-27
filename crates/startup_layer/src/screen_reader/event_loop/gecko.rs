@@ -37,6 +37,11 @@ impl ConfirmedAttributes {
         self.0.push_back(object);
         true
     }
+
+    /// Forgets them when a page starts or ends its load: an answer of before may lack something.
+    pub(super) fn forget(&mut self) {
+        self.0.clear();
+    }
 }
 
 impl ReaderLoop {
@@ -111,5 +116,7 @@ mod tests {
         }
         assert!(confirmed.note(object(1)));
         assert_eq!(confirmed.0.len(), CONFIRMED);
+        confirmed.forget();
+        assert!(confirmed.note(object(1)));
     }
 }

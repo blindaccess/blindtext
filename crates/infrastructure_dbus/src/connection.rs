@@ -158,6 +158,12 @@ mod test_suite {
         Instant::now() + Duration::from_secs(1)
     }
 
+    /// Accepts a client that has already connected, and does not wait for one that has not.
+    fn accept_now(server: &UnixListener) -> Result<(), Box<dyn Error>> {
+        server.set_nonblocking(true)?;
+        server.accept().map(|_| ()).map_err(Into::into)
+    }
+
     fn path_single(object_name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
             "blindtext-dbus-{object_name}-{}.sock",
@@ -167,21 +173,21 @@ mod test_suite {
 
     #[test]
     fn skips_broken_addresses_and_connects_to_first_working_one() -> Result<(), Box<dyn Error>> {
-        let file_path = path_single("lista");
-        let nonexistent = path_single("no-existe");
-        let server = UnixListener::bind(&file_path)?;
+        let folder = tempfile::tempdir()?;
+        let path = |name: &str| folder.path().join(name);
+        let server = UnixListener::bind(path("first"))?;
+        let last = UnixListener::bind(path("last"))?;
         let listing = format!(
-            "tcp:host=localhost;unix:path={};unix:futura=x,path={};unix:path=/tmp/otra;",
-            nonexistent.display(),
-            file_path.display()
+            "tcp:host=localhost;unix:path={};unix:futura=x,path={};unix:path={};",
+            path("missing").display(),
+            path("first").display(),
+            path("last").display()
         );
 
         let mut client = ConnectionUnix::establish_connection(&listing, deadline())?;
-        let (_connection, _) = server.accept()?;
+        accept_now(&server)?;
+        assert!(accept_now(&last).is_err());
         assert!(client.confirm_connection()?);
-
-        drop(server);
-        std::fs::remove_file(file_path)?;
         Ok(())
     }
 

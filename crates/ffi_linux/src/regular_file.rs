@@ -127,11 +127,32 @@ pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use std::process::Command;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::*;
 
-    // A pipe that nobody writes is refused at once, and a long file is never read whole.
+    // An opening that waits would hold its thread, so the time is counted from another one.
+    #[test]
+    fn a_pipe_holds_nobody() {
+        let folder = std::env::temp_dir().join(format!("held-pipe-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let pipe = folder.join("pipe");
+        let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+        assert!(made.success());
+        let refusals: [fn(&Path) -> bool; 2] = [
+            |path| read_regular(path, 5).is_err(),
+            |path| open_private(path).is_err(),
+        ];
+        for is_refused in refusals {
+            let (answer, answered) = std::sync::mpsc::channel();
+            let path = pipe.clone();
+            std::thread::spawn(move || answer.send(is_refused(&path)));
+            assert_eq!(answered.recv_timeout(Duration::from_secs(2)), Ok(true));
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    // A pipe that nobody writes is refused, and a long file is never read whole.
     #[test]
     fn only_a_regular_file_within_the_limit_is_read() {
         let folder = std::env::temp_dir().join(format!("regular-file-{}", std::process::id()));
@@ -145,7 +166,6 @@ mod tests {
                 .unwrap()
                 .success()
         );
-        let start = Instant::now();
         let kind = |path: &Path, limit| read_regular(path, limit).map_err(|error| error.kind());
         assert_eq!(kind(&file, 5), Ok(b"12345".to_vec()));
         assert_eq!(kind(&file, 4), Err(io::ErrorKind::FileTooLarge));
@@ -159,7 +179,6 @@ mod tests {
         }
         assert!(open_private(&file).is_ok() && open_private(&folder.join("new")).is_ok());
         assert_eq!(std::fs::read(&file).unwrap(), b"12345");
-        assert!(start.elapsed() < Duration::from_secs(1));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

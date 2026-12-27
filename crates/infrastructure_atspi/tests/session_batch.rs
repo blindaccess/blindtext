@@ -12,11 +12,14 @@
 fn real_batch_requires_linux() {}
 
 #[cfg(target_os = "linux")]
+#[path = "common/private_bus.rs"]
+mod private_bus;
+
+#[cfg(target_os = "linux")]
 mod linux {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Child, Command, Stdio};
     use std::time::Duration;
 
+    use super::private_bus::BusPrivate;
     use infrastructure_atspi::batch::ArgumentsBatch;
     use infrastructure_atspi::session::{ErrorSession, RequestBatch, SessionBus};
     use infrastructure_dbus::{Amount, EndRequest, decode_response_name_has_owner};
@@ -24,38 +27,6 @@ mod linux {
     const TIMEOUT: Duration = Duration::from_secs(5);
     const BUS: &str = "org.freedesktop.DBus";
     const FILE_PATH: &[u8] = b"/org/freedesktop/DBus";
-
-    /// a private session bus that is killed when dropped.
-    struct BusPrivate {
-        child: Child,
-        direction_value: String,
-    }
-
-    impl BusPrivate {
-        fn new_item() -> Self {
-            let mut child = Command::new("dbus-daemon")
-                .args(["--session", "--nofork", "--print-address=1"])
-                .stdout(Stdio::piped())
-                .spawn()
-                .expect("hace falta dbus-daemon");
-            let output_result = child.stdout.take().expect("salida del daemon");
-            let mut direction_value = String::new();
-            BufReader::new(output_result)
-                .read_line(&mut direction_value)
-                .expect("dirección del daemon");
-            Self {
-                child,
-                direction_value: direction_value.trim().to_owned(),
-            }
-        }
-    }
-
-    impl Drop for BusPrivate {
-        fn drop(&mut self) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
 
     fn bus_id(index_request: usize) -> RequestBatch<'static> {
         let _ = index_request;

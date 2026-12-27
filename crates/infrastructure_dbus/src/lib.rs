@@ -102,6 +102,8 @@ pub use responses::{
 #[cfg(target_os = "linux")]
 mod connection_input;
 #[cfg(target_os = "linux")]
+mod unreadable_header;
+#[cfg(target_os = "linux")]
 pub use connection_input::{ErrorInput, InputConnection, Reading};
 
 #[cfg(target_os = "linux")]

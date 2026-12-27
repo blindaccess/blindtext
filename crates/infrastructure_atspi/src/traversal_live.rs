@@ -52,6 +52,8 @@ pub struct TokenLive {
     pub children: Option<Vec<ReferenceLive>>,
     /// some request of the node ended with a remote or unreadable error.
     pub with_error: bool,
+    /// The children were asked and they did not come.
+    pub children_failed: bool,
 }
 
 /// result of reading a node.
@@ -81,6 +83,8 @@ pub enum EndTraversal {
     Cap,
     /// the total time ran out.
     Time,
+    /// Some children did not come, so what is below them is unknown.
+    Incomplete,
     /// a request expired: the application does not answer.
     WithoutResponse,
     /// the application was omitted by health and was not asked anything.
@@ -96,6 +100,7 @@ impl EndTraversal {
             Self::Depth => "profundidad",
             Self::Cap => "tope",
             Self::Time => "tiempo",
+            Self::Incomplete => "incompleto",
             Self::WithoutResponse => "sin_respuesta",
             Self::Omitted => "omitida",
         }
@@ -110,6 +115,10 @@ pub struct Traversal {
     pub reiterated_items: usize,
     /// nodes with children that were not descended into because of the depth limit.
     pub pruned: usize,
+    /// children of another application, which has a tree of its own.
+    pub external: usize,
+    /// nodes whose children did not come.
+    pub unread: usize,
     pub end_point: EndTraversal,
 }
 
@@ -121,7 +130,26 @@ impl Traversal {
             nodes: Vec::new(),
             reiterated_items: 0,
             pruned: 0,
+            external: 0,
+            unread: 0,
             end_point,
+        }
+    }
+
+    // The same traversal with why it ended.
+    fn ending(mut self, end_point: EndTraversal) -> Self {
+        self.end_point = end_point;
+        self
+    }
+
+    // Why a traversal without anything else to read ended.
+    const fn end_of_all(&self) -> EndTraversal {
+        if self.pruned > 0 {
+            EndTraversal::Depth
+        } else if self.unread > 0 {
+            EndTraversal::Incomplete
+        } else {
+            EndTraversal::CompleteItem
         }
     }
 }
@@ -133,36 +161,37 @@ pub fn traverse(
     mut read_from: impl FnMut(&ReferenceLive) -> Reading,
 ) -> Traversal {
     let startup_state = Instant::now();
+    let is_over = || startup_state.elapsed() >= limits.timeout_total;
     let mut traversal = Traversal::blank(EndTraversal::CompleteItem);
     let mut seen_items: HashSet<ReferenceLive> = HashSet::new();
     seen_items.insert(root.clone());
     let mut pending_items = vec![(root, 0_usize)];
     while let Some((reference, tier)) = pending_items.pop() {
         if traversal.nodes.len() >= limits.limit_nodes {
-            traversal.end_point = EndTraversal::Cap;
-            return traversal;
+            return traversal.ending(EndTraversal::Cap);
         }
-        if startup_state.elapsed() >= limits.timeout_total {
-            traversal.end_point = EndTraversal::Time;
-            return traversal;
+        if is_over() {
+            return traversal.ending(EndTraversal::Time);
         }
-        let index_card = match read_from(&reference) {
-            Reading::EntryRecord(index_card) => index_card,
-            Reading::WithoutResponse => {
-                traversal.end_point = EndTraversal::WithoutResponse;
-                return traversal;
-            }
+        let Reading::EntryRecord(index_card) = read_from(&reference) else {
+            // the last node only had what was left of the whole time
+            return traversal.ending(if is_over() {
+                EndTraversal::Time
+            } else {
+                EndTraversal::WithoutResponse
+            });
         };
-        let children = index_card.children.clone().unwrap_or_default();
+        let mut children = index_card.children.clone().unwrap_or_default();
+        traversal.unread += usize::from(index_card.children_failed);
+        let total = children.len();
+        children.retain(|child| child.bus == reference.bus);
+        traversal.external += total - children.len();
         traversal.nodes.push(NodeLive {
             tier,
             reference,
             index_card,
         });
-        if children.is_empty() {
-            continue;
-        }
-        if tier >= limits.depth {
+        if tier >= limits.depth && !children.is_empty() {
             traversal.pruned += 1;
             continue;
         }
@@ -175,10 +204,8 @@ pub fn traverse(
             }
         }
     }
-    if traversal.pruned > 0 {
-        traversal.end_point = EndTraversal::Depth;
-    }
-    traversal
+    let end_point = traversal.end_of_all();
+    traversal.ending(end_point)
 }
 
 #[cfg(target_os = "linux")]
@@ -216,7 +243,7 @@ pub(crate) fn queries_of_node(
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::node::read_node;
     use super::{
@@ -250,8 +277,11 @@ mod linux {
                 .and_then(|accessible_label| accessible_label.toolkit()),
         );
         let session = service.bus();
+        let start = Instant::now();
         let traversal = traverse(root, limits, |node| {
-            if let Ok(reading) = read_node(session, node, timeout_node, operation_mode) {
+            let left = limits.timeout_total.saturating_sub(start.elapsed());
+            let timeout = timeout_node.min(left);
+            if let Ok(reading) = read_node(session, node, timeout, operation_mode) {
                 replied |= matches!(reading, Reading::EntryRecord(_));
                 reading
             } else {
@@ -379,6 +409,47 @@ mod test_suite {
         });
         assert_eq!(routes(&r), [(0, "/a")]);
         assert_eq!((r.end_point, calls), (EndTraversal::WithoutResponse, 2));
+    }
+
+    // The children that did not come may be many, and those of another application are not of this.
+    #[test]
+    fn missing_children_leave_the_tree_incomplete() {
+        let read = |failed: bool| {
+            let reader = move |node: &ReferenceLive| {
+                let other = ReferenceLive {
+                    bus: ":1.2".to_owned(),
+                    file_path: "/other".to_owned(),
+                };
+                let is_root = node.file_path == "/a";
+                Reading::EntryRecord(TokenLive {
+                    children: is_root.then(|| vec![ref_("/b"), other]),
+                    children_failed: failed && !is_root,
+                    ..TokenLive::default()
+                })
+            };
+            traverse(ref_("/a"), limits(10, 100), reader)
+        };
+        let whole = read(false);
+        assert_eq!(routes(&whole), [(0, "/a"), (1, "/b")]);
+        assert_eq!(
+            (whole.external, whole.end_point),
+            (1, EndTraversal::CompleteItem)
+        );
+        assert_eq!(read(true).end_point, EndTraversal::Incomplete);
+    }
+
+    // The time of the last node ends with the one of the whole tree.
+    #[test]
+    fn a_slow_last_node_ends_by_time() {
+        let short = LimitsTraversal {
+            timeout_total: Duration::from_millis(20),
+            ..limits(10, 100)
+        };
+        let r = traverse(ref_("/a"), short, |_| {
+            std::thread::sleep(Duration::from_millis(30));
+            Reading::WithoutResponse
+        });
+        assert_eq!(r.end_point, EndTraversal::Time);
     }
 
     #[test]

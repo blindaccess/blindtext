@@ -19,6 +19,7 @@ use crate::connection::ConnectionUnix;
 use crate::faults::ErrorCable;
 use crate::masthead::{Header, MessageText};
 use crate::reception::{ErrorReception, Reception};
+use crate::unreadable_header::descriptors_in;
 
 /// Errors when reading messages or claiming their descriptors.
 #[derive(Debug, Error)]
@@ -195,12 +196,14 @@ enum Opened<'a> {
 }
 
 // Separate a message that only has to be left out from a stream that cannot be followed.
-fn open_message(bytes: &[u8], waiting: usize) -> Result<Opened<'_>, ErrorInput> {
+fn open_message(bytes: &[u8]) -> Result<Opened<'_>, ErrorInput> {
     let correspondence = match MessageText::decode_message(bytes) {
         Ok(correspondence) => correspondence,
         // The daemon starts the count of nested lists again in each structure, so it forwards
-        // signatures that are too deep here. Without descriptors nothing else can be out of step.
-        Err(ErrorCable::DepthListsExceeded) if waiting == 0 => return Ok(Opened::Unreadable(0)),
+        // signatures that are too deep here. Its descriptors go away with it, and no others.
+        Err(ErrorCable::DepthListsExceeded) => {
+            return Ok(Opened::Unreadable(descriptors_in(bytes)?));
+        }
         Err(error) => return Err(error.into()),
     };
     let data_fields = &correspondence.masthead().data_fields;
@@ -292,25 +295,41 @@ impl<'a> InputConnection<'a> {
         Ok(Reading::Bytes(outcome.bytes))
     }
 
+    // Skip a first message whose header never fits, and tell whether there was one.
+    fn skip_endless(&mut self) -> Result<bool, ErrorInput> {
+        let is_endless = self.reception.has_endless_header()?;
+        if is_endless {
+            // nobody can tell whether the descriptors that wait are of this message
+            self.descriptors.require_without_leftovers(0)?;
+            self.reception.discard_exceeded()?;
+        }
+        Ok(is_endless)
+    }
+
     /// If the first message is larger than the whole reception buffer and its header has already
     /// arrived, it passes that header to `procesar`, discards the descriptors it carries, and skips
     /// the message: bytes that have already arrived are forgotten, and those still missing are read
     /// and thrown away without being stored or allocating memory. The connection stays synchronized
     /// for the next message. Returns `None` if the first message fits or if part of its header is
-    /// missing.
+    /// missing. A header that is itself larger than the buffer never arrives whole, so nobody can
+    /// tell whose the message was, and `procesar` receives nothing.
     ///
     /// # Errors
-    /// Header or descriptor errors, which force cutting the connection.
+    /// Header or descriptor errors, which force cutting the connection. Descriptors that may be of a
+    /// message without a readable header cannot be given to anyone.
     pub fn skip_first_exceeded<R>(
         &mut self,
-        execute_processing: impl FnOnce(&Header<'_>) -> R,
+        execute_processing: impl FnOnce(Option<&Header<'_>>) -> R,
     ) -> Result<Option<R>, ErrorInput> {
+        if self.skip_endless()? {
+            return Ok(Some(execute_processing(None)));
+        }
         let Some((_, header_state)) = self.reception.first_exceeded()? else {
             return Ok(None);
         };
         let masthead = Header::decode_message(header_state)?;
         masthead.data_fields.validate_names()?;
-        let outcome = execute_processing(&masthead);
+        let outcome = execute_processing(Some(&masthead));
         let declared = masthead.data_fields.amount_descriptors();
         self.descriptors.drop_claimed(declared, self.negotiated)?;
         self.reception.discard_exceeded()?;
@@ -338,7 +357,7 @@ impl<'a> InputConnection<'a> {
         let Some(bytes) = self.reception.first_message()? else {
             return Ok(None);
         };
-        let (correspondence, declared) = match open_message(bytes, self.descriptors.quantity)? {
+        let (correspondence, declared) = match open_message(bytes)? {
             Opened::Readable(correspondence, declared) => (correspondence, declared),
             Opened::Unreadable(declared) => {
                 self.descriptors.drop_claimed(declared, self.negotiated)?;
@@ -445,6 +464,126 @@ mod test_suite {
         std::io::pipe().unwrap()
     }
 
+    /// Reads until the writers are gone, but not for ever: one that is still open is a leak.
+    fn read_whole(
+        reader: &mut std::io::PipeReader,
+        text: &mut String,
+    ) -> Result<(), Box<dyn Error>> {
+        let limit = Instant::now() + Duration::from_secs(5);
+        let mut bytes = Vec::new();
+        loop {
+            ffi_linux::wait_socket(&*reader, ffi_linux::InterestSocket::Reading, limit)?;
+            let mut part = [0_u8; 256];
+            let count = reader.read(&mut part)?;
+            if count == 0 {
+                text.push_str(std::str::from_utf8(&bytes)?);
+                return Ok(());
+            }
+            bytes.extend_from_slice(&part[..count]);
+        }
+    }
+
+    // A message that cannot be read goes away with its own descriptors, and the next one keeps its.
+    #[test]
+    fn an_unreadable_signature_takes_no_other_descriptor() -> Result<(), Box<dyn Error>> {
+        let mut unreadable = correspondence(1, None, &[0]);
+        // 33 lists one inside another fit in the place of a name
+        let deep = [b"a".repeat(33), b"y".to_vec()].concat();
+        unreadable = with_deep_signature(&unreadable, &deep);
+        for joined in [true, false] {
+            assert_eq!(text_after(&unreadable, joined)?, "own");
+        }
+        Ok(())
+    }
+
+    // Send a message that cannot be read, and give what arrives by the descriptor of the next one.
+    fn text_after(unreadable: &[u8], joined: bool) -> Result<String, Box<dyn Error>> {
+        let (connection, peer) = couple()?;
+        let (mut reader, writer) = cano();
+        let next = correspondence(2, Some(1), &[0]);
+        if joined {
+            send_with_descriptors(&peer, &[unreadable, &next].concat(), &[writer.as_fd()])?;
+        } else {
+            send_with_descriptors(&peer, unreadable, &[])?;
+            send_with_descriptors(&peer, &next, &[writer.as_fd()])?;
+        }
+        drop(writer);
+        let mut storage = [0_u8; 1024];
+        let mut input = InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut output: [Option<OwnedFd>; 1] = [None];
+        let left_out = following(&mut input, &connection, &mut output, |_| ());
+        assert!(left_out.is_err_and(|error| error.only_discard_a_message()));
+        let serial = |message: &crate::masthead::MessageText<'_>| message.masthead().fixed.serial;
+        assert_eq!(following(&mut input, &connection, &mut output, serial)?, 2);
+        let mut file = File::from(output[0].take().ok_or("the descriptor is gone")?);
+        file.write_all(b"own")?;
+        drop(file);
+        let mut text = String::new();
+        read_whole(&mut reader, &mut text)?;
+        Ok(text)
+    }
+
+    /// The same message, whose body has another signature.
+    fn with_deep_signature(message: &[u8], signature: &[u8]) -> Vec<u8> {
+        let start = message
+            .windows(6)
+            .position(|bytes| bytes == b"\x08\x01g\0\x01h");
+        let start = start.expect("the field of the signature");
+        let fields = u32::from_le_bytes(message[12..16].try_into().unwrap());
+        let mut fields = message[16..16 + usize::try_from(fields).unwrap()].to_vec();
+        let place = start - 16;
+        let mut field = b"\x08\x01g\0".to_vec();
+        field.push(u8::try_from(signature.len()).unwrap());
+        field.extend_from_slice(signature);
+        field.push(0);
+        let after = place + 7;
+        let rest = fields.split_off(after.min(fields.len()));
+        assert!(
+            rest.iter().all(|byte| *byte == 0),
+            "the signature is the last field"
+        );
+        fields.truncate(place);
+        fields.extend_from_slice(&field);
+        let mut changed = message[..12].to_vec();
+        changed.extend_from_slice(&u32::try_from(fields.len()).unwrap().to_le_bytes());
+        changed.extend_from_slice(&fields);
+        while !changed.len().is_multiple_of(8) {
+            changed.push(0);
+        }
+        changed.extend_from_slice(&message[message.len() - 4..]);
+        changed
+    }
+
+    // A header larger than the buffer is skipped, and the small messages around it arrive.
+    #[test]
+    fn an_endless_header_loses_no_other_message() -> Result<(), Box<dyn Error>> {
+        let (connection, mut peer) = couple()?;
+        let small = |serial| correspondence(serial, None, &[]);
+        let path = format!("/{}", "a".repeat(5000));
+        let mut large = vec![0_u8; 8192];
+        let fields = DataFields::event_signal(
+            crate::string::DirectoryPath::new_instance(path.as_bytes())?,
+            "org.blindtext.Interface",
+            "Pasar",
+            MethodSignature::EMPTIES,
+        );
+        let writer = WriterMessage::event_signal(&mut large, OrderBytes::Small, 2, &fields)?;
+        let large = writer.complete()?.to_vec();
+        peer.write_all(&[small(1), large[..16].to_vec()].concat())?;
+        let mut storage = [0_u8; 1024];
+        let mut input = InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let serial = |message: &crate::masthead::MessageText<'_>| message.masthead().fixed.serial;
+        assert_eq!(following(&mut input, &connection, &mut [], serial)?, 1);
+        assert!(input.with_first_message(&mut [], serial)?.is_none());
+        assert_eq!(
+            input.skip_first_exceeded(|header| header.is_none())?,
+            Some(true)
+        );
+        peer.write_all(&[large[16..].to_vec(), small(3)].concat())?;
+        assert_eq!(following(&mut input, &connection, &mut [], serial)?, 3);
+        Ok(())
+    }
+
     /// Reads until the input holds a complete message, and processes it.
     fn following<R>(
         input_entry: &mut InputConnection<'_>,
@@ -523,7 +662,7 @@ mod test_suite {
         drop(file_item);
         drop(output_writer);
         let mut spoken_text = String::new();
-        reader.read_to_string(&mut spoken_text)?;
+        read_whole(&mut reader, &mut spoken_text)?;
         assert_eq!(spoken_text, "hola");
         assert_eq!(input_entry.long_accumulated(), 0);
         Ok(())
@@ -808,7 +947,7 @@ mod test_suite {
         file_item.write_all(b"ok")?;
         drop((file_item, output_writer));
         let mut spoken_text = String::new();
-        reader.read_to_string(&mut spoken_text)?;
+        read_whole(&mut reader, &mut spoken_text)?;
         assert_eq!(spoken_text, "ok");
 
         let mut large: Vec<Option<OwnedFd>> = (0..70).map(|_| None).collect();

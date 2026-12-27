@@ -92,6 +92,10 @@ impl ReaderLoop {
         let Some(audit) = self.commands.audit.as_ref() else {
             return self.say_review_notice(ReviewNotice::Inactive, cause);
         };
+        // the new lines may not have the place yet, and another field may stand in its height
+        if audit.awaits_target() {
+            return self.say_review_notice(ReviewNotice::InProgress, cause);
+        }
         let Some(point) = audit.cursor.source_position(&audit.rows) else {
             return self.say_focus_notice(ReviewFocusNotice::OutsideView, cause);
         };

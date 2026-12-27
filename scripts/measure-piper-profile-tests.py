@@ -242,9 +242,13 @@ class ProfileMeasurementTests(unittest.TestCase):
         installed_voice = account / "data/blindtext/voces/es_AR-daniela-high"
         installed_runtime = account / ".local/lib/blindtext/libonnxruntime.so"
         installed_profile = account / "state/blindtext/voices/es_AR-daniela-high/hardware_profile.toml"
-        installed_files = [installed_runtime, installed_profile, *(
-            path for path in installed_voice.rglob("*") if path.is_file()
+        measured = installed_profile.with_name("measured.toml")
+        unit = account / ".config/systemd/user/blindtext-voice-check.service"
+        installed_files = [installed_runtime, installed_profile, measured, unit, *(
+            path for folder in (installed_voice, installed_runtime.with_name("daniela"))
+            for path in folder.rglob("*") if path.is_file()
         )]
+        self.assertIn("piper_benchmark", {path.name for path in installed_files})
         original_files = {path: path.read_bytes() for path in installed_files}
 
         # An input that changed after measurement must never reach the installed paths.
@@ -252,7 +256,8 @@ class ProfileMeasurementTests(unittest.TestCase):
         activation_command = [
             sys.executable, "-Es", "-B", str(package / "benchmark/install-voice-files.py"),
             str(package), str(installed_runtime.parent), str(installed_voice),
-            str(installed_profile.parent), str(installed_profile), str(binary),
+            str(installed_profile.parent), str(installed_profile),
+            str(account / ".config/systemd/user"), str(binary),
         ]
         package_runtime = package / "onnxruntime/libonnxruntime.so.1.31.1"
         for path in (package / "voz/es_AR-daniela-high.onnx.json", package_runtime):

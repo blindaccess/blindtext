@@ -67,6 +67,8 @@ pub(super) enum Need {
 /// Follows the objects of a selection and compares it with the one before.
 pub(super) struct Walk {
     levels: Vec<Level>,
+    /// The objects that gave their text and were left, with the question that gave their role.
+    left: Vec<(Question, TextFixed<CAPACITY_REFERENCE>)>,
     found: SelectedParts,
     known: SelectedParts,
     /// Characters that were not selected before, and characters that already were.
@@ -83,6 +85,7 @@ impl Walk {
     pub(super) fn new_item() -> Self {
         Self {
             levels: Vec::with_capacity(MAXIMUM_LEVELS),
+            left: Vec::new(),
             found: SelectedParts::new_item(),
             known: SelectedParts::new_item(),
             added: 0,
@@ -96,6 +99,7 @@ impl Walk {
     // Start with the selected part of the focus.
     pub(super) fn begin(&mut self, path: &str, range: RangeText) {
         self.levels.clear();
+        self.left.clear();
         self.found.clear();
         (self.added, self.kept, self.has_objects) = (0, 0, false);
         if !self.is_inside {
@@ -134,6 +138,26 @@ impl Walk {
             .filter_map(|level| Some((level.role?, level.path.as_str())))
     }
 
+    // The objects that were left, whose text is already written.
+    pub(super) fn left(&self) -> impl Iterator<Item = (Question, &str)> {
+        self.left.iter().map(|(role, path)| (*role, path.as_str()))
+    }
+
+    // Leave the object that is being read, but remember whose text it was.
+    fn leave(&mut self) {
+        if let Some(level) = self.levels.pop()
+            && let Some(role) = level.role
+        {
+            self.left.push((role, level.path));
+        }
+    }
+
+    fn leave_all(&mut self) {
+        while !self.levels.is_empty() {
+            self.leave();
+        }
+    }
+
     // The object that is being read.
     pub(super) fn path(&self) -> &str {
         self.levels.last().map_or("", |level| level.path.as_str())
@@ -148,7 +172,7 @@ impl Walk {
     pub(super) fn need<const N: usize>(&mut self, out: &mut TextFixed<N>) -> Need {
         if !self.found.is_complete() {
             // There are too many objects to follow, so the rest would change nothing.
-            self.levels.clear();
+            self.leave_all();
         }
         while let Some(level) = self.levels.last() {
             if level.next < level.end {
@@ -159,7 +183,7 @@ impl Walk {
                 return RangeText::new_item(level.next, end, end).map_or(Need::Nothing, Need::Text);
             }
             let is_block = level.is_block;
-            self.levels.pop();
+            self.leave();
             self.pass_mark(is_block, out);
         }
         Need::Nothing
@@ -173,21 +197,26 @@ impl Walk {
         };
         if text.is_empty() && is_inner && level.next == level.start {
             // The object gave nothing of the text that it says to have, so its mark stays.
-            self.levels.pop();
+            self.leave();
             self.pass_unreadable(out);
             return;
         }
         let (object, start) = (identity(level.path.as_str()), level.next);
-        let text = first_characters(text, level.end - start);
+        let is_wide = counts_in_utf16(text, level.end.min(start + PIECE) - start);
+        let text = if is_wide {
+            text
+        } else {
+            first_characters(text, level.end - start)
+        };
         let (before, rest) = text.split_at(text.find(OBJECT_REPLACEMENT).unwrap_or(text.len()));
         let is_mark = |character: &char| *character == OBJECT_REPLACEMENT;
         level.marks = rest.chars().take_while(is_mark).count();
-        level.next = start + before.chars().count();
+        level.next = start + before.chars().map(|it| width(it, is_wide)).sum::<usize>();
         if text.is_empty() {
             // The object has less text than what it said.
             level.next = level.end;
         }
-        self.compare(object, start, before, out);
+        self.compare(object, start, (before, is_wide), out);
     }
 
     // Read the selected part of the object of the mark, or go on if it has none.
@@ -215,7 +244,7 @@ impl Walk {
             && is_block
             && !is_last
         {
-            self.compare(object, place, "\n", out);
+            self.compare(object, place, ("\n", false), out);
         }
     }
 
@@ -223,7 +252,7 @@ impl Walk {
     pub(super) fn pass_unreadable<const N: usize>(&mut self, out: &mut TextFixed<N>) {
         self.has_objects = true;
         if let Some((object, place, _)) = self.pass() {
-            self.compare(object, place, UNREADABLE, out);
+            self.compare(object, place, (UNREADABLE, false), out);
         }
     }
 
@@ -241,12 +270,13 @@ impl Walk {
         ))
     }
 
-    // Write the characters that were not selected before.
+    // Write the characters that were not selected before. Their places are the ones of the
+    // application, which may count some of them as two.
     fn compare<const N: usize>(
         &mut self,
         object: u64,
         start: usize,
-        text: &str,
+        (text, is_wide): (&str, bool),
         out: &mut TextFixed<N>,
     ) {
         let mut end = start;
@@ -254,7 +284,9 @@ impl Walk {
             if self.count(object, end) && !out.trimmed() {
                 let _ = out.write_char(character);
             }
-            end += 1;
+            // the second half of a character comes and goes with the first one
+            self.kept += (width(character, is_wide) - 1) * usize::from(self.known.has(object, end));
+            end += width(character, is_wide);
         }
         self.note(object, start, end);
     }
@@ -278,7 +310,7 @@ impl Walk {
 
     // Stop before the end, and say so.
     pub(super) fn give_up(&mut self) {
-        self.levels.clear();
+        self.leave_all();
         self.has_objects = true;
         self.found.give_up();
     }
@@ -314,6 +346,17 @@ impl Walk {
         self.is_inside = false;
         self.plain = None;
     }
+}
+
+// Tell whether an application counts the characters outside the basic plane as two: only so is the
+// text as long as what was asked.
+fn counts_in_utf16(text: &str, asked: usize) -> bool {
+    text.chars().count() != asked && text.encode_utf16().count() == asked
+}
+
+// The places that a character takes in the text of an application.
+const fn width(character: char, is_wide: bool) -> usize {
+    if is_wide { character.len_utf16() } else { 1 }
 }
 
 // The beginning of a text, up to a number of characters.

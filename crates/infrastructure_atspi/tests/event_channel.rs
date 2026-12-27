@@ -70,16 +70,22 @@ fn cache_signals_and_owner_change_are_forwarded() {
 #[test]
 fn full_ring_preserves_latest_focus_and_counts_replacements() {
     let (mut emitter, mut receiver) = create_channel_events(2).unwrap();
-    let bytes = signal_event(OrderBytes::Small, &EventValue::default());
-    let correspondence = MessageText::decode_message(&bytes).unwrap();
-    for _ in 0..5 {
-        emitter.publish_value(&correspondence);
+    for path in ["/1", "/2", "/3", "/4", "/5"] {
+        let input_event = EventValue {
+            path: path.as_bytes(),
+            ..EventValue::default()
+        };
+        let bytes = signal_event(OrderBytes::Small, &input_event);
+        emitter.publish_value(&MessageText::decode_message(&bytes).unwrap());
     }
-    let mut arrived = 0;
-    while receiver.receive().is_some() {
-        arrived += 1;
+    let mut arrived = Vec::new();
+    while let Some(input_event) = receiver.receive() {
+        let correspondence = input_event.correspondence().unwrap();
+        let focus = decode_event(&correspondence).unwrap();
+        arrived.push(focus.accessible_object.file_path.to_owned());
     }
-    assert_eq!(arrived, 3);
+    // the last one is the focus now, whatever was lost before
+    assert_eq!(arrived, ["/1", "/2", "/5"]);
     assert_eq!((receiver.incoming(), receiver.discarded_items()), (5, 2));
 }
 
@@ -208,15 +214,24 @@ fn focus_with_huge_properties_preserves_reference() {
 fn wait_returns_when_another_thread_sends_an_event() {
     let (mut emitter, mut receiver) = create_channel_events(2).unwrap();
     let bytes = signal_event(OrderBytes::Small, &EventValue::default());
+    let (go, going) = std::sync::mpsc::channel();
     let threadlet = std::thread::spawn(move || {
+        going.recv().unwrap();
         std::thread::sleep(Duration::from_millis(50));
         emitter.publish_value(&MessageText::decode_message(&bytes).unwrap());
     });
+    // Nothing was there, so only the emitter ends the wait. An old permission ends one at once.
+    assert!(receiver.receive().is_none());
+    std::thread::park_timeout(Duration::ZERO);
     let startup_state = Instant::now();
     let upper_bound = startup_state + Duration::from_secs(5);
-    while receiver.receive().is_none() {
-        assert!(Instant::now() < upper_bound, "el evento no llegó");
+    go.send(()).unwrap();
+    loop {
         receiver.wait_until_ready(upper_bound);
+        if receiver.receive().is_some() {
+            break;
+        }
+        assert!(Instant::now() < upper_bound, "el evento no llegó");
     }
     assert!(startup_state.elapsed() < Duration::from_secs(4));
     threadlet.join().unwrap();

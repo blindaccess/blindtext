@@ -31,6 +31,7 @@ mod linux {
     type Outcome<T> = Result<T, Box<dyn Error>>;
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     const TIMEOUT: Duration = Duration::from_secs(5);
+    const STALLED: Duration = Duration::from_secs(20);
     const MESSAGES: u32 = 3000;
 
     /// One production end and the other, a test end.
@@ -49,6 +50,9 @@ mod linux {
         let (peer, _) = server.accept()?;
         assert!(connection.confirm_connection()?);
         std::fs::remove_file(&file_path)?;
+        // a side that stops does not hold the other one, nor the end of the test
+        peer.set_read_timeout(Some(STALLED))?;
+        peer.set_write_timeout(Some(STALLED))?;
         Ok((connection, peer))
     }
 
@@ -86,7 +90,7 @@ mod linux {
             LoopDbus::fire(configuration, connection, &input_entry, |_| {})?;
         let (begin_state, wait_start) = mpsc::channel::<()>();
         // The other end does not read until the socket fills; afterward it counts the messages.
-        let reader = thread::spawn(move || -> Result<(u32, UnixStream), String> {
+        let reader = thread::spawn(move || -> Result<(Vec<u32>, UnixStream), String> {
             wait_start.recv().map_err(|e| e.to_string())?;
             let mut delivered_value = vec![0_u8; 16384];
             let mut reception = Reception::new_instance(&mut delivered_value);
@@ -106,11 +110,8 @@ mod linux {
                         .map_err(|e| e.to_string())?;
                 }
             }
-            seen_items.sort_unstable();
-            seen_items.dedup();
-            let count_value = u32::try_from(seen_items.len()).map_err(|e| e.to_string())?;
             // The socket stays open until the loop stops.
-            Ok((count_value, couple))
+            Ok((seen_items, couple))
         });
 
         let destination = format!("org.blindtext.{}", "Largo".repeat(40));
@@ -118,7 +119,7 @@ mod linux {
             destination: Some(&destination),
             file_path: DirectoryPath::new_instance(b"/org/blindtext")?,
         };
-        let mut full_seen = false;
+        let mut accepted = Vec::with_capacity(MESSAGES as usize);
         let upper_bound = Instant::now() + Duration::from_secs(20);
         let mut delivered_items = 0;
         while delivered_items < MESSAGES {
@@ -129,13 +130,11 @@ mod linux {
                         .map(<[u8]>::len)
                 });
             match outcome {
-                Ok(_) => delivered_items += 1,
-                // A full order ring is the signal that the socket accepts no more.
+                Ok(identifier) => {
+                    accepted.push(identifier.serial());
+                    delivered_items += 1;
+                }
                 Err(ErrorLoop::CommandsFull) if Instant::now() < upper_bound => {
-                    if !full_seen {
-                        full_seen = true;
-                        begin_state.send(())?;
-                    }
                     thread::sleep(Duration::from_millis(1));
                 }
                 Err(error) => {
@@ -145,11 +144,14 @@ mod linux {
                 }
             }
         }
-        assert!(full_seen, "el socket debía llenarse antes de leer");
-        let (counted_items, couple) = reader.join().map_err(|_| "pánico en el lector")??;
+        // All of them are far more than what a socket that nobody reads takes, so the loop had to
+        // stop in the middle.
+        thread::sleep(Duration::from_millis(50));
+        begin_state.send(())?;
+        let (arrived, couple) = reader.join().map_err(|_| "pánico en el lector")??;
         client.shut()?;
         assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
-        assert_eq!(counted_items, MESSAGES);
+        assert_eq!(arrived, accepted);
         drop(couple);
         // The requests with no reply all ended with an error on close.
         let collected_items = collect_until_the_shutdown(&mut client)?;

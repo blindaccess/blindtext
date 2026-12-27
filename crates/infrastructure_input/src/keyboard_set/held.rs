@@ -108,6 +108,11 @@ impl HeldKeys {
         self.codes.contains(&code)
     }
 
+    /// Whether every key is up, and nothing was lost.
+    pub(super) const fn is_idle(&self) -> bool {
+        self.codes.is_empty() && !self.is_dropping
+    }
+
     /// Releases the keys that are no longer down.
     pub(super) fn release_absent(&mut self, is_down: impl Fn(u16) -> bool) -> Vec<KeyChange> {
         let absent = self.codes.extract_if(.., |code| !is_down(*code));
@@ -162,7 +167,7 @@ pub(super) fn last_changes(mut held: HeldKeys, events: &[EventInputRaw]) -> Vec<
 }
 
 /// The time of an event; a negative one never comes from the monotonic clock.
-fn time(event: EventInputRaw) -> Duration {
+pub(super) fn time(event: EventInputRaw) -> Duration {
     let seconds = u64::try_from(event.seconds).unwrap_or(0);
     let microseconds = u64::try_from(event.microseconds).unwrap_or(0);
     Duration::from_secs(seconds) + Duration::from_micros(microseconds)

@@ -349,14 +349,6 @@
     },
     {
       "regla": "complejidad",
-      "archivo": "crates/infraestructura_dbus/src/autenticacion_conexion.rs",
-      "sujeto": "pruebas::rechaza_un_guid_distinto_al_de_la_direccion::closure@1",
-      "medida": 11,
-      "tope": 10,
-      "linea": 511
-    },
-    {
-      "regla": "complejidad",
       "archivo": "crates/infraestructura_dbus/src/direccion.rs",
       "sujeto": "::decodificar_guid@1",
       "medida": 18,
@@ -526,14 +518,6 @@
     {
       "regla": "complejidad",
       "archivo": "crates/infraestructura_dbus/tests/bus_real.rs",
-      "sujeto": "linux::responder_tarde@1",
-      "medida": 12,
-      "tope": 10,
-      "linea": 610
-    },
-    {
-      "regla": "complejidad",
-      "archivo": "crates/infraestructura_dbus/tests/bus_real.rs",
       "sujeto": "linux::verificar_propiedades_bus@1",
       "medida": 17,
       "tope": 10,
@@ -578,14 +562,6 @@
       "medida": 19,
       "tope": 10,
       "linea": 223
-    },
-    {
-      "regla": "complejidad",
-      "archivo": "crates/infraestructura_dbus/tests/lazo_local.rs",
-      "sujeto": "linux::las_escrituras_parciales_llegan_completas_y_en_orden::closure@2",
-      "medida": 11,
-      "tope": 10,
-      "linea": 82
     },
     {
       "regla": "complejidad",
@@ -1440,28 +1416,6 @@
       "medida": 2,
       "tope": 1,
       "linea": 51,
-      "excepcion": true,
-      "motivo": "Renombrado mecánico al inglés: nombres más largos sin cambio de lógica",
-      "decision": "docs/decisiones/0103-topes-del-renombrado-al-ingles.md"
-    },
-    {
-      "regla": "duplicacion",
-      "archivo": "crates/infrastructure_atspi/tests/common/private_bus.rs",
-      "sujeto": "impl BusPrivate::new_item@1:4328cb2ec1aab98a7848006fb6205211128169b176ac3ddd42fbc3c9ea064457",
-      "medida": 2,
-      "tope": 1,
-      "linea": 15,
-      "excepcion": true,
-      "motivo": "Renombrado mecánico al inglés: nombres más largos sin cambio de lógica",
-      "decision": "docs/decisiones/0103-topes-del-renombrado-al-ingles.md"
-    },
-    {
-      "regla": "duplicacion",
-      "archivo": "crates/infrastructure_atspi/tests/session_batch.rs",
-      "sujeto": "linux::impl BusPrivate::new_item@1:4328cb2ec1aab98a7848006fb6205211128169b176ac3ddd42fbc3c9ea064457",
-      "medida": 2,
-      "tope": 1,
-      "linea": 35,
       "excepcion": true,
       "motivo": "Renombrado mecánico al inglés: nombres más largos sin cambio de lógica",
       "decision": "docs/decisiones/0103-topes-del-renombrado-al-ingles.md"
@@ -3176,14 +3130,6 @@
     },
     {
       "regla": "lineas_funcion",
-      "archivo": "crates/infraestructura_atspi/tests/lote.rs",
-      "sujeto": "::las_siete_consultas_completan_un_objeto_desconocido@1",
-      "medida": 87,
-      "tope": 50,
-      "linea": 67
-    },
-    {
-      "regla": "lineas_funcion",
       "archivo": "crates/infraestructura_atspi/tests/reconexion.rs",
       "sujeto": "linux::el_servicio_reconecta_con_la_direccion_nueva_y_vacia_el_espejo@1",
       "medida": 60,
@@ -3253,14 +3199,6 @@
       "medida": 71,
       "tope": 50,
       "linea": 1024
-    },
-    {
-      "regla": "lineas_funcion",
-      "archivo": "crates/infraestructura_dbus/tests/bus_real.rs",
-      "sujeto": "linux::responder_tarde@1",
-      "medida": 54,
-      "tope": 50,
-      "linea": 610
     },
     {
       "regla": "lineas_funcion",
@@ -3464,17 +3402,6 @@
       "medida": 58,
       "tope": 50,
       "linea": 478,
-      "excepcion": true,
-      "motivo": "Renombrado mecánico al inglés: nombres más largos sin cambio de lógica",
-      "decision": "docs/decisiones/0103-topes-del-renombrado-al-ingles.md"
-    },
-    {
-      "regla": "lineas_funcion",
-      "archivo": "crates/infrastructure_dbus/src/event_loop.rs",
-      "sujeto": "impl LoopDbus::iteration_loop@1",
-      "medida": 53,
-      "tope": 50,
-      "linea": 374,
       "excepcion": true,
       "motivo": "Renombrado mecánico al inglés: nombres más largos sin cambio de lógica",
       "decision": "docs/decisiones/0103-topes-del-renombrado-al-ingles.md"

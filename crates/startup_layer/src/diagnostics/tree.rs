@@ -209,6 +209,8 @@ mod linux {
                 ("nodos", number(traversal.nodes.len())),
                 ("podados", number(traversal.pruned)),
                 ("repetidos", number(traversal.reiterated_items)),
+                ("externos", number(traversal.external)),
+                ("sin_leer", number(traversal.unread)),
             ],
         )?;
         if traversal.end_point != EndTraversal::Omitted {
@@ -420,6 +422,7 @@ mod linux {
         summaries: &[SummaryApplication],
         quantity: usize,
     ) -> Outcome {
+        let (mut asked, mut answered) = (0, 0);
         for summary in summaries.iter().filter(|r| r.loading.is_ok()) {
             let objectives: Vec<String> = {
                 let mirror = service.mirror();
@@ -439,14 +442,19 @@ mod linux {
             };
             for file_path in objectives {
                 for repetition in 1..=2 {
-                    super::batch_line::print_batch(
+                    asked += 1;
+                    answered += usize::from(super::batch_line::print_batch(
                         output_result,
                         service,
                         (&summary.bus, &file_path),
                         repetition,
-                    )?;
+                    )?);
                 }
             }
+        }
+        // a run without a single answer has measured nothing
+        if asked > 0 && answered == 0 {
+            return Err(texts::NO_BATCH_ANSWERED.into());
         }
         Ok(())
     }

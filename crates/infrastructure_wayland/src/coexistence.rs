@@ -11,15 +11,16 @@
 
 use std::os::unix::fs::MetadataExt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread::Thread;
 use std::time::{Duration, Instant};
 
-use concurrency::{Consumer, ErrorCreationRing, Producer, Reading, create_ring};
+use concurrency::{Consumer, ErrorCreationRing, Reading, create_ring};
 use infrastructure_dbus::{
     ClientLoop, ConfigurationLoop, ConnectionUnix, EndRequest, ErrorAuthenticationConnection,
-    ErrorConnection, ErrorLoop, ErrorOwner, ErrorResponse, InputConnection, LoopDbus, MessageText,
-    OrderBytes, Reception, RequestBus, ThreadLoop, authenticate_connection, decode_change_owner,
-    decode_response_name_has_owner,
+    ErrorConnection, ErrorLoop, ErrorOwner, ErrorResponse, IdentifierRequest, InputConnection,
+    LoopDbus, MessageText, OrderBytes, Reception, RequestBus, ThreadLoop, authenticate_connection,
+    decode_change_owner, decode_response_name_has_owner,
 };
 use thiserror::Error;
 
@@ -84,16 +85,102 @@ pub enum ErrorWatcher {
     Ring(#[from] ErrorCreationRing),
 }
 
+/// The context of the subscription to the copies, when it is asked again.
+const RULE_CONTEXT: u64 = 7;
+/// Pause before asking again for a subscription that the bus refused.
+const PAUSE_OF_RULE: Duration = Duration::from_secs(5);
+
+/// The time of the last copy. A burst of them only leaves the last one, which is the one that says
+/// whether something was copied after a key.
+struct LastCopy {
+    since: Instant,
+    /// Nanoseconds since then, or zero before the first copy.
+    after: AtomicU64,
+}
+
+impl LastCopy {
+    fn new() -> Self {
+        Self {
+            since: Instant::now(),
+            after: AtomicU64::new(0),
+        }
+    }
+
+    fn note(&self, now: Instant) {
+        let after = now.saturating_duration_since(self.since).as_nanos();
+        let after = u64::try_from(after).unwrap_or(u64::MAX).max(1);
+        self.after.store(after, Ordering::Release);
+    }
+
+    fn look(&self) -> Option<Instant> {
+        let after = self.after.load(Ordering::Acquire);
+        (after > 0)
+            .then(|| self.since.checked_add(Duration::from_nanos(after)))
+            .flatten()
+    }
+}
+
+/// The subscription to the copies, which the bus may refuse for a while.
+enum CopyRule {
+    Kept,
+    Asked(IdentifierRequest),
+    Refused { ask_at: Instant },
+}
+
 /// The session bus connection that delivers notices on the loop's thread.
 pub struct Watcher {
     client: ClientLoop,
     threadlet: Option<ThreadLoop>,
     reader_replaced: Arc<AtomicBool>,
     other: Arc<OtherReader>,
+    copies: Arc<LastCopy>,
+    copy_rule: CopyRule,
     control_commands: Consumer<ReaderControlAction>,
 }
 
 impl Watcher {
+    /// When something was copied for the last time.
+    #[must_use]
+    pub fn last_copy(&self) -> Option<Instant> {
+        self.copies.look()
+    }
+
+    /// Whether the bus has closed the connection.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.client.is_closed()
+    }
+
+    /// Asks again, without waiting, for the subscription to the copies that the bus refused.
+    pub fn keep_copies_watched(&mut self) {
+        match self.copy_rule {
+            CopyRule::Kept => {}
+            CopyRule::Refused { ask_at } if Instant::now() < ask_at => {}
+            CopyRule::Refused { .. } => {
+                let asked =
+                    self.client
+                        .send_request(RULE_CONTEXT, Some(TIMEOUT), |buffer, serial| {
+                            RequestBus::AddMatch(clipboard::RULE)
+                                .author(buffer, OrderBytes::Small, serial)
+                                .map(<[u8]>::len)
+                        });
+                self.copy_rule = asked.map_or_else(|_| CopyRule::refused(), CopyRule::Asked);
+            }
+            CopyRule::Asked(id) => {
+                let mut end = None;
+                self.client.collect_if(
+                    |context| context == RULE_CONTEXT,
+                    |answer| end = (answer.identifier() == id).then(|| answer.end_point()),
+                );
+                match end {
+                    None => {}
+                    Some(EndRequest::Response) => self.copy_rule = CopyRule::Kept,
+                    Some(_) => self.copy_rule = CopyRule::refused(),
+                }
+            }
+        }
+    }
+
     // Pass one accepted command to the reader without blocking its loop.
     pub fn next_control(&mut self) -> Option<ReaderControlAction> {
         if let Reading::Element(command) = self.control_commands.receive() {
@@ -171,6 +258,14 @@ impl Drop for Watcher {
     }
 }
 
+impl CopyRule {
+    fn refused() -> Self {
+        Self::Refused {
+            ask_at: Instant::now() + PAUSE_OF_RULE,
+        }
+    }
+}
+
 /// The result of the request that corresponds to `contexto`; if this one is finished, it is its
 /// own.
 pub(crate) fn resolve_value<R>(
@@ -226,12 +321,12 @@ pub(crate) fn connect_bus<'a>(
 }
 
 /// Connects to the session bus, subscribes to owner changes and finds out whether Orca is running
-/// now. Each clipboard change goes to `clipboard_changes`.
+/// now. What happens in the bus wakes `reader`, which may not be the thread that connects.
 ///
 /// # Errors
 /// The session bus is missing, the connection or authentication fails, or the bus rejects the
 /// subscription.
-pub fn watch(clipboard_changes: Producer<Instant>) -> Result<Watcher, ErrorWatcher> {
+pub fn watch(reader: &Thread) -> Result<Watcher, ErrorWatcher> {
     let addresses =
         std::env::var("DBUS_SESSION_BUS_ADDRESS").map_err(|_| ErrorWatcher::WithoutBus)?;
     let mut storage = vec![0_u8; BYTES_AUTHENTICATION];
@@ -239,48 +334,56 @@ pub fn watch(clipboard_changes: Producer<Instant>) -> Result<Watcher, ErrorWatch
     // Keep the replacement signal independent of the event ring capacity.
     let reader_replaced = Arc::new(AtomicBool::new(false));
     let other = Arc::new(OtherReader::default());
+    let copies = Arc::new(LastCopy::new());
     let (commands, control_commands) = create_ring(reader_control::CONTROL_CAPACITY)?;
     let (threadlet, client) = LoopDbus::fire_with_methods(
         ConfigurationLoop::default(),
         connection,
         &input_entry,
         notify_changes(
-            clipboard_changes,
+            reader.clone(),
+            Arc::clone(&copies),
             Arc::clone(&reader_replaced),
             Arc::clone(&other),
         ),
-        reader_control::ReaderControl::new(commands),
+        reader_control::ReaderControl::new(commands, reader.clone()),
     )?;
     let mut watcher = Watcher {
         client,
         threadlet: Some(threadlet),
         reader_replaced,
         other,
+        copies,
+        copy_rule: CopyRule::Kept,
         control_commands,
     };
     watcher.invoke(2, RequestBus::Hello, |_| Ok(()))?;
     watcher.invoke(3, RequestBus::AddMatch(RULE), |_| Ok(()))?;
     watcher.ask_orca()?;
-    let _ = watcher.invoke(3, RequestBus::AddMatch(clipboard::RULE), |_| Ok(()));
-    watcher.client.register_consumer(std::thread::current());
+    if watcher
+        .invoke(3, RequestBus::AddMatch(clipboard::RULE), |_| Ok(()))
+        .is_err()
+    {
+        watcher.copy_rule = CopyRule::refused();
+    }
+    watcher.client.register_consumer(reader.clone());
     Ok(watcher)
 }
 
 /// The signal function: notes each change that matters and wakes the reader.
 fn notify_changes(
-    mut clipboard_changes: Producer<Instant>,
+    screen_reader: Thread,
+    copies: Arc<LastCopy>,
     reader_replaced: Arc<AtomicBool>,
     other: Arc<OtherReader>,
 ) -> impl FnMut(&MessageText<'_>) + Send + 'static {
-    let screen_reader = std::thread::current();
     move |event_signal| {
         if reader_ownership::lost_reader_name(event_signal) {
             reader_replaced.store(true, Ordering::Release);
             screen_reader.unpark();
         }
         if clipboard::notifies_change(event_signal) {
-            // One that does not fit is one more of a burst.
-            let _ = clipboard_changes.transmit_message(Instant::now());
+            copies.note(Instant::now());
             screen_reader.unpark();
         } else if let Ok(Some(change)) = decode_change_owner(event_signal)
             && other.note(&change)
@@ -290,13 +393,21 @@ fn notify_changes(
     }
 }
 
-/// Creates the clipboard change ring: the producer goes to the watcher and the consumer to the
-/// loop.
-///
-/// # Errors
-/// No memory for the ring.
-pub fn ring_of_notifications(
-    buffer_capacity: usize,
-) -> Result<(Producer<Instant>, Consumer<Instant>), ErrorCreationRing> {
-    create_ring(buffer_capacity)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // However many copies come before anyone looks, the time is the one of the last.
+    #[test]
+    fn a_burst_of_copies_leaves_the_last_one() {
+        let copies = LastCopy::new();
+        assert_eq!(copies.look(), None);
+        let start = copies.since;
+        for copy in 1..100 {
+            copies.note(start + Duration::from_millis(copy));
+        }
+        assert_eq!(copies.look(), Some(start + Duration::from_millis(99)));
+        copies.note(start);
+        assert!(copies.look().is_some());
+    }
 }

@@ -4,7 +4,7 @@
 //! replies with borrowed views.
 
 use crate::faults::ErrorCable;
-use crate::input_value::{Alternative, Amount, Dictionary};
+use crate::input_value::{Alternative, Dictionary};
 use crate::masthead::{DataFields, MessageText};
 use crate::order::OrderBytes;
 use crate::outgoing_message::WriterMessage;
@@ -110,19 +110,14 @@ impl DestinationProperties<'_> {
 }
 
 /// Walks the body of a freshly built `Set`: the whole struct with `saltar`, which detects what is
-/// missing or extra, and the variant's contents, which detect a malformed value.
+/// missing or extra, and then every value inside it, which detects a malformed one.
 fn check_value_written(bytes: &[u8]) -> Result<(), ErrorCable> {
     let correspondence = MessageText::decode_message(bytes)?;
     let mut input_values = correspondence.input_values();
     while let Some(jump) = input_values.bypass() {
         jump?;
     }
-    for input_value in correspondence.input_values() {
-        if let Amount::Alternative(variant) = input_value? {
-            variant.input_value()?;
-        }
-    }
-    Ok(())
+    correspondence.validate_input()
 }
 
 /// Reply to `Properties.Get`: the variant with the value, still undecoded.

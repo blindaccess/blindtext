@@ -87,6 +87,10 @@ impl EventRaw {
                 let whole = text.filter(|text| text.len() <= BYTES_SHORTENED_TEXT);
                 Self::rewrite(correspondence, &input_event, whole)
             }
+            // A state is whole in its detail and its number.
+            ("Object" | "Window", "StateChanged") => {
+                Self::rewrite(correspondence, &input_event, None)
+            }
             _ => None,
         }
     }

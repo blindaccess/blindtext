@@ -376,7 +376,12 @@ const fn repetition<'a>(keycaps: &'a [u32], alone: &'a [u32]) -> ConfigurationRe
 fn repeated_keys(mask: u32) -> Vec<u32> {
     let mut symbols: Vec<u32> = domain::SHORTCUTS_READER
         .iter()
-        .filter(|shortcut| shortcut.mask == mask && shortcut.reader_command.accepts_repetition())
+        .filter(|shortcut| {
+            // the service only lets the second one go on in a table
+            let goes_on = shortcut.reader_command.accepts_repetition()
+                || shortcut.symbol == domain::KEY_SAY_ALL;
+            shortcut.mask == mask && goes_on
+        })
         .map(|shortcut| shortcut.symbol)
         .collect();
     symbols.sort_unstable();

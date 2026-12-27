@@ -134,6 +134,7 @@ mod benchmark {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    benchmark::run()?;
-    Ok(())
+    return benchmark::run();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    Err("the voices are only measured on Linux and macOS".into())
 }

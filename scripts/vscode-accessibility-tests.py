@@ -3,6 +3,7 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -78,6 +79,16 @@ class Helper(unittest.TestCase):
             (home / ".vscode" / "argv.json").write_text("[1, 2]", encoding="utf-8")
             self.assertEqual(self.run_action(home, "enable"), 1)
             self.assertEqual((home / ".vscode" / "argv.json").read_text(), "[1, 2]")
+
+    # A pipe in the place of the settings must not hold the installation.
+    def test_a_pipe_is_not_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            settings = home / ".config" / "Code" / "User" / "settings.json"
+            settings.parent.mkdir(parents=True)
+            os.mkfifo(settings)
+            self.assertEqual(self.run_action(home, "enable"), 1)
+            self.assertTrue(settings.is_fifo())
 
     def test_strings_with_comment_markers_survive(self):
         text = '{"url": "http://example.com/*x*/", "a": [1,], "b": "x,}",}'

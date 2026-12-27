@@ -90,6 +90,7 @@ fn query_children(
         index_card.with_error |= !fetched_value;
     })?;
     index_card.with_error |= summary.failed_items > 0;
+    index_card.children_failed = index_card.children.is_none();
     Ok(summary.expired_items == 0)
 }
 

@@ -1,15 +1,14 @@
 use std::error::Error;
 use std::fmt::Write as _;
-use std::time::Instant;
 
 use domain::{CharacterFormat, ClassAnnouncement, ObjectId, RangeText};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{
     RequestAttributesCharacter, SegmentFormat, StateAttributesCharacter,
 };
-use infrastructure_speech::ErrorEngineSpeech;
 use messages::character_attributes::{unavailable, write_character_format};
 
+use super::source_items::unsaid::Scope;
 use super::{ReaderLoop, reverberation::focus_allows_reading};
 
 #[derive(Clone, Copy)]
@@ -195,7 +194,7 @@ impl ReaderLoop {
                 if self.phrase.is_empty() {
                     return Ok(());
                 }
-                self.say_change_of_format(search_query.cause)
+                self.say_change_of_format(search_query.navigation_target)
             }
         }
     }
@@ -207,24 +206,12 @@ impl ReaderLoop {
         }
     }
 
-    fn say_change_of_format(&mut self, cause: u32) -> Result<(), Box<dyn Error>> {
-        self.voice.assign_cause(cause);
-        match super::super::speech_output::announce(
-            &mut self.voice,
-            self.phrase.as_str(),
-            ClassAnnouncement::ContinuationFocus,
-        ) {
-            Ok(()) => {
-                self.journal.note(cause, self.phrase.as_str());
-                self.last_order = Instant::now();
-            }
-            Err(ErrorEngineSpeech::QueueFull) => self.counters.rejections_queue += 1,
-            Err(ErrorEngineSpeech::TextLong | ErrorEngineSpeech::TextWithNul) => {
-                self.counters.declined_items += 1;
-            }
-            Err(error) => return Err(error.into()),
-        }
-        Ok(())
+    // Say a change after what sounds. Without room it waits, while the focus is the same.
+    fn say_change_of_format(&mut self, object: ObjectId) -> Result<(), Box<dyn Error>> {
+        let phrase = self.phrase;
+        let scope = Scope::Object(object);
+        self.speak_in(scope, phrase.as_str(), ClassAnnouncement::ContinuationFocus)
+            .map(|_| ())
     }
 
     pub(super) fn cancel_attributes_character(&mut self) {

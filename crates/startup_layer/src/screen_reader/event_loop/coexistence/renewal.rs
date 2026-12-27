@@ -4,19 +4,30 @@
 //! name, and nobody would tell the user.
 
 use std::error::Error;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 
 use infrastructure_wayland::coexistence::{ReaderOwnershipError, Watcher};
 
 use super::ReaderLoop;
 use super::retry::KeyboardRetry;
-use crate::screen_reader::reader_start::connect;
+use crate::screen_reader::reader_start::{SessionLink, connect};
+
+/// How an attempt ended.
+enum Attempt {
+    Connected(Box<SessionLink>),
+    /// Two readers must not speak at once, and the other one started later.
+    Replaced,
+    Failed,
+}
 
 /// The wait for the next attempt, and what another reader did in the meantime.
 #[derive(Default)]
 pub(in super::super) struct BusRenewal {
     retry: Option<KeyboardRetry>,
     replaced: bool,
+    /// The attempt that another thread makes. A bus may take seconds, and the keys do not wait.
+    under_way: Option<Receiver<Attempt>>,
 }
 
 impl BusRenewal {
@@ -34,6 +45,46 @@ impl BusRenewal {
         retry.attempt(now);
         !self.replaced
     }
+
+    // Connect in another thread, which wakes this one at the end.
+    fn start(&mut self, has_name: bool) {
+        let (ended, under_way) = channel();
+        let reader = std::thread::current();
+        let connecting = std::thread::Builder::new().name("session_bus".to_owned());
+        let started = connecting.spawn(move || {
+            let attempt = match connect(&reader) {
+                None => Attempt::Failed,
+                Some(mut link) if has_name => match link.watcher.claim_reader(false) {
+                    Ok(()) => Attempt::Connected(Box::new(link)),
+                    Err(ReaderOwnershipError::AlreadyOwned) => Attempt::Replaced,
+                    Err(_) => Attempt::Failed,
+                },
+                Some(link) => Attempt::Connected(Box::new(link)),
+            };
+            let _ = ended.send(attempt);
+            reader.unpark();
+        });
+        self.under_way = started.is_ok().then_some(under_way);
+    }
+
+    // Take the connection of an attempt that has ended well.
+    fn take_link(&mut self) -> Option<SessionLink> {
+        let attempt = match self.under_way.as_ref()?.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Attempt::Failed,
+            Ok(attempt) => attempt,
+        };
+        self.under_way = None;
+        match attempt {
+            Attempt::Connected(link) => {
+                self.retry = None;
+                return Some(*link);
+            }
+            Attempt::Replaced => self.replaced = true,
+            Attempt::Failed => {}
+        }
+        None
+    }
 }
 
 impl super::Coexistence {
@@ -50,20 +101,13 @@ impl ReaderLoop {
         let Some(coexistence) = self.coexistence.as_mut() else {
             return Ok(());
         };
-        if !coexistence.renewal.starts_attempt(Instant::now()) {
-            return Ok(());
+        let renewal = &mut coexistence.renewal;
+        if renewal.under_way.is_none() && renewal.starts_attempt(Instant::now()) {
+            renewal.start(coexistence.has_name);
         }
-        let Some(mut link) = connect() else {
+        let Some(link) = renewal.take_link() else {
             return Ok(());
         };
-        if coexistence.has_name
-            && let Err(error) = link.watcher.claim_reader(false)
-        {
-            // Two readers must not speak at once, and the other one started later.
-            coexistence.renewal.replaced = matches!(error, ReaderOwnershipError::AlreadyOwned);
-            return Ok(());
-        }
-        coexistence.renewal.retry = None;
         coexistence.link = Some(link);
         // The answers to the previous connection will not come.
         coexistence.reading = None;
@@ -78,6 +122,18 @@ mod test_suite {
     use std::time::Duration;
 
     use super::*;
+
+    // The reader goes on while a bus does not answer, and takes the end of the attempt later.
+    #[test]
+    fn an_attempt_is_taken_when_it_ends() {
+        let mut renewal = BusRenewal::default();
+        let (ended, under_way) = channel();
+        renewal.under_way = Some(under_way);
+        assert!(renewal.take_link().is_none() && renewal.under_way.is_some());
+        ended.send(Attempt::Replaced).unwrap();
+        assert!(renewal.take_link().is_none());
+        assert!(renewal.replaced && renewal.under_way.is_none());
+    }
 
     // One loss starts one series of attempts, and a newer reader ends them.
     #[test]

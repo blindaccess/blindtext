@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
-use std::thread::{self, Thread};
+use std::thread::Thread;
 
 use concurrency::Producer;
 use domain::TextFixed;
@@ -52,20 +52,35 @@ pub enum ReaderControlAction {
     ReloadPreferences,
 }
 
-// Hold commands until the caller's acknowledgement has left the socket queue.
+// Hold each command until the caller's acknowledgement has left the socket queue.
 pub(super) struct ReaderControl {
     commands: Producer<ReaderControlAction>,
-    waiting: VecDeque<ReaderControlAction>,
+    /// Each command with how many acknowledgements have to go out before it, its own included.
+    waiting: VecDeque<(usize, ReaderControlAction)>,
+    /// Acknowledgements in the socket queue.
+    queued: usize,
     reader_thread: Thread,
 }
 
 impl ReaderControl {
     // Share a fixed command budget with the reader thread.
-    pub(super) fn new(commands: Producer<ReaderControlAction>) -> Self {
+    pub(super) fn new(commands: Producer<ReaderControlAction>, reader_thread: Thread) -> Self {
         Self {
             commands,
             waiting: VecDeque::with_capacity(CONTROL_CAPACITY),
-            reader_thread: thread::current(),
+            queued: 0,
+            reader_thread,
+        }
+    }
+
+    // Give the reader the commands that wait for no other acknowledgement.
+    fn publish(&mut self) {
+        let mut is_new = false;
+        while let Some((_, action)) = self.waiting.pop_front_if(|(before, _)| *before == 0) {
+            is_new |= self.commands.transmit_message(action).is_ok();
+        }
+        if is_new {
+            self.reader_thread.unpark();
         }
     }
 }
@@ -99,19 +114,22 @@ impl MethodResponder for ReaderControl {
             response => response,
         };
         let length = write_reply(output, serial, header.fixed.serial, sender, reply)?;
-        self.waiting.extend(action);
+        // A caller that wants no answer gets none, so its command only waits for the others.
+        let is_silent = header.fixed.option_flags.includes(Flags::WITHOUT_RESPONSE);
+        self.queued += usize::from(!is_silent);
+        self.waiting
+            .extend(action.map(|action| (self.queued, action)));
+        self.publish();
         Ok(length)
     }
 
     // A lifecycle command can now close the connection without dropping its reply.
-    fn replies_flushed(&mut self) {
-        if self.waiting.is_empty() {
-            return;
+    fn replies_sent(&mut self, count: usize) {
+        self.queued = self.queued.saturating_sub(count);
+        for (before, _) in &mut self.waiting {
+            *before = before.saturating_sub(count);
         }
-        for action in self.waiting.drain(..) {
-            let _ = self.commands.transmit_message(action);
-        }
-        self.reader_thread.unpark();
+        self.publish();
     }
 }
 

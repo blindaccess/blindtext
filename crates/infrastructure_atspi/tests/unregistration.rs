@@ -32,10 +32,9 @@ mod linux {
     use super::bus::BusPrivate;
 
     const TIMEOUT_OPEN: Duration = Duration::from_secs(5);
-    const TIMEOUT_SHORT: Duration = Duration::from_millis(300);
-    /// with 22 events and one deadline each, not cutting at the first failure would cost more than
-    /// this.
-    const LIMIT_TOTAL: Duration = Duration::from_millis(2500);
+    const TIMEOUT_SHORT: Duration = Duration::from_secs(1);
+    /// only one deadline fits here, and a second one does not.
+    const LIMIT_TOTAL: Duration = Duration::from_millis(1950);
 
     fn session(bus: &BusPrivate) -> SessionBus {
         SessionBus::open_resource(&bus.direction_value, TIMEOUT_OPEN, |_| {}).unwrap()
@@ -108,7 +107,7 @@ mod linux {
         let summary = unregister_events(&mut session, TIMEOUT_SHORT);
         let cost = startup_state.elapsed();
         assert_eq!(summary, all_omitted());
-        // one deadline and not twenty-two: 22 times 300 ms would be 6.6 s
+        // one deadline and not one for each of the twenty-two events
         assert!(cost >= TIMEOUT_SHORT, "{cost:?}");
         assert!(cost < LIMIT_TOTAL, "{cost:?}");
         session.shut().unwrap();

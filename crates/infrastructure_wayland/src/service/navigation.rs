@@ -1,17 +1,15 @@
 //! Confirms web capture changes on the thread that owns the monitor.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use application_layer::CutoffImmediate;
-use domain::{OperatingMode, SHORTCUTS_READER, ShortcutReader};
+use domain::{KEY_SAY_ALL, OperatingMode, SHORTCUTS_READER, ShortcutReader};
 use ffi_linux::WaitEpoll;
 
 use super::held_key::{HeldKey, KindGrab};
-use super::{
-    ClientInput, DetailEndInput, EndWork, ReasonEndInput, Resources, Shared, failure_system,
-};
+use super::{DetailEndInput, EndWork, ReasonEndInput, Resources, Shared, failure_system};
 use crate::keyboard::EventKeyboard;
 use crate::monitor::ReceivedKey;
 use crate::pane::DURATION_WINDOW;
@@ -19,42 +17,10 @@ use crate::reader_grabs::KEYPAD_INSERT;
 use crate::shortcut_table::{CAPS_LOCK, NUM_LOCK, idle_locks};
 use crate::{ErrorMonitorKeyboard, MonitorKeyboard, StateShortcuts};
 
+mod capture;
+pub(super) use capture::CaptureRequests;
+
 pub(super) const CONTROL_WAKE: u64 = 3;
-
-// Keep the underlying web mode while one key belongs to the application.
-#[derive(Default)]
-pub(super) struct CaptureRequests {
-    requested: AtomicBool,
-    active: AtomicBool,
-    bypass: AtomicBool,
-    ready: AtomicBool,
-}
-
-impl CaptureRequests {
-    // Restore the current table after the first non-modifier press.
-    pub(super) fn observe(&self, mode: OperatingMode, event: EventKeyboard) {
-        if mode == OperatingMode::PassThrough
-            && event.pressed_key()
-            && !crate::input_cutoff::is_modifier(event.symbol)
-            && event.symbol != 0xFF63
-            && event.symbol != KEYPAD_INSERT
-        {
-            self.ready.store(false, Ordering::Release);
-            self.bypass.store(false, Ordering::Release);
-        }
-    }
-
-    // Give temporary pass-through priority over web navigation.
-    fn mode(&self) -> OperatingMode {
-        if self.bypass.load(Ordering::Acquire) {
-            OperatingMode::PassThrough
-        } else if self.requested.load(Ordering::Acquire) {
-            OperatingMode::Navigation
-        } else {
-            OperatingMode::Focus
-        }
-    }
-}
 
 // One table of grabs: its mode, and whether a held reader key took the modifiers out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,7 +119,11 @@ impl NavigationGrabs {
     }
 
     // Tell whether a held key repeats a command that answers only once.
-    pub(super) fn already_answered(&mut self, event: EventKeyboard) -> bool {
+    pub(super) fn already_answered(
+        &mut self,
+        event: EventKeyboard,
+        capture: &CaptureRequests,
+    ) -> bool {
         let repeated = self.last_press.repeats(event);
         let with_reader = self.held.is_down();
         repeated
@@ -162,7 +132,11 @@ impl NavigationGrabs {
                 .iter()
                 .filter(|shortcut| (shortcut.mask != 0) == with_reader)
                 .find(|shortcut| same_key(shortcut.symbol, event.symbol))
-                .is_some_and(|shortcut| !shortcut.reader_command.accepts_repetition())
+                .is_some_and(|shortcut| {
+                    let goes_on = shortcut.reader_command.accepts_repetition()
+                        || shortcut.symbol == KEY_SAY_ALL;
+                    !(goes_on && capture.repeats(shortcut.symbol, !with_reader))
+                })
     }
 
     // Tell how a pressed symbol is grabbed, if it is a reader key in the current table.
@@ -255,52 +229,6 @@ impl NavigationGrabs {
         }
         self.in_force = self.active;
         Ok(())
-    }
-}
-
-impl<V, A> ClientInput<V, A> {
-    /// Requests the table for the web cursor or returns the keys to the application.
-    ///
-    /// # Errors
-    /// Could not wake the input thread.
-    pub fn request_web_navigation(&self, active: bool) -> io::Result<()> {
-        let requested = &self.shared_value.capture.requested;
-        if requested.load(Ordering::Relaxed) != active {
-            requested.store(active, Ordering::Release);
-            self.shared_value
-                .notice_stop
-                .wake()
-                .map_err(io::Error::from)?;
-        }
-        Ok(())
-    }
-
-    /// Release the grabs until the next ordinary key press.
-    ///
-    /// # Errors
-    /// The input worker could not be woken.
-    pub fn pass_next_key(&self) -> io::Result<()> {
-        self.shared_value
-            .capture
-            .bypass
-            .store(true, Ordering::Release);
-        self.shared_value
-            .notice_stop
-            .wake()
-            .map_err(io::Error::from)
-    }
-
-    /// Consume the compositor confirmation once.
-    #[must_use]
-    pub fn take_pass_confirmation(&self) -> bool {
-        let ready = &self.shared_value.capture.ready;
-        ready.load(Ordering::Acquire) && ready.swap(false, Ordering::AcqRel)
-    }
-
-    /// Last state confirmed by the compositor.
-    #[must_use]
-    pub fn web_navigation_active(&self) -> bool {
-        self.shared_value.capture.active.load(Ordering::Acquire)
     }
 }
 
@@ -419,29 +347,37 @@ mod test_suite {
     #[test]
     fn a_held_key_repeats_only_movements() {
         let mut grabs = NavigationGrabs::new(&[0xFF63], &[]);
+        let capture = CaptureRequests::default();
         let now = Instant::now();
         let insert = event(0xFF63, 118, false);
         grabs.held.observe(insert, Some(KindGrab::Modifier), now);
-        assert!(!grabs.already_answered(insert));
+        assert!(!grabs.already_answered(insert, &capture));
         let sleep = event(u32::from(b'd'), 32, false);
-        assert!(!grabs.already_answered(sleep));
-        assert!(grabs.already_answered(sleep));
-        assert!(!grabs.already_answered(event(u32::from(b'd'), 32, true)));
-        assert!(!grabs.already_answered(sleep));
+        assert!(!grabs.already_answered(sleep, &capture));
+        assert!(grabs.already_answered(sleep, &capture));
+        assert!(!grabs.already_answered(event(u32::from(b'd'), 32, true), &capture));
+        assert!(!grabs.already_answered(sleep, &capture));
+        // the arrow of "say all" only goes on in a table
+        let down = event(KEY_SAY_ALL, 116, false);
+        assert!(!grabs.already_answered(down, &capture));
+        assert!(grabs.already_answered(down, &capture));
+        capture.table_arrows.store(true, Ordering::Release);
+        assert!(!grabs.already_answered(down, &capture));
         let line = event(u32::from(b'9'), 10, false);
-        assert!(!grabs.already_answered(line));
-        assert!(!grabs.already_answered(line));
+        assert!(!grabs.already_answered(line, &capture));
+        assert!(!grabs.already_answered(line, &capture));
     }
 
     // Writing a held letter in an application is not a command.
     #[test]
     fn a_held_letter_of_the_application_goes_on() {
         let mut grabs = NavigationGrabs::new(&[0xFF63], &[]);
+        let capture = CaptureRequests::default();
         let letter = event(u32::from(b'o'), 24, false);
-        assert!(!grabs.already_answered(letter));
-        assert!(!grabs.already_answered(letter));
+        assert!(!grabs.already_answered(letter, &capture));
+        assert!(!grabs.already_answered(letter, &capture));
         grabs.in_force.mode = OperatingMode::Navigation;
-        assert!(grabs.already_answered(letter));
+        assert!(grabs.already_answered(letter, &capture));
         assert!(moves_web_cursor(0xFF54) && !moves_web_cursor(u32::from(b'o')));
     }
 

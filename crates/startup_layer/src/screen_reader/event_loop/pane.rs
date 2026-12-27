@@ -111,7 +111,7 @@ impl AnnouncementMemory {
     }
 
     // Tell whether a window was deactivated and no other one has been activated since.
-    fn was_left(&self, window: ObjectId) -> bool {
+    pub(super) fn was_left(&self, window: ObjectId) -> bool {
         self.unavailable.is_some_and(|(left, _)| left == window)
     }
 }
@@ -350,6 +350,7 @@ impl ReaderLoop {
         }
         self.phrase.clear();
         let (name, role) = (accessible_object.object_name, accessible_object.role);
+        let window = accessible_object.id;
         if write_focus(&mut self.phrase, name, role, self.voice.language()).is_err() {
             return Ok(());
         }
@@ -367,9 +368,8 @@ impl ReaderLoop {
                 self.last_order = Instant::now();
             }
             Err(ErrorEngineSpeech::QueueFull) => {
-                self.counters.rejections_queue += 1;
-                self.retry
-                    .reject(self.phrase.as_str(), cause, (false, false));
+                let scope = super::source_items::unsaid::Scope::Window(window);
+                self.keep_unsaid(scope, self.phrase.clone().as_str());
             }
             Err(ErrorEngineSpeech::TextLong | ErrorEngineSpeech::TextWithNul) => {
                 self.counters.declined_items += 1;

@@ -39,14 +39,11 @@ if [ "$measurement_status" -ne 0 ]; then
   echo "Los registros de la medición están en $measurement_run"
   exit 1
 fi
-# Activate the measured files and the voice preference together.
+units="$HOME/.config/systemd/user"
+# Activate the measured files, their tools and the voice preference together, or none of them.
 python3 -Es -B "$here/benchmark/install-voice-files.py" "$here" "$library" "$voices" \
-  "$state_directory" "$measurement_run/results/hardware_profile.toml" "$blindtext" || exit 1
-# Keep the measuring tools, so that a change of machine, driver or voice is measured again.
+  "$state_directory" "$measurement_run/results/hardware_profile.toml" "$units" "$blindtext" || exit 1
 tools="$library/daniela"
-rm -rf "$tools"
-mkdir -p "$tools" && cp "$here/benchmark/"*.py "$here/benchmark/piper_benchmark" "$tools/" || exit 1
-install -m 600 "$measurement_run/results/measured.toml" "$state_directory/measured.toml" || exit 1
 # The device may already be saved when something fails after it, so the processor is saved again.
 device_status=0
 if ! python3 -E -B "$tools/choose-daniela-device.py" --if-changed --choose-voice; then
@@ -65,8 +62,6 @@ except OSError: ctypes.CDLL("librubberband.so.3")' 2>/dev/null || {
   echo "Para que Daniela hable rápido falta la biblioteca Rubber Band. En Debian se instala con:"
   echo "sudo apt install librubberband2"
 }
-units="$HOME/.config/systemd/user"
-mkdir -p "$units" && install -m 644 "$here/benchmark/blindtext-voice-check.service" "$units/" || exit 1
 systemctl --user daemon-reload 2>/dev/null
 systemctl --user enable --quiet blindtext-voice-check.service 2>/dev/null \
   || echo "Daniela no se va a volver a medir sola si cambia el equipo o un controlador."

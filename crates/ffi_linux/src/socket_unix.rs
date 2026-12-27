@@ -55,6 +55,15 @@ impl SocketUnix {
         direction_value: &SocketAddrUnix,
         upper_bound: Instant,
     ) -> rustix::io::Result<Self> {
+        Self::connect_noticing(direction_value, upper_bound, || {})
+    }
+
+    /// Connects, and tells each rejection before waiting for the next attempt.
+    fn connect_noticing(
+        direction_value: &SocketAddrUnix,
+        upper_bound: Instant,
+        mut rejected: impl FnMut(),
+    ) -> rustix::io::Result<Self> {
         let descriptor = socket_with(
             AddressFamily::UNIX,
             SocketType::STREAM,
@@ -73,6 +82,7 @@ impl SocketUnix {
                     if remaining.is_zero() {
                         return Err(Errno::TIMEDOUT);
                     }
+                    rejected();
                     std::thread::sleep(wait_period.min(remaining));
                     wait_period = wait_period.saturating_mul(2).min(WAIT_MAXIMUM);
                 }
@@ -206,23 +216,21 @@ mod test_suite {
         // right away.
         let (server, file_path) = server_with_the_queue_full()?;
         let _first_client = SocketUnix::establish_connection(&file_path, in_a_second())?;
-        let acceptor = std::thread::spawn(move || -> std::io::Result<()> {
-            std::thread::sleep(Duration::from_millis(40));
-            // Accepts the connection that occupied the queue, and with that the next one enters.
-            let _ = server.accept()?;
-            let _ = server.accept()?;
-            Ok(())
-        });
-
-        let startup_state = Instant::now();
-        let mut client =
-            SocketUnix::establish_connection(&file_path, startup_state + Duration::from_secs(5))?;
-        assert!(startup_state.elapsed() >= Duration::from_millis(30));
-        assert!(startup_state.elapsed() < Duration::from_secs(5));
+        // The queue gets its place back only after the first rejection.
+        let mut rejections = 0;
+        let mut accepted = Ok(());
+        let limit = Instant::now() + Duration::from_secs(5);
+        let address = SocketAddrUnix::new(&file_path)?;
+        let mut client = SocketUnix::connect_noticing(&address, limit, || {
+            if rejections == 0 {
+                accepted = server.accept().map(|_| ());
+            }
+            rejections += 1;
+        })?;
+        accepted?;
+        assert!(rejections > 0, "the queue was never full");
+        let _ = server.accept()?;
         assert!(client.confirm_connection()?);
-        acceptor
-            .join()
-            .map_err(|_| "el hilo aceptador entró en pánico")??;
 
         std::fs::remove_file(file_path)?;
         Ok(())

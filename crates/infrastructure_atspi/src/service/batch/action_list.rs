@@ -35,6 +35,12 @@ impl AvailableAction {
     pub fn name(&self) -> &str {
         self.name.as_str()
     }
+
+    /// The name, or nothing when it is too long to be whole. Only a whole one says what it does.
+    #[must_use]
+    pub fn whole_name(&self) -> &str {
+        if self.name.trimmed() { "" } else { self.name() }
+    }
 }
 
 impl PartialEq for AvailableAction {
@@ -48,6 +54,8 @@ impl PartialEq for AvailableAction {
 pub struct ObjectActions {
     items: [AvailableAction; MAXIMUM_ACTIONS],
     length: usize,
+    /// Some action or some name did not come.
+    incomplete: bool,
 }
 
 impl ObjectActions {
@@ -61,7 +69,14 @@ impl ObjectActions {
                 mark: 0,
             }; MAXIMUM_ACTIONS],
             length: 0,
+            incomplete: false,
         }
+    }
+
+    /// Whether every action of the object is here, so that one of them can be chosen by itself.
+    #[must_use]
+    pub const fn is_whole(&self) -> bool {
+        !self.incomplete
     }
 
     /// Returns the actions in the order the object published them.
@@ -73,6 +88,7 @@ impl ObjectActions {
     /// Discards the previous list.
     pub const fn clear(&mut self) {
         self.length = 0;
+        self.incomplete = false;
     }
 
     // Remove entries that still lack a label.
@@ -143,14 +159,13 @@ impl ServiceMirror {
     ) -> Result<RelatedNameState, ErrorService> {
         let next = if let Some(index) = request.fallback_index {
             let reply = self.advance_individual(&mut request.request, |message| {
-                if let Some(Ok(Amount::StringValue(name))) = message.input_values().next()
-                    && let Ok(name) = name.spoken_text()
-                {
-                    copy_action_name(&mut destination.items[index], name);
-                }
+                read_action_name(message)
+                    .map(|name| copy_action_name(&mut destination.items[index], name))
             })?;
-            if matches!(reply, EndIndividual::InProgress) {
-                return Ok(RelatedNameState::InProgress);
+            match reply {
+                EndIndividual::InProgress => return Ok(RelatedNameState::InProgress),
+                EndIndividual::Response(Some(())) => {}
+                _ => destination.incomplete = true,
             }
             index + 1
         } else {
@@ -174,7 +189,8 @@ impl ServiceMirror {
         destination: &mut ObjectActions,
         start: usize,
     ) -> RelatedNameState {
-        for (index, action) in destination.entries().iter().enumerate().skip(start) {
+        for index in start..destination.length {
+            let action = destination.items[index];
             if !action.name.is_empty() {
                 continue;
             }
@@ -191,6 +207,7 @@ impl ServiceMirror {
                 request.fallback_index = Some(index);
                 return RelatedNameState::InProgress;
             }
+            destination.incomplete = true;
         }
         request.fallback_index = None;
         destination.retain_named();
@@ -259,7 +276,11 @@ fn copy_actions(message: &MessageText<'_>, destination: &mut ObjectActions) -> b
     let Some(Ok(Amount::List(actions))) = message.input_values().next() else {
         return false;
     };
-    for (index, entry) in (0..).zip(actions.take(MAXIMUM_ACTIONS)) {
+    for (index, entry) in (0..).zip(actions) {
+        if destination.length == MAXIMUM_ACTIONS {
+            destination.incomplete = true;
+            break;
+        }
         let Some(name) = action_name(entry.ok()) else {
             destination.clear();
             return false;
@@ -270,6 +291,14 @@ fn copy_actions(message: &MessageText<'_>, destination: &mut ObjectActions) -> b
         destination.length += 1;
     }
     true
+}
+
+// Read the reply of a name that was asked alone.
+fn read_action_name<'a>(message: &MessageText<'a>) -> Option<&'a str> {
+    let Amount::StringValue(name) = message.input_values().next()?.ok()? else {
+        return None;
+    };
+    name.spoken_text().ok()
 }
 
 // Treat an empty key binding in the name field as missing.
@@ -305,7 +334,7 @@ mod tests {
 
     // Builds a valid reply with the tuples that GetActions returns.
     fn response(names: &[&str]) -> Vec<u8> {
-        let mut bytes = [0; 1024];
+        let mut bytes = vec![0; 4096];
         let fields = DataFields {
             serial_response: Some(1),
             signature: Some(MethodSignature::new_instance(b"a(sss)").unwrap()),
@@ -350,6 +379,28 @@ mod tests {
             .map(|entry| (entry.index, entry.name()))
             .collect();
         assert_eq!(names, [(1, "click"), (2, "Close")]);
+    }
+
+    // What does not fit may be another "click", or may change what a name says.
+    #[test]
+    fn an_incomplete_list_says_so() {
+        let read = |names: &[&str]| {
+            let bytes = response(names);
+            let message = MessageText::decode_message(&bytes).unwrap();
+            let mut choices = ObjectActions::new_item();
+            assert!(copy_actions(&message, &mut choices));
+            choices
+        };
+        let mut names = vec!["Close"; MAXIMUM_ACTIONS];
+        assert!(read(&names).is_whole());
+        names.push("click");
+        let choices = read(&names);
+        assert!(!choices.is_whole());
+        assert_eq!(choices.entries().len(), MAXIMUM_ACTIONS);
+        let long = format!("click{}secondary", " ".repeat(NAME_CAPACITY - 5));
+        let choices = read(&[&long, "Close"]);
+        assert_eq!(choices.entries()[0].whole_name(), "");
+        assert_eq!(choices.entries()[1].whole_name(), "Close");
     }
 
     // Two actions may only differ in what does not fit, and one is not carried out for the other.

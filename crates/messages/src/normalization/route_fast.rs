@@ -8,7 +8,10 @@
 //! reaches the repetition threshold. The detection walks the text only once, stops as soon as it
 //! finds something that disables it, and reserves no memory.
 
+use domain::PunctuationLevel;
+
 use super::{ContentKind, NormalizationOptions};
+use crate::{language::SessionLanguage, symbols_mathematical};
 
 /// What the pass needs to remember between characters.
 struct State {
@@ -31,6 +34,7 @@ pub(super) fn is_text_simple(spoken_text: &str, options: &NormalizationOptions<'
     };
     for character in spoken_text.chars() {
         if !allows_character(character)
+            || is_named_symbol(character, options.score)
             || breaks_identifier(character, &current_status, options.separate_identifiers)
             || exceeds_streak(character, &mut current_status, options.threshold_repetition)
         {
@@ -53,6 +57,13 @@ fn allows_character(character: char) -> bool {
         return false;
     }
     character.is_alphabetic() || character.is_whitespace()
+}
+
+/// With all the punctuation, a letter that is also a symbol is said by its name, such as `µ`.
+fn is_named_symbol(character: char, score: PunctuationLevel) -> bool {
+    score == PunctuationLevel::Everyone
+        && !character.is_ascii()
+        && symbols_mathematical::name(character, SessionLanguage::Spanish).is_some()
 }
 
 /// With identifier splitting active, an uppercase letter after a token's first character would

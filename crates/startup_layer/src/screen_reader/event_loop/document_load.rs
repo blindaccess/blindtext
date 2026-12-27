@@ -125,6 +125,7 @@ impl ReaderLoop {
         if changes.peek().is_none() {
             return Ok(());
         }
+        self.announcement.confirmed_attributes.forget();
         let mirror = self.live.service_ref().mirror();
         let current_item = self
             .focus_current()

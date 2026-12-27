@@ -184,10 +184,12 @@ mod test_suite {
     fn truncated_or_corrupt_package_ends_list_without_error() {
         let mut bundle = Vec::new();
         add_attribute(&mut bundle, "uno", "1");
+        let first = bundle.len();
         add_attribute(&mut bundle, "dos", "2");
         for cutoff in 0..bundle.len() {
-            let pairs = Attributes::new_entries(&bundle[..cutoff]).count();
-            assert!(pairs <= 2);
+            let pairs: Vec<_> = Attributes::new_entries(&bundle[..cutoff]).collect();
+            let expected: &[_] = if cutoff < first { &[] } else { &[("uno", "1")] };
+            assert_eq!(pairs, expected, "cut at {cutoff}");
         }
         assert_eq!(Attributes::new_entries(&[0xff, 0xff, 1]).count(), 0);
         assert_eq!(Relations::new_items(&[1, 0, 0, 0, 0xff, 0xff]).count(), 0);

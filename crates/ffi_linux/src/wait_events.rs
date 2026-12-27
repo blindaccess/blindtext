@@ -230,12 +230,16 @@ mod test_suite {
         let (reader, _writer) = couple()?;
         let mut wait_period = WaitEpoll::new_item()?;
         wait_period.add_to_end(&reader, 7, false)?;
-        assert_eq!(
-            wait_period
-                .wait_until_ready(Some(Duration::from_millis(10)))?
-                .len(),
-            0
-        );
+        // A signal also ends a wait, so what is left of the time is waited again.
+        let deadline = Duration::from_millis(10);
+        let start = Instant::now();
+        let mut waits = 0;
+        while start.elapsed() < deadline {
+            let remaining = deadline.saturating_sub(start.elapsed());
+            assert_eq!(wait_period.wait_until_ready(Some(remaining))?, []);
+            waits += 1;
+        }
+        assert!(waits < 5, "the wait does not sleep: {waits}");
         Ok(())
     }
 

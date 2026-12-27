@@ -7,11 +7,13 @@ use domain::ClassAnnouncement;
 use infrastructure_speech::ErrorEngineSpeech;
 
 use super::super::ReaderLoop;
+use super::super::source_items::unsaid::Scope;
 
 impl ReaderLoop {
     /// closes the reader with its shortcut: says «Lector cerrado.» and the run ends when it sounds.
     pub(in super::super) fn close_per_shortcut(&mut self) -> Result<(), Box<dyn Error>> {
         self.commands.exit_request = Some(Instant::now());
+        self.announcement.unsaid.leave_all();
         self.commands.cause = self.origin_state.of_source(self.indicator.now_ns());
         self.voice.cut_off()?;
         self.voice.assign_cause(self.commands.cause);
@@ -26,7 +28,8 @@ impl ReaderLoop {
                 self.journal.note(self.commands.cause, closed);
                 self.last_order = Instant::now();
             }
-            Err(ErrorEngineSpeech::QueueFull) => self.counters.rejections_queue += 1,
+            // the voice takes it as soon as it has room, within the time of the closing
+            Err(ErrorEngineSpeech::QueueFull) => self.keep_unsaid(Scope::Anywhere, closed),
             Err(ErrorEngineSpeech::TextLong | ErrorEngineSpeech::TextWithNul) => {
                 self.counters.declined_items += 1;
             }

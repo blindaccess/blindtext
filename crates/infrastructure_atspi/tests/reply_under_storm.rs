@@ -16,9 +16,9 @@ mod linux {
 
     use infrastructure_atspi::event_channel::{ReceiverEvents, create_channel_events};
     use infrastructure_dbus::{
-        ClientLoop, ConfigurationLoop, DataFields, DirectoryPath, Flags, InputConnection, LoopDbus,
-        MessageText, ObjectDiagnostic, OrderBytes, ReasonEnd, Reception, TypeMessage,
-        WriterMessage,
+        ClientLoop, ConfigurationLoop, DataFields, DirectoryPath, EndRequest, Flags,
+        InputConnection, LoopDbus, MessageText, ObjectDiagnostic, OrderBytes, ReasonEnd, Reception,
+        TypeMessage, WriterMessage,
     };
 
     use crate::common::{EventValue, couple, signal_event};
@@ -71,22 +71,38 @@ mod linux {
     }
 
     // Reads the next ping call the loop wrote and returns its serial.
-    fn call_serial(reader: &mut UnixStream) -> u32 {
+    fn call_serial(reader: &mut impl Read) -> u32 {
         let mut bytes = [0_u8; 512];
-        let read_bytes = reader.read(&mut bytes).unwrap();
-        MessageText::decode_message(&bytes[..read_bytes])
-            .unwrap()
-            .masthead()
-            .fixed
-            .serial
+        let mut length = 0;
+        loop {
+            let count = reader.read(&mut bytes[length..]).unwrap();
+            assert!(count > 0, "the loop closed");
+            length += count;
+            // a part of the call is not a call yet
+            if let Ok(message) = MessageText::decode_message(&bytes[..length]) {
+                return message.masthead().fixed.serial;
+            }
+        }
     }
 
-    // Waits for the request's result while the core drains the published events.
-    fn wait_reply(client: &mut ClientLoop, receiver: &mut ReceiverEvents) {
+    #[test]
+    fn a_call_in_two_parts_is_read_whole() {
+        let call = reply(7);
+        let (first, second) = call.split_at(10);
+        assert_eq!(call_serial(&mut first.chain(second)), 7);
+    }
+
+    // Waits for the request's result while the core drains the published events. A request that
+    // ended without its reply is not a fast one.
+    fn wait_reply(client: &mut ClientLoop, receiver: &mut ReceiverEvents, context: u64) {
         let upper_bound = Instant::now() + TIMEOUT;
         loop {
             while receiver.receive().is_some() {}
-            if client.gather(|_| {}).completed_jobs > 0 {
+            let pickup = client.gather(|request| {
+                assert_eq!(request.context(), context);
+                assert_eq!(request.end_point(), EndRequest::Response);
+            });
+            if pickup.completed_jobs > 0 {
                 return;
             }
             assert!(client.wait_results(upper_bound).unwrap(), "no reply");
@@ -172,6 +188,9 @@ mod linux {
     // the ones that were sent while it was timing.
     fn reply_delays(storm_rate: Option<u64>) -> (Vec<u64>, u64, Duration) {
         let (connection, peer) = couple(TIMEOUT);
+        // a loop that stops reading or writing ends the test instead of holding it
+        peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+        peer.set_write_timeout(Some(TIMEOUT)).unwrap();
         let mut reader = peer.try_clone().unwrap();
         let line = Arc::new(Line {
             stream: Mutex::new(peer),
@@ -204,7 +223,7 @@ mod linux {
             let answer = reply(call_serial(&mut reader));
             let written = Instant::now();
             line.answer(&answer);
-            wait_reply(&mut client, &mut receiver);
+            wait_reply(&mut client, &mut receiver, delays.len() as u64);
             delays.push(u64::try_from(written.elapsed().as_nanos()).unwrap());
         }
         let elapsed = started.elapsed();

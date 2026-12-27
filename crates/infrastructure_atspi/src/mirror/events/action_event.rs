@@ -155,3 +155,12 @@ impl ActionEvent {
         Some(Self::Invalidate(obsolete_items))
     }
 }
+
+/// Says whether the detail of a `children-changed` announces an addition or a removal.
+pub(super) fn is_addition(detail: &str) -> Option<bool> {
+    match detail {
+        "add" => Some(true),
+        "remove" => Some(false),
+        _ => None,
+    }
+}

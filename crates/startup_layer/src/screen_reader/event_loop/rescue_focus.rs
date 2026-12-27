@@ -2,17 +2,25 @@
 
 use std::error::Error;
 use std::fmt::Write as _;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use domain::{State, TextFixed, is_gnome_shell, object_current};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::service::{RequestFocusRescued, ServiceMirror, StateFocusRescued};
+use messages::command_notice::CommandNotice;
 
 use super::{
     CAPACITY_REFERENCE, ReaderLoop, descendant::DescendantActive, focus_recheck::FocusRecheck,
     overview::name_application,
 };
+
+/// How long the reader insists on confirming a focus before it says that nobody can.
+const LONGEST_CONFIRMATION: Duration = Duration::from_secs(6);
+/// Pause before asking again an application that had no room for the question, or gave no answer.
+const PAUSE_TO_ASK: Duration = Duration::from_millis(50);
+/// What the start of the reader waits for one answer. A slow one comes later to the loop.
+const PATIENCE_AT_START: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
 struct MomentOfRescue {
@@ -26,6 +34,9 @@ pub(super) struct RescueFocus {
     bus: TextFixed<CAPACITY_REFERENCE>,
     file_path: TextFixed<CAPACITY_REFERENCE>,
     pending: Option<MomentOfRescue>,
+    /// When the confirmation began, and when to ask again if there is no question on its way.
+    since: Instant,
+    ask_at: Option<Instant>,
     pub(super) recheck: FocusRecheck,
 }
 
@@ -36,6 +47,8 @@ impl RescueFocus {
             bus: TextFixed::new_item(),
             file_path: TextFixed::new_item(),
             pending: None,
+            since: Instant::now(),
+            ask_at: None,
             recheck: FocusRecheck::new(),
         }
     }
@@ -62,15 +75,27 @@ impl RescueFocus {
     // Revalidate the stored reference before making it the reader's focus.
     fn confirm_stored(&mut self, service: &mut ServiceMirror, moment: Option<MomentOfRescue>) {
         service.cancel_focus_rescued(&mut self.request);
-        self.pending = moment.filter(|_| {
-            let object = ReferenceObject {
-                sender: self.bus.as_str(),
-                file_path: self.file_path.as_str(),
-            };
-            service
-                .start_focus_rescued(&mut self.request, object)
-                .is_ok()
-        });
+        self.pending = moment;
+        self.since = Instant::now();
+        self.ask(service);
+    }
+
+    // Ask for the state of the stored object, now or a bit later if there is no room.
+    fn ask(&mut self, service: &mut ServiceMirror) {
+        self.ask_at = None;
+        if self.pending.is_none() {
+            return;
+        }
+        let object = ReferenceObject {
+            sender: self.bus.as_str(),
+            file_path: self.file_path.as_str(),
+        };
+        if service
+            .start_focus_rescued(&mut self.request, object)
+            .is_err()
+        {
+            self.ask_at = Some(Instant::now() + PAUSE_TO_ASK);
+        }
     }
 }
 
@@ -133,11 +158,15 @@ impl ReaderLoop {
         while self.announcement.rescue_focus.pending.is_some() {
             self.advance_rescue_of_focus()?;
             let rescue = &self.announcement.rescue_focus;
-            if rescue.pending.is_some() && !self.live.service().wait_focus_rescued(&rescue.request)
+            if rescue.pending.is_some()
+                && !self
+                    .live
+                    .service()
+                    .wait_focus_rescued(&rescue.request, PATIENCE_AT_START)
             {
-                // Collect again in case a response arrived at the deadline.
+                // Collect again in case a response arrived at the deadline. The loop goes on asking.
                 self.advance_rescue_of_focus()?;
-                self.discard_rescue_of_focus();
+                break;
             }
         }
         Ok(self.journal.has_spoken())
@@ -214,6 +243,9 @@ impl ReaderLoop {
         let Some(pending) = rescue_event.pending else {
             return Ok(());
         };
+        if let Some(when) = rescue_event.ask_at {
+            return self.ask_rescued_focus_again(when);
+        }
         let accessible_object = ReferenceObject {
             sender: rescue_event.bus.as_str(),
             file_path: rescue_event.file_path.as_str(),
@@ -225,6 +257,10 @@ impl ReaderLoop {
         {
             Ok(StateFocusRescued::InProgress) => return Ok(()),
             Ok(StateFocusRescued::ConfirmedItem) => {}
+            Ok(StateFocusRescued::Unanswered) => {
+                rescue_event.ask_at = Some(Instant::now() + PAUSE_TO_ASK);
+                return Ok(());
+            }
             Ok(StateFocusRescued::Discarded) | Err(_) => {
                 self.discard_rescue_of_focus();
                 return Ok(());
@@ -239,6 +275,31 @@ impl ReaderLoop {
         let filtered = self.indicator.now_ns();
         // The time since the event includes the answer of the application, which is not a delay.
         self.speak(pending.delivered_value, filtered, None)
+    }
+
+    // Insist on a focus that nobody has confirmed nor denied, and say it if it cannot be known.
+    fn ask_rescued_focus_again(&mut self, when: Instant) -> Result<(), Box<dyn Error>> {
+        let rescue = &mut self.announcement.rescue_focus;
+        let service = self.live.service();
+        if Instant::now() < when {
+            return Ok(());
+        }
+        // an application that has gone leaves no focus
+        let is_gone = service
+            .mirror()
+            .application_layer(rescue.bus.as_str())
+            .is_none();
+        if !is_gone && rescue.since.elapsed() < LONGEST_CONFIRMATION {
+            rescue.ask(service);
+            return Ok(());
+        }
+        self.discard_rescue_of_focus();
+        if is_gone {
+            return Ok(());
+        }
+        let notice = CommandNotice::UnknownFocus.text(self.voice.language());
+        self.journal.note(0, notice);
+        self.queue_notice(notice)
     }
 
     pub(super) fn discard_rescue_of_focus(&mut self) {

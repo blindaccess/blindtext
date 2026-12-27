@@ -48,7 +48,11 @@ case "${XDG_STATE_HOME:-}" in
   /*) state_directory=$XDG_STATE_HOME ;;
   *) state_directory=$HOME/.local/state ;;
 esac
-remove -r "$project_data/blindtext/voces/es_AR-daniela-high"
+voice="$project_data/blindtext/voces/es_AR-daniela-high"
+remove "$voice/transmision/es_AR-daniela-high.encoder.onnx" "$voice/transmision/es_AR-daniela-high.decoder.onnx"
+# A whole model of the user also needs this file.
+[ -e "$voice/es_AR-daniela-high.onnx" ] || remove "$voice/es_AR-daniela-high.onnx.json"
+rmdir -- "$voice/transmision" "$voice" 2>/dev/null
 remove "$state_directory/blindtext/voices/es_AR-daniela-high/hardware_profile.toml" \
   "$state_directory/blindtext/voices/es_AR-daniela-high/measured.toml"
 if [ "$was_wanted" -eq 1 ]; then

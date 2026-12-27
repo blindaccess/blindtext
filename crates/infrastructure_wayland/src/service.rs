@@ -570,7 +570,7 @@ fn publish_event_physical<V: CutoffImmediate, A: CutoffImmediate>(
 ) -> Result<(), EndWork<V::Error, A::Error>> {
     // A held key must not cut the answer that its first press has started.
     let grabs = resources.navigation_grabs.as_mut();
-    if grabs.is_some_and(|grabs| grabs.already_answered(input_event)) {
+    if grabs.is_some_and(|grabs| grabs.already_answered(input_event, &shared_value.capture)) {
         return resources.observe_hold(input_event);
     }
     let mut plot = cut_per_event(input_event, policy, &resources.voice, &resources.audio);
@@ -612,7 +612,7 @@ fn publish_repetition<V: CutoffImmediate, A: CutoffImmediate>(
         return Ok(());
     };
     match repeater.reiterate(Instant::now()) {
-        Ok(Some(input_event)) => {
+        Ok(Some(input_event)) if shared_value.goes_on(input_event, repeater) => {
             let mut event = cut_per_event(input_event, policy, &resources.voice, &resources.audio);
             event.captured_mode = mode;
             publish_frame(
@@ -621,7 +621,7 @@ fn publish_repetition<V: CutoffImmediate, A: CutoffImmediate>(
                 &shared_value.exit_notice,
             )
         }
-        Ok(None) => Ok(()),
+        Ok(_) => Ok(()),
         Err(error) => Err(EndWork {
             reason_code: ReasonEndInput::Repetition,
             detail: Some(DetailEndInput::Repetition(error)),

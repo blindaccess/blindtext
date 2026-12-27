@@ -14,7 +14,7 @@ use crate::input_event::ReferenceObject;
 use crate::service::{ErrorService, ServiceMirror};
 
 use super::CAPACITY_REFERENCE;
-use super::hyperlink::copy_path;
+use super::hyperlink::read_path;
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
 
 #[derive(Clone, Copy)]
@@ -127,10 +127,11 @@ impl ServiceMirror {
                 TableNavigationReply::Unavailable,
                 TableNavigationReply::Position,
             ),
-            TableNavigationQuery::CellAt(_) if copy_path(message, bus, path) => {
-                TableNavigationReply::CellFound
-            }
-            TableNavigationQuery::CellAt(_) => TableNavigationReply::Missing,
+            TableNavigationQuery::CellAt(_) => match read_path(message, bus, path) {
+                Some(true) => TableNavigationReply::CellFound,
+                Some(false) => TableNavigationReply::Missing,
+                None => TableNavigationReply::Unavailable,
+            },
         })?;
         Ok(match outcome {
             EndIndividual::InProgress => TableNavigationReply::Pending,

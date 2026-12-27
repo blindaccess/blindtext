@@ -40,7 +40,9 @@ pub(super) fn status_bar_of<'a>(
     mirror
         .objects_of(window.application_layer)
         .filter(|view| view.as_domain().role == Role::BarOfState && is_shown(view))
-        .find(|view| inside(mirror, view, window.id))
+        .filter(|view| inside(mirror, view, window.id))
+        // one that is surely on the screen goes before one that may be hidden
+        .min_by_key(|view| view.obsolete(option_flags::OBSOLETE_STATES))
 }
 
 // Tell whether an object is not known to be hidden.
@@ -71,14 +73,14 @@ fn parts_of(mirror: &Mirror, bar: &ViewObject<'_>) -> ([(u32, ObjectId); MAXIMUM
     (parts, length)
 }
 
-// Tell whether the bar or one of its parts changed its name without saying the new one.
+// Tell whether the name of the bar or of one of its parts is not known now.
 fn renamed(mirror: &Mirror, bar: &ViewObject<'_>) -> bool {
     let (parts, length) = parts_of(mirror, bar);
     let parts = parts[..length].iter().map(|(_, id)| *id);
     std::iter::once(bar.id)
         .chain(parts)
         .filter_map(|id| mirror.accessible_object(id))
-        .any(|view| view.object_name.is_some() && view.as_domain().object_name.is_none())
+        .any(|view| view.obsolete(option_flags::OBSOLETE_NAME))
 }
 
 /// writes the bar's name or, if it has none, that of its parts.
@@ -105,8 +107,11 @@ impl ReaderLoop {
     pub(super) fn say_status_bar(&mut self) -> Result<(), Box<dyn Error>> {
         let cause = self.origin_state.of_source(self.indicator.now_ns());
         let mirror = self.live.service_ref().mirror();
-        let bar = window_in_mirror(mirror, self.bus.as_str(), self.file_path.as_str())
-            .and_then(|window| status_bar_of(mirror, &window));
+        let window = window_in_mirror(mirror, self.bus.as_str(), self.file_path.as_str());
+        let Some(window) = window else {
+            return self.say_command_notice(CommandNotice::Unavailable);
+        };
+        let bar = status_bar_of(mirror, &window);
         if bar.is_some_and(|bar| renamed(mirror, &bar)) {
             return self.say_command_notice(CommandNotice::Unavailable);
         }

@@ -3,7 +3,7 @@
 use domain::RangeText;
 
 use super::protocol::Container;
-use super::{RequestReview, ReviewScope, StateReview, Step};
+use super::{RequestReview, StateReview, Step};
 
 impl RequestReview {
     // The next line begins right where this one ends, unless there is a line break in between.
@@ -21,7 +21,7 @@ impl RequestReview {
     ) -> bool {
         let previous = self.fragments.last().map(|piece| piece.range_extent);
         let repeats = range.is_some() && range == previous;
-        if !repeats || self.chromium || self.scope == ReviewScope::Document {
+        if !repeats || self.chromium {
             return false;
         }
         match usize::try_from(from) {

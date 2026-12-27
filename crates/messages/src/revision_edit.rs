@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Write};
 
-use domain::EditionConfirmed;
+use domain::{EditionConfirmed, TextFixed};
 
 use crate::{
     clipboard::text_shortened, indentation::write_blanks, language::SessionLanguage,
@@ -27,9 +27,7 @@ pub fn write_edition(
     text: EditedText<'_>,
     language: SessionLanguage,
 ) -> fmt::Result {
-    // The blanks that fitted would give a false count.
-    let is_uncounted = text.shortened && text.content.trim().is_empty();
-    let spoken_text = if is_uncounted { "" } else { text.content };
+    let spoken_text = sayable(text, language);
     let accessible_label = label_of(revision_edit, spoken_text.is_empty(), language);
     destination.write_str(accessible_label)?;
     if spoken_text.is_empty() {
@@ -58,6 +56,28 @@ const fn label_of(
         EditionConfirmed::Cutoff => language.text("Cortado", "Cut"),
         EditionConfirmed::Stuck => language.text("Pegado", "Pasted"),
     }
+}
+
+// What can be said of a text: nothing if it has no words. The blanks that fitted in a shortened one
+// would give a false count.
+fn sayable(text: EditedText<'_>, language: SessionLanguage) -> &str {
+    let is_uncounted = text.shortened && text.content.trim().is_empty();
+    if is_uncounted || is_mute(text.content, language) {
+        return "";
+    }
+    text.content
+}
+
+// Tell whether a text would be written without any word.
+fn is_mute(text: &str, language: SessionLanguage) -> bool {
+    let mut characters = text.chars();
+    if let (Some(only), None) = (characters.next(), characters.next()) {
+        let mut name = TextFixed::<64>::new_item();
+        let _ = write_character_in(&mut name, only, language);
+        return only.is_control() && name.is_empty();
+    }
+    let has_no_letter = |character: char| character.is_control() || character.is_whitespace();
+    !text.trim().is_empty() && text.chars().all(has_no_letter)
 }
 
 fn emit_text(
@@ -122,6 +142,10 @@ mod test_suite {
             ("\n\u{a0}", "espacio en blanco"),
             ("sol", "sol"),
             ("", "Texto borrado"),
+            ("\u{1b}", "Texto borrado"),
+            ("\u{1b}\u{1b}", "Texto borrado"),
+            ("\t\u{1b}", "Texto borrado"),
+            ("a\u{1b}", "a "),
         ] {
             assert_eq!(phrase(EditionConfirmed::Erasure, text), anticipated);
         }

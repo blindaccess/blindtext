@@ -106,7 +106,7 @@ fn pair_set(
     if look_up(first_element.token, core_first, options).is_some()
         || look_up(second_item.token, core_second, options).is_some()
         || (matches!(nominal, NominalSpacing::AmountDeferred(_))
-            && starts_other_amount(second_item, remainder))
+            && starts_other_amount(second_item, remainder, options))
     {
         return None;
     }
@@ -142,8 +142,13 @@ fn recognize_nominal<'a>(
         })
 }
 
-// If the code also starts a valid amount, it keeps its interpretation as a prefix.
-fn starts_other_amount(coin: Segment<'_>, mut remainder: Cursor<'_>) -> bool {
+// If the code also starts a valid amount, it keeps its interpretation as a prefix. A quantity with
+// its own pronunciation forms no amount.
+fn starts_other_amount(
+    coin: Segment<'_>,
+    mut remainder: Cursor<'_>,
+    options: NormalizationOptions<'_>,
+) -> bool {
     if coin.token.len() != 3 {
         return false;
     }
@@ -152,7 +157,9 @@ fn starts_other_amount(coin: Segment<'_>, mut remainder: Cursor<'_>) -> bool {
     };
     let (startup_state, end_point) = limits_token(quantity.token);
     let normalization_core = &quantity.token[startup_state..end_point];
-    startup_state == 0 && amount_spacing(coin.token, coin.spaces, normalization_core).is_some()
+    startup_state == 0
+        && look_up(quantity.token, normalization_core, options).is_none()
+        && amount_spacing(coin.token, coin.spaces, normalization_core).is_some()
 }
 
 // Quantities start without letters. For currencies it filters by initial.

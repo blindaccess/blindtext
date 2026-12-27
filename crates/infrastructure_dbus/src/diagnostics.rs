@@ -141,6 +141,7 @@ pub fn decode_response_introspect<'a>(
 mod test_suite {
     use super::*;
     use crate::masthead::{Flags, TypeMessage};
+    use crate::string::StringValue;
 
     const COMMANDS: [OrderBytes; 2] = [OrderBytes::Small, OrderBytes::Large];
     const ID: &str = "0123456789abcdef0123456789abcdef";
@@ -297,5 +298,36 @@ mod test_suite {
         assert!(decode_response_introspect(&MessageText::decode_message(&bytes).unwrap()).is_err());
         let bytes = response(OrderBytes::Small, b"u", None);
         assert!(decode_response_introspect(&MessageText::decode_message(&bytes).unwrap()).is_err());
+
+        // a whole text with one more byte after it
+        let mut bytes = response(OrderBytes::Small, b"s", Some("<node/>"));
+        let decode = |bytes: &[u8]| {
+            let message = MessageText::decode_message(bytes).unwrap();
+            decode_response_introspect(&message).map(str::to_owned)
+        };
+        assert_eq!(decode(&bytes).unwrap(), "<node/>");
+        let length = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        bytes[4..8].copy_from_slice(&(length + 1).to_le_bytes());
+        bytes.push(b'x');
+        assert!(decode(&bytes).is_err());
+
+        // an error that explains itself with a text
+        let fields = DataFields {
+            serial_response: Some(7),
+            name_error: Some(StringValue::of_text("org.example.Error")),
+            signature: Some(MethodSignature::new_instance(b"s").unwrap()),
+            ..DataFields::default()
+        };
+        let mut buffer = [0_u8; 256];
+        let (order, flags) = (OrderBytes::Small, Flags::default());
+        let mut message =
+            WriterMessage::new_item(&mut buffer, order, TypeMessage::Error, flags, 9, &fields)
+                .unwrap();
+        message.message_body().write_string("<node/>").unwrap();
+        let bytes = message.complete().unwrap();
+        assert!(matches!(
+            decode_response_introspect(&MessageText::decode_message(bytes).unwrap()),
+            Err(ErrorResponse::ErrorRemote)
+        ));
     }
 }

@@ -137,10 +137,12 @@ mod linux {
 
         /// The reason the subprocess closed its output without announcing that it was ready.
         fn completed_record(&mut self) -> io::Error {
-            let current_status = self.child.wait().map_or_else(
-                |error| error.to_string(),
-                |current_status| current_status.to_string(),
-            );
+            // one that closed its output and goes on is killed when this value is dropped
+            let current_status = match self.child.try_wait() {
+                Ok(Some(status)) => status.to_string(),
+                Ok(None) => "still running".to_owned(),
+                Err(error) => error.to_string(),
+            };
             let registration = fs::read_to_string(&self.registration).unwrap_or_default();
             io::Error::other(format!(
                 "setup linux: el subproceso terminó con {current_status} sin avisar que estaba listo: {registration}"
@@ -696,12 +698,25 @@ mod linux {
         }
     }
 
-    /// The other end replies late: it receives the call, replies, and sends a mark signal. The mark
-    /// travels the same path as the reply, so when the mark reaches the loop, the late reply has
-    /// already passed through it.
-    fn respond_late(peer: &mut Client<'_>, destination_mark: &str) -> Outcome<()> {
+    /// Reads a pipe until its end, which only comes when nobody keeps a copy of the other side.
+    fn read_whole(reader: &mut io::PipeReader) -> Outcome<Vec<u8>> {
+        let limit = Instant::now() + TIMEOUT;
+        let mut whole = Vec::new();
+        loop {
+            wait_socket(reader.as_fd(), InterestSocket::Reading, limit)?;
+            let mut part = [0_u8; 64];
+            let count = reader.read(&mut part)?;
+            if count == 0 {
+                return Ok(whole);
+            }
+            whole.extend_from_slice(&part[..count]);
+        }
+    }
+
+    /// The call that the other end received: its serial and who made it.
+    fn receive_call(peer: &mut Client<'_>) -> Outcome<(u32, String)> {
         let upper_bound = Instant::now() + TIMEOUT;
-        let (serial, sender) = loop {
+        loop {
             let (bytes, _) = peer.receive(upper_bound)?;
             let correspondence = MessageText::decode_message(&bytes)?;
             if correspondence.masthead().fixed.value_type == TypeMessage::CallMethod {
@@ -712,9 +727,35 @@ mod linux {
                     .ok_or("la llamada no trae remitente")?
                     .spoken_text()?
                     .to_owned();
-                break (correspondence.masthead().fixed.serial, sender);
+                return Ok((correspondence.masthead().fixed.serial, sender));
             }
-        };
+        }
+    }
+
+    /// Asks with one second of time and gives the call that the other end received.
+    fn ping_that_arrived(
+        client: &mut ClientLoop,
+        peer: &mut Client<'_>,
+        name_peer: &str,
+    ) -> Outcome<(u32, String)> {
+        request_ping(client, 1, Some(Duration::from_secs(1)), name_peer)?;
+        receive_call(peer)
+    }
+
+    /// The other end replies late, and sends a mark signal. The mark travels the same path as the
+    /// reply, so when the mark reaches the loop, the late reply has already passed through it.
+    fn respond_late(peer: &mut Client<'_>, destination_mark: &str) -> Outcome<()> {
+        let call = receive_call(peer)?;
+        answer_late(peer, call, destination_mark)
+    }
+
+    /// The reply to a call that was already received.
+    fn answer_late(
+        peer: &mut Client<'_>,
+        (serial, sender): (u32, String),
+        destination_mark: &str,
+    ) -> Outcome<()> {
+        let upper_bound = Instant::now() + TIMEOUT;
         let mut buffer_data = [0_u8; 512];
         let data_fields = DataFields {
             serial_response: Some(serial),
@@ -1166,12 +1207,13 @@ mod linux {
             notify_marks(marks),
         )?;
         let startup_state = Instant::now();
-        request_ping(&mut client, 1, Some(Duration::from_millis(150)), &name_peer)?;
+        // the call has to go out before its time, or there would be no late reply
+        let call = ping_that_arrived(&mut client, &mut peer, &name_peer)?;
         let results = gather(&mut client, 1)?;
         assert_eq!(results, [(1, Some("plazo".to_owned()))]);
-        assert!(startup_state.elapsed() >= Duration::from_millis(140));
+        assert!(startup_state.elapsed() >= Duration::from_millis(990));
 
-        respond_late(&mut peer, &object_name)?;
+        answer_late(&mut peer, call, &object_name)?;
         // Signals arrive on the loop's thread.
         let thread_of_the_signal = receive_mark.recv_timeout(TIMEOUT)?;
         assert_eq!(thread_of_the_signal.as_deref(), Some("hilo_bus"));
@@ -1528,9 +1570,7 @@ mod linux {
             .take()
             .ok_or("el bus no entregó el descriptor")?;
         File::from(delivered_value).write_all(b"hola por el bus")?;
-        let mut spoken_text = String::new();
-        reader.read_to_string(&mut spoken_text)?;
-        assert_eq!(spoken_text, "hola por el bus");
+        assert_eq!(read_whole(&mut reader)?, b"hola por el bus");
         Ok(())
     }
 

@@ -19,14 +19,29 @@ has_own_keyboard() {
   [ -f "$keyboard_rule" ] && in_keyboard_group
 }
 
+# What this run changes, and the note of the runs before, which an uninstall takes back too.
+changes_keyboard=
+note_before=
+
 # Note what is going to change before it does, so that a failure or an uninstall can take it back.
 note_keyboard_access() {
-  [ ! -f "$state_keyboard" ] || return 0
-  changes=
+  note_before=
+  [ ! -f "$state_keyboard" ] || note_before=$(cat "$state_keyboard") || return 1
+  changes_keyboard=
   in_keyboard_group
-  case $? in 0) ;; 1) changes=member ;; *) return 1 ;; esac
-  [ -f "$keyboard_rule" ] || changes="$changes rule"
-  mkdir -p "$(dirname -- "$state_keyboard")" && printf '%s\n' "$changes" >"$state_keyboard"
+  case $? in 0) ;; 1) changes_keyboard=member ;; *) return 1 ;; esac
+  [ -f "$keyboard_rule" ] || changes_keyboard="$changes_keyboard rule"
+  write_keyboard_note "$note_before $changes_keyboard"
+}
+
+# Write the note at once, or delete it when it has nothing.
+write_keyboard_note() { # NOTE
+  if [ -z "$(printf '%s' "$1" | tr -d ' ')" ]; then
+    (cd "$(dirname -- "$state_keyboard")" 2>/dev/null && rm -f -- keyboard-access) || true
+    return 0
+  fi
+  mkdir -p "$(dirname -- "$state_keyboard")" && printf '%s\n' "$1" >"$state_keyboard.new" &&
+    mv -f -- "$state_keyboard.new" "$state_keyboard"
 }
 
 # Let this user read the keyboards. RULE is the file of the package, and one that was there stays.
@@ -39,14 +54,24 @@ prepare_own_keyboard() { # RULE
     sudo udevadm control --reload-rules; then
     return 0
   fi
-  remove_own_keyboard || true
+  undo_own_keyboard || true
   return 1
 }
 
-# Take back what was done here. The installers from before wrote one word for both changes.
+# Take back only what this run did, for an installation that does not end.
+undo_own_keyboard() {
+  take_back_keyboard "$changes_keyboard" && write_keyboard_note "$note_before"
+}
+
+# Take back everything that was done here.
 remove_own_keyboard() {
   [ -f "$state_keyboard" ] || return 0
-  changed=$(cat "$state_keyboard") || return 1
+  changed=$(cat "$state_keyboard") && take_back_keyboard "$changed" && write_keyboard_note ""
+}
+
+# Undo some changes. The installers from before wrote one word for both.
+take_back_keyboard() { # CHANGES
+  changed=$1
   case " $changed " in
     *" member "* | *" prepared "*)
       in_keyboard_group
@@ -58,7 +83,6 @@ remove_own_keyboard() {
       ;;
   esac
   case " $changed " in *" rule "* | *" prepared "*) remove_keyboard_rule || return 1 ;; esac
-  (cd "$HOME/.config/blindtext" && rm -f -- keyboard-access)
 }
 
 # Delete the rule when nobody else is in the group. If that cannot be known, it stays.

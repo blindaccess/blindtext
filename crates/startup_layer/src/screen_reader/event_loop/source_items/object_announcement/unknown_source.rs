@@ -33,16 +33,25 @@ pub(in super::super::super) struct UnknownSources {
 }
 
 impl UnknownSources {
-    // Ask for the role of the object and keep its text meanwhile.
+    // Ask for the role of the object and keep its text meanwhile. An urgent one takes the place of a
+    // polite one. Tells whether nothing was lost.
     pub(super) fn hold(
         &mut self,
         service: &mut ServiceMirror,
         source: &Address,
-        &(phrase, class_kind): &(Phrase, ClassAnnouncement),
-    ) {
-        let Some(slot) = self.slots.iter_mut().find(|slot| slot.waiting.is_none()) else {
-            return;
+        (phrase, class_kind): (Phrase, ClassAnnouncement),
+    ) -> bool {
+        let urgent = ClassAnnouncement::AnnouncementAssertive;
+        let is_polite = |waiting: &Waiting| waiting.class_kind != urgent;
+        let is_full = self.slots.iter().all(|slot| slot.waiting.is_some());
+        let place = self.slots.iter_mut().find(|slot| {
+            let waiting = slot.waiting.as_ref();
+            waiting.is_none_or(|waiting| is_full && class_kind == urgent && is_polite(waiting))
+        });
+        let Some(slot) = place else {
+            return false;
         };
+        slot.waiting = None;
         if restart_batch(&mut slot.batch, service, source) {
             slot.waiting = Some(Waiting {
                 source: *source,
@@ -50,6 +59,7 @@ impl UnknownSources {
                 class_kind,
             });
         }
+        !is_full && slot.waiting.is_some()
     }
 
     // Return the next announcement whose object proved to be public.

@@ -21,10 +21,13 @@ pub(super) use answers::append_name;
 use answers::{can_read, has_popup_target, keep_names};
 
 // GNOME Shell places the notice body under several layers of panels.
-const MAXIMUM_NODES: usize = 32;
+const MAXIMUM_CHILDREN: usize = 64;
+const MAXIMUM_NODES: usize = MAXIMUM_CHILDREN + 1;
 const MAXIMUM_DURATION: Duration = Duration::from_millis(500);
-/// The whole time that a notice may take to give its first name.
+/// How long a notice without a name yet may go without an answer.
 const LONGEST_WITHOUT_NAME: Duration = Duration::from_secs(3);
+/// The whole time of a notice, also in a desktop that answers slowly to each question.
+const LONGEST_NOTICE: Duration = Duration::from_secs(12);
 
 type Path = TextFixed<CAPACITY_REFERENCE>;
 
@@ -83,11 +86,13 @@ struct Part {
 pub struct RequestNotification {
     request: RequestIndividual,
     sender: TextFixed<CAPACITY_REFERENCE>,
-    paths: [Path; MAXIMUM_NODES],
-    parts: [Part; MAXIMUM_NODES],
+    paths: Box<[Path]>,
+    parts: Box<[Part]>,
     next: usize,
     length: usize,
     step: Step,
+    /// The step had no room, because what the user does goes before.
+    is_postponed: bool,
     notice: AccessibleNotice,
     deadline: Instant,
     limit: Instant,
@@ -100,21 +105,22 @@ impl RequestNotification {
         Self {
             request: RequestIndividual::new_item(),
             sender: TextFixed::new_item(),
-            paths: [Path::new_item(); MAXIMUM_NODES],
-            parts: std::array::from_fn(|_| Part::default()),
+            paths: vec![Path::new_item(); MAXIMUM_NODES].into_boxed_slice(),
+            parts: vec![Part::default(); MAXIMUM_NODES].into_boxed_slice(),
             next: 0,
             length: 0,
             step: Step::Role,
+            is_postponed: false,
             notice: AccessibleNotice::DesktopNotification,
             deadline: Instant::now(),
             limit: Instant::now(),
         }
     }
 
-    /// Indicates whether the request is waiting for a reply.
+    /// Indicates whether the request is waiting for a reply, or for its place.
     #[must_use]
     pub const fn active_state(&self) -> bool {
-        self.request.active_state()
+        self.is_postponed || self.request.active_state()
     }
 
     /// Recognizes the source of a request in flight.
@@ -186,9 +192,8 @@ impl ServiceMirror {
             return Err(NotificationStartError::InvalidReference);
         }
         let now = Instant::now();
-        // a slow desktop has the whole time to give the first name
-        pending.limit = now + LONGEST_WITHOUT_NAME;
-        pending.deadline = pending.limit;
+        pending.limit = now + LONGEST_NOTICE;
+        pending.deadline = now + LONGEST_WITHOUT_NAME;
         self.send_notification_step(pending, Step::Role)?;
         Ok(())
     }
@@ -202,13 +207,26 @@ impl ServiceMirror {
         pending: &mut RequestNotification,
         text: &mut TextFixed<N>,
     ) -> Result<bool, ErrorService> {
-        let outcome = self.follow_notification(pending, text);
+        let outcome = if pending.is_postponed {
+            self.follow_postponed(pending)
+        } else {
+            self.follow_notification(pending, text)
+        };
         // Whatever ended it, nothing private stays in the text.
         if !matches!(outcome, Ok(false)) {
             self.cancel_notification(pending);
             self.leave_private_parts(pending, text);
         }
         outcome
+    }
+
+    // Ask what had no room before. Tells whether the time is over.
+    fn follow_postponed(
+        &mut self,
+        pending: &mut RequestNotification,
+    ) -> Result<bool, ErrorService> {
+        self.send_notification_step(pending, pending.step)?;
+        Ok(pending.is_postponed && Instant::now() >= pending.deadline)
     }
 
     // Take the answer of a step and send the next one. Tells whether the text is complete.
@@ -225,10 +243,13 @@ impl ServiceMirror {
             EndIndividual::Response(valid) => valid,
             EndIndividual::Unsuccessful => false,
         };
-        // once there is something to say, the rest has less time
-        if !text.is_empty() {
-            pending.deadline = pending.limit.min(now + MAXIMUM_DURATION);
-        }
+        // each answer gives time for the next one, and less once there is something to say
+        let patience = if text.is_empty() {
+            LONGEST_WITHOUT_NAME
+        } else {
+            MAXIMUM_DURATION
+        };
+        pending.deadline = pending.limit.min(now + patience);
         if now >= pending.deadline {
             return Ok(true);
         }
@@ -260,9 +281,10 @@ impl ServiceMirror {
     /// Cancels the request when the bus is lost.
     pub fn cancel_notification(&mut self, pending: &mut RequestNotification) {
         self.cancel_individual(&mut pending.request);
+        pending.is_postponed = false;
     }
 
-    /// Sends one query per turn and keeps the original address.
+    /// Sends one query per turn and keeps the original address, or waits for a place.
     fn send_notification_step(
         &mut self,
         pending: &mut RequestNotification,
@@ -275,6 +297,10 @@ impl ServiceMirror {
             file_path,
         };
         pending.step = step;
+        pending.is_postponed = !self.has_room_for_notices(bus);
+        if pending.is_postponed {
+            return Ok(());
+        }
         // the time is the one of the whole notice, and not of each question
         match step {
             Step::Role => {
@@ -326,7 +352,7 @@ impl ServiceMirror {
                 reply
             }
             Step::Children => {
-                let mut paths = [Path::new_item(); MAXIMUM_NODES];
+                let mut paths = vec![Path::new_item(); MAXIMUM_CHILDREN];
                 let sender = pending.sender.as_str();
                 let result = self.advance_individual(&mut pending.request, |message| {
                     copy_children(message, sender, &mut paths).is_some()

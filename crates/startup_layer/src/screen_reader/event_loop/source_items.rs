@@ -72,7 +72,7 @@ impl ReaderLoop {
 
     fn manage_focus_changes(&mut self) -> Result<(), Box<dyn Error>> {
         self.handle_events_measured()?;
-        self.advance_initial_focus();
+        self.advance_initial_focus()?;
         self.advance_rescue_of_focus()?;
         self.close_departed_review();
         self.say_minimized_window()?;
