@@ -24,6 +24,7 @@ These have been confirmed on Debian. Check here before assuming a reader bug.
 - After Firefox inserts a node, its index can match an older sibling's cached index. A complete `GetChildren` reply restores the sibling order before the Collection fallback runs.
 - Firefox can leave the loaded web root stale in the mirror. Refresh its states before discovering the page summary.
 - Chromium can send `LoadComplete` for a new document before its focus and root are known to the mirror.
+- While a page loads, Firefox answers `GetAttributes` without the ones of ARIA, such as `current` or `haspopup`, and sends no event when it has them. They are asked again the first time that an object has the focus (`gecko.rs`).
 - Firefox and Chromium can rebuild AT-SPI object paths on history return. Firefox exposes the address as `Document.GetAttributeValue("DocURL")`, and Chromium uses `"URI"`.
 - Chromium can expose an iframe document's title at its embedded object marker. Flat review announces the title with the frame boundary when the frame has children.
 - Firefox returned `;;` in the localized action-name field of a roleless tile. Chromium returned empty labels. Both published `click` through `Action.GetName`.

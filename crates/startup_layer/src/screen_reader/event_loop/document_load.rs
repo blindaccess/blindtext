@@ -238,6 +238,7 @@ impl ReaderLoop {
         {
             let mut previous = std::mem::replace(&mut pending.request, request);
             service.cancel_page_summary(&mut previous);
+            pending.summary = None;
         }
     }
 

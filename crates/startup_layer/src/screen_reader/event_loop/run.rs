@@ -64,7 +64,7 @@ impl ReaderLoop {
     }
 
     // Stop on replacement before processing any more application events.
-    fn should_stop(&self, upper_bound: Option<u32>) -> bool {
+    fn should_stop(&mut self, upper_bound: Option<u32>) -> bool {
         self.coexistence
             .as_ref()
             .is_some_and(Coexistence::reader_replaced)

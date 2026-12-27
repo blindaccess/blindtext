@@ -141,6 +141,18 @@ The seventh reading and the first real use in an old laptop added these:
 - The menu of Cinnamon does not tell a program that was already visited. The installer adds a small
   extension to Cinnamon, and the uninstaller takes it away.
 
+The last readings added these:
+
+- A continuous reading that breaks says so after the sentence that sounds. Only the end of the text is
+  silent.
+- What the application did not answer is not the same as what does not exist, and each one has its
+  words.
+- An answer that has no room in the voice waits, unless something newer was asked or said.
+- A text that does not fit ends in a whole word and says that there is more.
+- Nothing is said of a state from the lack of another one.
+- A question that an application had no room for is asked again. Notices leave half of each connection
+  for what the user does, also those of the desktop.
+
 ## Why
 
 Each rule corrects a case in which the reader was silent, said something false or

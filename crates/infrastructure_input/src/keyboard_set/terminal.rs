@@ -101,7 +101,12 @@ fn session_is_ours(number: u32, user: u32, home: Option<u32>) -> Option<bool> {
         // The desktop of this process may be the one that is missing, so it stays in its place.
         None => home == Some(number),
     };
-    Some(is_visible && is_served)
+    Some(is_visible && is_served && !leaves_for_console(&visible, home))
+}
+
+/// Whether the visible session is a text login of another terminal, where no desktop has moved.
+fn leaves_for_console(visible: &Session, home: Option<u32>) -> bool {
+    !visible.graphical && home.is_some_and(|home| home != visible.terminal)
 }
 
 /// The terminals of the desktops of a user, or nothing if one of the sessions cannot be read whole.
@@ -185,7 +190,9 @@ fn terminal_number(bytes: &[u8]) -> Option<u32> {
 
 #[cfg(test)]
 mod test_suite {
-    use super::{Session, desktops_of, field, is_home, serves, terminal_number};
+    use super::{
+        Session, desktops_of, field, is_home, leaves_for_console, serves, terminal_number,
+    };
 
     // A console never counts beside a desktop, nor another desktop while the first one is open.
     #[test]
@@ -197,6 +204,21 @@ mod test_suite {
         assert!(serves(2, None, &[2]) && serves(4, Some(4), &[2, 4]));
         // The user left the first desktop and opened another one.
         assert!(serves(4, Some(2), &[4]));
+    }
+
+    // The desktop ended and its user has a text login: the reader does not go there. One that was
+    // started from a console stays in its own.
+    #[test]
+    fn a_text_login_is_not_the_next_desktop() {
+        let session = |terminal, graphical| Session {
+            user: 1000,
+            terminal,
+            graphical,
+        };
+        assert!(leaves_for_console(&session(3, false), Some(2)));
+        assert!(!leaves_for_console(&session(2, false), Some(2)));
+        assert!(!leaves_for_console(&session(3, true), Some(2)));
+        assert!(!leaves_for_console(&session(3, false), None));
     }
 
     // The desktop of this process may be the one whose record cannot be read.

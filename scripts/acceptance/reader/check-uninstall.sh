@@ -8,7 +8,17 @@ account=tester
 if id "$account" >/dev/null 2>&1; then echo "the account $account already exists"; exit 2; fi
 useradd -m -s /bin/bash "$account" || exit 1
 number=$(id -u "$account")
+rule=/etc/udev/rules.d/90-blindtext-input.rules
+saved=$(mktemp -d) || exit 1
+[ ! -e "$rule" ] || cp -p "$rule" "$saved/rule" || exit 1
+# With Cinnamon in the computer the installer asks for the keyboard, as an administrator.
+permit=/etc/sudoers.d/blindtext-check
+echo "$account ALL=(ALL) NOPASSWD: ALL" >"$permit" && chmod 440 "$permit" || exit 1
 finish() {
+    rm -f -- /etc/sudoers.d/blindtext-check
+    # the rule of the keyboard stays as it was
+    if [ -e "$saved/rule" ]; then cp -p "$saved/rule" "$rule"; else rm -f -- /etc/udev/rules.d/90-blindtext-input.rules; fi
+    udevadm control --reload-rules
     loginctl disable-linger "$account"
     loginctl terminate-user "$account" 2>/dev/null
     sleep 2; pkill -KILL -u "$account"; sleep 1
@@ -41,7 +51,8 @@ cookie=$(find "/run/user/$number" -maxdepth 1 -name '.mutter-Xwaylandauth.*' | h
 as "" 'dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE; gsettings set org.gnome.desktop.a11y.applications screen-reader-enabled true; setsid orca >~/orca.log 2>&1 &'
 sleep 6
 state "before"
-as "" './instalar.sh' | tail -4
+as "" './instalar.sh' >"$saved/install.log"; installed=$?
+tail -4 "$saved/install.log"
 state "installed"
 # As after a new login, where only the new reader starts.
 pkill -u "$account" -x orca; sleep 1
@@ -55,6 +66,9 @@ sleep 1; state "after refusing"
 
 echo "== the real Orca"
 start=$(date +%s)
-as "" './desinstalar.sh'; echo "exit $?, $(($(date +%s) - start)) s"
+as "" './desinstalar.sh'; removed=$?
+echo "exit $removed, $(($(date +%s) - start)) s"
 sleep 1; state "after uninstalling"
 as "" 'ls ~/.config/autostart ~/.config/systemd/user 2>/dev/null; gsettings get org.gnome.desktop.a11y.applications screen-reader-enabled'
+[ "$installed" -eq 0 ] && [ "$removed" -eq 0 ] && [ ! -e "/home/$account/.local/bin/blindtext" ] &&
+    [ "$(pgrep -u "$account" -x orca | wc -l)" -ge 1 ]

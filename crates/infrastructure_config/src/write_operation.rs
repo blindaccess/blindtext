@@ -7,7 +7,7 @@
 
 use std::fs::{File, TryLockError};
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,8 @@ use crate::preference_names::{key_name, legacy_key_name};
 use crate::reading::{LONGEST_FILE, read_bounded};
 use crate::value_format::{line_of_error, value_to_toml};
 
+/// Links that are followed before taking them for a circle.
+const MAXIMUM_LINKS: usize = 40;
 /// Time that another writer has to finish.
 const LOCK_PATIENCE: Duration = Duration::from_secs(2);
 const LOCK_PAUSE: Duration = Duration::from_millis(20);
@@ -120,7 +122,7 @@ pub fn put_values_in_file(
     file_path: &Path,
     values: &[PreferenceValue],
 ) -> Result<(), ErrorWriting> {
-    let destination = std::fs::canonicalize(file_path).unwrap_or_else(|_| file_path.to_path_buf());
+    let destination = target_of(file_path).map_err(|error| ErrorWriting::Writing(error.kind()))?;
     let folder = destination
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -141,6 +143,21 @@ pub fn put_values_in_file(
     }
     swap_values(&destination, folder, &new_item)
         .map_err(|error| ErrorWriting::Writing(error.kind()))
+}
+
+// Follow the links to the file, also when it does not exist yet.
+fn target_of(path: &Path) -> io::Result<PathBuf> {
+    if let Ok(target) = std::fs::canonicalize(path) {
+        return Ok(target);
+    }
+    let mut target = path.to_path_buf();
+    for _ in 0..MAXIMUM_LINKS {
+        let Ok(link) = std::fs::read_link(&target) else {
+            return Ok(target);
+        };
+        target = target.parent().unwrap_or(Path::new("")).join(link);
+    }
+    Err(io::ErrorKind::InvalidInput.into())
 }
 
 // Wait for another writer to finish, but not for one that never does.
@@ -186,6 +203,24 @@ mod test_suite {
             Err(ErrorWriting::Writing(io::ErrorKind::FileTooLarge))
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), full);
+    }
+
+    // A link to a file that does not exist yet stays, and the file is made in its place.
+    #[test]
+    fn a_link_without_its_file_stays_a_link() {
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join("mine/config.toml");
+        for (name, link) in [("one", Path::new("mine/config.toml")), ("two", &target)] {
+            let path = folder.path().join(name);
+            std::os::unix::fs::symlink(link, &path).unwrap();
+            put_in_file(&path, PreferenceValue::Echo(EchoMode::No)).unwrap();
+            assert_eq!(std::fs::read_link(&path).unwrap(), link);
+            assert!(std::fs::metadata(&target).unwrap().is_file());
+            std::fs::remove_file(&target).unwrap();
+        }
+        let circle = folder.path().join("circle");
+        std::os::unix::fs::symlink("circle", &circle).unwrap();
+        assert!(put_in_file(&circle, PreferenceValue::Echo(EchoMode::No)).is_err());
     }
 
     // Whoever wrote a group under the name of a preference keeps it, and the rest of the file too.

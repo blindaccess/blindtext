@@ -6,6 +6,7 @@
 //! screen-reader-enabled`.
 
 use std::env;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use application_layer::AutostartOrca;
@@ -30,18 +31,25 @@ impl AutostartOrcaXdg {
     /// Session folders: `XDG_CONFIG_HOME` (or `~/.config`) and `XDG_CONFIG_DIRS` (or `/etc/xdg`).
     #[must_use]
     pub fn of_environment() -> Self {
-        let mut folders = Vec::new();
-        match env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-            Some(house) => folders.push(PathBuf::from(house)),
-            None => {
-                if let Some(startup_state) = env::var_os("HOME").filter(|v| !v.is_empty()) {
-                    folders.push(PathBuf::from(startup_state).join(".config"));
-                }
-            }
-        }
-        match env::var_os("XDG_CONFIG_DIRS").filter(|v| !v.is_empty()) {
-            Some(listing) => folders.extend(env::split_paths(&listing)),
-            None => folders.push(PathBuf::from("/etc/xdg")),
+        Self::of_variables(|name| env::var_os(name))
+    }
+}
+
+impl AutostartOrcaXdg {
+    // A path that is not absolute depends on where the reader was started, so it does not count.
+    fn of_variables(variable: impl Fn(&str) -> Option<OsString>) -> Self {
+        let absolute = |name| {
+            let path = variable(name).map(PathBuf::from);
+            path.filter(|path| path.is_absolute())
+        };
+        let own = absolute("XDG_CONFIG_HOME")
+            .or_else(|| absolute("HOME").map(|home| home.join(".config")));
+        let mut folders: Vec<_> = own.into_iter().collect();
+        let listing = variable("XDG_CONFIG_DIRS").unwrap_or_default();
+        let before = folders.len();
+        folders.extend(env::split_paths(&listing).filter(|path| path.is_absolute()));
+        if folders.len() == before {
+            folders.push(PathBuf::from("/etc/xdg"));
         }
         Self { folders }
     }
@@ -111,6 +119,27 @@ mod test_suite {
     }
 
     const ACTIVE_FLAG: &str = "[Desktop Entry]\nExec=orca\nAutostartCondition=GSettings org.gnome.desktop.a11y.applications screen-reader-enabled\n";
+
+    // The folders that depend on where the reader was started are not looked at.
+    #[test]
+    fn only_absolute_folders_count() {
+        let folders = |own: &str, listing: &str| {
+            let of_name = |name: &str| match name {
+                "XDG_CONFIG_HOME" => Some(own.into()),
+                "HOME" => Some("/home/ana".into()),
+                _ => Some(listing.into()),
+            };
+            AutostartOrcaXdg::of_variables(of_name).folders
+        };
+        let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(folders("/own", "/a::b:/c"), paths(&["/own", "/a", "/c"]));
+        for relative in ["", "own"] {
+            assert_eq!(
+                folders(relative, relative),
+                paths(&["/home/ana/.config", "/etc/xdg"])
+            );
+        }
+    }
 
     #[test]
     fn missing_input_in_all_directories_does_not_start() {

@@ -11,7 +11,7 @@ use super::super::ReaderLoop;
 impl ReaderLoop {
     /// closes the reader with its shortcut: says «Lector cerrado.» and the run ends when it sounds.
     pub(in super::super) fn close_per_shortcut(&mut self) -> Result<(), Box<dyn Error>> {
-        self.commands.exit_request = true;
+        self.commands.exit_request = Some(Instant::now());
         self.commands.cause = self.origin_state.of_source(self.indicator.now_ns());
         self.voice.cut_off()?;
         self.voice.assign_cause(self.commands.cause);

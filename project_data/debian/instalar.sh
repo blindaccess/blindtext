@@ -114,6 +114,10 @@ else
 fi
 
 # Cinnamon does not give the keys to a reader, so this user gets the access that the reader needs.
+access_added=0
+undo_access() {
+  [ "$access_added" -eq 0 ] || remove_own_keyboard || say "No pude quitar el permiso del teclado."
+}
 if needs_own_keyboard && ! has_own_keyboard; then
   say "Cinnamon no le pasa las teclas a los lectores."
   say "Agrego tu usuario al grupo blindtext, que puede leer el teclado."
@@ -122,6 +126,9 @@ if needs_own_keyboard && ! has_own_keyboard; then
     say "No pude dar permiso para el teclado. No instalé nada."
     exit 1
   fi
+  # an installation that does not end takes it back
+  access_added=1
+  trap undo_access EXIT
 fi
 
 # The process of the reader, if it runs.
@@ -133,7 +140,7 @@ reader_process() {
 was_active=$(administrator is-active blindtext.service 2>/dev/null)
 previous_process=$(reader_process)
 saved=$(mktemp -d) || exit 1
-trap 'rm -rf -- "$saved"' EXIT
+trap 'undo_access; rm -rf -- "$saved"' EXIT
 for installed in "$destination_binary" "$destination_unit" "$destination_autostart"; do
   [ ! -f "$installed" ] || cp -p -- "$installed" "$saved/" || exit 1
 done
@@ -267,7 +274,7 @@ if ! install_version; then
     restored=1
   elif [ -f "$saved/${destination_binary##*/}" ]; then
     # What could not go back is the only copy of the version before.
-    trap - EXIT
+    trap undo_access EXIT
     say "No pude volver a poner la versión anterior. Quedó guardada en $saved."
   fi
   if [ "$restored" -eq 1 ] && previous_speaks; then
@@ -295,6 +302,7 @@ if ! install_version; then
   exit 1
 fi
 
+access_added=0
 # Make a running Plasma session use the new launcher.
 administrator try-restart plasma-kaccess.service >/dev/null 2>&1 || true
 

@@ -3,14 +3,15 @@
 use std::error::Error;
 use std::time::{Duration, Instant};
 
-use domain::Role;
+use domain::{ClassAnnouncement, Role};
 use infrastructure_atspi::batch_events::lost_events_of;
-use infrastructure_atspi::mirror::ViewObject;
+use infrastructure_atspi::mirror::{ViewObject, table::option_flags};
 use infrastructure_atspi::service::{BatchFocus, StateBatchFocus};
 use messages::command_notice::CommandNotice;
 
 use super::ReaderLoop;
-use super::batch::object_of_mirror;
+use super::batch::{object_of_mirror, web_metadata};
+use super::source_items::{NoticeText, unsaid::Scope};
 
 const RETRY_DELAY: Duration = Duration::from_millis(250);
 // Each query waits for seconds, so this insists for about two minutes.
@@ -34,6 +35,10 @@ pub(super) struct FocusRecheck {
     unannounced: bool,
     /// The object still has the focus, and only its data was lost.
     after_loss: bool,
+    /// The focus was said without its attributes, which had not come.
+    without_attributes: bool,
+    /// The last key at that time. A later one leaves them out.
+    last_key: Option<u32>,
 }
 
 impl FocusRecheck {
@@ -45,6 +50,8 @@ impl FocusRecheck {
             attempts: 0,
             unannounced: false,
             after_loss: false,
+            without_attributes: false,
+            last_key: None,
         }
     }
 
@@ -79,8 +86,16 @@ impl ReaderLoop {
 
     // Insist on a focus whose application did not answer in time.
     pub(super) fn note_unanswered_focus(&mut self, announced: bool) {
+        let lacks_attributes = announced
+            && self
+                .focused_view()
+                .is_some_and(|view| view.obsolete(option_flags::OBSOLETE_ATTRIBUTES));
+        let last_key = self.origin_state.last_key().map(|key| key.cause);
         let recheck = &mut self.announcement.rescue_focus.recheck;
         recheck.unannounced |= !announced;
+        if lacks_attributes {
+            (recheck.without_attributes, recheck.last_key) = (true, last_key);
+        }
         if recheck.state == Recheck::Idle {
             recheck.retry(Duration::ZERO, MAXIMUM_RETRIES);
         }
@@ -104,9 +119,13 @@ impl ReaderLoop {
 
     // Complete the focus in the mirror and announce it if it is still unspoken.
     pub(super) fn advance_focus_recheck(&mut self) -> Result<(), Box<dyn Error>> {
-        if !self.query_focus_again() || !self.announcement.rescue_focus.recheck.unannounced {
+        if !self.query_focus_again() {
             return Ok(());
         }
+        if !self.announcement.rescue_focus.recheck.unannounced {
+            return self.say_late_attributes();
+        }
+        self.announcement.rescue_focus.recheck.without_attributes = false;
         let service = self.live.service_ref();
         let object = object_of_mirror(service, self.bus.as_str(), self.file_path.as_str());
         if object.is_none() || self.focus_is_unknown() {
@@ -115,6 +134,31 @@ impl ReaderLoop {
         self.announcement.rescue_focus.recheck.unannounced = false;
         let time = self.indicator.now_ns();
         self.speak(time, time, None)
+    }
+
+    // Add what a page tells of the focus, which came after the rest of it was said.
+    fn say_late_attributes(&mut self) -> Result<(), Box<dyn Error>> {
+        if !self.announcement.rescue_focus.recheck.without_attributes {
+            return Ok(());
+        }
+        let Some(view) = self
+            .focused_view()
+            .filter(|view| !view.obsolete(option_flags::OBSOLETE_ATTRIBUTES))
+        else {
+            return Ok(());
+        };
+        let mut text = NoticeText::new_item();
+        let mirror = self.live.service_ref().mirror();
+        web_metadata::append(&mut text, mirror, view.id, self.voice.language());
+        let recheck = &mut self.announcement.rescue_focus.recheck;
+        recheck.without_attributes = false;
+        let last_key = self.origin_state.last_key().map(|key| key.cause);
+        if text.is_empty() || recheck.last_key != last_key {
+            return Ok(());
+        }
+        let scope = Scope::of_application(self.bus.as_str());
+        self.speak_in(scope, text.as_str(), ClassAnnouncement::AnnouncementPolite)
+            .map(|_| ())
     }
 
     // Say that the focus cannot be read, once nobody insists any more. An application that has gone
@@ -186,6 +230,7 @@ impl ReaderLoop {
         recheck.attempts = 0;
         recheck.unannounced = false;
         recheck.after_loss = false;
+        recheck.without_attributes = false;
     }
 }
 

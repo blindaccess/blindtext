@@ -128,6 +128,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     linux::execute()
 }
 
-// Leave the Linux-only benchmark out of other targets.
+// Other targets measure nothing, and say so.
 #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-fn main() {}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    Err("the keyboard is only measured on Linux".into())
+}

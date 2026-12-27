@@ -116,6 +116,62 @@ fn batteries_with_different_units_weigh_the_same() {
     }
 }
 
+// One battery tells both sizes and the other one only its charge, which is what they share.
+#[test]
+fn batteries_are_added_in_the_unit_that_all_of_them_tell() {
+    let folder = scratch();
+    let root = folder.path();
+    let both = [
+        ("type", "Battery"),
+        ("capacity", "100"),
+        ("energy_full", "1000"),
+        ("charge_full", "1000"),
+    ];
+    supply(root, "BAT0", &both);
+    let other = [
+        ("type", "Battery"),
+        ("capacity", "0"),
+        ("charge_full", "3000"),
+    ];
+    supply(root, "BAT1", &other);
+    let level = read_battery_level_in(root).expect("lectura");
+    assert_eq!(level.map(|level| level.percent), Some(25));
+}
+
+// A battery that cannot be read may not be full, and one that is not there does not count.
+#[test]
+fn a_battery_that_fails_leaves_the_state_unknown() {
+    let folder = scratch();
+    let root = folder.path();
+    let full = [("type", "Battery"), ("capacity", "100"), ("status", "Full")];
+    supply(root, "BAT0", &full);
+    supply(
+        root,
+        "BAT1",
+        &[("type", "Battery"), ("status", "Discharging")],
+    );
+    let level = read_battery_level_in(root).expect("la primera");
+    let charging = Charging::Unknown;
+    assert_eq!(
+        level,
+        Some(BatteryLevel {
+            percent: 100,
+            charging
+        })
+    );
+    let absent = [("present", "0"), ("capacity", "0")];
+    supply(root, "BAT1", &absent);
+    let level = read_battery_level_in(root).expect("la que queda");
+    let charging = Charging::Full;
+    assert_eq!(
+        level,
+        Some(BatteryLevel {
+            percent: 100,
+            charging
+        })
+    );
+}
+
 #[test]
 fn a_computer_is_full_when_all_its_batteries_are() {
     let level = |percent, charging| Some(BatteryLevel { percent, charging });

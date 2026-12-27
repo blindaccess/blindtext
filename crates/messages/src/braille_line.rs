@@ -74,7 +74,13 @@ impl<W: Write> Line<'_, W> {
                 self.indeterminate = true;
                 self.token("<->")
             }
-            (Some(Role::ButtonOfToggle), State::Marked | State::Pressed) => self.token("="),
+            // both states are one mark
+            (Some(Role::ButtonOfToggle), State::Marked | State::Pressed) => {
+                if std::mem::replace(&mut self.tagged, true) {
+                    return Ok(());
+                }
+                self.token("=")
+            }
             (Some(Role::ButtonOfOption), State::Marked) => {
                 self.tagged = true;
                 Ok(())
@@ -211,6 +217,20 @@ mod test_suite {
         ];
         assert_eq!(
             text_line(&pressed, BrailleRoleStyle::Long),
+            "negrita botón de alternancia ="
+        );
+    }
+
+    #[test]
+    fn a_toggle_button_has_one_mark() {
+        let both = [
+            PresentationData::Name("negrita"),
+            PresentationData::Role(Role::ButtonOfToggle),
+            PresentationData::State(State::Marked),
+            PresentationData::State(State::Pressed),
+        ];
+        assert_eq!(
+            text_line(&both, BrailleRoleStyle::Long),
             "negrita botón de alternancia ="
         );
     }

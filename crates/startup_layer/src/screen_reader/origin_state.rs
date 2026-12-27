@@ -118,6 +118,10 @@ impl Origin {
     pub fn replace_keys(&mut self, keycaps: Consumer<Key>) {
         self.keycaps = Some(keycaps);
         self.length = 0;
+        // nothing that comes now was caused by a key of the previous input
+        self.latest = [Recent::default(); RECENT];
+        self.current = None;
+        self.last_item = 0;
     }
 
     /// A new cause, with no key behind it.
@@ -230,7 +234,7 @@ impl Origin {
         })
     }
 
-    fn claim(&mut self, cause: u32) {
+    pub(super) fn claim(&mut self, cause: u32) {
         for recent in &mut self.latest {
             if recent.key_button.cause == cause {
                 recent.claimed_item = true;
@@ -278,6 +282,17 @@ mod test_suite {
         producer.transmit_message(key(9, 4_000)).unwrap();
         origin_state.replace_keys(consumer);
         assert_eq!(origin_state.key_cut(), 9);
+    }
+
+    // What comes after the input was opened again is not of a key from before.
+    #[test]
+    fn a_new_input_forgets_the_keys_of_the_one_before() {
+        let mut origin_state = source_with(&[key(7, 1_000)]);
+        assert_eq!(origin_state.key_cut(), 7);
+        let (_producer, consumer) = create_ring::<Key>(4).unwrap();
+        origin_state.replace_keys(consumer);
+        assert_eq!(origin_state.last_key(), None);
+        assert_ne!(origin_state.of_source(2_000), 7);
     }
 
     #[test]

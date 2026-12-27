@@ -1,0 +1,66 @@
+//! The last answer, while the voice has no room for it.
+//!
+//! The voice is cut before an answer, but its worker may still have the queue full. The answer waits
+//! then, and is given as soon as there is room, unless something else was said or asked meanwhile.
+
+use std::error::Error;
+use std::fmt::Write as _;
+use std::time::Instant;
+
+use infrastructure_atspi::service::TextGranularity;
+use infrastructure_audio::MarkAudio;
+
+use super::{ReaderLoop, relations::Destination};
+
+/// An answer that had no room, and what was true at that time.
+pub(super) struct RefusedAnswer {
+    phrase: Box<str>,
+    cause: u32,
+    /// The unit and the place of a text that the cursor asked.
+    text: Option<(TextGranularity, i32)>,
+    mark: MarkAudio,
+    focus: Option<Destination>,
+    /// The last thing that the voice took.
+    last_order: Instant,
+}
+
+impl ReaderLoop {
+    // Keep the assembled answer. The mark is the one of the voice before it was refused.
+    pub(super) fn keep_refused_answer(
+        &mut self,
+        cause: u32,
+        text: Option<(TextGranularity, i32)>,
+        mark: Option<MarkAudio>,
+    ) {
+        self.announcement.refused = mark.map(|mark| RefusedAnswer {
+            phrase: self.phrase.as_str().into(),
+            cause,
+            text,
+            mark,
+            focus: self.focus_destination(),
+            last_order: self.last_order,
+        });
+    }
+
+    // Give the answer again if it is still the last thing that the user asked.
+    pub(super) fn offer_refused_answer(&mut self) -> Result<(), Box<dyn Error>> {
+        let Some(answer) = self.announcement.refused.take() else {
+            return Ok(());
+        };
+        let has_newer = self.retry.pending().is_some()
+            || self.last_order != answer.last_order
+            || (answer.text.is_some() && self.spoken_text.in_progress.is_some());
+        if has_newer
+            || !self.voice.voice_uncut(&answer.mark)
+            || self.focus_destination() != answer.focus
+        {
+            return Ok(());
+        }
+        self.phrase.clear();
+        let _ = self.phrase.write_str(&answer.phrase);
+        match answer.text {
+            Some((granularity, place)) => self.say_asked_text(answer.cause, granularity, place),
+            None => self.say_after_cut(answer.cause),
+        }
+    }
+}

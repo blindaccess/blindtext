@@ -146,7 +146,7 @@ teclado.anotar(datos.pasos, "fin")
 PY
 
 timeout -k 10s 135s "$laboratorio/medir-texto.sh" --modo pasos --tecla-lector "$perfil" \
-    --binario "$codigo/target/debug/blindtext" --salida "$salida/revision" >"$salida/ejecucion.log" 2>&1
+    --binario "${READER:-$codigo/target/debug/blindtext}" --salida "$salida/revision" >"$salida/ejecucion.log" 2>&1
 
 python3 - "$salida" <<'PY'
 import os

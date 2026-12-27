@@ -164,14 +164,11 @@ impl ReaderLoop {
             }
             return Ok(());
         }
-        if self
-            .commands
-            .audit
-            .as_ref()
-            .and_then(|audit| audit.web_document)
-            != document
-            || self.commands.audit.is_none()
-        {
+        // the review of a field of the page has only the text of that field
+        let is_ready = self.commands.audit.as_ref().is_some_and(|audit| {
+            audit.origin_state == AuditOrigin::WebDocument && audit.web_document == document
+        });
+        if !is_ready {
             let cause = self.audit_cause();
             let response = if manual {
                 AuditResponse::Activate(cause)

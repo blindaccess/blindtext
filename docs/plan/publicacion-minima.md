@@ -1,6 +1,6 @@
 # publicación mínima: puntos imprescindibles para el uso diario
 
-Generado el 2026-12-06 y actualizado el 2026-12-13 a partir de los archivos de fase y de las fuentes de acreditación (`recuento-detalle.md`, `estado.md`, `recuento.md`). Un punto figura como hecho si aparece en esas fuentes; los parciales de `parciales.md` figuran aparte. Es una aproximación: el recuento oficial manda y algunos puntos acreditados solo constan en informes de `docs/reanudacion/`.
+Lista propia de lo que hace falta para el uso diario, de noviembre y diciembre de 2026. Las pruebas de cada punto se guardaron en notas de trabajo que no se publican, así que el recuento no se puede repetir desde acá. Lo que se puede volver a correr son [las pruebas con programas reales](../../scripts/acceptance/README.md) y [las mediciones](../mediciones/README.md).
 
 Actualización del 2026-12-11: se descontaron 14 puntos que la rama `codex` acreditó el 2026-12-06 y entraron a `main` con su integración: f18.002, f18.006, f18.046, f18.049, f19.033, f20.014, f25.003, f25.004, f25.005, f25.007, f25.008, f25.009, f25.010 y f25.012. Los nombres de los guiones son los de 1.03.09: `scripts/verificar.sh` es `scripts/verify_project.sh` y `scripts/integrar.sh` es `scripts/integrate.sh`.
 

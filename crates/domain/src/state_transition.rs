@@ -60,8 +60,8 @@ fn phrase_to_the_be_removed(
             says_per_absence(role, current_item, current_status)
                 .then_some(PresentationData::StateAbsent(current_status))
         }
+        // without its own state nothing is expanded, so losing the opposite one says nothing
         State::ExpandedState => opposite(current_item, State::Collapsed),
-        State::Collapsed => opposite(current_item, State::ExpandedState),
         State::OnlyReading
             if declared_value.includes(State::Editable)
                 && current_item.includes(State::Editable) =>
@@ -169,6 +169,26 @@ mod test_suite {
         assert_eq!(
             say(Role::ControlButton, &[State::Marked], &[], State::Marked),
             None
+        );
+    }
+
+    // A pressed button is not said to be unchecked too, and nothing is expanded until it says so.
+    #[test]
+    fn a_state_is_not_said_from_the_lack_of_another() {
+        let toggle = Role::ButtonOfToggle;
+        let pressed = [State::Pressed];
+        assert_eq!(
+            say(toggle, &[], &pressed, State::Pressed),
+            Some(PresentationData::State(State::Pressed))
+        );
+        assert_eq!(say(toggle, &[State::Marked], &pressed, State::Marked), None);
+        let tree = Role::ElementOfTree;
+        let (open, closed) = ([State::Expandable], [State::Expandable, State::Collapsed]);
+        assert_eq!(say(tree, &closed, &open, State::Collapsed), None);
+        let expanded = [State::Expandable, State::ExpandedState];
+        assert_eq!(
+            say(tree, &open, &expanded, State::ExpandedState),
+            Some(PresentationData::State(State::ExpandedState))
         );
     }
 

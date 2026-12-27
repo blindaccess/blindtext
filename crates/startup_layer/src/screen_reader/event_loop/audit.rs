@@ -355,7 +355,10 @@ impl ReaderLoop {
     // Copy what was heard, also if the page changed since then, while its origin is there.
     pub(super) fn reviewed_text(&self) -> Option<&str> {
         let audit = self.commands.audit.as_ref()?;
-        if audit.busy() || !audit.origin_is_current(self.live.service_ref()) {
+        if audit.busy()
+            || audit.awaits_target()
+            || !audit.origin_is_current(self.live.service_ref())
+        {
             return None;
         }
         audit

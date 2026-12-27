@@ -300,9 +300,11 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         Ok(())
     }
 
-    fn observe_progress(&mut self, provided: u64) {
+    // What sounded ends the episode, also between two polls, and the next loss has its own budget.
+    fn observe_progress(&mut self, provided: u64, currently: Instant) {
         if provided > 0 {
             self.failures_without_progress = 0;
+            self.pane = Pane::new_instance(currently, self.policy).ok();
         }
     }
 
@@ -321,9 +323,8 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         if let Err(error) = self.open_window(currently) {
             return self.complete(error);
         }
-        // The first loss after a healthy pause starts the recovery deadline. Keeping `proximo`
-        // prevents advancing the next attempt; later pauses without delivery do not reopen the
-        // deadline or the budget.
+        // The first loss after a healthy pause starts the recovery deadline, but not the next
+        // attempt. Later pauses without delivery do not reopen it.
         if self.current_status == StateRecovery::AvailableStatus
             && let Some(pane) = &mut self.pane
             && !pane.action_executed
@@ -344,7 +345,7 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
             Ok(outcome) => outcome,
             Err(error) => return self.complete(error),
         };
-        self.observe_progress(provided);
+        self.observe_progress(provided, currently);
         if let Some(cause) = cause_final
             && !cause.recoverable()
         {
@@ -377,8 +378,7 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         provided: u64,
         currently: Instant,
     ) -> Option<UpdateRecovery> {
-        // The callback may have advanced and failed between two polls by the owner.
-        self.observe_progress(provided);
+        self.observe_progress(provided, currently);
         match current_status {
             StateOutput::Error => Some(self.handle_loss(
                 Some(cause.unwrap_or(FailureOutput::Protocol)),
@@ -941,11 +941,20 @@ mod test_suite {
         let mut output_result =
             OutputRecoverable::new_instance(library, config, policy(), processor, without_action);
         output_result.failures_without_progress = policy().maximum_attempts;
+        let now = Instant::now();
+        let mut spent = Pane::new_instance(now, policy()).unwrap();
+        spent.attempts = policy().maximum_attempts;
+        spent.action_executed = true;
+        output_result.pane = Some(spent);
         let outcome = output_result
-            .handle_state(StateOutput::ClosedItem, None, 1, Instant::now())
+            .handle_state(StateOutput::ClosedItem, None, 1, now)
             .unwrap();
         assert_eq!(outcome.current_status, StateRecovery::Waiting);
         assert_eq!(output_result.failures_without_progress, 1);
+        // the last attempt gave sound, so this loss tries again
+        let pane = output_result.pane.as_ref().unwrap();
+        assert!(pane.action_executed);
+        assert!(matches!(pane.step(now, policy()), Ok(Step::Attempt)));
         drop(output_result.close_and_recover().unwrap());
     }
 
@@ -957,9 +966,9 @@ mod test_suite {
         let mut output_result =
             OutputRecoverable::new_instance(library, config, policy(), processor, without_action);
         output_result.failures_without_progress = 2;
-        output_result.observe_progress(0);
+        output_result.observe_progress(0, Instant::now());
         assert_eq!(output_result.failures_without_progress, 2);
-        output_result.observe_progress(1);
+        output_result.observe_progress(1, Instant::now());
         assert_eq!(output_result.failures_without_progress, 0);
         drop(output_result.close_and_recover().unwrap());
     }

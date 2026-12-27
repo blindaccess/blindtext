@@ -29,7 +29,8 @@ struct NotificationEntry<'a> {
 }
 
 pub(super) struct NotificationHistory {
-    entries: VecDeque<NotificationText>,
+    /// Each notice with the turn in which it came.
+    entries: VecDeque<(u64, NotificationText)>,
     selected: Option<usize>,
     list_open: bool,
 }
@@ -46,13 +47,20 @@ impl Default for NotificationHistory {
 }
 
 impl NotificationHistory {
-    // Saves the last notice and keeps the selection if it is still available.
-    pub(super) fn remember(&mut self, text: &NotificationText) {
+    // Saves a notice in the order in which they came, whichever was answered first, and keeps the
+    // selection if it is still available.
+    pub(super) fn remember(&mut self, text: &NotificationText, turn: u64) {
         if self.entries.len() == MAXIMUM_NOTIFICATIONS {
             self.entries.pop_front();
             self.selected = self.selected.and_then(|index| index.checked_sub(1));
         }
-        self.entries.push_back(*text);
+        let place = self
+            .entries
+            .partition_point(|(earlier, _)| *earlier <= turn);
+        self.entries.insert(place, (turn, *text));
+        if let Some(selected) = self.selected.as_mut().filter(|index| **index >= place) {
+            *selected += 1;
+        }
     }
 
     // Opens the list at the most recent notice or closes an open list.
@@ -83,7 +91,7 @@ impl NotificationHistory {
         };
         self.selected = Some(index);
         Ok(NotificationEntry {
-            text: self.entries[index].as_str(),
+            text: self.entries[index].1.as_str(),
             position: latest - index + 1,
             total: self.entries.len(),
         })
@@ -158,7 +166,8 @@ mod tests {
     fn push(history: &mut NotificationHistory, text: &str) {
         let mut phrase = NotificationText::new_item();
         let _ = phrase.write_str(text);
-        history.remember(&phrase);
+        let turn = history.entries.back().map_or(0, |(last, _)| last + 1);
+        history.remember(&phrase, turn);
     }
 
     #[test]
@@ -205,9 +214,35 @@ mod tests {
         );
         push(&mut history, "20");
         assert_eq!(history.entries.len(), MAXIMUM_NOTIFICATIONS);
-        assert_eq!(history.entries.front().map(TextFixed::as_str), Some("1"));
+        let first = history.entries.front().map(|(_, text)| text.as_str());
+        assert_eq!(first, Some("1"));
         assert_eq!(history.read(Move::Next).map(|entry| entry.text), Ok("19"));
         assert_eq!(history.read(Move::Next).map(|entry| entry.text), Ok("20"));
+    }
+
+    // The second notice was answered before the first one, which was being read.
+    #[test]
+    fn a_late_answer_takes_the_place_of_its_turn() {
+        let mut history = NotificationHistory::default();
+        let text = |name| {
+            let mut phrase = NotificationText::new_item();
+            let _ = phrase.write_str(name);
+            phrase
+        };
+        history.remember(&text("second"), 2);
+        assert_eq!(
+            history.read(Move::Latest).map(|entry| entry.text),
+            Ok("second")
+        );
+        history.remember(&text("first"), 1);
+        assert_eq!(
+            history.read(Move::Next).map(|entry| entry.text),
+            Err(HistoryBoundary::Last)
+        );
+        assert_eq!(
+            history.read(Move::Previous).map(|entry| entry.text),
+            Ok("first")
+        );
     }
 
     #[test]

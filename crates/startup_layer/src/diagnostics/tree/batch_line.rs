@@ -1,0 +1,52 @@
+//! The line of one focus batch, also of the one that failed.
+
+use infrastructure_atspi::service::{AtspiServiceConfig, ServiceMirror};
+
+use super::Outcome;
+use super::linux::micros;
+use crate::diagnostics::output_result::{Output, number};
+use crate::diagnostics::texts;
+
+/// Asks for the batch of an object and tells what it cost.
+pub(super) fn print_batch(
+    output_result: &mut Output<'_>,
+    service: &mut ServiceMirror,
+    (bus, file_path): (&str, &str),
+    repetition: usize,
+) -> Outcome {
+    // The deadline this batch gets: the application's adapted one, or the ceiling without history.
+    let deadline = service.latencies().iter().find(|l| l.bus == bus).map_or(
+        AtspiServiceConfig::with_environment(None).timeout_batch,
+        |latency| latency.timeout_next,
+    );
+    let mut fields = vec![
+        ("objeto", format!("{bus}{file_path}").into()),
+        ("repeticion", number(repetition)),
+    ];
+    match service.batch_focus(bus, file_path) {
+        Ok(batch) => {
+            let mirror = service.mirror();
+            let view = mirror
+                .id_de(bus, file_path)
+                .and_then(|id| mirror.accessible_object(id));
+            let role = view.map_or(-1, |view| i64::from(view.role.input_value()));
+            let name = view.and_then(|view| view.object_name).unwrap_or("");
+            fields.extend([
+                ("rol", role.into()),
+                ("nombre", name.into()),
+                ("viajes", number(batch.round_trips)),
+                ("pedidos", number(batch.requests)),
+                ("objetos", number(batch.objects)),
+                ("respondidos", number(batch.replies_received)),
+                ("errores", number(batch.faults)),
+                ("vencio", batch.deadline_elapsed.into()),
+                ("completo", batch.complete_item.into()),
+                ("us", micros(batch.duration)),
+                ("plazo_us", micros(deadline)),
+            ]);
+        }
+        Err(error) => fields.push(("fallo", error.to_string().into())),
+    }
+    output_result.text_line(texts::TYPE_BATCH, &fields)?;
+    Ok(())
+}

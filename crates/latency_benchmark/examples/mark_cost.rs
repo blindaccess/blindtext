@@ -1,16 +1,17 @@
 //! Measures the average cost of `marcar` over 10 million calls. It is only indicative.
 
 use std::hint::black_box;
+use std::process::ExitCode;
 use std::time::Instant;
 
 use concurrency::create_marks;
 
 const CALLS: u32 = 10_000_000;
 
-fn main() {
+fn main() -> ExitCode {
     let Ok((mut output_writer, mut reader)) = create_marks(4096) else {
         eprintln!("no se pudo crear el anillo de marcas");
-        return;
+        return ExitCode::FAILURE;
     };
     let startup_state = Instant::now();
     for i in 0..CALLS {
@@ -29,4 +30,5 @@ fn main() {
         "costo medio de marcar: {middle:.1} ns ({CALLS} llamadas, {} perdidas)",
         output_writer.losses()
     );
+    ExitCode::SUCCESS
 }

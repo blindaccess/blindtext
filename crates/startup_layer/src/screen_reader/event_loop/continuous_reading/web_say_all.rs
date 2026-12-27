@@ -139,6 +139,12 @@ impl WebReadingRows {
             }
             self.rows = rows;
             self.cursor = cursor;
+        } else if self.cursor.read(&self.rows, ReviewUnit::Line).is_none() {
+            // the window had no line, so the page is read from its first one
+            self.rows = rows;
+            self.cursor = cursor;
+            self.started = false;
+            self.part = 0..0;
         }
         self.rest = PageRest::Nothing;
     }
@@ -370,5 +376,11 @@ mod tests {
         say(&mut reading, 3);
         reading.replace_rows(page(&["otro", "fin"]).rows);
         assert_eq!(say(&mut reading, 99).as_deref(), Some("fin"));
+        // the window had nothing to say, and the page has
+        let mut reading = page(&[]);
+        assert_eq!(say(&mut reading, 99), None);
+        reading.replace_rows(page(&["uno", "dos"]).rows);
+        assert_eq!(say(&mut reading, 99).as_deref(), Some("uno"));
+        assert_eq!(say(&mut reading, 99).as_deref(), Some("dos"));
     }
 }

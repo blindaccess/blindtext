@@ -132,10 +132,14 @@ mod linux {
     }
 
     /// the application root of the object: the last ancestor if it is an application, and otherwise
-    /// the at-spi root path.
+    /// the at-spi root path. an object without its whole chain ends in any other thing.
     fn root_of_application(mirror: &Mirror, id: domain::ObjectId, bus: &str) -> AccessibleObject {
         let file_path = ancestor_nodes(mirror, id)
             .last()
+            .filter(|last| {
+                let view = mirror.accessible_object(**last);
+                view.is_some_and(|view| view.role == domain::Role::ApplicationInstance)
+            })
             .and_then(|last_entry| mirror.reference(*last_entry))
             .map_or(ROOT, |(_, file_path)| file_path);
         AccessibleObject {

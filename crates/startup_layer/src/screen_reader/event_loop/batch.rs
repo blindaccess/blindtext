@@ -65,6 +65,7 @@ impl ReaderLoop {
 
     /// Asks for the focus batch of an object without waiting: the first part has already gone out.
     pub(super) fn start_batch(&mut self, cause: u32, declared_value: Said, overload: bool) {
+        self.doubt_early_attributes();
         let bus = self.bus;
         let file_path = self.file_path;
         let Some(batch) = self.take_batch(bus.as_str(), file_path.as_str()) else {

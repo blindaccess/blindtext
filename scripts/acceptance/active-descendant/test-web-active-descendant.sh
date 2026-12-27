@@ -60,7 +60,7 @@ PY
 
 # Checks the announced descendant and the image's alternative text.
 timeout -k 10s 140s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/document" >"$output/document.log" 2>&1
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/document" >"$output/document.log" 2>&1
 grep -Fxq 0 "$output/document.estado"
 python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PYCODE'
 from pathlib import Path

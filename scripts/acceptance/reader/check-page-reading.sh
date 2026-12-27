@@ -7,6 +7,7 @@
 # PAGE_BODY=FILE for the HTML of that file. PAGE_BODY=editor has an editable text with the focus.
 # With CLIPBOARD=1 the session has GPaste, so the reader can say what was copied.
 set -euo pipefail
+measured=0
 code=$(cd "$1" && pwd)
 mkdir -p "$2"
 output=$(cd "$2" && pwd)
@@ -129,5 +130,6 @@ raise SystemExit(driver.main())
 PY
 
 timeout -k 10s 170s "$lab/measure-text.sh" --modo pasos --tecla-lector insert \
-    --binario "$lab/reader" --salida "$lab/live" >"$lab/live.log" 2>&1 || tail -3 "$lab/live.log"
+    --binario "$lab/reader" --salida "$lab/live" >"$lab/live.log" 2>&1 || measured=$?
+[ "$measured" -eq 0 ] || { tail -3 "$lab/live.log"; exit "$measured"; }
 cat "$BLINDTEXT_REGISTRAR_DICHOS"

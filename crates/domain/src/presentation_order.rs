@@ -97,7 +97,11 @@ pub(crate) const fn says_per_absence(role: Role, states: StateSet, current_statu
     }
     match current_status {
         State::Marked => {
-            (role_allows_marked(role) || states.includes(State::Verifiable))
+            // a button that is pressed says so, and has no other mark
+            let is_pressed =
+                matches!(role, Role::ButtonOfToggle) && states.includes(State::Pressed);
+            !is_pressed
+                && (role_allows_marked(role) || states.includes(State::Verifiable))
                 && !states.includes(State::Indeterminate)
         }
         State::Sensitive => role_can_be_disabled(role),

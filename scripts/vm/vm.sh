@@ -10,6 +10,9 @@ vm() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$target" "$@"; }
 # Leave the same tree in the VM. Anything that is not in it goes to ~/extra-files.
 copy() {
     [ -z "$(git status --porcelain)" ] || { echo "The tree is not clean."; return 1; }
+    # what somebody left there without saving is not written over
+    vm 'cd ~/blindtext-claude && test -z "$(git status --porcelain)"' ||
+        { echo "The tree of the machine has changes that are not saved."; return 1; }
     git -c core.quotepath=false ls-files >"$work/tree-files.txt"
     scp -q -o BatchMode=yes "$work/tree-files.txt" "$tools/tree.sh" "$tools/gate.sh" "$target:" || return 1
     git ls-files -z | COPYFILE_DISABLE=1 tar --no-xattrs --null -T - -cf - 2>/dev/null |
@@ -22,7 +25,12 @@ copy() {
 # Run the Linux tests of the crates that the audit touches.
 tests() {
     copy || return 1
-    vm 'cd ~/blindtext-claude && . ~/.cargo/env && nice cargo test -q --locked --no-fail-fast -p domain -p messages -p startup_layer -p infrastructure_atspi -p infrastructure_speech -p infrastructure_dbus -p infrastructure_wayland -p infrastructure_input -p ffi_pipewire -p infrastructure_audio -p architecture_tests 2>&1 | grep -vE "unused_dependencies|^$|^running"; echo "end of tests"'
+    vm 'cd ~/blindtext-claude && . ~/.cargo/env && nice cargo test -q --locked --no-fail-fast --workspace' \
+        >"$work/tests.log" 2>&1
+    status=$?
+    grep -vE "unused_dependencies|^$|^running" "$work/tests.log"
+    echo "end of tests"
+    return "$status"
 }
 
 # Run the whole gate, which goes on if this connection ends, and bring its evidence.

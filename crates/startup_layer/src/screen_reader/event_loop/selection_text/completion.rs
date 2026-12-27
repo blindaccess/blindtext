@@ -48,7 +48,7 @@ impl ReaderLoop {
             selection.settle_change();
             return Ok(());
         }
-        if typed_through(previous, current_item) {
+        if !selection.is_move && typed_through(previous, current_item) {
             // typing over an inline completion: say what it still proposes
             previous = Disambiguation::NoSelection;
         }

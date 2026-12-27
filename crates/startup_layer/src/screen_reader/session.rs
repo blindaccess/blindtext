@@ -24,6 +24,9 @@ pub(super) struct ReaderSession {
     signals: SignalsTermination,
     manager: Option<SystemdNotify>,
     ready: bool,
+    /// The processors of this process before any thread was pinned to one of them.
+    #[cfg(target_os = "linux")]
+    processors: Option<ffi_linux::MaskCpu>,
     pub(super) startup_trace: Option<StartupTrace>,
 }
 
@@ -35,6 +38,8 @@ impl ReaderSession {
             signals: SignalsTermination::install_project()?,
             manager,
             ready: false,
+            #[cfg(target_os = "linux")]
+            processors: ffi_linux::mask_of_thread().ok(),
             startup_trace: StartupTrace::from_environment(),
         })
     }
@@ -85,6 +90,11 @@ impl ReaderSession {
 
     // Reload with a fresh process image for engines with process-wide state.
     pub(super) fn reload(self) -> io::Error {
+        // the new process would take the processor of this thread for all that it may use
+        #[cfg(target_os = "linux")]
+        if let Some(processors) = &self.processors {
+            let _ = ffi_linux::set_thread(processors);
+        }
         let mut arguments = std::env::args_os();
         let mut command = Command::new("/proc/self/exe");
         if let Some(program) = arguments.next() {

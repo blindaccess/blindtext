@@ -7,6 +7,7 @@ set -u
 [ "$#" -ge 4 ] || { sed -n '2,7p' "$0"; exit 2; }
 repository=$(cd "$(dirname -- "$0")/../../.." && pwd) || exit 1
 # The result needs a folder of its own, which is never an old one.
+case $1 in *$'\n'*) echo "The folder has a newline in its name."; exit 2 ;; esac
 mkdir -- "$1" && output=$(cd -- "$1" && pwd) || exit 1
 reader=$2; quota=$3; browser=$4; shift 4
 program=chromium; [ "$browser" != firefox ] || program=firefox-esr
@@ -25,5 +26,5 @@ chmod +x "$output/bin/$program" || exit 1
 PATH=$output/bin:$PATH READER=$reader bash "$repository/scripts/acceptance/reader/check-address-bar.sh" \
     "$repository" "$output/bar" "$browser" insert "" "$@" >"$output/bar.log" 2>&1
 status=$?
-cut -c1-200 "$output/bar/$browser.speech"
+cut -c1-200 "$output/bar/$browser.speech" || exit 1
 exit "$status"

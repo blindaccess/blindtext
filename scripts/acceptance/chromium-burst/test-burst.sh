@@ -74,7 +74,7 @@ driver.steps = steps
 raise SystemExit(driver.main())
 PY
 timeout -k 10s 100s "$lab/measure-text.sh" --modo pasos --tecla-lector "$3" \
-    --binario "$root/target/debug/blindtext" --salida "$output/burst" >"$output/burst.log" 2>&1
+    --binario "${READER:-$root/target/debug/blindtext}" --salida "$output/burst" >"$output/burst.log" 2>&1
 grep -Fxq 0 "$output/burst.estado"
 
 # Require both final values and the next focus in order.

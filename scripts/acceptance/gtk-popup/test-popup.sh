@@ -67,7 +67,7 @@ PY
 
 # Keep the speech and provider checks for each reader modifier.
 timeout -k 10s 140s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$root/target/debug/blindtext" --salida "$output/popup" >"$output/popup.log" 2>&1
+    --binario "${READER:-$root/target/debug/blindtext}" --salida "$output/popup" >"$output/popup.log" 2>&1
 grep -Fxq 0 "$output/popup.estado"
 grep '^popup role=.* related=1 focused=1$' "$output/popup.app.log"
 cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS" >"$output/popup.spoken"

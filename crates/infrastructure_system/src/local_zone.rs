@@ -3,6 +3,8 @@
 use std::io;
 use std::path::Path;
 
+mod summer_rule;
+
 /// Maximum accepted size of the zone file.
 const MAXIMUM_ZONE: u64 = 1 << 16;
 const HEADER: usize = 44;
@@ -79,7 +81,7 @@ fn offset_of(bytes: &[u8], now: i64) -> Option<i32> {
     let beyond = last_transition(data, &second, 8).is_none_or(|last| now >= last);
     Some(
         beyond
-            .then(|| footer_offset(footer))
+            .then(|| footer_offset(footer, now))
             .flatten()
             .unwrap_or(offset),
     )
@@ -126,18 +128,22 @@ fn offset_in_block(data: &[u8], counts: &Counts, width: usize, now: i64) -> Opti
     Some(i32::from_be_bytes(bytes))
 }
 
-/// The fixed offset of the POSIX footer, such as `<-03>3`; with a summer rule it does not decide.
-fn footer_offset(footer: &[u8]) -> Option<i32> {
+/// The offset of the POSIX footer, which is fixed, such as `<-03>3`, or has a rule for summer.
+fn footer_offset(footer: &[u8], now: i64) -> Option<i32> {
     let rule = std::str::from_utf8(footer).ok()?.trim();
-    if rule.is_empty() || rule.contains(',') {
-        return None;
+    if rule.contains(',') {
+        return summer_rule::offset_at(rule, now);
     }
-    let after_name = match rule.strip_prefix('<') {
-        Some(quoted) => &quoted[quoted.find('>')? + 1..],
-        None => rule.trim_start_matches(|character: char| character.is_ascii_alphabetic()),
-    };
     // In POSIX the sign goes the other way: `3` is three hours west.
-    posix_seconds(after_name).map(|seconds| -seconds)
+    posix_seconds(after_name(rule)?).map(|seconds| -seconds)
+}
+
+/// What comes after the name of a time.
+fn after_name(rule: &str) -> Option<&str> {
+    match rule.strip_prefix('<') {
+        Some(quoted) => quoted.split_once('>').map(|(_, rest)| rest),
+        None => Some(rule.trim_start_matches(|character: char| character.is_ascii_alphabetic())),
+    }
 }
 
 /// Seconds of an offset `[+-]hh[:mm[:ss]]`.

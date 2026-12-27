@@ -52,7 +52,7 @@ PY
 
 # Assert the provider's focus transitions and record the speech.
 timeout -k 10s 140s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$worktree/target/debug/blindtext" --salida "$output/focus" >"$output/focus.log" 2>&1
+    --binario "${READER:-$worktree/target/debug/blindtext}" --salida "$output/focus" >"$output/focus.log" 2>&1
 grep -Fxq 0 "$output/focus.estado"
 grep -Fx 'parent-claim child-focused=1' "$output/focus.app.log"
 grep -Fx 'parent-grab child-focused=0' "$output/focus.app.log"

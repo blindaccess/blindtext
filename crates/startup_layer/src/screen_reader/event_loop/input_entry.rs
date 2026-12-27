@@ -107,6 +107,7 @@ impl ReaderLoop {
             return Ok(());
         }
         let key = input_event.input_event;
+        self.announcement.selection.note_key(key.symbol);
         self.record_terminal_key(input_event);
         self.note_navigation(key.symbol, key.current_status);
         self.register_copy(key.symbol, key.current_status);

@@ -178,6 +178,10 @@ impl ReaderLoop {
         phrase: &str,
         class_kind: ClassAnnouncement,
     ) -> Result<bool, Box<dyn Error>> {
+        // the reader is closing, and its last phrase is the one that says so
+        if self.commands.exit_request.is_some() {
+            return Ok(true);
+        }
         let key = self.origin_state.last_key().map(|key| key.cause);
         let unsaid = &mut self.announcement.unsaid;
         let class_kind = unsaid.paced(class_kind, Instant::now(), key);

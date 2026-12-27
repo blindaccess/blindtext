@@ -56,7 +56,7 @@ PY
 
 # Checks the announced meaning and the names of the targets.
 timeout -k 10s 115s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/metadata" >"$output/metadata.log" 2>&1
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/metadata" >"$output/metadata.log" 2>&1
 grep -Fxq 0 "$output/metadata.estado"
 python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
 from pathlib import Path

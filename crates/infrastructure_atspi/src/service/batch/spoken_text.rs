@@ -107,6 +107,15 @@ impl RequestText {
         }
     }
 
+    /// The place that was asked, unless the application has not said where its cursor is.
+    #[must_use]
+    pub const fn known_offset(&self) -> Option<i32> {
+        match self.search_query {
+            QueryText::AtCaret(_) => None,
+            _ => Some(self.offset()),
+        }
+    }
+
     /// The range occupied by the received text, as `(start, end)`.
     #[must_use]
     pub const fn range_extent(&self) -> (i32, i32) {

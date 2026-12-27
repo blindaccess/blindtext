@@ -57,7 +57,7 @@ PY
 
 # Capture the focus announcements and the lines read on request.
 timeout -k 10s 105s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/fragments" \
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/fragments" \
     >"$output/fragments.log" 2>&1
 grep -Fxq 0 "$output/fragments.estado"
 

@@ -44,7 +44,7 @@ PY
 
 # Check the real provider's visibility and preserve the reader's phrases.
 timeout -k 10s 130s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$worktree/target/debug/blindtext" --salida "$output/banner" >"$output/banner.log" 2>&1
+    --binario "${READER:-$worktree/target/debug/blindtext}" --salida "$output/banner" >"$output/banner.log" 2>&1
 grep -Fxq 0 "$output/banner.estado"
 test "$(grep -Fxc 'visible=1 entry-focused=1' "$output/banner.app.log")" -eq 2
 grep -Fxq 'visible=0 entry-focused=1' "$output/banner.app.log"

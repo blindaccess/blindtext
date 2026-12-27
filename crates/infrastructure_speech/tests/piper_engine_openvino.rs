@@ -178,7 +178,10 @@ mod linux {
 
     #[test]
     fn absent_neural_processor_returns_to_the_processor() {
-        if let Some(plugin) = existing("BLINDTEXT_OPENVINO") {
+        // a computer that has one may speak with it
+        if !Path::new("/dev/accel").exists()
+            && let Some(plugin) = existing("BLINDTEXT_OPENVINO")
+        {
             check("BLINDTEXT_ORT", &plugin, OpenVinoDevice::Npu, 1);
         }
     }

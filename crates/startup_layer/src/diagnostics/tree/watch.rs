@@ -7,8 +7,9 @@ use infrastructure_atspi::input_event::AtspiEvent;
 use infrastructure_atspi::service::sort_batch;
 
 use super::Outcome;
+use super::batch_line::print_batch;
 use super::effects::Effects;
-use super::linux::{Live, print_batch};
+use super::linux::Live;
 use crate::diagnostics::output_result::{Output, write_notice_bus};
 
 /// how long it sleeps at most between checks.
@@ -86,6 +87,6 @@ impl Watch {
             }
             *batches_of_unknowns -= 1;
         }
-        print_batch(output_result, service, object.sender, object.file_path, 0)
+        print_batch(output_result, service, (object.sender, object.file_path), 0)
     }
 }

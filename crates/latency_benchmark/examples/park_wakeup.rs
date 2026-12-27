@@ -148,6 +148,11 @@ fn apply(
         ("--giro-us", [number]) => options.rotation = Duration::from_micros(*number),
         ("--cpus", [sleeping, alarm]) => options.cpus = Some((*sleeping, *alarm)),
         ("--pausa", [minimum_state, maximum_limit]) => {
+            if minimum_state > maximum_limit {
+                return Err(format!(
+                    "la pausa mínima {minimum_state} supera a la máxima {maximum_limit}"
+                ));
+            }
             options.pause_us = (*minimum_state, *maximum_limit);
         }
         ("--trabajo-us", [number]) => options.work = Duration::from_micros(*number),
@@ -253,9 +258,16 @@ fn print_output(
         |(sleeping, alarm)| format!("{sleeping}/{alarm}"),
     );
     #[allow(clippy::cast_precision_loss)]
-    let percentage = 100.0 * metric.cpu.as_secs_f64() / metric.wall.as_secs_f64().max(f64::EPSILON);
+    let cpu = if cfg!(target_os = "linux") {
+        let percentage =
+            100.0 * metric.cpu.as_secs_f64() / metric.wall.as_secs_f64().max(f64::EPSILON);
+        let each = (metric.cpu / repetitions).as_secs_f64() * 1e6;
+        format!("{percentage:.1} % ({each:.1} us por despertar)")
+    } else {
+        "sin medir".to_owned()
+    };
     println!(
-        "despertar de park_timeout: {} repeticiones, giro {} us, cpus {cpus}, pausa {}-{} us, trabajo {} us, ocupante {}, porción {} us; p50 {:.1} us, p95 {:.1} us, p99 {:.1} us, máximo {:.1} us; en giro {}; cpu del dormido {percentage:.1} % ({:.1} us por despertar)",
+        "despertar de park_timeout: {} repeticiones, giro {} us, cpus {cpus}, pausa {}-{} us, trabajo {} us, ocupante {}, porción {} us; p50 {:.1} us, p95 {:.1} us, p99 {:.1} us, máximo {:.1} us; en giro {}; cpu del dormido {cpu}",
         metric.wakeups.len(),
         options.rotation.as_micros(),
         options.pause_us.0,
@@ -270,7 +282,6 @@ fn print_output(
         micros(summary.p99),
         micros(summary.greatest),
         metric.in_rotation,
-        (metric.cpu / repetitions).as_secs_f64() * 1e6,
     );
     Ok(())
 }

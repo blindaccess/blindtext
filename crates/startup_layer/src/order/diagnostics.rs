@@ -266,6 +266,7 @@ impl SpeakFocusOptions {
             speed_daniela: self.speed_daniela.unwrap_or_default(),
             threshold_espeak_daniela: self.threshold_espeak_daniela,
             daniela_duration: self.daniela_duration.unwrap_or_default(),
+            daniela_own_pace: self.speed_daniela.is_some() || self.daniela_duration.is_some(),
             daniela_device: self.daniela_device.unwrap_or_default(),
             output_awake: domain::PolicyOutputAwake::default(),
             events: self.events,

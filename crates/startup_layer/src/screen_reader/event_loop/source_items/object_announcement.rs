@@ -26,8 +26,8 @@ type Phrase = super::NoticeText;
 impl ReaderLoop {
     /// says the batch's announcements: the polite ones are queued and the urgent ones interrupt.
     pub(super) fn say_announcements(&mut self) -> Result<(), Box<dyn Error>> {
-        let mut found: [Option<(Phrase, ClassAnnouncement)>; ANNOUNCEMENTS_PER_BATCH] =
-            std::array::from_fn(|_| None);
+        let mut found = [None; ANNOUNCEMENTS_PER_BATCH];
+        let mut lost = 0;
         let mirror = self.live.service_ref().mirror();
         let focus = ReferenceObject {
             sender: self.bus.as_str(),
@@ -47,9 +47,10 @@ impl ReaderLoop {
             .filter_map(|(event, _)| {
                 announcement_text(&event, desktop_label_class(&event, mirror, focus)?)
             });
-        for (slot, announcement) in found.iter_mut().zip(announcements.chain(labels)) {
-            *slot = Some(announcement);
+        for announcement in announcements.chain(labels) {
+            lost += u32::from(!take_place(&mut found, announcement));
         }
+        self.counters.rejections_queue += lost;
         self.hold_unknown_announcements();
         for (phrase, class_kind) in found.iter().flatten() {
             self.speak_announcement(phrase.as_str(), *class_kind)?;
@@ -97,6 +98,30 @@ impl ReaderLoop {
         let held = &mut self.announcement.unknown_sources;
         held.discard(self.live.service());
     }
+}
+
+// Keep an announcement in its order. An urgent one takes the place of the last polite one if there
+// is no other. Tells whether nothing was lost.
+fn take_place<T: Copy>(
+    found: &mut [Option<(T, ClassAnnouncement)>],
+    announcement: (T, ClassAnnouncement),
+) -> bool {
+    let is_urgent = |class| class == ClassAnnouncement::AnnouncementAssertive;
+    if let Some(place) = found.iter_mut().find(|place| place.is_none()) {
+        *place = Some(announcement);
+        return true;
+    }
+    if is_urgent(announcement.1)
+        && let Some(polite) = found
+            .iter()
+            .rposition(|place| place.is_some_and(|(_, class)| !is_urgent(class)))
+    {
+        found[polite..].rotate_left(1);
+        if let Some(last) = found.last_mut() {
+            *last = Some(announcement);
+        }
+    }
+    false
 }
 
 // Copy a provider announcement into bounded speech storage.
@@ -200,13 +225,34 @@ mod test_suite {
     use infrastructure_atspi::mirror::{LimitsMirror, Mirror};
     use infrastructure_atspi::traversal_live::PATH_ROOT;
 
-    use super::{class_of, shell_dialog_label};
+    use super::{class_of, shell_dialog_label, take_place};
 
     #[test]
     fn politeness_picks_the_class() {
         assert_eq!(class_of(2), ClassAnnouncement::AnnouncementAssertive);
         assert_eq!(class_of(1), ClassAnnouncement::AnnouncementPolite);
         assert_eq!(class_of(0), ClassAnnouncement::AnnouncementPolite);
+    }
+
+    // An urgent announcement that comes after four polite ones is not the one that is lost.
+    #[test]
+    fn an_urgent_announcement_always_has_a_place() {
+        let polite = ClassAnnouncement::AnnouncementPolite;
+        let urgent = ClassAnnouncement::AnnouncementAssertive;
+        let mut found = [None; 3];
+        for (text, class, kept) in [
+            ("a", polite, true),
+            ("b", urgent, true),
+            ("c", polite, true),
+            ("d", polite, false),
+            ("e", urgent, false),
+            ("f", urgent, false),
+            ("g", urgent, false),
+        ] {
+            assert_eq!(take_place(&mut found, (text, class)), kept);
+        }
+        let texts: Vec<_> = found.iter().flatten().map(|(text, _)| *text).collect();
+        assert_eq!(texts, ["b", "e", "f"]);
     }
 
     // GNOME can briefly focus the dialog itself while restoring its editor.

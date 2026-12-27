@@ -24,7 +24,7 @@ mod linux {
     const GAP_MAXIMUM: usize = FREQUENCY * 3 / 10;
     /// Longest wait for the audio of a phrase, and for what is left of it after a cut.
     const PHRASE_WAIT: Duration = Duration::from_secs(120);
-    const CUT_WAIT: Duration = Duration::from_secs(3);
+    const CUT_CHECKS: u32 = 60;
     /// What is synthesized: two sentences with a comma.
     const PHRASE: &str =
         "La ventana está abierta, el correo llegó esta mañana. Los documentos están listos.";
@@ -173,15 +173,21 @@ mod linux {
         let (_, end) = drain_contents(engine, FREQUENCY / 2, PHRASE_WAIT);
         assert_eq!(end, End::Limit, "no hubo audio antes del corte");
         engine.cancel().expect("cancelar");
-        std::thread::sleep(Duration::from_millis(50));
-        // A clean cut leaves nothing to read, so this wait is the usual end.
-        let (after, end) = drain_contents(engine, FREQUENCY * 4, CUT_WAIT);
-        assert_ne!(end, End::Failed, "el motor falló después del corte");
-        assert!(
-            after.len() < FREQUENCY * 2,
-            "después del corte sonaron {} muestras",
-            after.len()
-        );
+        // Nothing of the phrase that was cut comes later.
+        let mut block = [0.0_f32; 4096];
+        for _ in 0..CUT_CHECKS {
+            let chunk = engine
+                .synthesize(&mut block)
+                .expect("el motor falló después del corte");
+            assert_eq!(chunk.samples, 0, "sonó algo después del corte");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // And the engine is still there for the next one.
+        engine
+            .launch(PHRASE, domain::Priority::Enqueue)
+            .expect("iniciar después del corte");
+        let (_, end) = drain_contents(engine, FREQUENCY * 12, PHRASE_WAIT);
+        assert_eq!(end, End::Completed, "el motor no siguió después del corte");
     }
 
     // The model works on one sentence at a time, and a cut does not wait for it.

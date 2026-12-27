@@ -8,6 +8,7 @@ set -u
 [ "$#" -ge 4 ] || { sed -n '2,7p' "$0"; exit 2; }
 repository=$(cd "$(dirname -- "$0")/../../.." && pwd) || exit 1
 # The result needs a folder of its own, which is never an old one.
+case $1 in *$'\n'*) echo "The folder has a newline in its name."; exit 2 ;; esac
 mkdir -- "$1" && output=$(cd -- "$1" && pwd) || exit 1
 reader=$2; quota=$3; gap=$4
 group=/sys/fs/cgroup/blindtext-slow-$$
@@ -29,7 +30,7 @@ wireplumber >/dev/null 2>&1 & w=$!
 gsettings set org.cinnamon.desktop.interface toolkit-accessibility true
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
 for p in IsEnabled ScreenReaderEnabled; do gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.freedesktop.DBus.Properties.Set org.a11y.Status $p '<true>' >/dev/null; done
-(p=$BASHPID; echo $p | sudo -n tee $G/cgroup.procs >/dev/null; exec cinnamon >$O/cinnamon.log 2>&1) &
+(p=$BASHPID; echo $p | sudo -n tee $G/cgroup.procs >/dev/null || exit 1; touch $O/slow; exec cinnamon >$O/cinnamon.log 2>&1) &
 sleep $START
 BLINDTEXT_REGISTRAR_DICHOS=$O/speech $READER --compatibilidad orca >$O/reader.log 2>&1 & r=$!
 A=$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress | cut -d"'" -f2)
@@ -45,5 +46,8 @@ SH
 timeout -k 5 100 "$repository/scripts/audio-null.sh" -- bash "$output/in.sh" >"$output/log" 2>&1
 status=$?
 grep -E "^\((true|false)|Error" "$output/log" | cut -c1-200
-cat "$output/speech" || exit 1
+[ -e "$output/slow" ] || { echo "Cinnamon was not slowed."; exit 1; }
+grep -q "^(true" "$output/log" || { echo "The menu did not open."; exit 1; }
+[ "$(wc -l <"$output/speech")" -ge 4 ] || { echo "The menu was silent."; exit 1; }
+cat "$output/speech"
 exit "$status"

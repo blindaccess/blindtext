@@ -2,6 +2,7 @@
 # Say all over a sentence of 9,000 characters in a GTK3 editor, and jump forward and back through its parts.
 # Usage: check-long-sentence.sh <repository> <new output folder>
 set -euo pipefail
+measured=0
 code=$(cd "$1" && pwd)
 mkdir -p "$2"
 output=$(cd "$2" && pwd)
@@ -63,6 +64,7 @@ driver.steps = steps
 raise SystemExit(driver.main())
 PY
 timeout -k 10s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector insert \
-    --binario "${READER:-$code/target/debug/blindtext}" --salida "$lab/live" >"$lab/live.log" 2>&1 || tail -3 "$lab/live.log"
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$lab/live" >"$lab/live.log" 2>&1 || measured=$?
+[ "$measured" -eq 0 ] || { tail -3 "$lab/live.log"; exit "$measured"; }
 # Only the ends of each phrase, which are thousands of characters long.
 awk -F '\t' '{ text = $2; if (length(text) > 60) text = substr(text, 1, 28) " … " substr(text, length(text) - 28); print $1 "\t" length($2) "\t" text }' "$BLINDTEXT_REGISTRAR_DICHOS"

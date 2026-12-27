@@ -336,6 +336,17 @@ impl ReaderLoop {
             return Ok(());
         }
         self.voice.cut_off()?;
+        self.say_asked_text(cause, granularity, displacement)
+    }
+
+    // Say the assembled text once the voice is cut. Without room for it, it waits.
+    pub(super) fn say_asked_text(
+        &mut self,
+        cause: u32,
+        granularity: TextGranularity,
+        displacement: i32,
+    ) -> Result<(), Box<dyn Error>> {
+        let mark = self.voice.mark_of_now();
         self.notice_text.assemble(cause);
         self.voice.assign_cause(cause);
         match self.voice.say(self.phrase.as_str()) {
@@ -357,6 +368,7 @@ impl ReaderLoop {
             Err(ErrorEngineSpeech::QueueFull) => {
                 self.notice_text.disarm();
                 self.counters.rejections_queue += 1;
+                self.keep_refused_answer(cause, Some((granularity, displacement)), mark);
             }
             Err(ErrorEngineSpeech::TextLong | ErrorEngineSpeech::TextWithNul) => {
                 self.notice_text.disarm();

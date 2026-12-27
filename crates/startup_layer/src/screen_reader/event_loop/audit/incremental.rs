@@ -115,8 +115,14 @@ impl ReviewExpansion {
 impl ReviewFlat {
     // Read the rest of a page whose first lines arrived incomplete.
     pub(super) fn expand_partial(&mut self, status: StateReview) {
+        if status != StateReview::CompleteState {
+            self.queue_expansion();
+        }
+    }
+
+    // Only a page has more lines than the ones of its window, and any other wait would never end.
+    fn queue_expansion(&mut self) {
         if self.origin_state == AuditOrigin::WebDocument
-            && status != StateReview::CompleteState
             && matches!(self.expansion, ReviewExpansion::Idle)
         {
             self.expansion = ReviewExpansion::Queued;
@@ -127,17 +133,15 @@ impl ReviewFlat {
     pub(super) fn place_cursor(&mut self, mirror: &Mirror, object: ObjectId) {
         let placed = locate_or_enclosing(&mut self.cursor, &self.rows, mirror, object);
         self.unplaced = (!placed).then_some(object);
-        if !placed && matches!(self.expansion, ReviewExpansion::Idle) {
-            self.expansion = ReviewExpansion::Queued;
+        if !placed {
+            self.queue_expansion();
         }
     }
 
     // Read around an object that has no lines yet, and go there when they come.
     pub(super) fn wait_for(&mut self, object: ObjectId) {
         self.unplaced = Some(object);
-        if matches!(self.expansion, ReviewExpansion::Idle) {
-            self.expansion = ReviewExpansion::Queued;
-        }
+        self.queue_expansion();
     }
 
     // Tell whether lines are on their way, so that an edge is not taken as the end.

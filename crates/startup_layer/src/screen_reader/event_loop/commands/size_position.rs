@@ -56,7 +56,7 @@ impl ReaderLoop {
         self.say_extents(None, cause)
     }
 
-    pub(super) fn focus_destination(&self) -> Option<Destination> {
+    pub(in super::super) fn focus_destination(&self) -> Option<Destination> {
         Destination::desde(ReferenceObject {
             sender: self.bus.as_str(),
             file_path: self.file_path.as_str(),

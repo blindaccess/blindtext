@@ -98,13 +98,18 @@ impl NoticeCutoff {
         self.pending.store(cause, Ordering::Release);
     }
 
-    /// The callback takes the pending cut, if any, and leaves it clean.
+    /// The pending cut, if any, which the callback reads before it looks at the generation.
     #[must_use]
-    pub fn record(&self) -> Option<u32> {
-        match self.pending.swap(0, Ordering::AcqRel) {
-            0 => None,
-            cause => Some(cause),
-        }
+    pub fn announced(&self) -> Option<u32> {
+        let cause = self.pending.load(Ordering::Acquire);
+        (cause != 0).then_some(cause)
+    }
+
+    /// The callback has marked this cut. One that was announced meanwhile still waits.
+    pub fn settle(&self, cause: u32) {
+        let _ = self
+            .pending
+            .compare_exchange(cause, 0, Ordering::AcqRel, Ordering::Relaxed);
     }
 }
 

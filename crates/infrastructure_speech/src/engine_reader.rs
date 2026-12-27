@@ -264,6 +264,7 @@ fn failure_of_daniela(error: ErrorPiperEngine) -> ErrorEngineSpeech {
             ErrorEngineSpeech::AnnouncementPiper { id, source_object }
         }
         ErrorPiperEngine::QueueFull => ErrorEngineSpeech::QueueFull,
+        ErrorPiperEngine::Busy => ErrorEngineSpeech::Busy,
         ErrorPiperEngine::TextContent => ErrorEngineSpeech::TextLong,
         ErrorPiperEngine::IdentifiersExhausted => ErrorEngineSpeech::IdentifiersExhausted,
         _ => ErrorEngineSpeech::Disconnected,

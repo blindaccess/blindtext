@@ -68,7 +68,7 @@ PY
 
 # Capture the modal heading list and the focus on dismissal.
 timeout -k 10s 110s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/modal" \
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/modal" \
     >"$output/modal.log" 2>&1
 grep -Fxq 0 "$output/modal.estado"
 

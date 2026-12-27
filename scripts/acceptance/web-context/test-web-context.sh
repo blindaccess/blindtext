@@ -59,7 +59,7 @@ PY
 
 # Check the announcements and save the provider attributes.
 timeout -k 10s 155s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/context" >"$output/context.log" 2>&1
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/context" >"$output/context.log" 2>&1
 grep -Fxq 0 "$output/context.estado"
 python3 - "$BLINDTEXT_REGISTRAR_DICHOS" "$output/context.app.log" <<'PY'
 import json

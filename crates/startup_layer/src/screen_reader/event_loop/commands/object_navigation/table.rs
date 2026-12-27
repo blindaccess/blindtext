@@ -135,7 +135,7 @@ impl ReaderLoop {
             .start_table_navigation(&mut request, target, query)
             .is_err()
         {
-            return self.say_table_notice(TableNavigationNotice::Boundary, cause);
+            return self.say_table_notice(TableNavigationNotice::Unavailable, cause);
         }
         self.commands.navigation.table.pending = Some(Box::new(TableVisit {
             request,
@@ -197,12 +197,15 @@ impl ReaderLoop {
                     visit.cause,
                 );
             }
-            _ => {
+            Ok(TableNavigationReply::Missing) => {
+                return self.say_table_notice(TableNavigationNotice::Boundary, visit.cause);
+            }
+            Ok(TableNavigationReply::Unavailable) | Err(_) => {
                 // A cell that no longer answers must not hold the next key.
                 if visit.locating {
                     self.commands.navigation.table.current = None;
                 }
-                return self.say_table_notice(TableNavigationNotice::Boundary, visit.cause);
+                return self.say_table_notice(TableNavigationNotice::Unavailable, visit.cause);
             }
         }
         Ok(())
@@ -252,7 +255,7 @@ impl ReaderLoop {
             )
             .is_err()
         {
-            return self.say_table_notice(TableNavigationNotice::Boundary, visit.cause);
+            return self.say_table_notice(TableNavigationNotice::Unavailable, visit.cause);
         }
         self.commands.navigation.table.pending = Some(visit);
         Ok(())

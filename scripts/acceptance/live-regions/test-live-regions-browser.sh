@@ -69,7 +69,7 @@ PY
 
 # Runs the reader with the requested profile.
 timeout -k 10s 160s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/live" >"$output/live.log" 2>&1
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/live" >"$output/live.log" 2>&1
 grep -Fxq 0 "$output/live.estado"
 
 # Checks courtesy, relevance, atomic context, repeats and history.

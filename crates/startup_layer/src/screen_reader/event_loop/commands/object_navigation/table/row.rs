@@ -7,6 +7,7 @@ use infrastructure_atspi::service::RequestTableRow;
 use messages::screen_reader::{object_navigation_unavailable, table_row_cut, table_row_reading};
 use messages::write_reader_text;
 
+use super::super::super::super::cut_text::write_or_notice;
 use super::{Destination, ReaderLoop};
 
 pub(super) struct RowReading {
@@ -52,10 +53,12 @@ impl ReaderLoop {
                 .phrase
                 .write_str(object_navigation_unavailable(language));
         } else {
-            let _ = write_reader_text(&mut self.phrase, text, language);
-            if reading.request.is_cut() {
-                let _ = write!(self.phrase, ". {}", table_row_cut(language));
-            }
+            let _ = write_or_notice(
+                &mut self.phrase,
+                (text, reading.request.is_cut()),
+                table_row_cut(language),
+                |phrase, part| write_reader_text(phrase, part, language),
+            );
         }
         self.say_response_command(reading.cause)
     }

@@ -4,7 +4,9 @@ Cada medición dice en qué equipo se hizo, con qué versión, cómo se repite y
 propio proyecto con sus herramientas. Las que comparan con Orca son de noviembre y diciembre de 2026.
 
 Las series crudas y las grabaciones no están en el árbol: pesan mucho y cada texto ya da sus cifras.
-Algunos textos nombran archivos de datos que por eso no se encuentran.
+Algunos textos y guiones nombran archivos de datos, programas de prueba o carpetas `docs/reanudacion` que
+por eso no se encuentran. Lo que se puede repetir hoy está en
+[las pruebas con programas reales](../../scripts/acceptance/README.md) y en `scripts/`.
 
 - 2026-12-26. [The graphics of an old AMD laptop, for the voice](2026-12-26-radeon-hd-6320/README.md)
 - 2026-12-25. [The f01 scenarios with Daniela's own pace](2026-12-25-neural-scenarios/README.md)

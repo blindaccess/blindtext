@@ -2,7 +2,9 @@
 
 use domain::ObjectId;
 
-const CAPACITY: usize = 8;
+use crate::screen_reader::origin_state::Key;
+
+pub(super) const CAPACITY: usize = 8;
 const MAXIMUM_DELAY_NS: u64 = 120_000_000;
 const MAXIMUM_LEAD_NS: u64 = 20_000_000;
 /// A terminal in an old computer takes longer to write what is typed.
@@ -12,6 +14,7 @@ const LONGEST_SPACE_NS: u64 = 1_000_000_000;
 struct TerminalKey {
     character: char,
     arrival: u64,
+    cause: u32,
 }
 
 /// Pending terminal keys of the focus.
@@ -32,26 +35,31 @@ impl TerminalKeys {
     }
 
     /// Stores a printable key, or invalidates the earlier ones when a command is pressed.
-    pub(super) fn record(&mut self, focus: ObjectId, character: Option<char>, arrival: u64) {
+    pub(super) fn record(&mut self, focus: ObjectId, character: Option<char>, key: Key) {
         self.keep_focus(Some(focus));
         let Some(character) = character else {
             self.recent.fill(None);
             return;
         };
-        self.recent[self.next] = Some(TerminalKey { character, arrival });
+        self.recent[self.next] = Some(TerminalKey {
+            character,
+            arrival: key.arrival_ns,
+            cause: key.cause,
+        });
         self.next = (self.next + 1) % CAPACITY;
     }
 
-    /// Tell whether a space is the one of a key, and forget that key.
-    pub(super) fn consume_space(&mut self, text: &str, timestamp: u64) -> bool {
-        let fits = |key: &mut TerminalKey| {
-            key.character == ' ' && timestamp.saturating_sub(key.arrival) <= LONGEST_SPACE_NS
-        };
-        text == " "
-            && self
-                .recent
-                .iter_mut()
-                .any(|key| key.take_if(fits).is_some())
+    /// The cause of the first key that waits for this space, which is forgotten.
+    pub(super) fn consume_space(&mut self, text: &str, timestamp: u64) -> Option<u32> {
+        if text != " " {
+            return None;
+        }
+        self.recent
+            .iter_mut()
+            .filter(|key| key.is_some_and(|key| key.fits(' ', timestamp, LONGEST_SPACE_NS)))
+            .min_by_key(|key| key.map(|key| key.arrival))?
+            .take()
+            .map(|key| key.cause)
     }
 
     /// Consumes a single temporal match.
@@ -61,7 +69,7 @@ impl TerminalKeys {
             return false;
         };
         self.recent.iter_mut().any(|key| {
-            key.take_if(|key| key.matches(character, timestamp))
+            key.take_if(|key| key.fits(character, timestamp, MAXIMUM_DELAY_NS))
                 .is_some()
         })
     }
@@ -69,9 +77,9 @@ impl TerminalKeys {
 
 impl TerminalKey {
     // Tolerates the accessibility bus arriving before the keyboard monitor.
-    fn matches(self, character: char, timestamp: u64) -> bool {
+    fn fits(self, character: char, timestamp: u64, longest: u64) -> bool {
         self.character == character
-            && timestamp.saturating_sub(self.arrival) <= MAXIMUM_DELAY_NS
+            && timestamp.saturating_sub(self.arrival) <= longest
             && self.arrival.saturating_sub(timestamp) <= MAXIMUM_LEAD_NS
     }
 }
@@ -80,22 +88,34 @@ impl TerminalKey {
 mod tests {
     use super::*;
 
+    fn key(cause: u32, arrival_ns: u64) -> Key {
+        Key {
+            cause,
+            arrival_ns,
+            answered: false,
+        }
+    }
+
     // The space of a key is told once, and the ones of the output are not.
     #[test]
     fn only_the_space_of_a_key_counts() {
         let mut keys = TerminalKeys::default();
         let focus = ObjectId::new_item(1).unwrap();
-        assert!(!keys.consume_space(" ", 10));
-        keys.record(focus, Some(' '), 10);
-        assert!(!keys.consume_space("  ", 20));
-        assert!(keys.consume_space(" ", 20) && !keys.consume_space(" ", 20));
+        assert_eq!(keys.consume_space(" ", 10), None);
+        keys.record(focus, Some(' '), key(1, 100_000_000));
+        keys.record(focus, Some(' '), key(2, 110_000_000));
+        // one that was written long before is not theirs
+        assert_eq!(keys.consume_space(" ", 50_000_000), None);
+        assert_eq!(keys.consume_space("  ", 120_000_000), None);
+        let mut next = || keys.consume_space(" ", 120_000_000);
+        assert_eq!([next(), next(), next()], [Some(1), Some(2), None]);
     }
 
     #[test]
     fn only_suppresses_one_nearby_single_character() {
         let mut keys = TerminalKeys::default();
         let focus = ObjectId::new_item(1).unwrap();
-        keys.record(focus, Some('m'), 200_000_000);
+        keys.record(focus, Some('m'), key(1, 200_000_000));
         assert!(!keys.consume_echo("m\n", 201_000_000));
         assert!(!keys.consume_echo("m", 400_000_000));
         assert!(keys.consume_echo("m", 195_000_000));
@@ -105,7 +125,11 @@ mod tests {
     #[test]
     fn a_key_does_not_follow_focus_to_another_terminal() {
         let mut keys = TerminalKeys::default();
-        keys.record(ObjectId::new_item(1).unwrap(), Some('x'), 200_000_000);
+        keys.record(
+            ObjectId::new_item(1).unwrap(),
+            Some('x'),
+            key(1, 200_000_000),
+        );
         keys.keep_focus(ObjectId::new_item(2));
         assert!(!keys.consume_echo("x", 201_000_000));
     }

@@ -5,6 +5,7 @@
 # The page is served on a free port, written PORT here: =paseo.localhost:PORT ff0d visits it by name,
 # and the history completes that address later.
 set -euo pipefail
+measured=0
 code=$(cd "$1" && pwd)
 mkdir -p "$2"
 output=$(cd "$2" && pwd)
@@ -117,7 +118,8 @@ raise SystemExit(driver.main())
 PY
 
 timeout -k 10s 170s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$lab/reader" --salida "$lab/bar" >"$lab/bar.log" 2>&1 || tail -3 "$lab/bar.log"
+    --binario "$lab/reader" --salida "$lab/bar" >"$lab/bar.log" 2>&1 || measured=$?
+[ "$measured" -eq 0 ] || { tail -3 "$lab/bar.log"; exit "$measured"; }
 
 # Put each event of the text or the focus after the key that caused it.
 python3 - "$output" <<'PY'

@@ -17,7 +17,7 @@ pub(super) mod selection_change;
 pub(super) mod unsaid;
 
 /// Room for what an application says by itself, such as a chat reply of several lines.
-type NoticeText = domain::TextFixed<1_024>;
+pub(super) type NoticeText = domain::TextFixed<1_024>;
 
 impl ReaderLoop {
     /// checks whether the bus was lost and, if so, tries to reconnect.
@@ -114,6 +114,7 @@ impl ReaderLoop {
 
     fn advance_pending_text(&mut self) -> Result<(), Box<dyn Error>> {
         self.handle_movement_pending();
+        self.offer_refused_answer()?;
         self.advance_text_cursor()?;
         self.retry_text()?;
         self.advance_review()?;

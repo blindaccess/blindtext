@@ -2,6 +2,7 @@
 
 use std::error::Error;
 use std::fs;
+use std::num::NonZeroU8;
 use std::path::Path;
 
 use ffi_onnxruntime::DataTensorOnnx::{Integers, Real};
@@ -29,7 +30,7 @@ pub(super) struct Supertonic<'a> {
     vocoder: SessionOnnx<'a>,
     style_duration: Vec<f32>,
     style_text: Vec<f32>,
-    steps: u8,
+    steps: NonZeroU8,
 }
 
 impl<'a> Kokoro<'a> {
@@ -74,7 +75,7 @@ impl<'a> Supertonic<'a> {
         environment: &'a EnvironmentOnnx<'_>,
         files: &'a [Vec<u8>],
         inputs: &Path,
-        steps: u8,
+        steps: NonZeroU8,
     ) -> Outcome<Self> {
         Ok(Self {
             duration: session(environment, files, 0)?,
@@ -134,7 +135,7 @@ impl<'a> Supertonic<'a> {
         let frames = i64::try_from(latent.len() / LATENT_CHANNELS)?;
         let lengths = [frames, i64::try_from(mask.len())?];
         let mut style = self.style_text.clone();
-        for step in 0..self.steps {
+        for step in 0..self.steps.get() {
             *latent = self.refine_once(step, lengths, latent, text, (mask, &mut style))?;
         }
         Ok(())
@@ -150,7 +151,7 @@ impl<'a> Supertonic<'a> {
         (mask, style): (&mut [f32], &mut [f32]),
     ) -> Outcome<Vec<f32>> {
         let mut whole = vec![1.0; latent.len() / LATENT_CHANNELS];
-        let (mut current, mut total) = ([f32::from(step)], [f32::from(self.steps)]);
+        let (mut current, mut total) = ([f32::from(step)], [f32::from(self.steps.get())]);
         let real = |shape: &[i64], data| self.estimator.tensor(shape, Real(data));
         let inputs = [
             (c"noisy_latent", real(&[1, 144, frames], latent)?),

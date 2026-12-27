@@ -229,8 +229,7 @@ fn pace_daniela(config: &ReaderConfig) -> (DanielaSpeed, DanielaDuration) {
     let own = (config.speed_daniela, config.daniela_duration);
     let usual = DanielaDuration::default();
     let shared = config.speech_rate.for_daniela();
-    let by_preference = own == (config.speech_rate.into(), usual);
-    if by_preference && shared.1 != usual && can_shorten_daniela() {
+    if !config.daniela_own_pace && shared.1 != usual && can_shorten_daniela() {
         shared
     } else {
         own
@@ -280,12 +279,17 @@ mod tests_threshold {
         let mut config = ReaderConfig {
             speech_rate: rate,
             speed_daniela: DanielaSpeed::new_item(120).unwrap(),
+            daniela_own_pace: true,
             ..ReaderConfig::default()
         };
         let own = (config.speed_daniela, DanielaDuration::default());
         assert_eq!(pace_daniela(&config), own);
         config.speed_daniela = rate.into();
         config.daniela_duration = DanielaDuration::new_item(80).unwrap();
+        let own = (config.speed_daniela, config.daniela_duration);
+        assert_eq!(pace_daniela(&config), own);
+        // also when what was asked for is what the preference gives
+        config.daniela_duration = DanielaDuration::default();
         let own = (config.speed_daniela, config.daniela_duration);
         assert_eq!(pace_daniela(&config), own);
         let usual = (DanielaSpeed::default(), DanielaDuration::default());

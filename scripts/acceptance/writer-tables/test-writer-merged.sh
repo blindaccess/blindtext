@@ -99,7 +99,7 @@ steps = '''def steps(fifo, file_item, interval_ms):
 PY
 
 export BLINDTEXT_REGISTRAR_DICHOS="$output/merged.speech"
-timeout -k 15s 150 "$lab/measure-text.sh" --binario "$code/target/debug/blindtext" \
+timeout -k 15s 150 "$lab/measure-text.sh" --binario "${READER:-$code/target/debug/blindtext}" \
     --modo pasos --tecla-lector "$profile" --salida "$output/merged" >"$output/merged.log" 2>&1
 
 python3 - "$output" <<'PY'

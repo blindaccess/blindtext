@@ -84,6 +84,22 @@ PY
 
 export BLINDTEXT_REGISTRAR_DICHOS="$output/password.dichos"
 set +e
-timeout -k 15s 150 "$lab/measure-text.sh" --binario "$code/target/debug/blindtext" \
+timeout -k 15s 150 "$lab/measure-text.sh" --binario "${READER:-$code/target/debug/blindtext}" \
     --modo pasos --intervalo-ms 700 --salida "$output/password" >"$output/password.log" 2>&1
-printf 'status %s\n' "$?"
+measured=$?
+printf 'status %s\n' "$measured"
+[ "$measured" -eq 0 ] || exit "$measured"
+[ -e "$BLINDTEXT_REGISTRAR_DICHOS" ] || exit 0
+
+# The letters of the plain entry are said, and none of the password.
+python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
+from pathlib import Path
+import sys
+
+said = [line.partition("\t")[2].strip() for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()]
+letters = [phrase for phrase in said if len(phrase) == 1]
+if letters != ["x", "y", "z"]:
+    raise SystemExit(f"the letters that were said are {letters}")
+if any("borr" in phrase.lower() for phrase in said):
+    raise SystemExit("the deletion in the password was said")
+PY

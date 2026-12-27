@@ -151,7 +151,7 @@ impl ReaderLoop {
         self.announcement
             .terminal
             .keys
-            .record(focus, character, key.arrival_ns);
+            .record(focus, character, key);
     }
 
     /// Discards the voice accumulated by Control and the older fragments of the same batch.
@@ -201,10 +201,14 @@ impl ReaderLoop {
             self.reverberation,
             EchoMode::ConfirmedItem | EchoMode::Immediate
         );
-        let mut typed_space = false;
+        let mut spaces = [None; keys::CAPACITY];
+        let mut free = spaces.iter_mut();
         let filtered = output.filter_map(|(text, timestamp)| {
-            // a space has no word that tells it
-            typed_space |= says_spaces && keys.consume_space(text, timestamp);
+            if says_spaces && let Some(cause) = keys.consume_space(text, timestamp) {
+                free.next()
+                    .into_iter()
+                    .for_each(|place| *place = Some(cause));
+            }
             (!echo_off || !keys.consume_echo(text, timestamp)).then_some(text)
         });
         OutputPending::receive(
@@ -214,8 +218,16 @@ impl ReaderLoop {
             filtered,
             Instant::now(),
         )?;
-        if typed_space {
-            let cause = self.origin_state.claim_last();
+        self.say_typed_spaces(spaces)
+    }
+
+    // A space has no word that tells it, so each one is said for its key.
+    fn say_typed_spaces(
+        &mut self,
+        causes: [Option<u32>; keys::CAPACITY],
+    ) -> Result<(), Box<dyn Error>> {
+        for cause in causes.into_iter().flatten() {
+            self.origin_state.claim(cause);
             self.say_echo(' ', cause)?;
         }
         Ok(())

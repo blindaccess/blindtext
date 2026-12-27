@@ -150,12 +150,17 @@ impl super::ReaderLoop {
         self.remember_announcement(couple.as_ref());
     }
 
-    /// the new focus wins: anything pending from the previous one is discarded at every stage,
-    /// without waiting.
-    fn relevar_focus(&mut self, cause: u32) -> Result<(), Box<dyn Error>> {
+    // What was being said, was held by a pause or was asked for the previous focus.
+    fn leave_previous_speech(&mut self) {
         self.leave_say_all();
         self.forget_held_speech();
         self.cancel_it_previous();
+    }
+
+    /// the new focus wins: anything pending from the previous one is discarded at every stage,
+    /// without waiting.
+    fn relevar_focus(&mut self, cause: u32) -> Result<(), Box<dyn Error>> {
+        self.leave_previous_speech();
         self.open_count_focus();
         // the last focus wins: anything pending from the previous one is discarded at every stage
         let handoff = self.two_times.on_focus(cause);
@@ -226,8 +231,12 @@ impl super::ReaderLoop {
     ) -> Result<(), Box<dyn Error>> {
         self.voice.silence.sleeping = self.commands.sleeping_apps.contains(self.bus.as_str());
         if self.voice.silence.sleeping {
+            // nothing of the application before may sound when the user comes back to it
+            self.leave_previous_speech();
+            self.discard_batch();
+            self.revision_edit.discard_item();
+            self.retry.on_focus();
             self.voice.cut_off()?;
-            self.cancel_it_previous();
             return Ok(());
         }
         let focuses = self.counters.focuses;

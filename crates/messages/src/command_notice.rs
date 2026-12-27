@@ -15,6 +15,8 @@ pub enum CommandNotice {
     NoReading,
     /// The text ends at the cursor.
     NoMoreText,
+    /// The application stopped giving the text that was being read.
+    BrokenReading,
     /// The system did not give the answer.
     Unavailable,
 }
@@ -32,6 +34,10 @@ impl CommandNotice {
                 "There is no reading to continue.",
             ),
             Self::NoMoreText => ("No hay más texto.", "No more text."),
+            Self::BrokenReading => (
+                "La lectura se cortó. La aplicación no da más texto.",
+                "The reading was cut. The application gives no more text.",
+            ),
             Self::Unavailable => ("No disponible.", "Not available."),
         };
         language.text(spanish, english)

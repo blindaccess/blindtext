@@ -100,6 +100,8 @@ pub struct ReaderConfig {
     pub output_awake: domain::PolicyOutputAwake,
     /// Daniela's PCM time duration.
     pub daniela_duration: domain::DanielaDuration,
+    /// The speed or the duration of Daniela was asked for by itself, whatever its value.
+    pub daniela_own_pace: bool,
     /// for testing: finish after this number of focus events; `None` runs until a signal.
     pub events: Option<u32>,
     /// for testing: put the kernel to sleep after the first phrase.
@@ -146,6 +148,7 @@ impl Default for ReaderConfig {
             daniela_device: domain::InferenceDevice::default(),
             output_awake: domain::PolicyOutputAwake::default(),
             daniela_duration: domain::DanielaDuration::default(),
+            daniela_own_pace: false,
             events: None,
             stop_core_ms: None,
         }

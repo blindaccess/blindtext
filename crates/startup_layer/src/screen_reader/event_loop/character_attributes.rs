@@ -192,6 +192,9 @@ impl ReaderLoop {
             Use::CommandLine => self.say_response_command(search_query.cause),
             Use::Navigation => {
                 self.sound_spelling(enters_misspelling);
+                if self.phrase.is_empty() {
+                    return Ok(());
+                }
                 self.say_change_of_format(search_query.cause)
             }
         }

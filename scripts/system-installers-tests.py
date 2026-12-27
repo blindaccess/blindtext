@@ -15,7 +15,7 @@ DEBIAN = ROOT / "project_data/debian"
 GREETER = ROOT / "project_data/greeter"
 PLASMA = ROOT / "project_data/plasma/plasma-session.sh"
 # The programs of the system that the scripts use. Any other one is missing for them.
-TOOLS = ("cat", "chmod", "cmp", "cp", "dirname", "env", "flock", "grep", "id", "install", "ln",
+TOOLS = ("cat", "chmod", "cksum", "cmp", "cp", "cut", "dirname", "env", "flock", "grep", "id", "install", "ln",
          "mkdir", "mktemp", "mv", "nohup", "python3", "rm", "rmdir", "sed", "sh", "touch", "tr")
 
 
@@ -340,6 +340,17 @@ if [ "$1" = install ]; then install_menu_extension '{source}'; else remove_menu_
         self.run_script(self.script, "remove", status=0)
         self.assertEqual([path.name for path in self.copied.iterdir()], ["notes"])
 
+    # A code that somebody has changed is not deleted, and a first copy that fails leaves nothing.
+    def test_a_changed_extension_stays(self):
+        self.fail_program("install", 2)
+        self.run_script(self.script, "install", status=1)
+        self.assertFalse(self.copied.exists())
+        self.fail_program("install", 9)
+        self.run_script(self.script, "install", status=0)
+        self.write(self.copied / "extension.js", "mine")
+        self.run_script(self.script, "remove", status=0)
+        self.assertEqual((self.copied / "extension.js").read_text(), "mine")
+
     # An update that cannot copy leaves the extension that worked.
     def test_a_copy_that_fails_leaves_the_extension(self):
         self.run_script(self.script, "install", status=0)
@@ -371,6 +382,7 @@ class KeyboardAccessTests(ScriptTests):
         self.program("id", """[ ! -e "$HOME/broken-id" ] || exit 1
 case "$1" in -un) echo ana ;; *) echo "ana $(grep -qx ana "$HOME/members" && echo blindtext)" ;; esac""")
         self.program("getent", """[ ! -e "$HOME/broken-getent" ] || exit 1
+[ "$1" != passwd ] || { echo "eva:x:8:$(cat "$HOME/own-group" 2>/dev/null || echo 7):::"; exit; }
 echo "blindtext:x:9:$(paste -sd, "$HOME/members")" """)
         self.program("sudo", """case "$1" in
   install) cp "$5" "$HOME/rule" ;;
@@ -404,6 +416,13 @@ if [ "$1" = prepare ]; then prepare_own_keyboard "$HOME/source"; else remove_own
                 self.run_script(self.script, "remove", status=0)
                 # the rule that others in the group still use stays
                 self.assertEqual(self.state(), (members, rule))
+
+    # An account that has the group as its own still needs the rule.
+    def test_a_group_may_have_members_that_it_does_not_name(self):
+        self.write(self.home / "own-group", "9")
+        self.run_script(self.script, "prepare", status=0)
+        self.run_script(self.script, "remove", status=0)
+        self.assertEqual(self.state(), ([], True))
 
     # A preparation that fails at its last step leaves nothing.
     def test_a_preparation_that_fails_is_taken_back(self):
@@ -579,7 +598,7 @@ class PackageTests(ScriptTests):
     # Prepare the files that the package takes, and another package from before.
     def setUp(self):
         super().setUp()
-        for tool in ("cut", "du", "gzip", "tar"):
+        for tool in ("du", "gzip", "tar"):
             (self.programs / tool).symlink_to(shutil.which(tool))
         self.program("uname", '[ "$1" = -s ] && echo Linux || echo x86_64')
         self.root = self.home / "root"

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use application_layer::AudioOutput;
 
-use super::super::{ControlAudio, create_stream_audio};
+use super::super::{ControlAudio, ErrorStreamAudio, create_stream_audio};
 use super::*;
 
 /// short wait to check that there is no second `unpark` token.
@@ -40,6 +40,26 @@ fn flag_is_raised_when_write_is_incomplete() {
     assert!(!waiting(&control));
     assert_eq!(producer.author(&[3.]), Ok(0));
     assert!(waiting(&control));
+}
+
+// With its whole lead ahead, the writer has to know that nobody takes it any more.
+#[test]
+fn a_consumer_that_left_is_noticed_with_the_lead_full() {
+    let (control, producer, mut processor) = create_stream_audio::<2>(4).unwrap();
+    let mut producer = producer.with_lead_maximum(2).unwrap();
+    producer
+        .prepare_generation(&control.current_item().unwrap())
+        .unwrap();
+    assert!(!producer.is_ahead());
+    assert_eq!(producer.author(&[1.]), Ok(1));
+    assert_eq!(producer.author(&[2.]), Ok(0));
+    assert!(producer.is_ahead());
+    processor.process_and_notify(&mut [0.; 2]);
+    assert!(!producer.is_ahead());
+    assert_eq!(producer.author(&[2.]), Ok(1));
+    drop(processor);
+    let outcome = producer.author(&[3.]);
+    assert_eq!(outcome, Err(ErrorStreamAudio::ConsumerDisconnected));
 }
 
 #[test]

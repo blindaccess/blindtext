@@ -1,6 +1,12 @@
 # The extension that makes the menu of Cinnamon tell the reader about every program.
 menu_extension=blindtext-menu@blindtext
 extensions_cinnamon="${XDG_DATA_HOME:-$HOME/.local/share}/cinnamon/extensions"
+# The sum of the code that was installed, to know later whether somebody has changed it.
+state_menu="$HOME/.config/blindtext/cinnamon-menu"
+
+sum_menu_extension() {
+  cksum <"$extensions_cinnamon/$menu_extension/extension.js" 2>/dev/null
+}
 
 # Print the extensions of the user with this one added or removed. ACTION is add or remove.
 list_extensions() { # ACTION
@@ -31,18 +37,29 @@ install_menu_extension() { # SOURCE
     install -m 644 "$1/metadata.json" "$folder_menu/metadata.json.new" &&
     install -m 644 "$1/extension.js" "$folder_menu/extension.js.new" &&
     mv -f -- "$folder_menu/metadata.json.new" "$folder_menu/metadata.json" &&
-    mv -f -- "$folder_menu/extension.js.new" "$folder_menu/extension.js" &&
+    mv -f -- "$folder_menu/extension.js.new" "$folder_menu/extension.js" ||
+    { clean_menu_copies; return 1; }
+  mkdir -p "$(dirname -- "$state_menu")" && sum_menu_extension >"$state_menu" &&
     enabled=$(list_extensions add) && [ -n "$enabled" ] &&
     gsettings set org.cinnamon enabled-extensions "$enabled"
 }
 
-# Turn the extension off and delete its files. Anything else in the folder stays.
+# Leave nothing of a copy that failed, so that it can be tried again.
+clean_menu_copies() {
+  (cd "$extensions_cinnamon/$menu_extension" && rm -f -- extension.js.new metadata.json.new)
+  rmdir -- "$extensions_cinnamon/$menu_extension" 2>/dev/null || true
+}
+
+# Turn the extension off and delete its files. One that was not installed here, or that somebody
+# has changed, stays with anything else in the folder.
 remove_menu_extension() {
-  owns_menu_extension || return 0
+  [ -f "$state_menu" ] && owns_menu_extension || return 0
+  [ "$(sum_menu_extension)" = "$(cat "$state_menu")" ] || return 0
   if command -v cinnamon >/dev/null 2>&1; then
     enabled=$(list_extensions remove) && [ -n "$enabled" ] &&
       gsettings set org.cinnamon enabled-extensions "$enabled" || return 1
   fi
   (cd "$extensions_cinnamon/$menu_extension" && rm -f -- extension.js metadata.json) || return 1
+  (cd "$HOME/.config/blindtext" && rm -f -- cinnamon-menu)
   rmdir -- "$extensions_cinnamon/$menu_extension" 2>/dev/null || true
 }

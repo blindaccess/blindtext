@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use domain::{ObjectId, PresentationData, Role, TextFixed, is_cell_coordinate};
 use infrastructure_atspi::input_event::ReferenceObject;
+use infrastructure_atspi::mirror::table::option_flags;
 use infrastructure_atspi::service::{RelatedNameState, RequestNameRelated};
 use messages::clipboard::text_shortened;
 use messages::screen_reader::object_navigation_unavailable;
@@ -57,6 +58,7 @@ impl ReaderLoop {
             .and_then(|id| mirror.accessible_object(id))
             .is_some_and(|view| {
                 safe_view(&view)
+                    && !view.obsolete(option_flags::OBSOLETE_NAME)
                     && view
                         .as_domain()
                         .object_name

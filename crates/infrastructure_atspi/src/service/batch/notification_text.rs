@@ -186,8 +186,9 @@ impl ServiceMirror {
             return Err(NotificationStartError::InvalidReference);
         }
         let now = Instant::now();
-        pending.deadline = now + MAXIMUM_DURATION;
+        // a slow desktop has the whole time to give the first name
         pending.limit = now + LONGEST_WITHOUT_NAME;
+        pending.deadline = pending.limit;
         self.send_notification_step(pending, Step::Role)?;
         Ok(())
     }
@@ -224,9 +225,9 @@ impl ServiceMirror {
             EndIndividual::Response(valid) => valid,
             EndIndividual::Unsuccessful => false,
         };
-        // a slow desktop that goes on answering has more time to give the first name
-        if text.is_empty() {
-            pending.deadline = (now + MAXIMUM_DURATION).min(pending.limit);
+        // once there is something to say, the rest has less time
+        if !text.is_empty() {
+            pending.deadline = pending.limit.min(now + MAXIMUM_DURATION);
         }
         if now >= pending.deadline {
             return Ok(true);
@@ -269,30 +270,29 @@ impl ServiceMirror {
     ) -> Result<(), ErrorService> {
         let bus = pending.sender.as_str();
         let file_path = pending.paths[pending.next].as_str();
+        let source = ReferenceObject {
+            sender: bus,
+            file_path,
+        };
         pending.step = step;
+        // the time is the one of the whole notice, and not of each question
         match step {
             Step::Role => {
-                let source = ReferenceObject {
-                    sender: bus,
-                    file_path,
-                };
-                self.start_kept_individual(&mut pending.request, source, Query::Role)?;
+                self.start_patient_individual(&mut pending.request, source, Query::Role)?;
                 pending.parts[pending.next].role = pending.request.question;
                 Ok(())
             }
             Step::Relations => {
-                self.start_individual(&mut pending.request, bus, file_path, Query::Relations)
+                self.start_patient_individual(&mut pending.request, source, Query::Relations)
             }
             Step::Name => {
-                self.start_individual(&mut pending.request, bus, file_path, Query::TokenName)
+                self.start_patient_individual(&mut pending.request, source, Query::TokenName)
             }
-            Step::Children => self.send_individual(
+            Step::Children => self.send_individual_with_timeout(
                 &mut pending.request,
-                ReferenceObject {
-                    sender: bus,
-                    file_path,
-                },
+                source,
                 children_method(),
+                super::PATIENT_TIMEOUT,
             ),
         }
     }

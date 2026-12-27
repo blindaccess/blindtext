@@ -75,8 +75,13 @@ impl Embedded {
         self.cursor = 0;
         self.index = 0;
         self.output.clear();
-        self.objects = [None; MAXIMUM_EMBEDDED];
+        self.forget_objects();
         self.next_child(service, parent)
+    }
+
+    // Leave the objects of an expansion that nobody took.
+    pub(super) fn forget_objects(&mut self) {
+        self.objects = [None; MAXIMUM_EMBEDDED];
     }
 
     // Give the objects that lent their words, and what the parent says without them.
@@ -246,7 +251,7 @@ impl Embedded {
         if let Some(batch) = self.metadata.as_mut() {
             service.cancel_batch_focus(batch);
         }
-        self.objects = [None; MAXIMUM_EMBEDDED];
+        self.forget_objects();
         service.cancel_link(&mut self.link);
         service.cancel_text(&mut self.text);
     }

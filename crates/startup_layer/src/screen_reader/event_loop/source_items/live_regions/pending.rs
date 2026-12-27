@@ -125,6 +125,8 @@ impl PendingRegion {
         });
         self.event = Some(event);
         (self.again, self.incomplete) = (None, 0);
+        // the objects of a change that failed say nothing about this one
+        self.embedded.forget_objects();
     }
 
     // Indicates whether the slot is still occupied by a change.

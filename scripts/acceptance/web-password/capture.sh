@@ -75,7 +75,7 @@ PY
 
 # Require the password role, actual input, silent editing and working plain echo.
 timeout -k 10s 100s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --intervalo-ms 1400 --binario "$root/target/debug/blindtext" --salida "$output/run" >"$output/driver.log" 2>&1
+    --intervalo-ms 1400 --binario "${READER:-$root/target/debug/blindtext}" --salida "$output/run" >"$output/driver.log" 2>&1
 grep -Fxq 0 "$output/run.estado"
 python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
 from pathlib import Path

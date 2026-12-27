@@ -95,6 +95,34 @@ impl ReviewRows {
         Self(rows)
     }
 
+    /// Adds the empty line after the last line break of an object, where its caret waits. The
+    /// provider may not give that line, and only a caret in it says that it exists.
+    pub fn open_line_at(&mut self, caret: ReviewPoint) {
+        let ends_before = |row: &ReviewRow| {
+            let span = row.source.last()?;
+            let text = row.text.get(span.bytes.clone())?;
+            let end = span.point.offset.checked_add(text.chars().count())?;
+            // a break is one character or two
+            (span.point.object == caret.object)
+                .then(|| caret.offset.checked_sub(end))
+                .flatten()
+                .filter(|breaks| (1..=2).contains(breaks))
+        };
+        let is_last = |row: &ReviewRow| {
+            let mut spans = row.source.iter();
+            spans.any(|span| span.point.object == caret.object)
+        };
+        if let Some(index) = self.0.iter().rposition(is_last)
+            && ends_before(&self.0[index]).is_some()
+        {
+            let source = vec![SourceSpan {
+                bytes: 0..0,
+                point: caret,
+            }];
+            self.0.insert(index + 1, ReviewRow::new("", source));
+        }
+    }
+
     /// Recovers a line without repeating the query to the accessible tree.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<&str> {
@@ -214,6 +242,31 @@ mod tests {
 
         assert_eq!(rows.get(0), Some("uno dos"));
         assert_eq!(rows.get(1), Some("última"));
+    }
+
+    // The caret waits after the last break, in a line that the provider did not give.
+    #[test]
+    fn a_caret_opens_the_last_empty_line() {
+        for (text, offset, opens) in [
+            ("hola\n", 5, true),
+            ("hola\r\n", 6, true),
+            ("uno\nhola\n", 9, true),
+            ("hola", 7, false),
+        ] {
+            let mut rows = ReviewRows::from_fragments([
+                fragment(text, Some((0, 4)), point(1, 0)),
+                fragment("otro", Some((0, 40)), point(2, 0)),
+            ]);
+            let mut cursor = ReviewCursor::default();
+            assert!(!cursor.locate_source(&rows, point(1, offset)));
+            rows.open_line_at(point(1, offset));
+            let is_found = cursor.locate_source(&rows, point(1, offset));
+            assert_eq!(is_found, opens, "{text:?}");
+            if opens {
+                assert_eq!(cursor.read(&rows, ReviewUnit::Line), Some(""));
+                assert_eq!(cursor.source_position(&rows), Some(point(1, offset)));
+            }
+        }
     }
 
     // Keeps the logical lines and joins the runs with the same height.

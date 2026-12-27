@@ -9,6 +9,11 @@ use infrastructure_audio::ErrorStreamAudio;
 use super::{EventOrderSpeech, Progress, SpeechOutput, Unheard};
 
 impl SpeechOutput {
+    // Say whether there is a phrase in progress, or one whose end the callback has not taken yet.
+    pub(in crate::screen_reader) fn sounds(&self) -> bool {
+        self.active || self.producer.is_ahead()
+    }
+
     /// Writes the pending chunk and closes the phrase if nothing is left to write.
     pub(super) fn write_turn(&mut self, mut advance: Progress) -> Result<Progress, Box<dyn Error>> {
         let (accepted_items, blocked_item) = self.pass_to_the_audio()?;

@@ -55,7 +55,7 @@ PY
 
 # Capture speech on the browser's real accessibility bus.
 timeout -k 10s 110s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/frames" \
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/frames" \
     >"$output/frames.log" 2>&1
 grep -Fxq 0 "$output/frames.estado"
 

@@ -87,6 +87,13 @@ impl<const N: usize> ProducerAudio<N> {
             .store(false, Ordering::Relaxed);
     }
 
+    /// whether the callback still has current blocks to take.
+    #[must_use]
+    pub fn is_ahead(&self) -> bool {
+        let incoming = self.control.0.incoming.load(Ordering::Acquire);
+        self.lead.currently_active(incoming) > 0
+    }
+
     /// the error that prevents continuing to write with this mark, if there is one.
     fn error_of_generation(&self, mark: MarkGeneration) -> Option<ErrorStreamAudio> {
         match self.control.generation_current() {
@@ -104,6 +111,10 @@ impl<const N: usize> ProducerAudio<N> {
             return Step::Failure(error);
         }
         if !self.there_is_lead_free() {
+            // nobody would take a block out, so the wait would never end
+            if self.producer.consumer_closed() {
+                return Step::Failure(ErrorStreamAudio::ConsumerDisconnected);
+            }
             return Step::WithoutPlace;
         }
         let sequence_length = N.min(leftovers_state.len());

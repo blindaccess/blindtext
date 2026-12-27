@@ -2,8 +2,8 @@
 
 use std::error::Error;
 
-use domain::{ObjectId, Role};
-use infrastructure_atspi::mirror::{Mirror, ViewObject};
+use domain::{ObjectId, Role, State};
+use infrastructure_atspi::mirror::{Mirror, ViewObject, table::option_flags};
 use infrastructure_atspi::navigation_target::HEIGHT_MAXIMUM;
 use messages::command_notice::CommandNotice;
 use messages::language::SessionLanguage;
@@ -39,8 +39,15 @@ pub(super) fn status_bar_of<'a>(
 ) -> Option<ViewObject<'a>> {
     mirror
         .objects_of(window.application_layer)
-        .filter(|view| view.as_domain().role == Role::BarOfState && !view.defunct())
+        .filter(|view| view.as_domain().role == Role::BarOfState && is_shown(view))
         .find(|view| inside(mirror, view, window.id))
+}
+
+// Tell whether an object is not known to be hidden.
+fn is_shown(view: &ViewObject<'_>) -> bool {
+    !view.defunct()
+        && (view.obsolete(option_flags::OBSOLETE_STATES)
+            || view.states.includes(State::VisibleInScreen))
 }
 
 /// the bar's children in screen order.
@@ -49,13 +56,18 @@ fn parts_of(mirror: &Mirror, bar: &ViewObject<'_>) -> ([(u32, ObjectId); MAXIMUM
     let mut length = 0;
     for child in mirror
         .objects_of(bar.application_layer)
-        .filter(|view| view.as_domain().parent_node == Some(bar.id) && !view.defunct())
-        .take(MAXIMUM_PARTS)
+        .filter(|view| view.as_domain().parent_node == Some(bar.id) && is_shown(view))
     {
-        parts[length] = (child.index_in_parent.unwrap_or(u32::MAX), child.id);
-        length += 1;
+        let part = (child.index_in_parent.unwrap_or(u32::MAX), child.id);
+        let place = parts[..length].partition_point(|earlier| *earlier < part);
+        if place == MAXIMUM_PARTS {
+            continue;
+        }
+        // the last one leaves its place when there are too many
+        length = (length + 1).min(MAXIMUM_PARTS);
+        parts[place..length].rotate_right(1);
+        parts[place] = part;
     }
-    parts[..length].sort_unstable();
     (parts, length)
 }
 

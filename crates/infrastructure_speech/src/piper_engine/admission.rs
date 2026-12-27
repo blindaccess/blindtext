@@ -47,6 +47,18 @@ impl Piper {
         Ok(())
     }
 
+    // An order that only wants a free voice does not wait, and what was accepted is not lost for
+    // one that has no room yet.
+    fn check_turn(&self, precedence: Priority) -> Result<(), ErrorPiperEngine> {
+        if precedence == Priority::Removal && !self.without_activity() {
+            return Err(ErrorPiperEngine::Busy);
+        }
+        if !self.orders.has_room() && !self.orders.consumer_closed() {
+            return Err(ErrorPiperEngine::QueueFull);
+        }
+        Ok(())
+    }
+
     pub(super) fn admit(
         &mut self,
         spoken_text: &str,
@@ -60,10 +72,7 @@ impl Piper {
             .last_entry
             .checked_add(1)
             .ok_or(ErrorPiperEngine::IdentifiersExhausted)?;
-        // What was accepted is not lost for an order that has no room yet.
-        if !self.orders.has_room() && !self.orders.consumer_closed() {
-            return Err(ErrorPiperEngine::QueueFull);
-        }
+        self.check_turn(precedence)?;
         // Interrupting is the cut of `decir`: what came before stops being heard immediately.
         if precedence == Priority::Interrupt {
             self.cut_audio();

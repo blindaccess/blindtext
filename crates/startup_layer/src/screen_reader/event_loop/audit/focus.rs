@@ -75,7 +75,7 @@ impl ReaderLoop {
         let Some(audit) = self.commands.audit.as_ref() else {
             return self.say_review_notice(ReviewNotice::Inactive, cause);
         };
-        if audit.busy() {
+        if audit.busy() || audit.awaits_target() {
             return self.say_review_notice(ReviewNotice::InProgress, cause);
         }
         if audit.stale_item {
@@ -218,6 +218,9 @@ impl ReaderLoop {
             || target.file_path != self.file_path.as_str()
         {
             return self.say_review_notice(ReviewNotice::PartialView, cause);
+        }
+        if !audit.cursor.locate_source(&audit.rows, point) {
+            audit.rows.open_line_at(point);
         }
         if !audit.cursor.locate_source(&audit.rows, point) {
             return self.say_focus_notice(ReviewFocusNotice::OutsideView, cause);

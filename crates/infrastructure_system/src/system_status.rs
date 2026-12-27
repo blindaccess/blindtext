@@ -33,21 +33,21 @@ pub fn read_battery_level_in(file_path: &Path) -> io::Result<Option<BatteryLevel
     // A battery that tells nothing is not the same as none.
     match (join_packs(&packs), failure) {
         (None, Some(error)) => Err(error),
+        // nobody knows whether the one that failed is full too
+        (Some(level), Some(_)) if level.charging == Charging::Full => Ok(Some(BatteryLevel {
+            charging: Charging::Unknown,
+            ..level
+        })),
         (level, _) => Ok(level),
     }
 }
 
-/// The full size of a battery. A driver tells its energy or its charge, which are not comparable.
-#[derive(Clone, Copy)]
-enum Size {
-    Energy(u64),
-    Charge(u64),
-}
-
-/// One battery of the computer.
+/// One battery of the computer. A driver tells its full energy, its full charge or both, and one
+/// cannot be compared with the other.
 struct Pack {
     percent: u8,
-    size: Option<Size>,
+    energy: Option<u64>,
+    charge: Option<u64>,
     charging: Charging,
 }
 
@@ -61,13 +61,15 @@ fn read_pack(directory: &Path) -> io::Result<Option<Pack>> {
     if field("type").ok_or(io::ErrorKind::InvalidData)? != "Battery" {
         return Ok(None);
     }
+    // The bay of a battery that was taken out may keep its last data.
+    if field("present").as_deref() == Some("0") {
+        return Ok(None);
+    }
     let capacity = field("capacity").and_then(|text| text.parse().ok());
     let percent = capacity
         .filter(|percent| *percent <= 100)
         .ok_or(io::ErrorKind::InvalidData)?;
     let amount = |name| field(name)?.parse().ok().filter(|amount| *amount > 0);
-    let energy = amount("energy_full").map(Size::Energy);
-    let size = energy.or_else(|| amount("charge_full").map(Size::Charge));
     let charging = match field("status").as_deref() {
         Some("Charging") => Charging::Charging,
         Some("Discharging") => Charging::Discharging,
@@ -77,21 +79,16 @@ fn read_pack(directory: &Path) -> io::Result<Option<Pack>> {
     };
     Ok(Some(Pack {
         percent,
-        size,
+        energy: amount("energy_full"),
+        charge: amount("charge_full"),
         charging,
     }))
 }
 
 // Give the sizes of the batteries if all of them use the same unit, or else the same one for all.
 fn weights(packs: &[Pack]) -> Vec<u128> {
-    let energy = |pack: &Pack| match pack.size {
-        Some(Size::Energy(amount)) => Some(u128::from(amount)),
-        _ => None,
-    };
-    let charge = |pack: &Pack| match pack.size {
-        Some(Size::Charge(amount)) => Some(u128::from(amount)),
-        _ => None,
-    };
+    let energy = |pack: &Pack| pack.energy.map(u128::from);
+    let charge = |pack: &Pack| pack.charge.map(u128::from);
     let sizes: Option<Vec<_>> = packs.iter().map(energy).collect();
     sizes
         .or_else(|| packs.iter().map(charge).collect())

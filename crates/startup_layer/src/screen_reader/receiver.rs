@@ -31,11 +31,13 @@ pub struct CutoffFrame {
 }
 
 impl CutoffFrame {
-    /// Marks the pending cut if the generation changed in this call. Does not reserve.
-    fn stamp(&mut self) {
-        let Some(cause) = self.notice.record() else {
+    /// Marks the cut that was announced before this call, which has changed the generation. Does
+    /// not reserve.
+    fn stamp(&mut self, announced: Option<u32>) {
+        let Some(cause) = announced.or_else(|| self.notice.announced()) else {
             return;
         };
+        self.notice.settle(cause);
         let nanos = u64::try_from(self.base.elapsed().as_nanos()).unwrap_or(u64::MAX);
         self.output_writer
             .stamp(StageCutoff::FirstFrameAfterCutoff.number(), cause, nanos);
@@ -114,6 +116,7 @@ impl ProcessAudio for ReceiverAudio {
         let expected_items = frame_state.expected_items();
         let expected_echo = frame_state.expected_echo();
         let expected_text = frame_state.expected_text();
+        let announced = cutoff.as_ref().and_then(|cutoff| cutoff.notice.announced());
         let summary = processor.process_and_notify(&mut mono[..pictures]);
         let copied_value = Copied {
             samples: summary.copied_items,
@@ -123,7 +126,7 @@ impl ProcessAudio for ReceiverAudio {
         if summary.generation_changed
             && let Some(cutoff) = cutoff.as_mut()
         {
-            cutoff.stamp();
+            cutoff.stamp(announced);
         }
         counters.note(pictures, summary, *previous_with_data);
         *previous_with_data = summary.copied_items > 0;

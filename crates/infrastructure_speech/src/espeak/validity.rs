@@ -26,7 +26,8 @@ impl Espeak {
     /// The order that is being read, or the first one that waits if none is.
     pub(super) fn next_to_sound(&self, start_epoch: u64) -> u64 {
         let mut id = (self.last_end + 1).max(start_epoch);
-        while self.cutoff.stops(id) {
+        // one that failed has no sound, also while its last audio waits to be taken out
+        while id <= self.last_entry && (self.cutoff.stops(id) || self.shared_value.discarded(id)) {
             id += 1;
         }
         id

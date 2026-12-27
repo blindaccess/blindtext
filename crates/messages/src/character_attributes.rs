@@ -18,7 +18,8 @@ pub const fn unavailable(language: SessionLanguage) -> &'static str {
     )
 }
 
-/// Writes the character format in the reader's language.
+/// Writes the character format in the reader's language. With a previous one it writes what
+/// changed, which may be nothing.
 ///
 /// # Errors
 /// Returns the first error from the destination writer.
@@ -63,14 +64,7 @@ pub fn write_character_format(
         speech.changed_text(label, current, previous)?;
     }
     composition::write_dimensions(&mut speech, format, previous)?;
-    if speech.has_field {
-        speech.output.write_char('.')
-    } else {
-        speech.output.write_str(language.text(
-            "La aplicación no informa el formato del carácter.",
-            "The application does not report character formatting.",
-        ))
-    }
+    speech.close(previous.is_some())
 }
 
 // Tracks the separator and language shared by all attribute announcements.
@@ -81,6 +75,21 @@ struct FormatSpeech<'a, W> {
 }
 
 impl<W: Write> FormatSpeech<'_, W> {
+    // End what was written. A difference may have no words, such as another way of telling the same
+    // spelling mistake.
+    fn close(self, compares: bool) -> fmt::Result {
+        if self.has_field {
+            return self.output.write_char('.');
+        }
+        if compares {
+            return Ok(());
+        }
+        self.output.write_str(self.language.text(
+            "La aplicación no informa el formato del carácter.",
+            "The application does not report character formatting.",
+        ))
+    }
+
     fn label(&mut self, label: &str) -> fmt::Result {
         if self.has_field {
             self.output.write_str(". ")?;

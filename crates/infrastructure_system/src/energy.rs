@@ -85,7 +85,6 @@ fn is_source_external(value_type: &str) -> bool {
 
 fn read_battery(directory: &Path) -> io::Result<bool> {
     let is_present = read_data(&directory.join("present"))?;
-    let current_status = read_data(&directory.join("status"))?;
     let Some(is_present) = is_present else {
         return Ok(false);
     };
@@ -95,7 +94,7 @@ fn read_battery(directory: &Path) -> io::Result<bool> {
     if is_present == 0 {
         return Ok(false);
     }
-    match current_status.as_deref() {
+    match read_data(&directory.join("status"))?.as_deref() {
         Some("Discharging") => Ok(true),
         Some("Charging" | "Full" | "Not charging" | "Unknown") | None => Ok(false),
         Some(_) => Err(io::Error::new(

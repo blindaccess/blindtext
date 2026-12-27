@@ -91,7 +91,7 @@ PY
 
 export BLINDTEXT_REGISTRAR_DICHOS="$output/focus.speech"
 timeout -k 15s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/focus" \
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/focus" \
     >"$output/focus.log" 2>&1
 
 python3 - "$output" <<'PY'

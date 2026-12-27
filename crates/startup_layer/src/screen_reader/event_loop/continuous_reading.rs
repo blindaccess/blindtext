@@ -14,7 +14,7 @@ use infrastructure_speech::ErrorEngineSpeech;
 
 use super::super::speech_output::{EndOfWait, EventOrderSpeech, OrderOfReading, TurnOfReading};
 use super::ReaderLoop;
-use super::commands::{AT_CURSOR, SayAll};
+use super::commands::{AT_CURSOR, FirstPart, SayAll};
 use super::relations::Destination;
 
 mod web_say_all;
@@ -81,8 +81,9 @@ impl ReaderLoop {
                 start,
                 say.asked_rest.is_some(),
             );
+            let granularity = say.granularity;
             self.restore_reading_granularity();
-            self.request_after_of_line();
+            self.request_after_of(granularity);
         }
         Ok(())
     }
@@ -130,23 +131,31 @@ impl ReaderLoop {
         }
     }
 
+    /// Goes on after a text that was not said, or that was said by parts.
+    pub(super) fn request_after_of_text(&mut self) {
+        let granularity = self.commands.say_all.as_ref().map(|say| say.granularity);
+        self.request_after_of(granularity.unwrap_or(TextGranularity::Sentence));
+    }
+
     /// A single current line already exhausts the object even if the provider has not answered EOF.
-    pub(super) fn request_after_of_line(&mut self) {
-        let a_line = self.commands.say_all.as_ref().is_some_and(|say| {
-            if say.rest.is_some() {
-                return false;
-            }
-            let mirror = self.live.service_ref().mirror();
-            let current_item = say.traversal.current_item().reference();
-            mirror
-                .id_de(current_item.sender, current_item.file_path)
-                .and_then(|id| mirror.accessible_object(id))
-                .is_some_and(|view| {
-                    !view.defunct()
-                        && !view.obsolete(option_flags::OBSOLETE_STATES)
-                        && view.states.includes(State::ALine)
-                })
-        });
+    /// A sentence does not, because the line may have more.
+    fn request_after_of(&mut self, granularity: TextGranularity) {
+        let a_line = granularity == TextGranularity::Line
+            && self.commands.say_all.as_ref().is_some_and(|say| {
+                if say.rest.is_some() {
+                    return false;
+                }
+                let mirror = self.live.service_ref().mirror();
+                let current_item = say.traversal.current_item().reference();
+                mirror
+                    .id_de(current_item.sender, current_item.file_path)
+                    .and_then(|id| mirror.accessible_object(id))
+                    .is_some_and(|view| {
+                        !view.defunct()
+                            && !view.obsolete(option_flags::OBSOLETE_STATES)
+                            && view.states.includes(State::ALine)
+                    })
+            });
         if a_line {
             self.request_next_object();
         } else {
@@ -166,7 +175,7 @@ impl ReaderLoop {
         );
         self.commands.stream_pending = outcome.is_ok();
         if !self.commands.stream_pending {
-            self.commands.say_all = None;
+            self.break_say_all();
         }
     }
 
@@ -189,7 +198,7 @@ impl ReaderLoop {
             Ok(StateStream::InProgress) => {}
             Ok(StateStream::Found) => self.read_destination(&destination),
             Ok(StateStream::WithoutStream) => self.request_from(),
-            Ok(StateStream::Unsuccessful) | Err(_) => self.cut_say_all(),
+            Ok(StateStream::Unsuccessful) | Err(_) => self.break_say_all(),
         }
     }
 
@@ -212,7 +221,7 @@ impl ReaderLoop {
         if outcome.is_ok() {
             self.commands.candidate_reverse = Some(candidate);
         } else {
-            self.cut_say_all();
+            self.break_say_all();
         }
     }
 
@@ -246,7 +255,7 @@ impl ReaderLoop {
         {
             self.read_destination(&destination);
         } else {
-            self.cut_say_all();
+            self.break_say_all();
         }
     }
 
@@ -264,7 +273,7 @@ impl ReaderLoop {
         }
         let service = self.live.service();
         let Ok(batch) = service.start_batch_focus(reference.sender, reference.file_path) else {
-            self.cut_say_all();
+            self.break_say_all();
             return;
         };
         self.commands.stream_lookup = Some(Box::new(StreamLookup {
@@ -283,7 +292,7 @@ impl ReaderLoop {
             Ok(StateBatchFocus::Completed(_)) => {
                 self.read_resolved_destination(&lookup.destination);
             }
-            Err(_) => self.cut_say_all(),
+            Err(_) => self.break_say_all(),
         }
     }
 
@@ -309,8 +318,16 @@ impl ReaderLoop {
 
     // A key, another focus or the loss of the bus ends the reading, so nobody waits for its reason.
     pub(super) fn leave_say_all(&mut self) {
-        self.commands.first_part = super::commands::FirstPart::NotAwaited;
+        self.commands.first_part = FirstPart::NotAwaited;
         self.cut_say_all();
+    }
+
+    // The application stopped answering. Whoever listens does not have to take it for the end.
+    pub(super) fn break_say_all(&mut self) {
+        self.cut_say_all();
+        if self.commands.first_part == FirstPart::NotAwaited {
+            self.commands.first_part = FirstPart::Broken;
+        }
     }
 
     pub(super) fn cut_say_all(&mut self) {

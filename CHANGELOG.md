@@ -1,5 +1,16 @@
 # Cambios
 
+## 1.08.09
+
+- Leer todo no se saltea oraciones, no vuelve al principio si algo falla y avisa si la lectura se corta.
+- Borrar rápido dice cada letra, y dos espacios seguidos en la terminal suenan los dos.
+- La última respuesta no se pierde cuando la voz está ocupada, y un texto que no entra avisa que hay más.
+- Alt+Tab en GNOME dice siempre la primera aplicación, y no se pierden notificaciones al abrirse algo.
+- En Firefox se dicen siempre «página actual», los menús que abre un botón y los atajos de la página.
+- Las tablas, los títulos y el botón predeterminado distinguen lo que no existe de lo que no contestó.
+- Batería, hora de verano, barra de estado, historial de avisos y avisos urgentes corregidos.
+- Corregidos 84 hallazgos de las últimas lecturas, también en los instaladores y en las pruebas.
+
 ## 1.08.08
 
 - La terminal dice el espacio y la letra que se borra. Insert+Fin lee el renglón donde se escribe.

@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-USER, UNIT, HOME_TERMINAL, OTHER_TERMINAL = "blindtext", "two-keyboards", 2, 3
+USER, UNIT, HOME_TERMINAL, OTHER_TERMINAL = "blindtext", f"two-keyboards-{os.getpid()}", 2, 3
 PROMPTS = [f"{name}@tty{HOME_TERMINAL}.service" for name in ("getty", "autovt")]
 WINDOW = Path(__file__).resolve().parents[1] / "compositors/key-window.py"
 EV_SYN, EV_KEY = 0, 1
@@ -37,7 +37,7 @@ class Keyboard:
         self.name = name
         self.device = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         fcntl.ioctl(self.device, request(100), EV_KEY)
-        for code in range(1, 120):
+        for code in range(1, 128):
             fcntl.ioctl(self.device, request(101), code)
         identity = struct.pack("=4H", 3, 0x46D, 0xC52B, 1) + name.encode().ljust(80, b"\0")
         fcntl.ioctl(self.device, request(3, 92), identity + struct.pack("=I", 0))
@@ -101,22 +101,31 @@ GRANTED = []
 
 # Let the user read the keyboards and write to uinput, as the optional rule does.
 def allow(*paths):
-    paths = ["/dev/uinput", *paths]
-    before = subprocess.run(["getfacl", "--absolute-names", *paths], check=True, capture_output=True, text=True)
-    GRANTED.append(before.stdout)
-    subprocess.run(["setfacl", "-m", f"u:{USER}:rw", *paths], check=True)
+    for path in ("/dev/uinput", *paths):
+        before = subprocess.run(["getfacl", "--absolute-names", path], check=False, capture_output=True, text=True)
+        if before.returncode != 0 and not os.path.exists(path):
+            continue
+        before.check_returncode()
+        GRANTED.append((path, before.stdout))
+        subprocess.run(["setfacl", "-m", f"u:{USER}:rw", path], check=True)
 
 
 # Leave the permissions as they were. A device that is not there any more has none.
 def take_back_permissions():
+    failed = []
     while GRANTED:
-        subprocess.run(["setfacl", "--restore=-"], input=GRANTED.pop(), check=False, text=True,
-                       stderr=subprocess.DEVNULL)
+        path, before = GRANTED.pop()
+        restored = subprocess.run(["setfacl", "--restore=-"], input=before, check=False, text=True)
+        if restored.returncode != 0 and os.path.exists(path):
+            failed.append(path)
+    if failed:
+        raise SystemExit(f"the permissions of {' '.join(failed)} were not restored")
 
 
 # Tell the sessions that are on the terminal of the test.
 def sessions_there():
-    sessions = subprocess.run(["loginctl", "--no-legend", "list-sessions"], check=False, capture_output=True, text=True)
+    # without an answer nobody knows whose terminal it is
+    sessions = subprocess.run(["loginctl", "--no-legend", "list-sessions"], check=True, capture_output=True, text=True)
     return [line.split()[0] for line in sessions.stdout.splitlines() if f"tty{HOME_TERMINAL}" in line.split()]
 
 
@@ -146,7 +155,8 @@ exec dbus-run-session -- sway --config {config} >{output}/sway.log 2>&1
         os.chown(path, owner.pw_uid, owner.pw_gid)
     terminal = f"/dev/tty{HOME_TERMINAL}"
     # a login prompt, which starts when the terminal is shown, would keep it
-    subprocess.run(["systemctl", "mask", "--quiet", "--runtime", "--now", *PROMPTS], check=False)
+    mask_prompts()
+    OPENED.append(HOME_TERMINAL)
     subprocess.run(["systemd-run", "--quiet", f"--unit={UNIT}", f"--uid={USER}", "-p", "PAMName=login",
                     "-p", f"TTYPath={terminal}", "-p", "StandardInput=tty", "-p", "TTYReset=yes",
                     "-E", "XDG_SEAT=seat0", "-E", f"XDG_VTNR={HOME_TERMINAL}",
@@ -154,25 +164,47 @@ exec dbus-run-session -- sway --config {config} >{output}/sway.log 2>&1
     show_terminal(HOME_TERMINAL)
 
 
-# End the session of the user, whose programs outlive the unit that started it.
+OPENED, MASKED = [], []
+
+
+# Keep the login prompts away from the terminal, and remember the ones that were not masked before.
+def mask_prompts():
+    for prompt in PROMPTS:
+        state = subprocess.run(["systemctl", "is-enabled", prompt], check=False, capture_output=True, text=True)
+        if not state.stdout.startswith("masked"):
+            MASKED.append(prompt)
+    subprocess.run(["systemctl", "mask", "--quiet", "--runtime", "--now", *MASKED], check=False)
+
+
+# Copy the reader with a name of this run, so that only this one is stopped.
+def own_copy(reader, output):
+    return Path(shutil.copy(reader, output / f"reader-{os.getpid()}"))
+
+
+# End the session of the user, whose programs outlive the unit that started it. Before it was opened
+# there is only the access to take back.
 def close_session():
+    if not OPENED:
+        take_back_permissions()
+        return
     subprocess.run(["systemctl", "stop", UNIT], check=False, stderr=subprocess.DEVNULL)
     for session in sessions_there():
         subprocess.run(["systemctl", "kill", "-s", "KILL", f"session-{session}.scope"], check=False)
-    subprocess.run(["systemctl", "unmask", "--quiet", "--runtime", *PROMPTS], check=False)
-    take_back_permissions()
+    if MASKED:
+        subprocess.run(["systemctl", "unmask", "--quiet", "--runtime", *MASKED], check=False)
     show_terminal(1)
+    take_back_permissions()
 
 
 def main():
     reader, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     refuse_busy_terminal()
     output.mkdir(mode=0o755)
+    reader = own_copy(reader, output)
     subprocess.run(["modprobe", "uinput"], check=True)
     first, second = Keyboard("First keyboard"), Keyboard("Second keyboard")
     wait_for(lambda: first.path() and second.path(), 5, "the keyboards")
     time.sleep(0.5)
-    allow(*glob.glob("/dev/input/event*"))
     results = {}
     log = output / "keys.log"
 
@@ -184,6 +216,7 @@ def main():
         results[name] = " ".join(log.read_text()[start:].split())
 
     try:
+        allow(*glob.glob("/dev/input/event*"))
         open_session(reader, output)
         wait_for(log.exists, 20, "the window")
         wait_for(lambda: first.is_captured() and second.is_captured(), 10, "the capture")

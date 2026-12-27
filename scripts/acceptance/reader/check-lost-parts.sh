@@ -5,6 +5,7 @@
 # Usage: check-lost-parts.sh <repository> <new output folder> bus|voice|orca|first
 # It runs in the VM. The voice case stops one thread with ptrace, so it asks for sudo.
 set -euo pipefail
+measured=0
 code=$(cd "$1" && pwd)
 mkdir -p "$2"
 output=$(cd "$2" && pwd)
@@ -227,7 +228,8 @@ PY
 voice=espeak
 [ "$LOST_PART" != voice ] || voice=daniela
 timeout -k 10s 170s "$lab/measure-text.sh" --modo pasos --tecla-lector insert --voz "$voice" \
-    --binario "$lab/reader" --salida "$lab/live" >"$lab/live.log" 2>&1 || tail -n 3 "$lab/live.log"
+    --binario "$lab/reader" --salida "$lab/live" >"$lab/live.log" 2>&1 || measured=$?
+[ "$measured" -eq 0 ] || { tail -n 3 "$lab/live.log"; exit "$measured"; }
 cat "$LOST_LOG"
 tail -n 5 "$lab/live.interno"
 [ ! -s "$BLINDTEXT_REGISTRAR_DICHOS" ] || cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"

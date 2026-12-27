@@ -138,9 +138,11 @@ impl<'a> OutputSynthesis<'a> {
         let in_zero = block_segment.samples[..block_segment.sequence_length]
             .iter()
             .all(|demonstration| demonstration.to_bits().trailing_zeros() >= 31);
-        self.shared_value.note_block(in_zero);
         let dumped = self.dump_data.is_some().then(|| block_segment.clone());
         let is_published = self.transmit_message(MessageText::Pcm(block_segment));
+        if is_published {
+            self.shared_value.note_block(in_zero);
+        }
         // The dump only has what the reader could hear.
         if is_published && let Some((dump_data, block)) = self.dump_data.as_deref_mut().zip(dumped)
         {

@@ -144,7 +144,7 @@ PY
 
 export BLINDTEXT_REGISTRAR_DICHOS="$output/objects.speech"
 timeout -k 15s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/objects" \
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/objects" \
     >"$output/objects.log" 2>&1
 python3 - "$output" "$scenario" <<'PY'
 from pathlib import Path

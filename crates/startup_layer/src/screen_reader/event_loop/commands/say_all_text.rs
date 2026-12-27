@@ -62,6 +62,14 @@ impl SayAll {
         self.rest = end;
         self.sentence_end = end.or(self.sentence_end);
     }
+
+    // Ask the line of the cursor. Only without its place the reading starts at the beginning.
+    fn start_again(&mut self, cursor: Option<i32>) {
+        self.following = cursor.unwrap_or(0);
+        if cursor.is_some() {
+            self.granularity = TextGranularity::Line;
+        }
+    }
 }
 
 impl ReaderLoop {
@@ -110,7 +118,7 @@ impl ReaderLoop {
             }
         } else {
             self.counters.texts_failed += 1;
-            self.commands.say_all = None;
+            self.break_say_all();
         }
     }
 
@@ -125,6 +133,7 @@ impl ReaderLoop {
         };
         say.asked_again = false;
         let displacement = say.place(&self.spoken_text.request);
+        say.following = displacement;
         let (start, received_end) = self.spoken_text.request.range_extent();
         let end_point = say.rest.unwrap_or(received_end);
         let spoken_text = self.spoken_text.buffer.as_str();
@@ -167,7 +176,7 @@ impl ReaderLoop {
     // Queue what was written, or go on at once if it has no sound.
     fn queue_reading_part(&mut self) -> Result<(), Box<dyn Error>> {
         if self.phrase.as_str().trim().is_empty() {
-            self.request_after_of_line();
+            self.request_after_of_text();
             return Ok(());
         }
         let turn = self.enqueue_reading_line(self.spoken_text.cause)?;
@@ -208,19 +217,16 @@ impl ReaderLoop {
     /// a say-all request failed: without sentences it falls back to lines; without a character it
     /// moves on to the next object; otherwise it cuts.
     pub(in super::super) fn say_all_failed(&mut self, granularity: TextGranularity) {
+        let known = self.spoken_text.request.known_offset();
         match (granularity, self.commands.say_all.as_mut()) {
             // The rest of a sentence is asked once more, and is never skipped in silence.
             (_, Some(say)) if say.rest.is_some() && !say.asked_again => {
                 say.asked_again = true;
                 self.request_line_say_all();
             }
-            (_, Some(say)) if say.rest.is_some() => {
-                self.cut_say_all();
-                self.commands.first_part = FirstPart::Awaited;
-            }
-            // Without the place of the cursor the reading starts at the beginning.
+            (_, Some(say)) if say.rest.is_some() => self.break_say_all(),
             (_, Some(say)) if say.following == AT_CURSOR => {
-                say.following = 0;
+                say.start_again(known);
                 self.request_line_say_all();
             }
             (TextGranularity::Sentence, Some(say)) => {
@@ -228,7 +234,7 @@ impl ReaderLoop {
                 self.request_line_say_all();
             }
             (TextGranularity::Character, _) => self.request_next_object(),
-            _ => self.cut_say_all(),
+            _ => self.break_say_all(),
         }
     }
 
@@ -239,7 +245,7 @@ impl ReaderLoop {
         {
             say.following = end;
         }
-        self.request_after_of_line();
+        self.request_after_of_text();
     }
 
     // After an empty text, decide between a blank line and the end.

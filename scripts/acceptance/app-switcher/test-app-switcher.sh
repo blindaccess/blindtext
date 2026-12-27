@@ -133,7 +133,7 @@ PY
 
 export BLINDTEXT_REGISTRAR_DICHOS="$output/switcher.speech"
 timeout -k 15s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/switcher" \
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/switcher" \
     >"$output/switcher.log" 2>&1 || true
 # Each Tab must identify the application without waiting until Alt is released.
 python3 - "$output" <<'PY_END'

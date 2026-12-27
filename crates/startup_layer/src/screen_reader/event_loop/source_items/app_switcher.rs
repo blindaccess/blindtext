@@ -1,6 +1,7 @@
 //! Says the application that GNOME Shell's switcher chooses with Alt+Tab.
 
 use std::error::Error;
+use std::time::{Duration, Instant};
 
 use domain::{ClassAnnouncement, Role, TextFixed, is_gnome_shell};
 use infrastructure_atspi::input_event::{AtspiEvent, ReferenceObject};
@@ -9,15 +10,21 @@ use infrastructure_atspi::service::{
     ObjectChildReply, RelatedNameState, RequestNameRelated, RequestObjectChild, ServiceMirror,
 };
 
-use super::super::{ReaderLoop, overview::name_application};
+use super::super::{ReaderLoop, overview::name_application, relations::Destination};
 
 const REFERENCE_BYTES: usize = 256;
 const NAME_BYTES: usize = 256;
 // The switcher button keeps a panel with the icon first and the name label after.
 const LABEL_PATH: [i32; 2] = [0, 1];
 
+/// How long a choice waits to be asked. Its application may not be known yet, and the desktop has no
+/// room for another question while its switcher opens.
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
+
 #[derive(Default)]
 pub(in super::super) struct AppSwitcher {
+    /// The last choice, until its name is on its way.
+    choice: Option<(Destination, Instant)>,
     step: Option<Box<SwitcherStep>>,
 }
 
@@ -31,36 +38,52 @@ enum SwitcherStep {
 }
 
 impl ReaderLoop {
-    /// Requests the label of the last button the switcher marked in the batch.
+    /// Keeps the last button that the switcher marked in the batch.
     pub(super) fn start_app_switcher(&mut self) {
-        let service = self.live.service();
-        let mut chosen = None;
+        let mirror = self.live.service_ref().mirror();
+        let switcher = &mut self.announcement.switcher;
+        let mut is_new = false;
         for (event, _) in self.verification_batch.displayable() {
-            if let Some(source) = switcher_choice(&event, service.mirror()) {
-                chosen = Some((source.sender.to_owned(), source.file_path.to_owned()));
+            let source = event.accessible_object;
+            let is_unknown = is_choice(&event) && name_application(mirror, source.sender).is_none();
+            if is_unknown || switcher_choice(&event, mirror).is_some() {
+                switcher.choice = Destination::desde(source).map(|source| (source, Instant::now()));
+                is_new = true;
             } else if event.is_gain_of_focus() {
                 // The chosen window already has the focus, so its name comes with it.
-                chosen.take_if(|(bus, _)| bus != event.accessible_object.sender);
+                switcher
+                    .choice
+                    .take_if(|(chosen, _)| chosen.reference().sender != source.sender);
             }
         }
-        let Some((bus, path)) = chosen else {
+        if is_new && let Some(mut previous) = switcher.step.take() {
+            cancel_step(self.live.service(), &mut previous);
+        }
+    }
+
+    // Ask the label of the last choice, or leave it for the next pass if it cannot be asked now.
+    fn ask_choice(&mut self) {
+        let service = self.live.service();
+        let switcher = &mut self.announcement.switcher;
+        let Some((button, since)) = &switcher.choice else {
             return;
         };
-        if let Some(mut previous) = self.announcement.switcher.step.take() {
-            cancel_step(service, &mut previous);
+        let button = button.reference();
+        let is_late = since.elapsed() > LONGEST_WAIT;
+        let is_known = name_application(service.mirror(), button.sender).is_some();
+        if is_late || is_known && !is_switcher_button(button, service.mirror()) {
+            switcher.choice = None;
+            return;
         }
         let mut request = RequestObjectChild::new_item();
-        let button = ReferenceObject {
-            sender: &bus,
-            file_path: &path,
-        };
-        if service
-            .start_object_child(&mut request, button, LABEL_PATH[0])
-            .is_ok()
+        if is_known
+            && service
+                .start_object_child(&mut request, button, LABEL_PATH[0])
+                .is_ok()
         {
-            self.announcement.switcher.step = Some(Box::new(SwitcherStep::Label {
+            switcher.step = Some(Box::new(SwitcherStep::Label {
                 request,
-                bus,
+                bus: button.sender.to_owned(),
                 depth: 0,
             }));
         }
@@ -68,6 +91,9 @@ impl ReaderLoop {
 
     /// Goes from the label to its name and says it as soon as it arrives.
     pub(super) fn advance_app_switcher(&mut self) -> Result<(), Box<dyn Error>> {
+        if self.announcement.switcher.step.is_none() {
+            self.ask_choice();
+        }
         let Some(mut step) = self.announcement.switcher.step.take() else {
             return Ok(());
         };
@@ -80,9 +106,15 @@ impl ReaderLoop {
             } => match advance_label(service, request, bus, depth) {
                 LabelProgress::Pending => {}
                 LabelProgress::Name(name) => *step = SwitcherStep::Name(name),
-                LabelProgress::Unavailable => return Ok(()),
+                // the choice stays, and is asked again from its button
+                LabelProgress::NoRoom => return Ok(()),
+                LabelProgress::Unavailable => {
+                    self.announcement.switcher.choice = None;
+                    return Ok(());
+                }
             },
             SwitcherStep::Name(request) => {
+                self.announcement.switcher.choice = None;
                 let mut name = TextFixed::<NAME_BYTES>::new_item();
                 match service.advance_name_related(request, &mut name) {
                     Ok(RelatedNameState::InProgress) => {}
@@ -107,6 +139,7 @@ impl ReaderLoop {
 
     /// Discards the request from the previous connection.
     pub(super) fn discard_app_switcher(&mut self) {
+        self.announcement.switcher.choice = None;
         if let Some(mut step) = self.announcement.switcher.step.take() {
             cancel_step(self.live.service(), &mut step);
         }
@@ -116,6 +149,8 @@ impl ReaderLoop {
 enum LabelProgress {
     Pending,
     Name(RequestNameRelated),
+    /// The question could not be sent.
+    NoRoom,
     Unavailable,
 }
 
@@ -153,13 +188,13 @@ fn request_label_part(
             *depth += 1;
             return LabelProgress::Pending;
         }
-        return LabelProgress::Unavailable;
+        return LabelProgress::NoRoom;
     }
     let mut name = RequestNameRelated::new_item();
     if service.start_name_related(&mut name, bus, path).is_ok() {
         LabelProgress::Name(name)
     } else {
-        LabelProgress::Unavailable
+        LabelProgress::NoRoom
     }
 }
 
@@ -176,27 +211,34 @@ pub(in super::super) fn switcher_choice<'a>(
     event: &AtspiEvent<'a>,
     mirror: &Mirror,
 ) -> Option<ReferenceObject<'a>> {
-    if (
+    let source = event.accessible_object;
+    (is_choice(event) && is_switcher_button(source, mirror)).then_some(source)
+}
+
+// Tell whether something was chosen, in any application.
+fn is_choice(event: &AtspiEvent<'_>) -> bool {
+    (
         event.class_kind,
         event.value_type,
         event.detail,
         event.data1,
-    ) != ("Object", "StateChanged", "selected", 1)
-    {
-        return None;
-    }
-    let source = event.accessible_object;
+    ) == ("Object", "StateChanged", "selected", 1)
+}
+
+// Tell whether an object of the desktop may be a button of its switcher.
+fn is_switcher_button(source: ReferenceObject<'_>, mirror: &Mirror) -> bool {
     if !is_gnome_shell(name_application(mirror, source.sender)) {
-        return None;
+        return false;
     }
     let known = mirror
         .id_de(source.sender, source.file_path)
         .and_then(|id| mirror.accessible_object(id))
         .map(|view| view.as_domain());
     match known {
-        Some(object) if object.role != Role::Unknown => (object.role == Role::ControlButton
-            && object.object_name.is_none_or(|name| name.trim().is_empty()))
-        .then_some(source),
-        _ => Some(source),
+        Some(object) if object.role != Role::Unknown => {
+            object.role == Role::ControlButton
+                && object.object_name.is_none_or(|name| name.trim().is_empty())
+        }
+        _ => true,
     }
 }

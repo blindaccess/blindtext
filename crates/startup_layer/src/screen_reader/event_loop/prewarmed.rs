@@ -14,6 +14,7 @@
 use std::fmt::Write as _;
 
 use domain::TextFixed;
+use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::StateBatchFocus;
 
 use super::{CAPACITY_PREWARMED, ReaderLoop};
@@ -85,6 +86,15 @@ pub(super) struct WindowsForPreheat {
     newly_created: Option<ReferenceWindow>,
 }
 
+impl WindowsForPreheat {
+    // Tell whether a window is the last one that was activated.
+    fn is_in_front(&self, window: ReferenceObject<'_>) -> bool {
+        self.foreground.as_ref().is_some_and(|front| {
+            (front.bus.as_str(), front.file_path.as_str()) == (window.sender, window.file_path)
+        })
+    }
+}
+
 /// the focus in progress and whether the next focus arrives after a complete prewarm.
 #[derive(Default)]
 pub(super) struct CountFocuses {
@@ -107,6 +117,13 @@ impl ReaderLoop {
                 ("Window", "Create") => creation = Some(input_event.accessible_object),
                 ("Window", "Destroy") if creation == Some(input_event.accessible_object) => {
                     creation = None;
+                }
+                ("Window", "Deactivate" | "Close" | "Destroy")
+                    if self
+                        .windows_for_preheat
+                        .is_in_front(input_event.accessible_object) =>
+                {
+                    self.windows_for_preheat.foreground = None;
                 }
                 (class_kind, value_type) if is_activation(class_kind, value_type) => {
                     let (bus, file_path) = (

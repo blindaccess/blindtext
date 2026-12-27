@@ -115,7 +115,7 @@ PY
 export BLINDTEXT_REGISTRAR_DICHOS="$output/notification.dichos"
 export BLINDTEXT_EVENTS_SCRIPT="$here/listen-events.py" BLINDTEXT_EVENTS_CODE="$code"
 export BLINDTEXT_EVENTS_OUTPUT="$output/notification.eventos"
-timeout -k 15s 170 "$lab/measure-text.sh" --binario "$code/target/debug/blindtext" \
+timeout -k 15s 170 "$lab/measure-text.sh" --binario "${READER:-$code/target/debug/blindtext}" \
     --modo pasos --intervalo-ms 700 --salida "$output/notification" >"$output/notification.log" 2>&1
 # Check the whole banner and the continuation of the active reading.
 python3 - "$output/notification.dichos" "$BLINDTEXT_TEST_NOTIFICATION_MODE" <<'PY_CHECK'

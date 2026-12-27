@@ -68,18 +68,59 @@ fn version_one_reads_the_short_block() {
 
 #[test]
 fn footers_and_bad_files() {
-    assert_eq!(footer_offset(b"UTC0"), Some(0));
-    assert_eq!(footer_offset(b"<+0530>-5:30"), Some(5 * 3600 + 30 * 60));
-    assert_eq!(footer_offset(b"CET-1CEST,M3.5.0,M10.5.0/3"), None);
+    assert_eq!(footer_offset(b"UTC0", 0), Some(0));
+    assert_eq!(footer_offset(b"<+0530>-5:30", 0), Some(5 * 3600 + 30 * 60));
     // a rule without sense leaves the offset of the last type
     let huge = zone(b'2', &[], &[(3600, 0)], "UTC2147483647");
     assert_eq!(offset_of(&huge, 0), Some(3600));
-    assert_eq!(footer_offset(b"UTC-2147483648"), None);
+    assert_eq!(footer_offset(b"UTC-2147483648", 0), None);
     assert_eq!(offset_of(b"nada", 0), None);
     assert_eq!(
         local_offset_in(Path::new("/no/existe/localtime"), 0).expect("sin zona es UTC"),
         0
     );
+}
+
+// The rule goes on after the last change that the file has, in both halves of the world.
+#[test]
+fn a_summer_rule_goes_on_every_year() {
+    let madrid = "CET-1CEST,M3.5.0,M10.5.0/3";
+    let bytes = zone(b'2', &[(1_000, 0)], &[(3600, 0), (7200, 1)], madrid);
+    // the first of January and of July of 2040
+    assert_eq!(offset_of(&bytes, 2_208_988_800), Some(3600));
+    assert_eq!(offset_of(&bytes, 2_224_713_600), Some(7200));
+    // the two changes of 2026, on 29 March and 25 October at one in UTC
+    for (rule, change, before, after) in [
+        (madrid, 1_774_746_000, 3600, 7200),
+        (madrid, 1_792_890_000, 7200, 3600),
+        (
+            "<-04>4<-03>,M9.1.6/24,M4.1.6/24",
+            1_788_667_200,
+            -14_400,
+            -10_800,
+        ),
+        (
+            "<-02>2<-01>,M3.5.0/-1,M10.5.0/0",
+            1_774_746_000,
+            -7200,
+            -3600,
+        ),
+        ("AAA0BBB-2,J60/0,300/0", 1_772_323_200, 0, 7200),
+    ] {
+        assert_eq!(footer_offset(rule.as_bytes(), change - 1), Some(before));
+        assert_eq!(
+            footer_offset(rule.as_bytes(), change),
+            Some(after),
+            "{rule}"
+        );
+    }
+    for wrong in [
+        "CET-1CEST,M3.5.0",
+        "CET-1CEST,M13.5.0,M10.5.0",
+        "CET-1,M3.5.0,J0",
+    ] {
+        assert_eq!(footer_offset(wrong.as_bytes(), 0), None, "{wrong}");
+    }
 }
 
 #[test]

@@ -53,6 +53,8 @@ pub enum ErrorDecoderPiper {
     AreaInsufficient { necessary_items: usize },
     #[error("piper.forma_pcm")]
     FormPcm,
+    #[error("piper.pcm_no_finito")]
+    PcmNoFinite,
 }
 
 /// Daniela High decoder with a context margin configurable per edge.
@@ -321,7 +323,12 @@ impl PcmSegmentPiper<'_> {
         if view.form != [1, 1, 1, self.pane.samples()] {
             return Err(ErrorDecoderPiper::FormPcm);
         }
-        Ok(receive(&view.project_data[self.pane.center_pcm()]))
+        let pcm = &view.project_data[self.pane.center_pcm()];
+        // a device may fail after its warmup, and the phrase is said again on the processor
+        if !pcm.iter().all(|sample| sample.is_finite()) {
+            return Err(ErrorDecoderPiper::PcmNoFinite);
+        }
+        Ok(receive(pcm))
     }
 }
 

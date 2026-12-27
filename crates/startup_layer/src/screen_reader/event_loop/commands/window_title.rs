@@ -191,10 +191,16 @@ impl ReaderLoop {
             Ok(RelatedNameState::Completed) => Some(title.response.as_str()),
             Ok(RelatedNameState::Unsuccessful) | Err(_) => None,
         };
-        self.phrase.clear();
-        // the fixed buffer never returns an error
-        let _ = write_window_title(&mut self.phrase, answer, self.voice.language());
         title.cause = None;
+        self.phrase.clear();
+        let language = self.voice.language();
+        // the fixed buffer never returns an error
+        let _ = match answer {
+            Some(answer) => write_window_title(&mut self.phrase, Some(answer), language),
+            None => self
+                .phrase
+                .write_str(CommandNotice::Unavailable.text(language)),
+        };
         self.say_response_command(cause)
     }
 
@@ -219,6 +225,7 @@ impl ReaderLoop {
 
     // Send the assembled answer once the caller has cut the voice.
     pub(in super::super) fn say_after_cut(&mut self, cause: u32) -> Result<(), Box<dyn Error>> {
+        let mark = self.voice.mark_of_now();
         self.voice.assign_cause(cause);
         match super::super::super::speech_output::announce(
             &mut self.voice,
@@ -229,7 +236,10 @@ impl ReaderLoop {
                 self.journal.note(cause, self.phrase.as_str());
                 self.last_order = Instant::now();
             }
-            Err(ErrorEngineSpeech::QueueFull) => self.counters.rejections_queue += 1,
+            Err(ErrorEngineSpeech::QueueFull) => {
+                self.counters.rejections_queue += 1;
+                self.keep_refused_answer(cause, None, mark);
+            }
             Err(ErrorEngineSpeech::TextLong | ErrorEngineSpeech::TextWithNul) => {
                 self.counters.declined_items += 1;
             }

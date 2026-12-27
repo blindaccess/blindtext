@@ -12,6 +12,9 @@ use super::{ReaderLoop, TIMEOUT_SHUTDOWN};
 /// Maximum deadline to check the termination signals and the audio state.
 const LIMIT_WAIT: Duration = Duration::from_millis(100);
 
+/// Time for what the sound card already has. Wireless ones keep more.
+const CARD_QUEUE: Duration = Duration::from_millis(200);
+
 /// Processor pauses of each spin slice, between one look at the sources and the next. Each
 /// `spin_loop` is a `pause` instruction, about 40 ns on a current processor: the slice lasts one or
 /// two microseconds.
@@ -24,6 +27,8 @@ pub struct WaitLoop {
     without_work_from: Option<Instant>,
     /// The streak in progress has already spun at least one slice.
     streak_rotation: bool,
+    /// Since when nothing is left to give to the sound card.
+    quiet_from: Option<Instant>,
 }
 
 impl WaitLoop {
@@ -33,6 +38,7 @@ impl WaitLoop {
             policy,
             without_work_from: None,
             streak_rotation: false,
+            quiet_from: None,
         }
     }
 
@@ -40,6 +46,15 @@ impl WaitLoop {
     pub const fn on_progress(&mut self) {
         self.without_work_from = None;
         self.streak_rotation = false;
+    }
+
+    // Tell whether the last sound has also left the card, which has its own queue.
+    fn has_faded(&mut self, sounds: bool) -> bool {
+        if sounds {
+            self.quiet_from = None;
+            return false;
+        }
+        self.quiet_from.get_or_insert_with(Instant::now).elapsed() >= CARD_QUEUE
     }
 
     /// Decides what to do in this idle pass. It also returns whether this is the first spin pass of
@@ -110,23 +125,25 @@ impl ReaderLoop {
     }
 
     // The reader that was asked to close waits for its last phrase, but not for ever.
-    pub(super) fn output_finished(&self, stream_available: bool) -> bool {
-        self.commands.exit_request
-            && (!self.voice.active()
-                || !stream_available
-                || self.last_order.elapsed() > TIMEOUT_SHUTDOWN)
+    pub(super) fn output_finished(&mut self, stream_available: bool) -> bool {
+        self.commands.exit_request.is_some_and(|since| {
+            !stream_available
+                || since.elapsed() > TIMEOUT_SHUTDOWN
+                || self.wait_period.has_faded(self.voice.sounds())
+        })
     }
 
     /// The requested number of focus announcements has been said and the last phrase has ended, or
     /// the closing deadline has passed.
-    pub(super) fn fulfilled(&self, upper_bound: Option<u32>) -> bool {
+    pub(super) fn fulfilled(&mut self, upper_bound: Option<u32>) -> bool {
         let Some(upper_bound) = upper_bound else {
             return false;
         };
         self.counters.attended_focuses() >= upper_bound
             && self.retry.pending().is_none()
             && self.batch.is_none()
-            && (!self.voice.active() || self.last_order.elapsed() > TIMEOUT_SHUTDOWN)
+            && (self.wait_period.has_faded(self.voice.sounds())
+                || self.last_order.elapsed() > TIMEOUT_SHUTDOWN)
     }
 }
 

@@ -76,6 +76,10 @@ if [ "$previous" = false ] && ! change_reader_gnome false "$cinnamon_before"; th
   say "No pude apagar el lector de pantalla de GNOME."
   keep_blindtext
 fi
+if [ "$previous" != false ] && ! change_reader_gnome true "$cinnamon_before"; then
+  say "No pude dejar encendido el lector de pantalla de GNOME."
+  keep_blindtext
+fi
 # Each desktop has its own switch, and one that was on is enough. Without a clear note of how Orca
 # was, nobody may be left without a voice either.
 had_reader=1
@@ -138,8 +142,6 @@ if [ "$had_reader" -eq 0 ]; then
   say "Orca ya estaba apagado cuando se instaló blindtext, así que quedó igual."
   say "Para encenderlo: Super+Alt+S."
 else
-  [ "$previous" = false ] || change_reader_gnome true "$cinnamon_before" ||
-    say "No pude dejar encendido el lector de pantalla de GNOME."
   if orca_active || start_orca; then
     say "Orca está hablando de nuevo."
   else

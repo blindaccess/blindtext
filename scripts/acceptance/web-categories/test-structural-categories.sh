@@ -67,7 +67,7 @@ PY
 
 # Record the browser output and the reader's structural announcements.
 timeout -k 10s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/categories" \
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/categories" \
     >"$output/categories.log" 2>&1
 grep -Fxq 0 "$output/categories.estado"
 grep -Fq '"GET /structural-categories.html HTTP/1.1" 200' "$output/categories.app.log"

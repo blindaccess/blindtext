@@ -76,7 +76,7 @@ PY
 
 # Requires the edited text, the arrows' target and the audible signals.
 timeout -k 10s 140s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/modes" >"$output/modes.log" 2>&1
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/modes" >"$output/modes.log" 2>&1
 grep -Fxq 0 "$output/modes.estado"
 python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
 from pathlib import Path

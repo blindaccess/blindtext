@@ -4,12 +4,13 @@ use std::collections::VecDeque;
 use std::error::Error;
 use std::time::{Duration, Instant};
 
-use domain::TraversalStream;
+use domain::{ClassAnnouncement, TraversalStream};
 use messages::command_notice::CommandNotice;
 
 use super::super::ReaderLoop;
 use super::super::reading_place::ReadingPlace;
 use super::super::relations::Destination;
+use super::super::source_items::unsaid::Scope;
 use super::{FirstPart, SayAll};
 
 /// How long a reading that a key has cut waits for the order to go forward or back.
@@ -165,12 +166,20 @@ impl ReaderLoop {
         self.cut_say_all();
     }
 
-    // Say why the reading that the user asked for has ended before anything of it was said.
+    // Say why the reading that the user asked for has ended before anything of it was said, or in
+    // the middle.
     pub(super) fn explain_unheard_reading(&mut self) -> Result<(), Box<dyn Error>> {
         if self.commands.say_all.is_some() || self.commands.first_part == FirstPart::NotAwaited {
             return Ok(());
         }
-        self.commands.first_part = FirstPart::NotAwaited;
+        let was = std::mem::replace(&mut self.commands.first_part, FirstPart::NotAwaited);
+        if was == FirstPart::Broken {
+            // it waits for the end of what is being said
+            let notice = CommandNotice::BrokenReading.text(self.voice.language());
+            let scope = Scope::of_application(self.bus.as_str());
+            self.speak_in(scope, notice, ClassAnnouncement::AnnouncementPolite)?;
+            return Ok(());
+        }
         let ended = self.commands.paused.as_ref().is_some_and(|say| say.ended);
         self.say_command_notice(if ended {
             CommandNotice::NoMoreText

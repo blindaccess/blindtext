@@ -6,10 +6,10 @@ use domain::StyleUppercase;
 use infrastructure_atspi::service::TextGranularity;
 use messages::indentation::{write_code_line_with_indentation, write_line_with_indentation};
 use messages::language::SessionLanguage;
-use messages::screen_reader::ReaderAnnouncement;
+use messages::screen_reader::{ReaderAnnouncement, text_cut};
 use messages::{write_capital_word, write_character_in, write_code_text, write_text_profile};
 
-use super::super::ReaderLoop;
+use super::super::{ReaderLoop, cut_text::write_or_notice};
 
 // Writes one character, with the word for a capital letter first when the user chose it.
 pub(in super::super) fn write_letter(
@@ -108,10 +108,16 @@ impl ReaderLoop {
             return self.write_blank();
         }
         let language = self.voice.language();
-        match (programming, self.spoken_text.indentation) {
-            (true, true) => write_code_line_with_indentation(&mut self.phrase, text_line, language),
-            (false, true) => write_line_with_indentation(&mut self.phrase, text_line, language),
-            (_, false) => write_text_profile(&mut self.phrase, text_line, language, programming),
-        }
+        let has_indentation = self.spoken_text.indentation;
+        write_or_notice(
+            &mut self.phrase,
+            (text_line, self.spoken_text.buffer.trimmed()),
+            text_cut(language),
+            |phrase, part| match (programming, has_indentation) {
+                (true, true) => write_code_line_with_indentation(phrase, part, language),
+                (false, true) => write_line_with_indentation(phrase, part, language),
+                (_, false) => write_text_profile(phrase, part, language, programming),
+            },
+        )
     }
 }

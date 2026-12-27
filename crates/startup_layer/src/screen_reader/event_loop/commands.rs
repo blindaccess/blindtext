@@ -79,7 +79,7 @@ pub(super) struct CommandState {
     /// cause of the command announcements, for the journal.
     pub cause: u32,
     /// closing the reader with its shortcut was requested (f11.017).
-    pub exit_request: bool,
+    pub exit_request: Option<Instant>,
     /// resolves the shortcuts for each key; if they could not be assembled, there are no shortcuts.
     pub shortcuts: Option<infrastructure_wayland::ProcessorShortcuts<'static>>,
 }
@@ -115,7 +115,7 @@ impl CommandState {
             loading: super::document_load::MemoryLoad::default(),
             continuation: TextFixed::new_item(),
             cause: 0,
-            exit_request: false,
+            exit_request: None,
             shortcuts: super::shortcuts::processor_for(domain::ReaderKey::Insert).ok(),
         }
     }
@@ -132,6 +132,8 @@ const RECENT_OBJECTS: usize = 16;
 pub(super) enum FirstPart {
     Awaited,
     NotAwaited,
+    /// Something was said, and then the application stopped answering.
+    Broken,
 }
 
 /// what remains of say-all: where the next line starts and whether it waits for the previous one to

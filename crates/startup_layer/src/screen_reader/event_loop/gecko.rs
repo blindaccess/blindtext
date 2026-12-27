@@ -1,10 +1,14 @@
 //! Handle native Gecko menus that open without activating another window.
 
+use std::collections::VecDeque;
+
 use domain::{ObjectId, Role, State, object_current};
 use infrastructure_atspi::input_event::{AtspiEvent, ReferenceObject};
 use infrastructure_atspi::mirror::Mirror;
-use infrastructure_atspi::navigation_target::find_document;
+use infrastructure_atspi::navigation_target::{find_document, web_document};
 use infrastructure_atspi::service::ServiceMirror;
+
+use super::ReaderLoop;
 
 // Identify the application from its declared toolkit.
 pub(super) fn is_gecko(service: &ServiceMirror, bus: &str) -> bool {
@@ -12,6 +16,46 @@ pub(super) fn is_gecko(service: &ServiceMirror, bus: &str) -> bool {
         .label_of(bus)
         .and_then(|label| label.toolkit())
         .is_some_and(|toolkit| toolkit.eq_ignore_ascii_case("Gecko"))
+}
+
+/// Objects of a page whose attributes were asked again when they had the focus.
+const CONFIRMED: usize = 64;
+
+/// The last objects whose attributes are complete.
+#[derive(Default)]
+pub(super) struct ConfirmedAttributes(VecDeque<ObjectId>);
+
+impl ConfirmedAttributes {
+    // Note an object, and tell whether it was not there.
+    fn note(&mut self, object: ObjectId) -> bool {
+        if self.0.contains(&object) {
+            return false;
+        }
+        if self.0.len() == CONFIRMED {
+            self.0.pop_front();
+        }
+        self.0.push_back(object);
+        true
+    }
+}
+
+impl ReaderLoop {
+    // Ask again for the attributes of an object of Firefox the first time that it has the focus.
+    // While a page loads Firefox answers without the ones of ARIA, and says nothing when it has
+    // them.
+    pub(super) fn doubt_early_attributes(&mut self) {
+        let service = self.live.service_ref();
+        let mirror = service.mirror();
+        let Some(object) = mirror.id_de(self.bus.as_str(), self.file_path.as_str()) else {
+            return;
+        };
+        if is_gecko(service, self.bus.as_str())
+            && web_document(mirror, object).is_some()
+            && self.announcement.confirmed_attributes.note(object)
+        {
+            self.live.service().doubt_attributes(object);
+        }
+    }
 }
 
 // Leave web menus to the document and ignore closed or stale popups.
@@ -50,4 +94,22 @@ pub(super) fn is_native_menu(mirror: &Mirror, menu: ObjectId, focus: ObjectId) -
         .accessible_object(frame)
         .is_some_and(|view| view.role == Role::Pane)
         && (frame == focus || super::descendant::ancestor_check(mirror, frame, focus))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Each object is asked again once, until many others have had the focus.
+    #[test]
+    fn attributes_are_asked_again_once() {
+        let object = |id| ObjectId::new_item(id).unwrap();
+        let mut confirmed = ConfirmedAttributes::default();
+        assert!(confirmed.note(object(1)) && !confirmed.note(object(1)));
+        for id in 2..=65 {
+            assert!(confirmed.note(object(id)));
+        }
+        assert!(confirmed.note(object(1)));
+        assert_eq!(confirmed.0.len(), CONFIRMED);
+    }
 }

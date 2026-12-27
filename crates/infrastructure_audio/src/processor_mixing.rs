@@ -201,10 +201,10 @@ impl<const N: usize> ProcessorMix<N> {
 
         let summary_speech = self
             .voice
-            .execute_processing(&mut self.samples_speech[..pictures]);
+            .process_and_notify(&mut self.samples_speech[..pictures]);
         let summary_sounds = self
             .sounds
-            .execute_processing(&mut self.samples_sounds[..pictures]);
+            .process_and_notify(&mut self.samples_sounds[..pictures]);
         if self.stereo {
             // The sources have already applied their ramp: here the additional gain is one.
             let mut fade = FadeCutoff::without_cutoff();

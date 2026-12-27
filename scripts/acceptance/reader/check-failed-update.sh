@@ -20,7 +20,12 @@ SH
 cat >"$scratch/bin/install" <<'SH'
 #!/bin/sh
 case "$*" in
-    */blindtext-autostart.desktop) [ ! -e "$HOME/broken" ] || exit 1 ;;
+    */blindtext-autostart.desktop)
+        if [ -e "$HOME/broken" ]; then
+            # the new program was already in its place
+            cmp -s "$HOME/.local/bin/blindtext" "$HOME/worked" || touch "$HOME/reached"
+            exit 1
+        fi ;;
 esac
 exec /usr/bin/install "$@"
 SH
@@ -35,9 +40,11 @@ bwrap --unshare-net --die-with-parent --clearenv --ro-bind / / --dev /dev --proc
     /tmp/bundle/instalar.sh </dev/null >/dev/null
     [[ $(cat "$HOME/service") == active ]]
     echo "the version that worked" >"$installed"
+    cp "$installed" "$HOME/worked"
     touch "$HOME/broken"
     if /tmp/bundle/instalar.sh </dev/null >"$HOME/update.log"; then echo "the update did not fail"; exit 1; fi
     tail -3 "$HOME/update.log"
+    [[ -e $HOME/reached ]] || { echo "the update failed before copying the program"; exit 1; }
     [[ $(cat "$installed") == "the version that worked" ]]
     [[ $(cat "$HOME/service") == active ]]
     [[ -f $XDG_CONFIG_HOME/autostart/blindtext-autostart.desktop ]]

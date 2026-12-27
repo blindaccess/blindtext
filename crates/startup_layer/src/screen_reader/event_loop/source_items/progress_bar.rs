@@ -16,6 +16,7 @@ use messages::progress_bar::{CAPACITY_LABEL, write_progress};
 use messages::speak_focus::CAPACITY_PHRASE_FOCUS;
 
 use super::super::{ReaderLoop, relations::Destination};
+use super::unsaid::Scope;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 /// Least time between two phrases, whatever their bars.
@@ -266,7 +267,13 @@ impl ReaderLoop {
             self.voice.language(),
         );
         self.voice.arm_progress_tone(percent);
-        self.speak_announcement(text.as_str(), ClassAnnouncement::AnnouncementPolite)
+        // if it has to wait, it is not said over another application
+        let mirror = self.live.service_ref().mirror();
+        let scope = mirror
+            .reference(object)
+            .map_or(Scope::Anywhere, |(sender, _)| Scope::of_application(sender));
+        self.speak_in(scope, text.as_str(), ClassAnnouncement::AnnouncementPolite)
+            .map(|_| ())
     }
 
     /// Cancels the reading of the connection that was lost.

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[4]
+ROOT = HERE.parents[2]
 COMPOSITOR = ROOT / "scripts/acceptance/compositors/check-compositor.py"
 check = runpy.run_path(str(COMPOSITOR))
 step, start, install = check["step"], check["start"], check["install"]

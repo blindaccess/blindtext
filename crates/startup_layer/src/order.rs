@@ -225,6 +225,7 @@ impl ReaderOptions {
                 .unwrap_or_else(|| preferences.speech_rate.into()),
             threshold_espeak_daniela: self.threshold_espeak_daniela,
             daniela_duration: self.daniela_duration.unwrap_or_default(),
+            daniela_own_pace: self.speed_daniela.is_some() || self.daniela_duration.is_some(),
             daniela_device: preferences.daniela_device,
             output_awake: preferences.output_awake,
             without_prewarmed: self.without_prewarmed,

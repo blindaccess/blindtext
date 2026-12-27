@@ -69,5 +69,11 @@ remove_keyboard_rule() {
   [ -n "$members" ] || return 1
   others=$(printf '%s\n' "${members##*:}" | tr , '\n' | grep -vxF -- "$(id -un)" | tr -d '\n')
   [ -z "$others" ] || return 0
+  # an account may have the group as its own, and then the list does not name it
+  number=$(printf '%s\n' "$members" | cut -d: -f3)
+  if [ -n "$number" ]; then
+    accounts=$(getent passwd) || return 1
+    ! printf '%s\n' "$accounts" | cut -d: -f4 | grep -qxF -- "$number" || return 0
+  fi
   sudo rm -f -- /etc/udev/rules.d/90-blindtext-input.rules && sudo udevadm control --reload-rules
 }

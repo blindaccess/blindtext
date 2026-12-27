@@ -8,6 +8,7 @@
 
 mod attribution;
 mod hits;
+mod line_fields;
 mod reading;
 mod report;
 

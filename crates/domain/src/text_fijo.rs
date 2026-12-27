@@ -13,6 +13,8 @@ pub struct TextFixed<const N: usize> {
     bytes: [u8; N],
     length: usize,
     trimmed: bool,
+    /// Something was cut at the end, so what comes later would look joined to it.
+    closed: bool,
 }
 
 impl<const N: usize> TextFixed<N> {
@@ -23,6 +25,7 @@ impl<const N: usize> TextFixed<N> {
             bytes: [0; N],
             length: 0,
             trimmed: false,
+            closed: false,
         }
     }
 
@@ -40,6 +43,7 @@ impl<const N: usize> TextFixed<N> {
     pub fn clear(&mut self) {
         self.length = 0;
         self.trimmed = false;
+        self.closed = false;
     }
 
     /// bytes escritos.
@@ -60,12 +64,14 @@ impl<const N: usize> TextFixed<N> {
         self.trimmed
     }
 
-    /// Take out the last word of a text that did not fit, unless it is the only one.
+    /// Take out the last word of a text that did not fit, unless it is the only one. More can be
+    /// written after it.
     pub fn drop_cut_word(&mut self) {
         if !self.trimmed {
             return;
         }
         self.length = whole_words(self.as_str()).len();
+        self.closed = false;
     }
 }
 
@@ -87,6 +93,9 @@ impl<const N: usize> Default for TextFixed<N> {
 
 impl<const N: usize> fmt::Write for TextFixed<N> {
     fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
+        if self.closed {
+            return Ok(());
+        }
         let free = N.saturating_sub(self.length);
         if spoken_text.len() <= free {
             self.bytes[self.length..self.length + spoken_text.len()]
@@ -103,6 +112,7 @@ impl<const N: usize> fmt::Write for TextFixed<N> {
             .copy_from_slice(&spoken_text.as_bytes()[..end_point]);
         self.length += end_point;
         self.trimmed = true;
+        self.closed = true;
         Ok(())
     }
 }
@@ -113,6 +123,18 @@ mod test_suite {
     use std::fmt::Write as _;
 
     use super::TextFixed;
+
+    // What did not fit separated two numbers, and they do not become another one.
+    #[test]
+    fn nothing_is_joined_to_a_cut_text() {
+        let mut text = TextFixed::<4>::new_item();
+        text.write_str("123€").unwrap();
+        text.write_str("4").unwrap();
+        assert_eq!(text.as_str(), "123");
+        text.clear();
+        text.write_str("4").unwrap();
+        assert_eq!(text.as_str(), "4");
+    }
 
     #[test]
     fn a_text_that_does_not_fit_ends_in_a_whole_word() {

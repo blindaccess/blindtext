@@ -5,6 +5,7 @@
 # that the desktop cut.
 # Usage: check-window-switch.sh <repository> <new output folder> [insert|caps] [switch|single|open]
 set -euo pipefail
+measured=0
 code=$(cd "$1" && pwd)
 mkdir -p "$2"
 output=$(cd "$2" && pwd)
@@ -83,7 +84,8 @@ driver.steps = steps
 raise SystemExit(driver.main())
 PY
 timeout -k 10s 120s "$lab/measure-text.sh" --modo pasos --tecla-lector "${3:-insert}" --voz espeak \
-    --binario "${READER:-$code/target/debug/blindtext}" --salida "$lab/live" >"$lab/live.log" 2>&1 || tail -n 3 "$lab/live.log"
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$lab/live" >"$lab/live.log" 2>&1 || measured=$?
+[ "$measured" -eq 0 ] || { tail -n 3 "$lab/live.log"; exit "$measured"; }
 cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"
 # After each window there must be one long stretch: the title, the name, the role and the state.
 python3 -I - "$lab" <<'PY'

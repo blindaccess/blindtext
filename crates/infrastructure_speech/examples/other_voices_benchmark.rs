@@ -95,6 +95,12 @@ mod benchmark {
                 let start = Instant::now();
                 let samples = voice.speak(&inputs.join(phrase))?;
                 let elapsed = start.elapsed().as_nanos();
+                // a voice that says nothing has no first sound to measure
+                let is_sound = |sample: &f32| sample.abs() > 0.0;
+                if !samples.iter().all(|sample| sample.is_finite()) || !samples.iter().any(is_sound)
+                {
+                    return Err(format!("{phrase}: the voice gave no sound").into());
+                }
                 let audio = samples.len() * 1000 / voice.frequency() as usize;
                 if repetition >= WARMUPS {
                     println!("{phrase},{},{elapsed},{audio}", repetition - WARMUPS + 1);

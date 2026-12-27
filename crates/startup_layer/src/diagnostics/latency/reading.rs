@@ -5,10 +5,12 @@
 //! late callbacks. the other lines are ignored. the calculation is not here: it belongs to
 //! `concurrencia::latencia`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead};
 
 use super::hits::{Hits, ObjectGroup};
+use super::line_fields::data_field;
 use concurrency::Mark;
 use infrastructure_audio::CutsAudio;
 use messages::speak_focus::{
@@ -36,6 +38,9 @@ pub struct Reading {
     pub marks: Vec<Mark>,
     /// name of each stage seen, by stage number.
     pub names: BTreeMap<u8, String>,
+    /// the greatest cause of the runs that ended, and of all the marks.
+    causes_before: u32,
+    last_cause: u32,
     /// marks that the ring reported as lost.
     pub losses: u64,
     /// the audio defects reported by the callback, if the input brings them.
@@ -56,7 +61,7 @@ pub fn read_from(input_entry: impl BufRead) -> io::Result<Reading> {
     let mut reading = Reading::default();
     for text_line in input_entry.lines() {
         let text_line = text_line?;
-        match type_of(&text_line) {
+        match type_of(&text_line).as_deref() {
             Some(TYPE_MARK) => note_mark(&mut reading, &text_line),
             Some(TYPE_MARKS_LOST) => {
                 let losses = input_value(&text_line, "cantidad").unwrap_or(0);
@@ -66,6 +71,7 @@ pub fn read_from(input_entry: impl BufRead) -> io::Result<Reading> {
             Some(TYPE_HITS_MIRROR) => note_hits(&mut reading, &text_line),
             Some(TYPE_AUDIO_POLICY) => note_policy(&mut reading, &text_line),
             Some(TYPE_SPEAK_END) => {
+                reading.causes_before = reading.last_cause;
                 let discarded = input_value::<u64>(&text_line, "descartes_sobrecarga");
                 if let Some(discarded) = discarded {
                     let total = reading.discarded_overload.get_or_insert(0);
@@ -97,7 +103,7 @@ fn note_policy(reading: &mut Reading, text_line: &str) {
     };
     reading.policy_audio = Some(PolicyRead {
         metric,
-        policy: policy.to_owned(),
+        policy: policy.into_owned(),
         precedence,
         time_real,
     });
@@ -115,8 +121,8 @@ fn note_hits(reading: &mut Reading, text_line: &str) {
         return;
     };
     let object_group = ObjectGroup {
-        toolkit: toolkit.to_owned(),
-        origin_state: origin_state.to_owned(),
+        toolkit: toolkit.into_owned(),
+        origin_state: origin_state.into_owned(),
     };
     reading.hits.note(object_group, focuses, zero_round_trips);
 }
@@ -143,8 +149,11 @@ fn note_mark(reading: &mut Reading, text_line: &str) {
     ) else {
         return;
     };
-    let object_name = data_field(text_line, "nombre").unwrap_or("");
-    reading.names.insert(stage, object_name.to_owned());
+    let object_name = data_field(text_line, "nombre").unwrap_or_default();
+    reading.names.insert(stage, object_name.into_owned());
+    // each run counts its causes from one, and those of two runs are not the same
+    let cause = cause.saturating_add(reading.causes_before);
+    reading.last_cause = reading.last_cause.max(cause);
     reading.marks.push(Mark {
         stage,
         cause,
@@ -153,11 +162,13 @@ fn note_mark(reading: &mut Reading, text_line: &str) {
 }
 
 /// the line type: what comes before the colon in text, or `"tipo"` in json.
-fn type_of(text_line: &str) -> Option<&str> {
+fn type_of(text_line: &str) -> Option<Cow<'_, str>> {
     if text_line.starts_with('{') {
-        field_json(text_line, "tipo")
+        data_field(text_line, "tipo")
     } else {
-        text_line.split_once(':').map(|(value_type, _)| value_type)
+        text_line
+            .split_once(':')
+            .map(|(value_type, _)| Cow::Borrowed(value_type))
     }
 }
 
@@ -167,42 +178,32 @@ fn input_value<T: std::str::FromStr>(text_line: &str, keycode: &str) -> Option<T
 
 /// the boolean of a line: `si` or `no` in text, `true` or `false` in json.
 fn boolean(text_line: &str, keycode: &str) -> Option<bool> {
-    match data_field(text_line, keycode)? {
+    match &*data_field(text_line, keycode)? {
         "si" | "true" => Some(true),
         "no" | "false" => Some(false),
         _ => None,
     }
 }
 
-fn data_field<'a>(text_line: &'a str, keycode: &str) -> Option<&'a str> {
-    if text_line.starts_with('{') {
-        field_json(text_line, keycode)
-    } else {
-        field_text(text_line, keycode)
-    }
-}
-
-/// the value of `clave=valor` among the words of the line.
-fn field_text<'a>(text_line: &'a str, keycode: &str) -> Option<&'a str> {
-    text_line
-        .split_whitespace()
-        .find_map(|couple| couple.strip_prefix(keycode)?.strip_prefix('='))
-}
-
-/// the value of `"clave":valor` in a flat object. used for the mark fields: numbers and stage
-/// names, which carry no commas, braces or escaped quotes.
-fn field_json<'a>(text_line: &'a str, keycode: &str) -> Option<&'a str> {
-    let pattern = format!("\"{keycode}\":");
-    let (_, remainder) = text_line.split_once(pattern.as_str())?;
-    let end_point = remainder.find([',', '}']).unwrap_or(remainder.len());
-    remainder
-        .get(..end_point)
-        .map(|spoken_text| spoken_text.trim_matches('"'))
-}
-
 #[cfg(test)]
 mod test_suite {
     use super::*;
+
+    // Two runs in one input count their causes from one, and each cause is another one.
+    #[test]
+    fn the_causes_of_two_runs_stay_apart() {
+        let run = |nanos| {
+            format!(
+                "marca: etapa=1 nombre=a causa=1 nanos=0\n\
+                 marca: etapa=2 nombre=b causa=1 nanos={nanos}\n\
+                 hablar_foco_fin: descartes_sobrecarga=1\n"
+            )
+        };
+        let reading = read_from((run(100) + &run(900)).as_bytes()).unwrap();
+        let causes: Vec<_> = reading.marks.iter().map(|mark| mark.cause).collect();
+        assert_eq!(causes, [1, 1, 2, 2]);
+        assert_eq!(reading.discarded_overload, Some(2));
+    }
 
     #[test]
     fn reads_marks_and_losses_from_text_and_ignores_remainder() {

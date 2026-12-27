@@ -27,6 +27,8 @@ pub enum TableNavigationReply {
     Pending,
     Position(TableCellSpan),
     CellFound,
+    /// The table has no cell there.
+    Missing,
     Unavailable,
 }
 
@@ -128,11 +130,17 @@ impl ServiceMirror {
             TableNavigationQuery::CellAt(_) if copy_path(message, bus, path) => {
                 TableNavigationReply::CellFound
             }
-            TableNavigationQuery::CellAt(_) => TableNavigationReply::Unavailable,
+            TableNavigationQuery::CellAt(_) => TableNavigationReply::Missing,
         })?;
         Ok(match outcome {
             EndIndividual::InProgress => TableNavigationReply::Pending,
             EndIndividual::Response(reply) => reply,
+            EndIndividual::Unsuccessful
+                if matches!(query, TableNavigationQuery::CellAt(_))
+                    && request.inner.is_refused() =>
+            {
+                TableNavigationReply::Missing
+            }
             EndIndividual::Unsuccessful => TableNavigationReply::Unavailable,
         })
     }

@@ -53,7 +53,7 @@ PY
 
 # Requires the reader to name both the change and its role.
 timeout -k 10s 115s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/edits" >"$output/edits.log" 2>&1
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/edits" >"$output/edits.log" 2>&1
 grep -Fxq 0 "$output/edits.estado"
 python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
 from pathlib import Path

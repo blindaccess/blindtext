@@ -24,6 +24,8 @@ const MAXIMUM_WAITING: usize = 16;
 pub(in super::super) struct Notifications {
     slots: [NotificationSlot; MAXIMUM_REQUESTS],
     waiting: VecDeque<(Destination, AccessibleNotice)>,
+    /// How many requests have been sent, which gives each notice its turn.
+    asked: u64,
     history: history::NotificationHistory,
 }
 
@@ -31,6 +33,7 @@ struct NotificationSlot {
     request: RequestNotification,
     text: TextFixed<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>,
     notice: AccessibleNotice,
+    turn: u64,
 }
 
 impl Default for NotificationSlot {
@@ -40,6 +43,7 @@ impl Default for NotificationSlot {
             request: RequestNotification::new_item(),
             text: TextFixed::new_item(),
             notice: AccessibleNotice::default(),
+            turn: 0,
         }
     }
 }
@@ -76,15 +80,26 @@ impl ReaderLoop {
         self.request_waiting_notices();
     }
 
-    // Ask the text of the notices that wait, while there is a place for another request.
+    // Ask the text of the notices that wait, while there is a place for another request. A desktop
+    // that opens something shows many objects at once, and what the user does goes before them.
     fn request_waiting_notices(&mut self) {
-        let Notifications { slots, waiting, .. } = &mut self.announcement.notifications;
+        let Notifications {
+            slots,
+            waiting,
+            asked,
+            ..
+        } = &mut self.announcement.notifications;
         for slot in slots.iter_mut().filter(|slot| !slot.request.active_state()) {
-            let Some((source, notice)) = waiting.pop_front() else {
+            let service = self.live.service_ref();
+            let Some((source, notice)) = waiting.pop_front_if(|(source, _)| {
+                service.has_room_for_notices(source.reference().sender)
+            }) else {
                 return;
             };
             slot.text.clear();
             slot.notice = notice;
+            *asked += 1;
+            slot.turn = *asked;
             let _ = self.live.service().start_notification(
                 &mut slot.request,
                 source.reference(),
@@ -106,7 +121,7 @@ impl ReaderLoop {
                 Err(_) => service.cancel_notification(&mut slot.request),
                 Ok(true) => {}
             }
-            let text = slot.text;
+            let (text, turn) = (slot.text, slot.turn);
             let is_global = matches!(
                 slot.notice,
                 AccessibleNotice::DesktopNotification | AccessibleNotice::LegacyNotification
@@ -115,7 +130,7 @@ impl ReaderLoop {
             if text.is_empty() || !is_global && !slot.request.is_from(self.bus.as_str()) {
                 continue;
             }
-            self.tell_notice(is_global, &text)?;
+            self.tell_notice(is_global.then_some(turn), &text)?;
         }
         self.request_waiting_notices();
         Ok(())
@@ -125,11 +140,12 @@ impl ReaderLoop {
     // even if it had to wait.
     fn tell_notice(
         &mut self,
-        is_global: bool,
+        global_turn: Option<u64>,
         text: &TextFixed<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>,
     ) -> Result<(), Box<dyn Error>> {
-        let (scope, class) = if is_global {
-            self.announcement.notifications.history.remember(text);
+        let (scope, class) = if let Some(turn) = global_turn {
+            let history = &mut self.announcement.notifications.history;
+            history.remember(text, turn);
             (Scope::Anywhere, ClassAnnouncement::Notification)
         } else {
             let scope = Scope::of_application(self.bus.as_str());

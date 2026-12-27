@@ -60,6 +60,8 @@ pub(super) struct SelectionText {
     again: Option<(Instant, Pending)>,
     request: RequestSelectionText,
     spoken_text: TextFixed<CAPACITY_FRAGMENT>,
+    /// The last key moves the cursor, so it did not type over a proposal.
+    is_move: bool,
 }
 
 impl SelectionText {
@@ -85,7 +87,13 @@ impl SelectionText {
             again: None,
             request: RequestSelectionText::new_item(),
             spoken_text: TextFixed::new_item(),
+            is_move: false,
         }
+    }
+
+    // Note whether a key may change the selection by moving its end: arrows, Home, End and pages.
+    pub(super) const fn note_key(&mut self, symbol: u32) {
+        self.is_move = matches!(symbol, 0xFF50..=0xFF57 | 0xFF95..=0xFF9C);
     }
 
     // Take the selection that comes with a new focus as one that was never said.

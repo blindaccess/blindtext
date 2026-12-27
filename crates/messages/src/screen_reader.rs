@@ -393,6 +393,8 @@ pub enum TableNavigationNotice {
     Disabled,
     Outside,
     Boundary,
+    /// The application did not answer.
+    Unavailable,
 }
 
 impl TableNavigationNotice {
@@ -410,6 +412,7 @@ impl TableNavigationNotice {
                 "No hay una celda en esa dirección.",
                 "No cell in that direction.",
             ),
+            Self::Unavailable => ("No disponible.", "Not available."),
         };
         language.text(spanish, english)
     }
@@ -429,6 +432,12 @@ pub const fn table_row_reading(whole_rows: bool, language: SessionLanguage) -> &
 #[must_use]
 pub const fn table_row_cut(language: SessionLanguage) -> &'static str {
     language.text("Hay más columnas.", "There are more columns.")
+}
+
+/// Say that a line has more than what was read.
+#[must_use]
+pub const fn text_cut(language: SessionLanguage) -> &'static str {
+    language.text("Hay más texto.", "There is more text.")
 }
 
 /// Headers the user pins over a table that does not mark them.

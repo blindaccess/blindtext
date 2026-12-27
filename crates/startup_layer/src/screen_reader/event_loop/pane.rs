@@ -69,6 +69,9 @@ pub(super) struct AnnouncementMemory {
     pub(super) switcher: super::source_items::app_switcher::AppSwitcher,
     pub(super) selection_change: super::source_items::selection_change::SelectionChange,
     pub(super) terminal: super::terminal::OutputPending,
+    pub(super) confirmed_attributes: super::gecko::ConfirmedAttributes,
+    /// The last answer, while the voice has no room for it.
+    pub(super) refused: Option<super::refused_answer::RefusedAnswer>,
 }
 
 impl AnnouncementMemory {
@@ -102,6 +105,8 @@ impl AnnouncementMemory {
             switcher: super::source_items::app_switcher::AppSwitcher::default(),
             selection_change: super::source_items::selection_change::SelectionChange::default(),
             terminal: super::terminal::OutputPending::default(),
+            confirmed_attributes: super::gecko::ConfirmedAttributes::default(),
+            refused: None,
         }
     }
 

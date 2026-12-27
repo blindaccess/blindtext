@@ -148,15 +148,20 @@ impl EditionText {
             .enumerate()
             .filter(|(_, (author, _))| *author == Author::Known)
             .find_map(|(item_index, (_, change_event))| {
-                let order = self
-                    .orders
-                    .iter()
-                    .rposition(|&order| change_event.confirms(order))?;
-                Some((item_index, order))
+                Some((item_index, self.order_of(change_event)?))
             })?;
         drop(self.changes.drain(..change_event));
         drop(self.orders.drain(..order));
         Some((self.orders.pop_front()?, self.changes.pop_front()?.1))
+    }
+
+    // The last kind of operation explains a change, and its first key is the one that waits for it.
+    fn order_of(&self, change: &Change) -> Option<usize> {
+        let mut fitting = self.orders.iter().filter(|&&order| change.confirms(order));
+        let kind = fitting.next_back()?.revision_edit;
+        self.orders
+            .iter()
+            .position(|&order| order.revision_edit == kind && change.confirms(order))
     }
 
     pub(super) fn discard_item(&mut self) {
@@ -360,6 +365,31 @@ mod test_suite {
                 .map(|(order, _)| order.key_button.cause),
             Some(5)
         );
+    }
+
+    // Two letters that are deleted quickly are both said, each one with its key.
+    #[test]
+    fn two_quick_deletions_are_both_confirmed() {
+        let mut edits = EditionText::new_instance();
+        for (cause, arrival_ns) in [(5, 1), (6, 2)] {
+            edits.save_order(Order {
+                revision_edit: EditionConfirmed::Erasure,
+                key_button: Key {
+                    cause,
+                    arrival_ns,
+                    answered: false,
+                },
+                typed_ns: None,
+            });
+        }
+        edits.save_change(Author::Known, change(3, false));
+        edits.save_change(Author::Known, change(4, false));
+        let mut next = || {
+            edits
+                .record(5)
+                .map(|(order, change)| (order.key_button.cause, change.hour))
+        };
+        assert_eq!([next(), next(), next()], [Some((5, 3)), Some((6, 4)), None]);
     }
 
     #[test]

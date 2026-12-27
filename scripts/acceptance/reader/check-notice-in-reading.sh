@@ -2,6 +2,7 @@
 # Say all in a GTK3 editor while the program opens another window by itself, which has no focus to say.
 # Usage: check-notice-in-reading.sh <repository> <new output folder> [espeak|daniela|mixta|rhvoice]
 set -euo pipefail
+measured=0
 code=$(cd "$1" && pwd)
 mkdir -p "$2"
 output=$(cd "$2" && pwd)
@@ -80,6 +81,7 @@ exec "$READER_BINARY" "$@"
 SH
 chmod +x "$lab/reader"
 timeout -k 10s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector insert --voz "${3:-espeak}" \
-    --binario "$lab/reader" --salida "$lab/live" >"$lab/live.log" 2>&1 || tail -3 "$lab/live.log"
+    --binario "$lab/reader" --salida "$lab/live" >"$lab/live.log" 2>&1 || measured=$?
+[ "$measured" -eq 0 ] || { tail -3 "$lab/live.log"; exit "$measured"; }
 { grep -c piper "$lab/live.hilos" || true; } | sed 's/^/threads of the neural voice: /'
 cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"

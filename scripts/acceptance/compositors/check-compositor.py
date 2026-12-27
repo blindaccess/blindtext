@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[3]
-SEAT = HERE.parents[1] / "2026-12-21" / "session-seat" / "check-seat.py"
+ROOT = HERE.parents[2]
+SEAT = HERE / "check-seat.py"
 LiveSeat = runpy.run_path(str(SEAT))["LiveSeat"]
 KEYS, SPEECH = "/tmp/keys.log", "/tmp/reader.speech"
 OWNER = ("gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus "

@@ -48,7 +48,7 @@ PY
 
 # Verifies the browser signals and the order of the utterances.
 timeout -k 10s 130s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/minimized" >"$output/minimized.log" 2>&1
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/minimized" >"$output/minimized.log" 2>&1
 grep -Fxq 0 "$output/minimized.estado"
 grep -Fxq 'window minimized' "$output/minimized.app.log"
 grep -Fxq 'window normal' "$output/minimized.app.log"

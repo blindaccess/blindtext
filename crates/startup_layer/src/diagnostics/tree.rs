@@ -7,6 +7,8 @@
 #[cfg(target_os = "linux")]
 mod accessible_object;
 #[cfg(target_os = "linux")]
+mod batch_line;
+#[cfg(target_os = "linux")]
 mod effects;
 #[cfg(target_os = "linux")]
 mod watch;
@@ -437,56 +439,15 @@ mod linux {
             };
             for file_path in objectives {
                 for repetition in 1..=2 {
-                    print_batch(output_result, service, &summary.bus, &file_path, repetition)?;
+                    super::batch_line::print_batch(
+                        output_result,
+                        service,
+                        (&summary.bus, &file_path),
+                        repetition,
+                    )?;
                 }
             }
         }
-        Ok(())
-    }
-
-    pub(super) fn print_batch(
-        output_result: &mut Output<'_>,
-        service: &mut ServiceMirror,
-        bus: &str,
-        file_path: &str,
-        repetition: usize,
-    ) -> Outcome {
-        // The deadline this batch gets: the application's adapted one, or the ceiling without history.
-        let deadline = service.latencies().iter().find(|l| l.bus == bus).map_or(
-            AtspiServiceConfig::with_environment(None).timeout_batch,
-            |latency| latency.timeout_next,
-        );
-        let Ok(batch) = service.batch_focus(bus, file_path) else {
-            return Ok(());
-        };
-        let view = service
-            .mirror()
-            .id_de(bus, file_path)
-            .and_then(|id| service.mirror().accessible_object(id));
-        output_result.text_line(
-            texts::TYPE_BATCH,
-            &[
-                ("objeto", format!("{bus}{file_path}").into()),
-                ("repeticion", number(repetition)),
-                (
-                    "rol",
-                    view.map_or(-1, |v| i64::from(v.role.input_value())).into(),
-                ),
-                (
-                    "nombre",
-                    view.and_then(|v| v.object_name).unwrap_or("").into(),
-                ),
-                ("viajes", number(batch.round_trips)),
-                ("pedidos", number(batch.requests)),
-                ("objetos", number(batch.objects)),
-                ("respondidos", number(batch.replies_received)),
-                ("errores", number(batch.faults)),
-                ("vencio", batch.deadline_elapsed.into()),
-                ("completo", batch.complete_item.into()),
-                ("us", micros(batch.duration)),
-                ("plazo_us", micros(deadline)),
-            ],
-        )?;
         Ok(())
     }
 
@@ -544,7 +505,7 @@ mod linux {
     }
 
     /// A duration in whole microseconds.
-    fn micros(duration: Duration) -> Data {
+    pub(super) fn micros(duration: Duration) -> Data {
         Data::Number(i64::try_from(duration.as_micros()).unwrap_or(i64::MAX))
     }
 

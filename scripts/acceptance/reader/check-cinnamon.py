@@ -51,6 +51,7 @@ exec cinnamon-session --session cinnamon >{output}/cinnamon.log 2>&1
 
 def open_session(reader, output):
     with SCREEN.open("x", encoding="utf-8") as screen:
+        base.OPENED.append(SCREEN)
         screen.write(SCREEN_TEXT)
     session = output / "session.sh"
     session.write_text(SESSION.format(output=output, reader=reader))
@@ -62,7 +63,7 @@ def open_session(reader, output):
     for path in (output, *output.iterdir()):
         os.chown(path, owner.pw_uid, owner.pw_gid)
         path.chmod(0o755)
-    subprocess.run(["systemctl", "mask", "--quiet", "--runtime", "--now", *base.PROMPTS], check=False)
+    base.mask_prompts()
     subprocess.run(["systemd-run", "--quiet", f"--unit={base.UNIT}", f"--uid={base.USER}", "-p", "PAMName=login",
                     "-p", f"TTYPath=/dev/tty{base.HOME_TERMINAL}", "-p", "StandardInput=tty", "-p", "TTYReset=yes",
                     "-E", "XDG_SEAT=seat0", "-E", f"XDG_VTNR={base.HOME_TERMINAL}", "-E", "XDG_SESSION_TYPE=x11",
@@ -74,6 +75,7 @@ def main():
     reader, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     base.refuse_busy_terminal()
     output.mkdir(mode=0o755)
+    reader = base.own_copy(reader, output)
     subprocess.run(["modprobe", "uinput"], check=True)
     keyboard = base.Keyboard("First keyboard")
     base.wait_for(keyboard.path, 5, "the keyboard")
@@ -106,11 +108,15 @@ def main():
         time.sleep(0.5)
     finally:
         base.close_session()
-        SCREEN.unlink(missing_ok=True)
+        if SCREEN in base.OPENED:
+            SCREEN.unlink(missing_ok=True)
         print("keys:", " ".join(log.read_text().split()) if log.exists() else "none")
         print("steps:", [name for name, _ in marks])
         speech = output / "reader.speech"
-        print(speech.read_text() if speech.exists() else "no speech")
+        said = speech.read_text().splitlines() if speech.exists() else []
+        print("\n".join(said) or "no speech")
+    # the greeting and the window are two, and each step says something
+    return 0 if len(said) > len(marks) // 2 + 2 else 1
 
 
 if __name__ == "__main__":

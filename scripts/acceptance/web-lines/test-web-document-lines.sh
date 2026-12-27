@@ -90,7 +90,7 @@ PY
 
 # Requires each paragraph to be read on its own line and in order.
 timeout -k 10s 140s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/document" >"$output/document.log" 2>&1
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/document" >"$output/document.log" 2>&1
 grep -Fxq 0 "$output/document.estado"
 python3 - "$BLINDTEXT_REGISTRAR_DICHOS" "$output/document.app.log" "$WEB_NAVIGATION_TEST" <<'PY'
 import json

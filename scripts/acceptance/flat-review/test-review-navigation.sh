@@ -94,7 +94,7 @@ steps = '''def steps(fifo, file_item, interval_ms):
 PY
 
 timeout -k 10s 125s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "$code/target/debug/blindtext" --salida "$output/review" \
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/review" \
     >"$output/review.log" 2>&1
 
 python3 - "$output" <<'PY'

@@ -85,6 +85,9 @@ pub enum ErrorPiperEngine {
     ModeIncompatible,
     #[error("piper_motor.cola_llena")]
     QueueFull,
+    /// An order that only wanted a free voice, while there is another one.
+    #[error("piper_motor.ocupado")]
+    Busy,
     #[error("piper_motor.clausula")]
     Clause,
     #[error("piper_motor.identificadores_agotados")]

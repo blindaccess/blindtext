@@ -140,7 +140,8 @@ impl ControlAudio {
         self.0.rested.store(true, Ordering::Relaxed);
     }
 
-    /// the current samples written ahead of the callback in the last block sent.
+    /// the room that the current blocks took ahead of the callback in the last one sent, in samples.
+    /// a block that is not full counts whole.
     #[must_use]
     pub fn depth(&self) -> u64 {
         self.0.depth_current.load(Ordering::Relaxed)
@@ -179,7 +180,7 @@ pub struct CutsAudio {
     /// callbacks that arrived more than one and a half times the quantum period after the previous
     /// one: the graph lost a cycle, and that is heard as a cut.
     pub late_items: u64,
-    /// the maximum of current samples written ahead of the callback (the actual lead).
+    /// the maximum room that the current blocks took ahead of the callback, in samples.
     pub depth_maximum: u64,
     /// blocks that the producer sent entirely at zero.
     pub blocks_in_zero: u64,
