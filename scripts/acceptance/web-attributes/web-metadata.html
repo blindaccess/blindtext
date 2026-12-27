@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<title>Banco de atributos web</title>
+<button autofocus>Comenzar atributos</button>
+<p><a id="current" href="#detail" aria-current="page" aria-roledescription="ruta del mes"
+      aria-keyshortcuts="Alt+T">Viaje vigente</a></p>
+<button id="popup" aria-haspopup="dialog">Abrir ayuda</button>
+<label>Código de reserva
+  <input id="invalid" aria-invalid="true" aria-errormessage="error">
+</label>
+<p id="error" role="alert" aria-label="El código debe tener seis letras.">El código debe tener seis letras.</p>
+<button id="details" aria-details="detail">Condiciones del viaje</button>
+<p id="detail" role="note" aria-label="El pasaje permite un cambio gratuito.">El pasaje permite un cambio gratuito.</p>
+<script>
+  const controls = ["current", "popup", "invalid", "details"];
+  let next = 0;
+
+  // Enfoca cada control por orden con una tecla y conserva los datos de la página.
+  document.addEventListener("keydown", event => {
+    if (event.key !== "F8" || next >= controls.length) return;
+    event.preventDefault();
+    document.getElementById(controls[next++]).focus();
+  });
+</script>
+</html>

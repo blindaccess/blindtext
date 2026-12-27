@@ -1,0 +1,12 @@
+CatalogoMensajes
+DatoPresentacion
+ErrorIdioma
+Espanol
+EstiloNumeros
+IdiomaSesion
+Ingles
+NivelPuntuacion
+OpcionesNormalizacion
+PosicionEnGrupo
+TextoAcotado
+TextoDato

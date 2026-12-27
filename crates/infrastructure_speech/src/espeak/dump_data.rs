@@ -1,0 +1,186 @@
+//! Diagnostic dump of the PCM that the worker delivers, in order, off by default.
+//!
+//! With `BLINDTEXT_VOLCAR_VOZ=RUTA` the worker saves the samples it publishes, order by order, to
+//! RUTA.pcm (i16 little endian, a single sequence) and the index to RUTA.txt (`orden id inicio
+//! muestras`). Useful for seeing exactly where the zeros of a presentation fall.
+//!
+//! The buffer is reserved when the engine starts and the worker only copies: there are no
+//! allocations on the voice path. If the buffer fills up, dumping stops and this is noted.
+
+use std::env;
+use std::io::{self, Write};
+use std::path::PathBuf;
+
+use ffi_linux::{check_replaceable, replace_private};
+
+/// Samples that fit in the dump (about three minutes at 22,050 Hz).
+const CAPACITY: usize = 4_000_000;
+
+/// A dumped order: number, first sample and count.
+struct OrderDumped {
+    id: u64,
+    startup_state: usize,
+    samples: usize,
+}
+
+/// The dump buffer and its index.
+pub(super) struct Dump {
+    destination: PathBuf,
+    samples: Vec<i16>,
+    orders: Vec<OrderDumped>,
+    truncated_value: bool,
+}
+
+impl Dump {
+    /// Prepares the dump if `BLINDTEXT_VOLCAR_VOZ` has a path; otherwise, it dumps nothing.
+    pub(super) fn from_environment() -> Option<Self> {
+        let destination = PathBuf::from(env::var_os("BLINDTEXT_VOLCAR_VOZ")?);
+        let mut samples = Vec::new();
+        samples.try_reserve_exact(CAPACITY).ok()?;
+        Some(Self {
+            destination,
+            samples,
+            orders: Vec::new(),
+            truncated_value: false,
+        })
+    }
+
+    /// Copies a published block of an order.
+    pub(super) fn push_block(&mut self, id: u64, samples: &[f32]) {
+        for sample in samples {
+            // Each sample was divided by this same power of two, so nothing is lost.
+            #[allow(clippy::cast_possible_truncation)]
+            self.push_item(id, (sample * 32_768.0) as i16);
+        }
+    }
+
+    /// Copies a published sample of the order; when the buffer is full, it stops copying.
+    fn push_item(&mut self, id: u64, demonstration: i16) {
+        if self.samples.len() == CAPACITY {
+            self.truncated_value = true;
+            return;
+        }
+        if self.orders.last().is_none_or(|order| order.id != id) {
+            self.orders.push(OrderDumped {
+                id,
+                startup_state: self.samples.len(),
+                samples: 0,
+            });
+        }
+        self.samples.push(demonstration);
+        if let Some(order) = self.orders.last_mut() {
+            order.samples += 1;
+        }
+    }
+
+    /// Writes the PCM and the index; the worker calls it when finished.
+    pub(super) fn shut(self) -> io::Result<()> {
+        // Both places are looked at before any of them changes. A file with another name keeps its
+        // contents, because the new ones go in a file of their own.
+        let pcm = self.destination.with_extension("pcm");
+        let index = self.destination.with_extension("txt");
+        check_replaceable(&pcm)?;
+        check_replaceable(&index)?;
+        let mut bytes = Vec::with_capacity(self.samples.len() * 2);
+        for demonstration in &self.samples {
+            bytes.extend_from_slice(&demonstration.to_le_bytes());
+        }
+        let mut spoken_text = Vec::new();
+        self.write_index(&mut spoken_text)?;
+        replace_private(&pcm, &bytes)?;
+        replace_private(&index, &spoken_text)
+    }
+
+    // Say where the samples of each order are.
+    fn write_index(&self, spoken_text: &mut impl Write) -> io::Result<()> {
+        writeln!(spoken_text, "orden id inicio muestras")?;
+        for order in &self.orders {
+            writeln!(
+                spoken_text,
+                "orden {} {} {}",
+                order.id, order.startup_state, order.samples
+            )?;
+        }
+        writeln!(
+            spoken_text,
+            "total {} truncado {}",
+            self.samples.len(),
+            self.truncated_value
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn dump_in(destination: PathBuf) -> Dump {
+        let mut dump = Dump {
+            destination,
+            samples: Vec::new(),
+            orders: Vec::new(),
+            truncated_value: false,
+        };
+        dump.push_block(7, &[0.5, -1.0, 0.0]);
+        dump.push_block(8, &[i16::MAX.into()].map(|sample: f32| sample / 32_768.0));
+        dump
+    }
+
+    // The files are only for the user, and have the samples as they were published.
+    #[test]
+    fn a_dump_is_private_and_exact() {
+        let folder = tempfile::tempdir().unwrap();
+        let base = folder.path().join("voice");
+        dump_in(base.clone()).shut().unwrap();
+        let pcm = base.with_extension("pcm");
+        let expected = [16_384_i16, i16::MIN, 0, i16::MAX]
+            .map(i16::to_le_bytes)
+            .concat();
+        assert_eq!(fs::read(&pcm).unwrap(), expected);
+        assert_eq!(
+            fs::metadata(&pcm).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let index = fs::read_to_string(base.with_extension("txt")).unwrap();
+        assert!(index.contains("orden 7 0 3\n") && index.contains("orden 8 3 1\n"));
+    }
+
+    // Another name of a document keeps its contents, and nobody else can read the new ones.
+    #[test]
+    fn a_dump_leaves_the_other_name_of_a_file() {
+        for suffix in ["pcm", "txt"] {
+            let folder = tempfile::tempdir().unwrap();
+            let base = folder.path().join("voice");
+            let document = folder.path().join("document");
+            fs::write(&document, "kept").unwrap();
+            fs::set_permissions(&document, fs::Permissions::from_mode(0o644)).unwrap();
+            let place = base.with_extension(suffix);
+            fs::hard_link(&document, &place).unwrap();
+            dump_in(base).shut().unwrap();
+            assert_eq!(fs::read(&document).unwrap(), b"kept");
+            assert_ne!(fs::read(&place).unwrap(), b"kept");
+            let mode = fs::metadata(&place).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    // A pipe without a reader does not hold the end of the reader, nor empties the other file.
+    #[test]
+    fn a_pipe_in_the_place_of_a_file_is_refused() {
+        for (pipe, other) in [("pcm", "txt"), ("txt", "pcm")] {
+            let folder = tempfile::tempdir().unwrap();
+            let base = folder.path().join("voice");
+            let status = std::process::Command::new("mkfifo")
+                .arg(base.with_extension(pipe))
+                .status()
+                .unwrap();
+            assert!(status.success());
+            fs::write(base.with_extension(other), "kept").unwrap();
+            assert!(dump_in(base.clone()).shut().is_err());
+            assert_eq!(fs::read(base.with_extension(other)).unwrap(), b"kept");
+        }
+    }
+}

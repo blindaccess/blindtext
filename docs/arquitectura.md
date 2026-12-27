@@ -1,0 +1,193 @@
+# arquitectura de blindtext
+
+Estándar vigente: `estandar-clean`, que reemplaza la skill de Rust por pedido del usuario. Escala del sistema: nivel 3; los recorridos nuevos siguen una adopción incremental con deuda congelada.
+
+## quién lo usa
+
+blindtext es un servicio de sesión. lo usa una persona ciega, por teclado y braille, sin mirar nada. no tiene ventana. su interfaz es voz, sonido y braille. todo error de diseño se oye.
+
+## capas
+
+de adentro hacia afuera:
+
+- `domain`: modelo accesible propio: rol, estado, relación, objeto, foco, texto, presentación abstracta. sin entrada ni salida, sin d-bus.
+- `application_layer`: casos de uso por flujo y puertos como traits.
+- `messages`: único lugar con textos para el usuario, separado por módulo. depende de `domain`.
+- `infrastructure_*`: un crate por tecnología, cada uno implementa puertos.
+- `concurrency`: anillos sin bloqueos, contador de generación y arenas. sin dependencias. es uno de los dos lugares con `unsafe`, porque estas estructuras no se pueden escribir sin él. también el cálculo puro de percentiles y etapas de latencia (`concurrency::latencia`, sin `unsafe`), que usan `blindtext diagnostico latencia` y `latency_benchmark`; ver decisión 0052. y la política pura de espera del lazo del núcleo (`concurrency::PoliticaEspera`, sin `unsafe`): girar un rato acotado antes de dormir solo con actividad reciente; ver decisión 0056.
+- `ffi_*`: enlaces con `unsafe` aislado hacia bibliotecas c y llamadas del kernel.
+- `presentation`: línea de comandos, modo de preferencias hablado, servicio d-bus de control.
+- `startup_layer`: binario `blindtext`, única raíz de composición.
+- `architecture_tests`: lee `cargo metadata` y falla si una dependencia va en sentido contrario.
+
+deuda de f11: la lógica de decisión del lazo del núcleo vive en `startup_layer::lector`; moverla a `application_layer` es otro punto del plan y todavía no está hecho.
+
+## workspace
+
+```
+Cargo.toml
+interfaces/                   copia fija de los xml oficiales
+crates/
+  concurrency/
+  domain/
+  messages/
+  application_layer/
+  infrastructure_dbus/       cable d-bus propio: mensajes, autenticación, direcciones, conexión y lectura con descriptores
+  infrastructure_atspi/      proxies generados, conexión, espejo local
+  infrastructure_wayland/    monitor de teclado, localizador de puntero, portales
+  infrastructure_input/    evdev, uinput
+  infrastructure_console/    vcs, softsynth, ioctl de tty
+  infrastructure_audio/      pipewire, alsa, anillo, mezcla
+  infrastructure_speech/        onnx, piper, kokoro, espeak, ssip, spiel
+  infrastructure_acceleration/ detección de hardware y banco de selección
+  infrastructure_braille/    brlapi, liblouis
+  infrastructure_math/ mathcat
+  infrastructure_system/    tiempo real, afinidad, pm qos, systemd, logind
+  infrastructure_config/ toml, perfiles, diccionarios
+  ffi_linux/                  dlopen de detección, ioctl de evdev, uinput y tty, mmap, sched_setattr, afinidad de cpu y tiempo de cpu del hilo, prctl, sockets unix con SCM_RIGHTS y poll, asignador contador
+  ffi_onnxruntime/
+  ffi_openvino/
+  ffi_pipewire/
+  ffi_alsa/
+  ffi_xkbcommon/              mapa y estado XKB explícitos, biblioteca C confinada al hilo
+  ffi_espeak/
+  ffi_rhvoice/
+  ffi_rubberband/             ajuste de tono mono en el hilo de voz
+  ffi_brlapi/
+  ffi_louis/
+  presentation/
+  startup_layer/
+  keyboard_capture/            prueba del canal con un proceso aparte; el lector no lo usa (ver r10)
+  interface_generator/       herramienta que produce código desde xml
+  latency_benchmark/             binario de medición
+  architecture_tests/
+  end_to_end_tests/
+```
+
+reglas de dependencia:
+
+- `concurrency` no depende de ningún crate propio.
+- `domain` no depende de ningún crate propio.
+- `messages` depende solo de `domain`.
+- `application_layer` depende de `domain`, `messages` y `concurrency`.
+- `infrastructure_*` depende de `application_layer`, `domain`, `concurrency` y de sus `ffi_*`.
+- `infrastructure_*` no depende de otra infraestructura, salvo `infrastructure_atspi` y `infrastructure_wayland` sobre `infrastructure_dbus`.
+- `presentation` depende de `application_layer`, `domain` y `messages`.
+- `startup_layer` compone todo con genéricos, sin contenedor.
+
+## enlaces ffi permitidos por infraestructura
+
+la prueba de capas aplica estos pares explícitos. cualquier enlace nuevo requiere justificar su tecnología aquí y actualizar la política; no hay permiso general a toda la familia ffi.
+
+- aceleración: `ffi_onnxruntime`, `ffi_openvino` y `ffi_linux` sólo para el `dlopen` que detecta bibliotecas sin enlazarlas.
+- audio: `ffi_pipewire`, `ffi_alsa` y `ffi_linux` sólo para leer la política de planificación del hilo del callback desde ese mismo hilo.
+- braille: `ffi_brlapi`, `ffi_louis`.
+- consola, d-bus, entrada y sistema: cada uno puede usar `ffi_linux`.
+- wayland: `ffi_linux` sólo para `eventfd` y `epoll` del servicio de entrada; la espera de los descriptores del monitor y la parada no agregan permisos de evdev/uinput ni dependen de otro adaptador.
+- voz: `ffi_onnxruntime`, `ffi_espeak` y `ffi_rubberband` para ajustar el tono de Daniela en el trabajador, y `ffi_linux` sólo para abrir los archivos de una voz.
+- preferencias: `ffi_linux` sólo para abrir su archivo. `read_regular` abre sin esperar y revisa lo que abrió, así un tubo puesto en lugar del archivo no traba el arranque.
+- las demás infraestructuras no tienen permisos ffi hasta que se justifique un enlace concreto.
+
+## puertos principales
+
+todos en `application_layer`, con vocabulario del lector y no de la tecnología.
+
+- `FuenteAccesible`: entrega eventos, objetos, texto, tablas, acciones.
+- `EntradaTeclado`: teclas, capturas, modos.
+- `LocalizadorPuntero`: qué hay debajo del mouse.
+- `MotorVoz`: sintetiza en trozos y se puede cancelar.
+- `SalidaAudio`: escribe muestras y corta al instante.
+- `SalidaBraille`: escribe celdas y lee teclas.
+- `SelectorDispositivo`: elige hardware para inferencia.
+- `ConversorMatematica`: mathml a voz y braille.
+- `AlmacenPreferencias`: lee y guarda perfiles.
+- `RelojMonotonico`: marcas de tiempo.
+- `RegistroLatencia`: marcas de cada etapa.
+
+se usan genéricos con el concreto fijado en `startup_layer`. así no hay despacho dinámico en el camino rápido.
+
+## hilos
+
+- `hilo_entrada`: lee teclas. decide de inmediato si corta la voz.
+- `hilo_bus`: lee el socket de accesibilidad. decodifica sin copiar y filtra antes de reservar memoria. es el lazo de `infrastructure_dbus` (`LazoDbus::lanzar`): dueño único del socket y de la tabla de pedidos, recibe órdenes y devuelve resultados por anillos, y entrega las señales a una función que no puede bloquear.
+- `hilo_nucleo`: mantiene foco, ventana y modo, y decide qué se presenta. duerme en un solo punto (decisión 0050) y comparte cpu con los hilos que lo despiertan (voz, bus y entrada), para no despertar otra cpu ociosa en cada aviso (decisión 0056). el hilo de audio de pipewire no se fija.
+- `hilo_consultas`: pedidos en lote por conexiones directas.
+- `hilo_voz`: inferencia. puede haber más de uno.
+- síntesis adelantada: la hace el mismo hilo de la voz neuronal cuando no tiene nada que decir (decisión 0121).
+- `hilo_audio`: lo administra pipewire, en tiempo real.
+- `hilo_braille`: salida y teclas de línea braille.
+
+entre hilos solo hay anillos de un productor y un consumidor, con mensajes preasignados. nada de `Mutex` ni de reservar memoria en el camino rápido.
+
+## flujo de una flecha en una lista
+
+1. el usuario pulsa flecha abajo. la tecla la recibe la aplicación, y el lector la ve por el monitor de teclado.
+2. `hilo_entrada` sube la generación y la voz anterior se corta en el próximo ciclo de audio.
+3. la aplicación mueve el foco y emite `object:state-changed:focused`, con nombre y rol si pedimos propiedades.
+4. `hilo_bus` decodifica sin copiar, descarta lo viejo y pasa la referencia al núcleo.
+5. `hilo_nucleo` consulta el espejo. si falta algo, pide un lote y sigue.
+6. `domain` arma los segmentos: ancestros nuevos, nombre, rol, estado, posición.
+7. `messages` convierte a texto, y la normalización lo adapta al español.
+8. se busca audio en la caché. si está, sale directo.
+9. si no está, `hilo_voz` corre el codificador y el primer trozo del decodificador.
+10. el audio entra al anillo y sale en el próximo ciclo de pipewire.
+11. la voz neuronal adelanta la próxima línea en la dirección del movimiento.
+
+## cachés
+
+- fonemas por palabra.
+- audio de frases cortas, en memoria.
+- paquete prerenderizado por voz: letras, dígitos, signos, roles y estados. se genera al instalar la voz y se mapea a memoria.
+- espejo del árbol por aplicación.
+
+## objetivos de latencia
+
+Los objetivos de diseño se ajustaron el 2026-12-23 con las mediciones de f01. El reparto por etapa está en [plan/latencia.md](plan/latencia.md).
+
+Dos equipos dan las cifras. La VM de referencia usa cuatro CPU con tope de dos de un i5-1240P y una salida nula. La notebook física es un Core 2 Duo T5670 de 2007, más lento que cualquier equipo actual, así que sirve de cota.
+
+- Tecla a corte de voz: 25 ms en percentil 95, un ciclo de audio incluido. Era 5 ms más un ciclo, pero ese valor solo mide la parte del lector. En la notebook, 18 ms de mediana.
+- Tecla a eco: 30 ms en percentil 95. Era 15. La VM dio 22,6 y 26,9 según la cadencia ([series](mediciones/2026-12-13-echo-series/README.md)); la notebook, 23,0.
+- Foco a primer audio con eSpeak: 30 ms en percentil 95, sin cambios. La VM dio 22,4 en 1.024 pulsaciones de Tab ([serie](mediciones/2026-12-14-reference-baseline/README.md#gtk3-dialog-tab-series)). La notebook no lo cumple: entre 59 y 88 ms.
+- Orden a primer audio neuronal sin caché: 60 ms en percentil 95 al navegar, sin cambios, con la voz de navegación. Dio 57 en una línea y 21 en una letra ([medición](mediciones/2026-12-23-navigation-voice/README.md)). Daniela High no lo cumple en el procesador, donde empieza a los 92 a 100 ms de mediana, y ahí queda para la lectura continua. En una placa Iris Xe empieza a los 27 a 38 ms y también navega ([medición](mediciones/2026-12-24-daniela-first-sound/README.md)).
+- Línea siguiente ya preparada: menos de 1 ms, medido ([síntesis adelantada](mediciones/2026-12-23-anticipated-lines/README.md)).
+- Ciclo de audio: 256 muestras a 48 kHz, 5,3 ms. Era 64 a 128. En la notebook es el único sin errores ([medición](mediciones/2026-12-22-physical-laptop/README.md#quantum-f09022)).
+- Memoria: menos de 300 MiB con una voz neuronal y menos de 100 con eSpeak. En la notebook, 287 MB con la voz de navegación y hasta 73 MB con eSpeak ([medición](mediciones/2026-12-22-physical-laptop/README.md#memory)). Con Daniela en la placa, el banco usó hasta 787 MB ([medición](mediciones/2026-12-24-iris-xe/README.md#start-and-memory)).
+- Arranque hasta la primera palabra: 250 ms. Era 500. El mayor de doce arranques fue de 143 ms (medición).
+
+Orca, con el mismo recorrido de encabezados en Firefox, tardó 214 ms de mediana contra 14,6 de BlindText ([comparación](mediciones/2026-12-14-reference-baseline/README.md#firefox-heading-jumps)).
+
+## cómo se mide
+
+- teclado virtual por `uinput` que marca la hora de cada pulsación con `CLOCK_MONOTONIC`.
+- captura del monitor de la salida de pipewire que detecta la primera muestra no silenciosa.
+- la diferencia es la latencia real de software. la latencia del conversor de audio se mide aparte con hardware real.
+- cada etapa escribe marcas en un anillo propio. `blindtext diagnostico latencia` muestra percentiles.
+- las pruebas fallan si un percentil empeora más que el margen acordado.
+
+## fallas
+
+un lector mudo deja al usuario sin computadora. por eso:
+
+- todo pedido tiene plazo. una aplicación colgada nunca frena al lector.
+- `panic = "abort"` y servicio con `Restart=always` y `WatchdogSec`.
+- reinicio hasta primera palabra en medio segundo.
+- si falla la voz neuronal, cae a espeak-ng. si falla pipewire, cae a alsa.
+- todo fallo de voz se avisa con un sonido.
+- el hilo de audio nunca espera a nadie.
+
+## memoria
+
+- pesos del modelo mapeados con páginas grandes y bloqueados en memoria.
+- `mlockall` para los hilos de audio y núcleo.
+- arenas por mensaje.
+- calentamiento al arrancar: una inferencia de prueba, tocar las páginas y dejar los hilos listos.
+
+## compilación
+
+- perfil de lanzamiento: `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `opt-level = 3`.
+- optimización guiada por perfil en la fase final.
+- símbolos separados para poder diagnosticar.
+- después de compilar: `cargo clean`, como pide la regla global.
+
+- Entrada y Wayland pueden usar ffi_xkbcommon para mapas XKB aportados explícitamente. Su biblioteca C/ciclo propios justifican el crate separado de ffi_linux; no se incorpora al helper privilegiado. No deriva el mapa activo de variables de entorno.

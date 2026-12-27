@@ -1,0 +1,143 @@
+blindtext, lector de pantalla para Linux
+
+Usá el paquete que corresponde a tu distribución con GNOME, Plasma o Cinnamon.
+Hay paquetes para Debian 13, Ubuntu 26.04, Fedora 45 y Arch Linux. El de Debian 13 también sirve en Ubuntu 26.04 y en Linux Mint 27.
+No hay que compilar nada.
+
+Instalación
+
+1. Abrí una terminal en esta carpeta.
+2. Escribí: ./instalar.sh
+3. El instalador dice qué paquetes necesita.
+   Si falta alguno, te pide la contraseña para instalarlo.
+
+Al terminar, el lector arranca solo y queda andando en cada sesión.
+En Cinnamon el instalador agrega tu usuario al grupo blindtext, que puede leer el teclado, y al final hay que reiniciar la computadora. También agrega la extensión blindtext-menu, para que el menú de Cinnamon diga todos los programas, incluso los ya visitados.
+En GNOME, Plasma y Cinnamon, Super+Alt+S prende o apaga el lector configurado para tu cuenta.
+
+Orca y las páginas web
+
+El instalador conserva activados los eventos del lector de pantalla de GNOME y oculta el autoarranque de Orca solo en tu cuenta. Orca sigue disponible en la pantalla de ingreso. Si Orca ya estaba leyendo, puede seguir en esa sesión. BlindText toma el teclado al volver a entrar.
+El instalador también activa la accesibilidad de las aplicaciones para Firefox y otros programas. El servicio usa el modo de compatibilidad de Orca que reconoce Chromium.
+Si usás VS Code o VSCodium, el instalador activa su modo para lectores de pantalla. Al desinstalar, sus archivos vuelven a como estaban.
+Si una página web de Firefox o de Chromium no dice nada, cerrá el navegador y volvé a abrirlo: los navegadores revisan la accesibilidad al arrancar.
+
+Procesadores viejos
+
+El paquete trae dos programas: blindtext, para procesadores con AVX2 (Intel desde 2013 y AMD desde 2015), y blindtext-generico, para los más viejos. El instalador mira el procesador y copia el que corresponde. En un procesador viejo la voz Daniela puede no alcanzar a hablar; eSpeak anda bien.
+
+Mateo con RHVoice
+
+Mateo es una voz opcional en español latinoamericano. Para instalarla en Debian o Ubuntu, en esta carpeta corré:
+
+  sudo apt install build-essential git pkg-config scons
+  ./instalar-mateo.sh
+
+El guion descarga y construye RHVoice 1.18.5 y Mateo en tu cuenta, selecciona la voz y reinicia el lector si estaba activo. Para volver a eSpeak:
+
+  blindtext config poner voz espeak
+  systemctl --user restart blindtext
+
+Desinstalación
+
+En esta misma carpeta, escribí: ./desinstalar.sh
+
+Devuelve Orca como estaba y, cuando Orca ya habla, frena blindtext y borra el programa y el servicio.
+Si Orca no puede volver, no desinstala nada, para que no te quedes sin voz. Para desinstalar igual: ./desinstalar.sh --forzar
+
+Si blindtext no habla
+
+Primero, probá reiniciarlo:
+
+  systemctl --user restart blindtext
+
+Si sigue sin hablar, mirá qué dice el registro:
+
+  journalctl --user -u blindtext -n 40
+
+Para volver a Orca:
+
+  systemctl --user stop blindtext
+
+Después, apretá Alt+F2, escribí orca --replace y apretá Enter.
+Si te quedaste sin voz, podés usar ese comando directamente desde el escritorio. Cuando aparece Orca, BlindText le cede el teclado.
+Para recuperar el autoarranque anterior de Orca, usá ./desinstalar.sh.
+
+Cerrar el lector
+
+Con Insert+Q el lector dice «Lector cerrado.» y termina.
+El servicio no lo revive, porque es una salida pedida.
+Para volver a arrancarlo:
+
+  systemctl --user start blindtext
+
+Atajos del lector
+
+La tecla del lector es Insert.
+En una portátil podés usar Bloq Mayús:
+
+  blindtext config poner tecla-lector bloqueo-mayusculas
+
+Después recargá el servicio. Para usar las dos teclas, elegí el valor
+ambas.
+
+- Control: callar la voz. Control otra vez: seguir desde ahí.
+- Insert y flecha abajo: decir todo desde la posición.
+- Insert y Fin: leer el renglón actual, también lo que escribiste en la terminal.
+- Insert y tabulador: dónde estoy.
+- Insert y Q: cerrar el lector.
+
+SHORTCUTS.txt tiene la lista por modo. Usá Tab y Mayús+Tab para recorrer los
+controles. En una página web, tecla del lector+Espacio alterna entre
+navegación y foco. En navegación, H va al encabezado siguiente, K al
+enlace siguiente y Mayús invierte la dirección. Usá el modo foco para
+escribir en un formulario o para que la aplicación reciba sus atajos.
+Un tono corto avisa cada cambio de modo, también cuando Tab te lleva a un campo.
+Para oír palabras en su lugar, o nada:
+
+  blindtext config poner web-mode-notice palabra
+  blindtext config poner web-mode-notice nada
+
+Preferencias
+
+Las preferencias se guardan en ~/.config/blindtext/config.toml.
+
+- `blindtext config ver`: dice cada preferencia con su valor.
+- `blindtext config lista`: dice qué valores admite cada una.
+- `blindtext config poner CLAVE VALOR`: guarda una preferencia.
+
+Por ejemplo, para cambiar la pausa entre segmentos:
+
+  blindtext config poner pausa-maxima-ms 80
+
+Si el servicio está activo, podés aplicar los cambios en la misma sesión:
+
+  systemctl --user reload blindtext
+
+Para que la voz hable más rápido o más lento, en palabras por minuto:
+
+  blindtext config poner velocidad 250
+
+Va de 80 a 450. La normal es 175.
+
+La pausa máxima entre segmentos es de 60 milisegundos por omisión.
+Es el silencio más largo que el lector deja entre las partes de una frase.
+Subirla separa más las partes; bajarla las pega más.
+
+Pantallas de ingreso SDDM y greetd
+
+Para tener voz en la pantalla de ingreso de SDDM o de greetd, ejecutá:
+
+  sudo ./login-screens/install-login-reader.sh enable
+
+SDDM pasa a usar un formulario que anuncia el usuario, la contraseña, la
+sesión y el botón de ingreso. Con greetd, además, poné esto delante de la
+orden de la pantalla en /etc/greetd/config.toml; por ejemplo, con gtkgreet:
+
+  command = "/usr/local/libexec/blindtext-login/login-reader.sh cage -s -- gtkgreet"
+
+El lector se detiene cuando ingresás y tu sesión arranca el suyo. En estas
+pantallas no están los atajos del lector: movete con Tab. Para volver a la
+pantalla original, deshacé ese cambio de greetd y ejecutá:
+
+  sudo ./login-screens/install-login-reader.sh disable

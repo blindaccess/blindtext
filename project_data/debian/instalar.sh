@@ -1,0 +1,312 @@
+#!/bin/sh
+# Installs blindtext in the user's account: binary, session service and startup.
+#
+# uso: ./instalar.sh
+#
+# Check the distribution and install missing runtime dependencies.
+# Install the executable and start the user's screen reader service.
+#
+# The messages are short phrases, one per line, to be heard with a screen reader. There are no
+# tables, progress bars or colors.
+
+set -u
+
+say() {
+  printf '%s\n' "$*"
+}
+
+directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+binary="$directory/blindtext"
+unit="$directory/blindtext.service"
+destination_binary="$HOME/.local/bin/blindtext"
+destination_unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/blindtext.service"
+# Resolve the user's GNOME autostart entry.
+autostart="$directory/blindtext-autostart.desktop"
+destination_autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/blindtext-autostart.desktop"
+state_orca="$HOME/.config/blindtext/orca-antes"
+state_toolkit="$HOME/.config/blindtext/toolkit-antes"
+. "$directory/orca-sesion.sh" || exit 2
+. "$directory/plasma-session.sh" || exit 2
+. "$directory/package-platform.sh" || exit 2
+. "$directory/package-dependencies.sh" || exit 2
+. "$directory/own-keyboard.sh" || exit 2
+. "$directory/cinnamon-menu.sh" || exit 2
+
+# The session manager may be in the login's XDG_RUNTIME_DIR and not in this shell's.
+administrator() {
+  if XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" systemctl --user "$@" 2>/dev/null; then
+    return 0
+  fi
+  XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user "$@"
+}
+
+say "Instalando blindtext."
+say "Comprobando el sistema."
+
+if [ "$(id -u)" -eq 0 ]; then
+  say "Corré el instalador con tu usuario habitual, sin sudo."
+  exit 1
+fi
+
+. /etc/os-release 2>/dev/null || true
+# Reject a package built for a different distribution before writing files.
+package_target=$(cat "$directory/package-release.txt" 2>/dev/null) || package_target=unknown
+if ! local_release=$(package_release) || ! package_fits "$package_target" "$local_release"; then
+  say "Este paquete es para $package_target."
+  say "Este sistema es ${PRETTY_NAME:-desconocido}."
+  say "No sigo, para no romper nada."
+  exit 1
+fi
+select_package_dependencies || exit 2
+
+if ! command -v gnome-shell >/dev/null 2>&1 && ! has_plasma && ! needs_own_keyboard; then
+  say "No encuentro GNOME, Plasma ni Cinnamon en este sistema."
+  say "El lector necesita GNOME 48, Plasma 6.3 o Cinnamon 6.4, o más nuevos."
+  say "No sigo."
+  exit 1
+fi
+
+supports_x86_64_v3() {
+  option_flags=$(grep -m 1 '^flags' /proc/cpuinfo 2>/dev/null) || return 1
+  for option_flag in avx avx2 bmi1 bmi2 f16c fma abm movbe xsave; do
+    case " $option_flags " in
+      *" $option_flag "*) ;;
+      *) return 1 ;;
+    esac
+  done
+  return 0
+}
+
+if ! supports_x86_64_v3; then
+  binary="$directory/blindtext-generico"
+  say "Este procesador no tiene AVX2."
+  say "Instalo la versión para procesadores más viejos."
+  say "La voz Daniela puede no alcanzar a hablar en este equipo."
+fi
+
+if [ ! -x "$binary" ]; then
+  say "Falta el programa blindtext en esta carpeta."
+  say "Volvé a descomprimir el paquete completo."
+  exit 1
+fi
+
+# Check the dependencies before changing any user files.
+say "Mirando qué paquetes de $distribution faltan."
+# shellcheck disable=SC2086 # the list is split by words on purpose
+missing=$(missing_packages $requirements $optional)
+
+if [ -n "$missing" ]; then
+  say "Faltan estos paquetes de $distribution:$missing"
+  say "Los instalo con $package_manager."
+  say "Puede pedirte tu contraseña."
+  # shellcheck disable=SC2086 # the list is split by words on purpose
+  if ! install_runtime_packages $missing; then
+    # shellcheck disable=SC2086 # the list is split by words on purpose
+    if [ -n "$(missing_packages $requirements)" ]; then
+      say "No se pudieron instalar los paquetes."
+      say "Fijate si hay red y volvé a correr ./instalar.sh."
+      exit 1
+    fi
+    say "Sigo sin $optional: la voz Daniela no va a alcanzar las velocidades más altas."
+  fi
+else
+  say "No falta ningún paquete de $distribution."
+fi
+
+# Cinnamon does not give the keys to a reader, so this user gets the access that the reader needs.
+if needs_own_keyboard && ! has_own_keyboard; then
+  say "Cinnamon no le pasa las teclas a los lectores."
+  say "Agrego tu usuario al grupo blindtext, que puede leer el teclado."
+  say "Puede pedirte tu contraseña."
+  if ! prepare_own_keyboard "$directory/90-blindtext-input.rules"; then
+    say "No pude dar permiso para el teclado. No instalé nada."
+    exit 1
+  fi
+fi
+
+# The process of the reader, if it runs.
+reader_process() {
+  administrator show -p MainPID --value blindtext.service 2>/dev/null
+}
+
+# Keep the version that works until the new one speaks.
+was_active=$(administrator is-active blindtext.service 2>/dev/null)
+previous_process=$(reader_process)
+saved=$(mktemp -d) || exit 1
+trap 'rm -rf -- "$saved"' EXIT
+for installed in "$destination_binary" "$destination_unit" "$destination_autostart"; do
+  [ ! -f "$installed" ] || cp -p -- "$installed" "$saved/" || exit 1
+done
+
+say "Guardando cómo estaba Orca."
+mkdir -p "$HOME/.config/blindtext" || exit 1
+if [ ! -f "$state_orca" ]; then
+  previous=$(gsettings get org.gnome.desktop.a11y.applications screen-reader-enabled 2>/dev/null) || previous=desconocido
+  # A note cut in the middle would be taken for another one.
+  if ! printf '%s\n' "$previous" >"$state_orca.new" || ! mv -f -- "$state_orca.new" "$state_orca"; then
+    rm -f -- "$state_orca.new"
+    exit 1
+  fi
+fi
+
+# Cinnamon has a switch of its own. An installation from before did not note it.
+if needs_own_keyboard && [ ! -f "$state_cinnamon" ]; then
+  reader_before=
+  [ "$was_active" = active ] ||
+    reader_before=$(gsettings get org.cinnamon.desktop.a11y.applications screen-reader-enabled 2>/dev/null)
+  printf '%s\n' "${reader_before:-desconocido}" >"$state_cinnamon" || exit 1
+fi
+
+say "Ahora preparo blindtext como lector de tu cuenta."
+say "Para recuperar voz desde el escritorio, apretá Alt+F2, escribí orca --replace y apretá Enter."
+say "Para cerrar blindtext: Insert+Q."
+say "Para ver qué dice el servicio: journalctl --user -u blindtext -n 40."
+say "Para desinstalar: ./desinstalar.sh en esta carpeta."
+say "Cuando termines de escuchar esto, apretá Enter para seguir."
+# The user is waited for: each one listens at their own pace, and Orca can read slower or faster.
+read -r _ || true
+
+say "Preparando el autoarranque del lector solo para esta cuenta."
+if ! hide_autostart_orca; then
+  say "No pude preparar el autoarranque de Orca. Tu lector sigue disponible."
+  exit 1
+fi
+if ! change_reader_gnome true; then
+  say "No pude activar los eventos de accesibilidad de GNOME."
+  # The version that was installed goes on, and two readers would speak at once.
+  [ "$was_active" = active ] || recover_orca
+  exit 1
+fi
+
+# Plasma launches the reader from its own accessibility switch.
+if ! install_plasma_switch "$directory"; then
+  say "No pude preparar el interruptor de lector de pantalla de Plasma; sigo igual."
+fi
+
+# The menu of Cinnamon tells nothing about a program that was already visited.
+if ! install_menu_extension "$directory/blindtext-menu@blindtext"; then
+  say "No pude preparar el menú de Cinnamon; sigo igual."
+fi
+
+# Some browsers and toolkits also need the applications' accessibility.
+if [ ! -f "$state_toolkit" ]; then
+  gsettings get org.gnome.desktop.interface toolkit-accessibility 2>/dev/null >"$state_toolkit" \
+    || printf 'desconocido\n' >"$state_toolkit"
+fi
+gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null \
+  || say "No pude encender la accesibilidad de las aplicaciones; sigo igual."
+
+# VS Code and its open versions only expose their tree with these two options.
+if command -v python3 >/dev/null 2>&1; then
+  python3 -I "$directory/vscode-accessibility.py" enable \
+    || say "No pude preparar VS Code para el lector; sigo igual."
+fi
+
+service_healthy() {
+  [ "$(administrator is-active blindtext.service 2>/dev/null)" = active ] &&
+    [ "$(administrator show -p NRestarts --value blindtext.service 2>/dev/null)" = 0 ]
+}
+
+start_service() {
+  administrator daemon-reload || return 1
+  administrator reset-failed blindtext.service >/dev/null 2>&1 || true
+  # Remove the unconditional start link left by earlier installations.
+  administrator disable blindtext.service >/dev/null 2>&1 || return 1
+  administrator restart blindtext.service >/dev/null 2>&1 || return 1
+  wait_period=0
+  until service_healthy; do
+    [ "$wait_period" -lt 20 ] || return 1
+    sleep 0.5
+    wait_period=$((wait_period + 1))
+  done
+  sleep 3
+  service_healthy
+}
+
+# Hand future activations to GNOME after confirming that speech can start.
+install_autostart() {
+  mkdir -p "$(dirname -- "$destination_autostart")" &&
+    install -m 644 "$autostart" "$destination_autostart"
+}
+
+# Replace the program and its service.
+copy_program() {
+  mkdir -p "$HOME/.local/bin" "$(dirname -- "$destination_unit")" &&
+    install -m 755 "$binary" "$destination_binary" &&
+    install -m 644 "$unit" "$destination_unit"
+}
+
+# Put back the files that were there. The program may be running, so it is not written over.
+restore_files() {
+  [ -f "$saved/${destination_binary##*/}" ] || return 1
+  for installed in "$destination_binary" "$destination_unit" "$destination_autostart"; do
+    [ -f "$saved/${installed##*/}" ] || continue
+    cp -p -- "$saved/${installed##*/}" "$installed.previous" &&
+      mv -f -- "$installed.previous" "$installed" || return 1
+  done
+}
+
+# Tell whether the version that was working speaks. It may never have stopped.
+previous_speaks() {
+  [ "$was_active" = active ] || return 1
+  start_service && return 0
+  [ "${previous_process:-0}" != 0 ] && [ "$(reader_process)" = "$previous_process" ]
+}
+
+# Leave the new version running, or say what failed.
+install_version() {
+  say "Copiando el programa."
+  copy_program || { say "No pude copiar el programa."; return 1; }
+  start_service || { say "blindtext no arrancó."; return 1; }
+  install_autostart || { say "No pude preparar el arranque de blindtext."; return 1; }
+}
+
+if ! install_version; then
+  restored=0
+  if restore_files; then
+    restored=1
+  elif [ -f "$saved/${destination_binary##*/}" ]; then
+    # What could not go back is the only copy of the version before.
+    trap - EXIT
+    say "No pude volver a poner la versión anterior. Quedó guardada en $saved."
+  fi
+  if [ "$restored" -eq 1 ] && previous_speaks; then
+    say "Volví a la versión que tenías, y está funcionando."
+    say "Para ver qué falló: journalctl --user -u blindtext -n 40."
+    exit 1
+  fi
+  say "Vuelvo a encender Orca para que no te quedes sin voz."
+  if recover_orca; then
+    say "Orca está hablando de nuevo."
+  elif [ "$(administrator is-active blindtext.service 2>/dev/null)" = active ]; then
+    # Nobody else speaks, so what is left of the reader stays, whatever its files are.
+    hide_autostart_orca || true
+    say "Orca no arrancó. Dejo encendido el blindtext que tenías."
+    exit 1
+  else
+    say "Orca no arrancó. Apretá Alt+F2, escribí orca --replace y apretá Enter."
+  fi
+  administrator disable --now blindtext.service >/dev/null 2>&1
+  rm -f -- "$destination_autostart"
+  remove_plasma_switch || true
+  administrator daemon-reload >/dev/null 2>&1 || true
+  say "Para ver qué falló: journalctl --user -u blindtext -n 40."
+  say "El programa quedó instalado, pero el servicio quedó apagado."
+  exit 1
+fi
+
+# Make a running Plasma session use the new launcher.
+administrator try-restart plasma-kaccess.service >/dev/null 2>&1 || true
+
+say "blindtext arrancó y el servicio quedó andando."
+say "Listo. blindtext quedó instalado."
+if orca_active; then
+  say "Orca sigue leyendo en esta sesión. Blindtext tomará el teclado al volver a entrar."
+fi
+# The group of the keyboard is only taken by a new start.
+if needs_own_keyboard; then
+  say "Para terminar, reiniciá la computadora. Al entrar te va a hablar blindtext."
+fi
+if [ "$package_manager" = apt ]; then
+  say "Para agregar la voz Mateo, seguí los pasos de Mateo con RHVoice en LEEME.txt."
+fi

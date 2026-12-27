@@ -1,0 +1,319 @@
+//! Introspection XML reader: elements, attributes, comments, declaration and doctype.
+
+use crate::error::ErrorReader;
+use crate::model::{Accesso, Argument, Direction, Interface, Method, Property, Signal};
+
+/// Tag already split into name and attributes.
+struct Caption {
+    object_name: String,
+    attributes: Vec<(String, String)>,
+    shutdown_own: bool,
+}
+
+impl Caption {
+    fn attribute_field(&self, object_name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(keycode, _)| keycode == object_name)
+            .map(|(_, input_value)| input_value.as_str())
+    }
+}
+
+/// Reads all interfaces of a document.
+///
+/// # Errors
+/// Returns `ErrorLector` if the XML is malformed or a required datum is missing.
+pub fn read_interfaces(spoken_text: &str) -> Result<Vec<Interface>, ErrorReader> {
+    let mut interfaces = Vec::new();
+    let mut stack_frame: Vec<String> = Vec::new();
+    let mut pending: Option<String> = None;
+    let mut remainder = spoken_text;
+    while let Some(item_position) = remainder.find('<') {
+        remainder = &remainder[item_position..];
+        if let Some(tras) = remainder.strip_prefix("<!--") {
+            let (message_body, following) = tras
+                .split_once("-->")
+                .ok_or(ErrorReader::EndUnexpected("un comentario"))?;
+            pending = first_paragraph(message_body);
+            remainder = following;
+        } else if let Some(tras) = remainder.strip_prefix("<?") {
+            remainder = bypass(tras, "?>", "la declaracion")?;
+        } else if remainder.starts_with("<!") {
+            remainder = skip_doctype(&remainder[2..])?;
+        } else if let Some(tras) = remainder.strip_prefix("</") {
+            let (object_name, following) = tras
+                .split_once('>')
+                .ok_or(ErrorReader::EndUnexpected("una etiqueta de cierre"))?;
+            let object_name = object_name.trim();
+            if stack_frame.pop().as_deref() != Some(object_name) {
+                return Err(ErrorReader::ShutdownUnexpected(object_name.to_string()));
+            }
+            remainder = following;
+        } else {
+            let (accessible_label, following) = read_label(&remainder[1..])?;
+            remainder = following;
+            let details = pending.take();
+            apply(&accessible_label, &stack_frame, &mut interfaces)?;
+            assign_description(
+                &accessible_label,
+                stack_frame.last().map(String::as_str),
+                &mut interfaces,
+                details,
+            );
+            if !accessible_label.shutdown_own {
+                stack_frame.push(accessible_label.object_name);
+            }
+        }
+    }
+    match stack_frame.pop() {
+        Some(object_name) => Err(ErrorReader::WithoutClose(object_name)),
+        None => Ok(interfaces),
+    }
+}
+
+// First paragraph of a comment, on a single line.
+fn first_paragraph(message_body: &str) -> Option<String> {
+    let line_count: Vec<&str> = message_body
+        .lines()
+        .map(str::trim)
+        .skip_while(|l| l.is_empty())
+        .take_while(|l| !l.is_empty())
+        .collect();
+    if line_count.is_empty() {
+        None
+    } else {
+        Some(line_count.join(" "))
+    }
+}
+
+// The description belongs to the comment that precedes the member.
+fn assign_description(
+    accessible_label: &Caption,
+    parent_node: Option<&str>,
+    interfaces: &mut [Interface],
+    details: Option<String>,
+) {
+    if parent_node != Some("interface") || details.is_none() {
+        return;
+    }
+    let Some(interface) = interfaces.last_mut() else {
+        return;
+    };
+    match accessible_label.object_name.as_str() {
+        "method" => {
+            if let Some(m) = interface.methods.last_mut() {
+                m.details = details;
+            }
+        }
+        "signal" => {
+            if let Some(s) = interface.signals.last_mut() {
+                s.details = details;
+            }
+        }
+        "property" => {
+            if let Some(p) = interface.properties.last_mut() {
+                p.details = details;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn bypass<'a>(
+    spoken_text: &'a str,
+    end_point: &str,
+    que: &'static str,
+) -> Result<&'a str, ErrorReader> {
+    spoken_text
+        .split_once(end_point)
+        .map(|(_, remainder)| remainder)
+        .ok_or(ErrorReader::EndUnexpected(que))
+}
+
+// The doctype may carry an internal subset in brackets.
+fn skip_doctype(spoken_text: &str) -> Result<&str, ErrorReader> {
+    let mut depth = 0_usize;
+    for (item_index, character) in spoken_text.char_indices() {
+        match character {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            '>' if depth == 0 => return Ok(&spoken_text[item_index + 1..]),
+            _ => {}
+        }
+    }
+    Err(ErrorReader::EndUnexpected("el doctype"))
+}
+
+fn read_label(spoken_text: &str) -> Result<(Caption, &str), ErrorReader> {
+    let end_name = spoken_text
+        .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+        .ok_or(ErrorReader::EndUnexpected("una etiqueta"))?;
+    let object_name = spoken_text[..end_name].to_string();
+    let mut remainder = &spoken_text[end_name..];
+    let mut attributes = Vec::new();
+    loop {
+        remainder = remainder.trim_start();
+        if let Some(following) = remainder.strip_prefix("/>") {
+            return Ok((
+                Caption {
+                    object_name,
+                    attributes,
+                    shutdown_own: true,
+                },
+                following,
+            ));
+        }
+        if let Some(following) = remainder.strip_prefix('>') {
+            return Ok((
+                Caption {
+                    object_name,
+                    attributes,
+                    shutdown_own: false,
+                },
+                following,
+            ));
+        }
+        let (keycode, tras) = remainder
+            .split_once('=')
+            .ok_or_else(|| ErrorReader::AttributeInvalid(object_name.clone()))?;
+        let tras = tras.trim_start();
+        let quotation_mark = tras
+            .chars()
+            .next()
+            .filter(|c| *c == '"' || *c == '\'')
+            .ok_or_else(|| ErrorReader::AttributeInvalid(object_name.clone()))?;
+        let (input_value, following) = tras[1..]
+            .split_once(quotation_mark)
+            .ok_or(ErrorReader::EndUnexpected("un atributo"))?;
+        attributes.push((keycode.trim().to_string(), decode_message(input_value)));
+        remainder = following;
+    }
+}
+
+// Basic XML entities.
+fn decode_message(input_value: &str) -> String {
+    input_value
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+fn required_item<'a>(
+    accessible_label: &'a Caption,
+    element: &'static str,
+    attribute_field: &'static str,
+) -> Result<&'a str, ErrorReader> {
+    accessible_label
+        .attribute_field(attribute_field)
+        .ok_or(ErrorReader::MissingAttribute {
+            element,
+            attribute_field,
+        })
+}
+
+fn outside_of_place(accessible_label: &Caption) -> ErrorReader {
+    ErrorReader::ElementOutsideOfPlace(accessible_label.object_name.clone())
+}
+
+fn apply(
+    accessible_label: &Caption,
+    stack_frame: &[String],
+    interfaces: &mut Vec<Interface>,
+) -> Result<(), ErrorReader> {
+    let parent_node = stack_frame.last().map(String::as_str);
+    match accessible_label.object_name.as_str() {
+        "interface" => interfaces.push(Interface {
+            object_name: required_item(accessible_label, "interface", "name")?.to_string(),
+            methods: Vec::new(),
+            signals: Vec::new(),
+            properties: Vec::new(),
+        }),
+        "method" | "signal" | "property" if parent_node == Some("interface") => {
+            let interface = interfaces
+                .last_mut()
+                .ok_or_else(|| outside_of_place(accessible_label))?;
+            add_member(accessible_label, interface)?;
+        }
+        "arg" if matches!(parent_node, Some("method" | "signal")) => {
+            let interface = interfaces
+                .last_mut()
+                .ok_or_else(|| outside_of_place(accessible_label))?;
+            append_argument(accessible_label, parent_node == Some("method"), interface)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn add_member(accessible_label: &Caption, interface: &mut Interface) -> Result<(), ErrorReader> {
+    let object_name = required_item(accessible_label, "miembro", "name")?.to_string();
+    match accessible_label.object_name.as_str() {
+        "method" => interface.methods.push(Method {
+            object_name,
+            call_arguments: Vec::new(),
+            details: None,
+        }),
+        "signal" => interface.signals.push(Signal {
+            object_name,
+            call_arguments: Vec::new(),
+            details: None,
+        }),
+        _ => {
+            let access_path = match required_item(accessible_label, "property", "access")? {
+                "read" => Accesso::Reading,
+                "write" => Accesso::Writing,
+                "readwrite" => Accesso::ReadingWriting,
+                other_item => {
+                    return Err(ErrorReader::ValueInvalid {
+                        attribute_field: "access",
+                        input_value: other_item.to_string(),
+                    });
+                }
+            };
+            let signature = required_item(accessible_label, "property", "type")?.to_string();
+            interface.properties.push(Property {
+                object_name,
+                signature,
+                access_path,
+                details: None,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn append_argument(
+    accessible_label: &Caption,
+    in_method: bool,
+    interface: &mut Interface,
+) -> Result<(), ErrorReader> {
+    let signature = required_item(accessible_label, "arg", "type")?.to_string();
+    // For signals the default direction is output; for methods, input.
+    let direction_value = match accessible_label.attribute_field("direction") {
+        Some("in") => Direction::Input,
+        None if in_method => Direction::Input,
+        Some("out") | None => Direction::Output,
+        Some(other_item) => {
+            return Err(ErrorReader::ValueInvalid {
+                attribute_field: "direction",
+                input_value: other_item.to_string(),
+            });
+        }
+    };
+    let argument = Argument {
+        object_name: accessible_label.attribute_field("name").map(str::to_string),
+        signature,
+        direction_value,
+    };
+    let listing = if in_method {
+        interface.methods.last_mut().map(|m| &mut m.call_arguments)
+    } else {
+        interface.signals.last_mut().map(|s| &mut s.call_arguments)
+    };
+    listing
+        .ok_or_else(|| outside_of_place(accessible_label))?
+        .push(argument);
+    Ok(())
+}

@@ -1,0 +1,80 @@
+#!/bin/sh
+# f06.030 and f06.031: bus round trips per focus, hits of the mirror and of the key to first sound,
+# by toolkit, with blindtext and with orca in the same run. Linux only.
+#
+# uso: scripts/measure-toolkit-round-trips.sh DIRECTORIO [--toolkits "gtk3 gtk4 qt firefox chromium"]
+#        [--recorridos "tab flecha"] [--sujetos "blindtext orca"] [--teclas N] [--intervalo-ms MS]
+#        [--binario RUTA]
+#
+# routes: tab (12 buttons, the virtual keyboard sends Tab) and arrow (list of 40 rows, down arrow).
+# The application is `scripts/application-toolkit.py` (gtk3, gtk4, qt) or a page written by
+# `scripts/toolkit-page.py` in firefox or chromium (only one at a time: the VM has 3 GiB). Each
+# combination is one run of `scripts/measure-external-focus.sh` with --aplicacion, and leaves
+# DIRECTORIO/TOOLKIT-RECORRIDO-SUJETO.{interno,teclas,tramos,notas,...}. A failing run is noted in
+# DIRECTORIO/fallos.txt and does not stop the others. Each run takes the VM's lock on its own (the
+# whole script is not wrapped).
+
+set -u
+
+directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory=${1:-}
+[ -n "$directory" ] || { sed -n '2,15p' "$0"; exit 2; }
+shift || true
+toolkits="gtk3 gtk4 qt firefox chromium"
+traversals="tab flecha"
+subjects="blindtext orca"
+keycaps=12
+interval=6000
+binary=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --toolkits) toolkits=$2; shift 2 ;;
+    --recorridos) traversals=$2; shift 2 ;;
+    --sujetos) subjects=$2; shift 2 ;;
+    --teclas) keycaps=$2; shift 2 ;;
+    --intervalo-ms) interval=$2; shift 2 ;;
+    --binario) binary=$2; shift 2 ;;
+    *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
+  esac
+done
+[ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
+[ -n "$binary" ] || binary="$directory_script/../target/release/blindtext"
+mkdir -p "$directory" || exit 2
+directory=$(CDPATH= cd -- "$directory" && pwd)
+pages=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-paginas.XXXXXX") || exit 2
+trap 'rm -rf "$pages"' 0
+
+for toolkit in $toolkits; do
+  for traversal in $traversals; do
+    case "$traversal" in tab) operation_mode=controles ;; flecha) operation_mode=lista ;; *) echo "error: recorrido $traversal" >&2; exit 2 ;; esac
+    case "$toolkit" in
+      gtk3 | gtk4 | qt)
+        reader_command="QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 QT_QPA_PLATFORM=wayland exec python3 $directory_script/application-toolkit.py $toolkit $operation_mode 1000" ;;
+      firefox | chromium)
+        python3 "$directory_script/toolkit-page.py" "$operation_mode" "$pages/$operation_mode.html" || exit 2
+        if [ "$toolkit" = firefox ]; then
+          reader_command="GNOME_ACCESSIBILITY=1 MOZ_ENABLE_WAYLAND=1; perfil=$pages/perfil-ff-\$\$; mkdir -p \$perfil; export GNOME_ACCESSIBILITY MOZ_ENABLE_WAYLAND; exec firefox-esr --no-remote --kiosk --profile \$perfil file://$pages/$operation_mode.html"
+        else
+          reader_command="exec chromium --ozone-platform=wayland --force-renderer-accessibility --user-data-dir=$pages/perfil-ch-\$\$ --no-first-run --no-default-browser-check --disable-gpu --kiosk file://$pages/$operation_mode.html"
+        fi ;;
+      *) echo "error: toolkit $toolkit" >&2; exit 2 ;;
+    esac
+    for subject in $subjects; do
+      object_name="$toolkit-$traversal-$subject"
+      echo "== $object_name $(date -Is)"
+      # mutter's virtual keyboard sometimes does not open under load: it is repeated up to three
+      # times.
+      for attempt in 1 2 3; do
+        flock -o "$HOME/verificar.cerrojo" nice -n 19 timeout 600 "$directory_script/measure-external-focus.sh" --sujeto "$subject" --escenario "$traversal" \
+          --eventos "$keycaps" --intervalo-teclas-ms "$interval" --binario "$binary" \
+          --aplicacion "$reader_command" --salida "$directory/$object_name" >"$directory/$object_name.salida" 2>&1
+        current_status=$?
+        [ "$current_status" -ne 0 ] && grep -q "no se pudo abrir el teclado virtual" "$directory/$object_name.salida" && continue
+        break
+      done
+      [ "$current_status" -eq 0 ] || echo "$object_name: falló con código $current_status (intentos: $attempt)" >>"$directory/fallos.txt"
+      # no browser or application from the run should be left behind (the VM is small).
+      sleep 3
+    done
+  done
+done

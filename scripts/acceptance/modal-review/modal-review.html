@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Modal web review</title>
+<button id="open" autofocus>Open review dialog</button>
+<h2>Before the dialog</h2>
+<div id="dialog" role="dialog" aria-modal="true" aria-labelledby="heading" hidden>
+  <h2 id="heading">Dialog heading</h2>
+  <button id="close">Close review dialog</button>
+</div>
+<h2>Outside the dialog</h2>
+<script>
+const dialog = document.getElementById("dialog");
+const open = document.getElementById("open");
+const close = document.getElementById("close");
+
+// Move real focus into the modal when it opens.
+open.addEventListener("click", () => {
+  dialog.hidden = false;
+  close.focus();
+});
+
+// Restore the invoking button on cancellation.
+dialog.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  dialog.hidden = true;
+  open.focus();
+});
+</script>
+</html>

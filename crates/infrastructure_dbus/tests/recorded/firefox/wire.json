@@ -1,0 +1,28 @@
+{
+  "provider": "firefox",
+  "profile": "insert",
+  "sender": ":1.6",
+  "root": "/org/a11y/atspi/accessible/root",
+  "messages": [
+    {
+      "file": "registration.dbus",
+      "bytes": 216,
+      "sha256": "068b8a057967d00f136b5c24a48e576457e1eeeb68684634cb629a7959fc968f",
+      "interface": "org.a11y.atspi.Socket",
+      "member": "Embed",
+      "signature": "(so)",
+      "path": "/org/a11y/atspi/accessible/root",
+      "body": "((':1.6', objectpath '/org/a11y/atspi/accessible/root'),)"
+    },
+    {
+      "file": "focus.dbus",
+      "bytes": 184,
+      "sha256": "db57a03683d0bb36a714c2c6fe291f767fcbaf9965ef031d392635b2a3263e8b",
+      "interface": "org.a11y.atspi.Event.Object",
+      "member": "StateChanged",
+      "signature": "siiva{sv}",
+      "path": "/org/a11y/atspi/accessible/25",
+      "body": "('focused', 1, 0, <0>, @a{sv} {})"
+    }
+  ]
+}

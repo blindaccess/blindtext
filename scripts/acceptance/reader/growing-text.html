@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Growing texts</title>
+<button autofocus>Start</button>
+<ul id="list" role="log"></ul>
+<ul id="plain" role="log" style="list-style: none"></ul>
+<div id="divs" role="log"></div>
+<div id="lines" aria-live="polite"></div>
+<div role="log"><p id="answer"></p></div>
+<p id="count" aria-live="polite"></p>
+<script>
+const byId = id => document.getElementById(id);
+const later = (seconds, action) => setTimeout(action, 9000 + seconds * 1000);
+function add(parent, tag, text) { const item = document.createElement(tag); item.textContent = text; byId(parent).append(item); }
+// Three messages in each kind of log, one every two seconds.
+["one", "two", "three"].forEach((word, index) => {
+  later(index * 2, () => add("list", "li", "List " + word));
+  later(7 + index * 1.6, () => add("plain", "li", "Clean " + word));
+  later(14 + index * 2, () => add("divs", "div", "Block " + word));
+  later(21 + index * 2, () => { byId("lines").append("Line " + word); byId("lines").append(document.createElement("br")); });
+});
+// An answer that grows by pieces, which cut its words.
+const pieces = ["The tra", "in leaves", " at ", "nine and ", "arrives at mid", "day. ", "Free se", "ats left."];
+pieces.forEach((piece, index) => later(28 + index * 0.3, () => { byId("answer").textContent += piece; }));
+// A number that grows, and a text that grows after a long pause.
+later(34, () => { byId("count").textContent = "Seats: 1"; });
+later(37, () => { byId("count").textContent = "Seats: 10"; });
+later(42, () => { byId("count").textContent = "Seats: 10 left"; });
+</script>
+</html>

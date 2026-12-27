@@ -1,0 +1,95 @@
+"""Checks the OpenVINO installer without network: version pair, chosen files and failures."""
+
+import contextlib
+import hashlib
+import io
+import os
+import runpy
+import stat
+import tempfile
+import time
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+
+MAIN = runpy.run_path(str(Path(__file__).with_name("install-openvino.py")))["main"]
+SETTINGS = MAIN.__globals__
+RUNTIME = b"runtime"
+
+
+class InstallOpenvinoTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="openvino-tests.")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.wheel = self.root / next(iter(SETTINGS["WHEELS"]))
+        self.libraries = self.root / "libraries"
+        self.libraries.mkdir()
+        (self.libraries / "libonnxruntime.so").write_bytes(RUNTIME)
+
+    # Build a wheel with the given members and pin its identity.
+    def install(self, members):
+        with zipfile.ZipFile(self.wheel, "w") as wheel:
+            for name in members:
+                member = zipfile.ZipInfo(name)
+                member.create_system = 3
+                member.external_attr = (stat.S_IFREG | 0o644) << 16
+                wheel.writestr(member, name.encode())
+        data = self.wheel.read_bytes()
+        identity = SETTINGS["IdentityWheel"](len(data), hashlib.sha256(data).hexdigest())
+        output = io.StringIO()
+        with (
+            patch.dict(SETTINGS["WHEELS"], {self.wheel.name: identity}),
+            patch.dict(SETTINGS, RUNTIME_SHA256=hashlib.sha256(RUNTIME).hexdigest()),
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(output),
+        ):
+            code = MAIN([str(self.wheel), "--libraries", str(self.libraries)])
+        return code, output.getvalue()
+
+    def check_nothing_installed(self):
+        self.assertFalse((self.libraries / "openvino").exists())
+
+    def test_installs_only_the_chosen_files(self):
+        code, output = self.install([*SETTINGS["FILES"], "../escape", "onnxruntime_ep_openvino/x"])
+        self.assertEqual(code, 0, output)
+        installed = {path.name for path in (self.libraries / "openvino").iterdir()}
+        self.assertEqual(installed, {Path(name).name for name in SETTINGS["FILES"]})
+
+    def test_rejects_another_runtime_version(self):
+        (self.libraries / "libonnxruntime.so").write_bytes(b"other")
+        code, output = self.install(SETTINGS["FILES"])
+        self.assertEqual(code, 1)
+        self.assertIn("es otra versión", output)
+        self.check_nothing_installed()
+
+    # A pipe that nobody writes is refused at once.
+    def test_a_pipe_does_not_hold_the_installer(self):
+        runtime = self.libraries / "libonnxruntime.so"
+        runtime.unlink()
+        os.mkfifo(runtime)
+        start = time.monotonic()
+        code, output = self.install(SETTINGS["FILES"])
+        self.assertEqual(code, 1)
+        self.assertIn("otra versión", output)
+        self.assertLess(time.monotonic() - start, 5)
+        self.check_nothing_installed()
+
+    def test_rejects_a_missing_runtime(self):
+        (self.libraries / "libonnxruntime.so").unlink()
+        code, output = self.install(SETTINGS["FILES"])
+        self.assertEqual(code, 1)
+        self.assertIn("Falta ONNX Runtime", output)
+        self.check_nothing_installed()
+
+    def test_rejects_an_incomplete_wheel(self):
+        code, output = self.install(SETTINGS["FILES"][:-1])
+        self.assertEqual(code, 1)
+        self.assertIn(SETTINGS["FILES"][-1], output)
+        self.check_nothing_installed()
+
+
+if __name__ == "__main__":
+    unittest.main()

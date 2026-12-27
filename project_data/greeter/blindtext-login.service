@@ -1,0 +1,11 @@
+[Unit]
+Description=BlindText on the SDDM login screen
+ConditionUser=sddm
+
+[Service]
+ExecStart=/usr/local/libexec/blindtext-login/login-reader.sh --watch-sddm
+Restart=on-failure
+TimeoutStopSec=3s
+
+[Install]
+WantedBy=default.target

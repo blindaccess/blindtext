@@ -1,0 +1,334 @@
+//! The order in which a selection is read through the objects of an editor.
+//!
+//! The text of an object has a mark in the place of each object inside it, and each of them knows
+//! which part of its own text is selected. Nothing here talks to the application.
+
+use std::fmt::Write as _;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use domain::{RangeText, SelectedParts, TextFixed};
+
+use super::super::{CAPACITY_REFERENCE, OBJECT_REPLACEMENT};
+use crate::batch::IndexLink;
+use crate::mirror::Question;
+
+/// What stands for an object whose text cannot be read.
+const UNREADABLE: &str = "\u{fffc}";
+const MAXIMUM_LEVELS: usize = 8;
+/// Characters of one object that are asked at once.
+const PIECE: usize = 1024;
+
+/// How a selection that goes into objects differs from the one that was remembered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionDifference {
+    Characters {
+        added: usize,
+        withdrawn: usize,
+    },
+    /// It has more than what can be followed.
+    TooLong,
+}
+
+/// The selected part of an object that stands in the place of a mark.
+pub(super) struct Selected<'a> {
+    pub(super) path: &'a str,
+    pub(super) range: RangeText,
+    /// Whether it is a line of its own.
+    pub(super) is_block: bool,
+    /// The question that gave its role, which is not to change while it is read.
+    pub(super) role: Option<Question>,
+}
+
+/// An object whose selected text is being read.
+struct Level {
+    path: TextFixed<CAPACITY_REFERENCE>,
+    start: usize,
+    /// What is left of its selected text.
+    next: usize,
+    end: usize,
+    /// Marks that come one after the other from there.
+    marks: usize,
+    /// The next object, among those that its text has.
+    link: Option<IndexLink>,
+    /// Whether the text that follows it goes in another line.
+    is_block: bool,
+    role: Option<Question>,
+}
+
+/// What the walk has to ask to go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Need {
+    Text(RangeText),
+    /// The object of the mark in this place.
+    Object(usize),
+    Nothing,
+}
+
+/// Follows the objects of a selection and compares it with the one before.
+pub(super) struct Walk {
+    levels: Vec<Level>,
+    found: SelectedParts,
+    known: SelectedParts,
+    /// Characters that were not selected before, and characters that already were.
+    added: usize,
+    kept: usize,
+    has_objects: bool,
+    /// Whether the known selection goes into objects.
+    pub(super) is_inside: bool,
+    /// The range of the focus to compare with, if the known selection has no objects.
+    pub(super) plain: Option<RangeText>,
+}
+
+impl Walk {
+    pub(super) fn new_item() -> Self {
+        Self {
+            levels: Vec::with_capacity(MAXIMUM_LEVELS),
+            found: SelectedParts::new_item(),
+            known: SelectedParts::new_item(),
+            added: 0,
+            kept: 0,
+            has_objects: false,
+            is_inside: false,
+            plain: None,
+        }
+    }
+
+    // Start with the selected part of the focus.
+    pub(super) fn begin(&mut self, path: &str, range: RangeText) {
+        self.levels.clear();
+        self.found.clear();
+        (self.added, self.kept, self.has_objects) = (0, 0, false);
+        if !self.is_inside {
+            self.known.clear();
+            if let Some(plain) = self.plain {
+                self.known.add(identity(path), plain);
+            }
+        }
+        self.push(&Selected {
+            path,
+            range,
+            is_block: false,
+            role: None,
+        });
+    }
+
+    fn push(&mut self, object: &Selected<'_>) {
+        let mut level = Level {
+            path: TextFixed::new_item(),
+            start: object.range.startup_state(),
+            next: object.range.startup_state(),
+            end: object.range.end_point(),
+            marks: 0,
+            link: None,
+            is_block: object.is_block,
+            role: object.role,
+        };
+        let _ = level.path.write_str(object.path);
+        self.levels.push(level);
+    }
+
+    // The objects inside the focus that are being read, with the question that gave their role.
+    pub(super) fn roles(&self) -> impl Iterator<Item = (Question, &str)> {
+        self.levels
+            .iter()
+            .filter_map(|level| Some((level.role?, level.path.as_str())))
+    }
+
+    // The object that is being read.
+    pub(super) fn path(&self) -> &str {
+        self.levels.last().map_or("", |level| level.path.as_str())
+    }
+
+    // The number of the next object in it, if one before it was already found.
+    pub(super) fn link(&self) -> Option<IndexLink> {
+        self.levels.last().and_then(|level| level.link)
+    }
+
+    // Leave the objects that have no more text, and tell what to ask.
+    pub(super) fn need<const N: usize>(&mut self, out: &mut TextFixed<N>) -> Need {
+        if !self.found.is_complete() {
+            // There are too many objects to follow, so the rest would change nothing.
+            self.levels.clear();
+        }
+        while let Some(level) = self.levels.last() {
+            if level.next < level.end {
+                if level.marks > 0 {
+                    return Need::Object(level.next);
+                }
+                let end = level.end.min(level.next + PIECE);
+                return RangeText::new_item(level.next, end, end).map_or(Need::Nothing, Need::Text);
+            }
+            let is_block = level.is_block;
+            self.levels.pop();
+            self.pass_mark(is_block, out);
+        }
+        Need::Nothing
+    }
+
+    // Take the text up to its first mark, and count the marks that come one after the other.
+    pub(super) fn take_text<const N: usize>(&mut self, text: &str, out: &mut TextFixed<N>) {
+        let is_inner = self.levels.len() > 1;
+        let Some(level) = self.levels.last_mut() else {
+            return;
+        };
+        if text.is_empty() && is_inner && level.next == level.start {
+            // The object gave nothing of the text that it says to have, so its mark stays.
+            self.levels.pop();
+            self.pass_unreadable(out);
+            return;
+        }
+        let (object, start) = (identity(level.path.as_str()), level.next);
+        let text = first_characters(text, level.end - start);
+        let (before, rest) = text.split_at(text.find(OBJECT_REPLACEMENT).unwrap_or(text.len()));
+        let is_mark = |character: &char| *character == OBJECT_REPLACEMENT;
+        level.marks = rest.chars().take_while(is_mark).count();
+        level.next = start + before.chars().count();
+        if text.is_empty() {
+            // The object has less text than what it said.
+            level.next = level.end;
+        }
+        self.compare(object, start, before, out);
+    }
+
+    // Read the selected part of the object of the mark, or go on if it has none.
+    pub(super) fn enter<const N: usize>(&mut self, object: &Selected<'_>, out: &mut TextFixed<N>) {
+        self.has_objects = true;
+        if object.range.is_empty_value() {
+            self.pass_mark(object.is_block, out);
+        } else if self.levels.len() < MAXIMUM_LEVELS {
+            self.push(object);
+        } else {
+            self.pass_unreadable(out);
+        }
+    }
+
+    // Keep the number of the object of the mark, which tells that of the next one.
+    pub(super) fn note_link(&mut self, link: Option<IndexLink>) {
+        if let Some(level) = self.levels.last_mut() {
+            level.link = link;
+        }
+    }
+
+    // Go on after an object. If more text follows it, that text is in another line.
+    fn pass_mark<const N: usize>(&mut self, is_block: bool, out: &mut TextFixed<N>) {
+        if let Some((object, place, is_last)) = self.pass()
+            && is_block
+            && !is_last
+        {
+            self.compare(object, place, "\n", out);
+        }
+    }
+
+    // An object whose text cannot be read counts as one character, and its mark stays.
+    pub(super) fn pass_unreadable<const N: usize>(&mut self, out: &mut TextFixed<N>) {
+        self.has_objects = true;
+        if let Some((object, place, _)) = self.pass() {
+            self.compare(object, place, UNREADABLE, out);
+        }
+    }
+
+    // Leave the mark behind. Give its object, its place and whether the selection ends there.
+    fn pass(&mut self) -> Option<(u64, usize, bool)> {
+        let level = self.levels.last_mut()?;
+        let place = level.next;
+        level.next += 1;
+        level.marks = level.marks.saturating_sub(1);
+        level.link = level.link.and_then(IndexLink::following);
+        Some((
+            identity(level.path.as_str()),
+            place,
+            level.next >= level.end,
+        ))
+    }
+
+    // Write the characters that were not selected before.
+    fn compare<const N: usize>(
+        &mut self,
+        object: u64,
+        start: usize,
+        text: &str,
+        out: &mut TextFixed<N>,
+    ) {
+        let mut end = start;
+        for character in text.chars() {
+            if self.count(object, end) && !out.trimmed() {
+                let _ = out.write_char(character);
+            }
+            end += 1;
+        }
+        self.note(object, start, end);
+    }
+
+    // Count one character, and tell whether it is new.
+    fn count(&mut self, object: u64, place: usize) -> bool {
+        let is_known = self.known.has(object, place);
+        if is_known {
+            self.kept += 1;
+        } else {
+            self.added += 1;
+        }
+        !is_known
+    }
+
+    fn note(&mut self, object: u64, start: usize, end: usize) {
+        if let Ok(range) = RangeText::new_item(start, end, end) {
+            self.found.add(object, range);
+        }
+    }
+
+    // Stop before the end, and say so.
+    pub(super) fn give_up(&mut self) {
+        self.levels.clear();
+        self.has_objects = true;
+        self.found.give_up();
+    }
+
+    pub(super) fn difference(&self) -> SelectionDifference {
+        if self.found.is_complete() {
+            SelectionDifference::Characters {
+                added: self.added,
+                withdrawn: self.known.total().saturating_sub(self.kept),
+            }
+        } else {
+            SelectionDifference::TooLong
+        }
+    }
+
+    // Characters that were selected, unless there were too many to follow.
+    pub(super) fn known_total(&self) -> Option<usize> {
+        (self.is_inside && self.known.is_complete()).then(|| self.known.total())
+    }
+
+    // Compare the next selection with this one. Of one that is too long nothing is known.
+    pub(super) fn remember(&mut self) {
+        std::mem::swap(&mut self.known, &mut self.found);
+        self.is_inside = self.has_objects;
+        if !self.known.is_complete() {
+            self.known.clear();
+            self.known.give_up();
+        }
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.known.clear();
+        self.is_inside = false;
+        self.plain = None;
+    }
+}
+
+// The beginning of a text, up to a number of characters.
+fn first_characters(text: &str, count: usize) -> &str {
+    text.char_indices()
+        .nth(count)
+        .map_or(text, |(end, _)| &text[..end])
+}
+
+// A number for the path of an object.
+fn identity(path: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod test_suite;

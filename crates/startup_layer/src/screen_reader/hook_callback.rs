@@ -1,0 +1,150 @@
+//! What the reader's run reports to whoever composes it: on starting and on closing.
+//!
+//! The real reader prints nothing: it uses [`GanchoLector`], which only says "Lector activo". The
+//! diagnostic uses its own hook to print the lines and the report on closing.
+
+use concurrency::ReaderMarks;
+use ffi_pipewire::{ErrorStream, TimeOutput};
+use infrastructure_atspi::access_path::SummaryDeregistration;
+use infrastructure_atspi::service::ErrorService;
+use infrastructure_audio::CutsAudio;
+use messages::screen_reader::{MissingVoice, ReaderAnnouncement};
+
+use super::Outcome;
+use super::affinity::SchedulingApplied;
+use super::audio_counters::SnapshotAudio;
+use super::event_loop::{Counters, SamplesWake};
+use super::journal::Log;
+use super::policy::PolicyCallback;
+use super::speech_output::SpeechOutput;
+
+/// Everything the hook receives on closing: what was said, the marks, the counts, the audio, and
+/// what the bus replied on deregistering.
+pub struct ShutdownData<'a, 'b, 'l> {
+    pub journal: &'a Log,
+    pub wakeups: &'a SamplesWake,
+    pub counters: Counters,
+    pub readers: &'b mut [&'l mut ReaderMarks],
+    pub audio: ShutdownAudio,
+    pub unregistration: Result<SummaryDeregistration, ErrorService>,
+}
+
+/// The audio counts on closing and their time, queried before closing the flow.
+pub struct ShutdownAudio {
+    pub counted: SnapshotAudio,
+    pub cuts: CutsAudio,
+    pub policy: Option<PolicyCallback>,
+    pub requested_entry: (u32, u32),
+    pub time_elapsed: Result<TimeOutput, ErrorStream>,
+}
+
+// Preserve the startup notices until a recovery attempt finishes.
+pub(super) struct StartupGreeting {
+    pub recover_first: bool,
+    pub scheduling: SchedulingApplied,
+    pub policy: Option<PolicyCallback>,
+    pub keyboard_foreign: bool,
+    pub notice_speech: Option<MissingVoice>,
+}
+
+impl StartupGreeting {
+    // Deliver the ordinary startup greeting.
+    pub(super) fn greet(&self, hook: &mut dyn Hook, voice: &mut SpeechOutput) -> Outcome {
+        hook.begin_state(
+            voice,
+            self.scheduling,
+            self.policy,
+            self.keyboard_foreign,
+            self.notice_speech,
+        )
+    }
+}
+
+/// The reader run's notices.
+pub trait Hook {
+    // Keep diagnostic startup output and warnings ahead of focus recovery.
+    fn allows_focus_recovery(&self) -> bool {
+        false
+    }
+
+    /// When the reader is mounted, with the audio running and its policy: here "Lector activo" is
+    /// said, before discovering the bus applications.
+    ///
+    /// # Errors
+    /// Fails the writing of whoever prints, or the voice speaking.
+    fn begin_state(
+        &mut self,
+        voice: &mut SpeechOutput,
+        scheduling: SchedulingApplied,
+        policy: Option<PolicyCallback>,
+        keyboard_foreign: bool,
+        notice_speech: Option<MissingVoice>,
+    ) -> Outcome;
+
+    /// On closing, with everything closed except the bus: what was said, the marks, the counts and
+    /// the audio.
+    ///
+    /// # Errors
+    /// Fails the writing of whoever prints.
+    fn shut(&mut self, project_data: ShutdownData<'_, '_, '_>) -> Outcome;
+}
+
+/// The real reader's hook: says "Lector activo" on starting (with the preferences file notice if
+/// there is one) and prints nothing.
+pub struct HookReader {
+    pub greeting_state: super::Greeting,
+}
+
+impl Hook for HookReader {
+    // Keep the invalid-configuration warning when preferences need attention.
+    fn allows_focus_recovery(&self) -> bool {
+        self.greeting_state == super::Greeting::Normal
+    }
+
+    fn begin_state(
+        &mut self,
+        voice: &mut SpeechOutput,
+        _scheduling: SchedulingApplied,
+        _policy: Option<PolicyCallback>,
+        keyboard_foreign: bool,
+        notice_speech: Option<MissingVoice>,
+    ) -> Outcome {
+        // f08.002: if another reader has the keyboard monitor, instead of the greeting it announces
+        // how to recover it; the rest of the message (silence, restart) is said by the same phrase.
+        let phrase = match (keyboard_foreign, notice_speech, self.greeting_state) {
+            (true, _, _) => ReaderAnnouncement::KeyboardOccupied,
+            (false, Some(voice), _) => ReaderAnnouncement::MissingVoice(voice),
+            (false, None, super::Greeting::Normal) => ReaderAnnouncement::Active,
+            (false, None, super::Greeting::WithNoticeOfConfiguration) => {
+                ReaderAnnouncement::InvalidConfiguration
+            }
+        };
+        voice.say(phrase.text(voice.language()))?;
+        // f08.002: with the keyboard in another reader's hands, blindtext stays quiet: if it spoke,
+        // the user would hear the same thing twice. The voice has already said the notice and
+        // nothing else is queued.
+        if keyboard_foreign {
+            voice.mute_audio();
+        }
+        Ok(())
+    }
+
+    fn shut(&mut self, project_data: ShutdownData<'_, '_, '_>) -> Outcome {
+        // f11.021 test: with `BLINDTEXT_REGISTRAR_DICHOS` set, what was said is dumped to that
+        // file, one line per phrase with its cause; off by default.
+        if let Some(file_path) = std::env::var_os("BLINDTEXT_REGISTRAR_DICHOS") {
+            use std::io::Write as _;
+            let mut sayings = Vec::new();
+            for declared_value in project_data.journal.sayings() {
+                writeln!(
+                    sayings,
+                    "{}\t{}",
+                    declared_value.cause, declared_value.phrase
+                )?;
+            }
+            // Whatever is in its place, the end of the reader never waits for it.
+            ffi_linux::replace_private(std::path::Path::new(&file_path), &sayings)?;
+        }
+        Ok(())
+    }
+}

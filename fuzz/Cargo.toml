@@ -1,0 +1,22 @@
+[package]
+name = "blindtext-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+infrastructure_dbus = { path = "../crates/infrastructure_dbus" }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "dbus_decoder"
+path = "fuzz_targets/dbus_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

@@ -1,0 +1,197 @@
+# f31: preferencias
+
+objetivo: cubrir cada preferencia de orca, y sumar las propias de latencia y hardware.
+
+crates: `infraestructura_configuracion`, `presentacion`.
+
+depende de: f20.
+
+terminado cuando: cada clave existe en toml, se cambia hablando y se cambia por comandos.
+
+cantidad de puntos: 183.
+
+## puntos
+
+- f31.001: definir el formato toml de configuración en `~/.config/blindtext/`.
+- f31.002: implementar perfiles.
+- f31.003: implementar ajustes por aplicación.
+- f31.004: implementar el modo de preferencias hablado, según la decisión d16.
+- f31.005: implementar `blindtext config ver`, `blindtext config poner` y `blindtext config lista`.
+- f31.006: recargar la configuración en vivo, con `Type=notify-reload`.
+- f31.007: implementar respaldo y restauración.
+- f31.008: implementar edición de atajos.
+- f31.009: implementar edición del diccionario de pronunciación.
+- f31.010: agregar preferencias propias: voz por contexto, dispositivo de inferencia, salida despierta, especulación, tamaño de cuanto y pausa máxima entre segmentos (por omisión 60 ms, elegida de oído por el usuario el 2026-11-20; hoy `--pausa-maxima-ms`, decisión 0059).
+- f31.011: portar `org.gnome.Orca.Braille` clave `braille-progress-bar-updates`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.012: portar `org.gnome.Orca.Braille` clave `computer-braille-at-cursor`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.013: portar `org.gnome.Orca.Braille` clave `contracted-braille`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.014: portar `org.gnome.Orca.Braille` clave `contraction-table`, tipo s, por defecto '', al toml, al modo hablado y a `blindtext config`.
+- f31.015: portar `org.gnome.Orca.Braille` clave `display-ancestors`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.016: portar `org.gnome.Orca.Braille` clave `enabled`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.017: portar `org.gnome.Orca.Braille` clave `end-of-line-indicator`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.018: portar `org.gnome.Orca.Braille` clave `flash-message-duration`, tipo i, por defecto 5000, al toml, al modo hablado y a `blindtext config`.
+- f31.019: portar `org.gnome.Orca.Braille` clave `flash-messages`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.020: portar `org.gnome.Orca.Braille` clave `flash-messages-detailed`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.021: portar `org.gnome.Orca.Braille` clave `flash-messages-persistent`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.022: portar `org.gnome.Orca.Braille` clave `link-indicator`, tipo enum BrailleIndicator, por defecto 'dots78', al toml, al modo hablado y a `blindtext config`.
+- f31.023: evaluar `org.gnome.Orca.Braille` clave `monitor-background`, tipo s, por defecto '#ffffff': es del monitor visual y puede no aplicar.
+- f31.024: evaluar `org.gnome.Orca.Braille` clave `monitor-cell-count`, tipo i, por defecto 32: es del monitor visual y puede no aplicar.
+- f31.025: evaluar `org.gnome.Orca.Braille` clave `monitor-foreground`, tipo s, por defecto '#000000': es del monitor visual y puede no aplicar.
+- f31.026: evaluar `org.gnome.Orca.Braille` clave `monitor-show-dots`, tipo b, por defecto false: es del monitor visual y puede no aplicar.
+- f31.027: portar `org.gnome.Orca.Braille` clave `present-mnemonics`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.028: portar `org.gnome.Orca.Braille` clave `progress-bar-braille-interval`, tipo i, por defecto 10, al toml, al modo hablado y a `blindtext config`.
+- f31.029: portar `org.gnome.Orca.Braille` clave `progress-bar-braille-verbosity`, tipo enum ProgressBarVerbosity, por defecto 'application', al toml, al modo hablado y a `blindtext config`.
+- f31.030: portar `org.gnome.Orca.Braille` clave `rolename-style`, tipo enum VerbosityLevel, por defecto 'verbose', al toml, al modo hablado y a `blindtext config`.
+- f31.031: portar `org.gnome.Orca.Braille` clave `selector-indicator`, tipo enum BrailleIndicator, por defecto 'dots78', al toml, al modo hablado y a `blindtext config`.
+- f31.032: portar `org.gnome.Orca.Braille` clave `text-attributes-indicator`, tipo enum BrailleIndicator, por defecto 'none', al toml, al modo hablado y a `blindtext config`.
+- f31.033: portar `org.gnome.Orca.Braille` clave `verbosity-level`, tipo enum VerbosityLevel, por defecto 'verbose', al toml, al modo hablado y a `blindtext config`.
+- f31.034: portar `org.gnome.Orca.Braille` clave `word-wrap`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.035: portar `org.gnome.Orca.CaretNavigation` clave `enabled`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.036: portar `org.gnome.Orca.CaretNavigation` clave `layout-mode`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.037: portar `org.gnome.Orca.CaretNavigation` clave `triggers-focus-mode`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.038: portar `org.gnome.Orca.Chat` clave `announce-buddy-typing`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.039: portar `org.gnome.Orca.Chat` clave `message-verbosity`, tipo enum ChatMessageVerbosity, por defecto 'all', al toml, al modo hablado y a `blindtext config`.
+- f31.040: portar `org.gnome.Orca.Chat` clave `room-histories`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.041: portar `org.gnome.Orca.Chat` clave `speak-room-name`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.042: portar `org.gnome.Orca.Chat` clave `speak-room-name-last`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.043: portar `org.gnome.Orca.Document` clave `auto-sticky-focus-mode`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.044: portar `org.gnome.Orca.Document` clave `find-results-minimum-length`, tipo i, por defecto 4, al toml, al modo hablado y a `blindtext config`.
+- f31.045: portar `org.gnome.Orca.Document` clave `find-results-verbosity`, tipo enum FindResultsVerbosity, por defecto 'all', al toml, al modo hablado y a `blindtext config`.
+- f31.046: portar `org.gnome.Orca.Document` clave `native-nav-triggers-focus-mode`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.047: portar `org.gnome.Orca.Document` clave `page-summary-on-load`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.048: portar `org.gnome.Orca.Document` clave `say-all-on-load`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.049: portar `org.gnome.Orca.Extensions` clave `approved-user-extensions`, tipo a{ss}, por defecto @a{ss} {}, al toml, al modo hablado y a `blindtext config`.
+- f31.050: portar `org.gnome.Orca.Extensions` clave `disabled-extensions`, tipo as, por defecto @as [], al toml, al modo hablado y a `blindtext config`.
+- f31.051: portar `org.gnome.Orca.Extensions` clave `settings`, tipo a{sv}, por defecto @a{sv} {}, al toml, al modo hablado y a `blindtext config`.
+- f31.052: portar `org.gnome.Orca.FlatReview` clave `display-updates`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.053: portar `org.gnome.Orca.FlatReview` clave `focus-tracking`, tipo enum FocusTracking, por defecto 'auto', al toml, al modo hablado y a `blindtext config`.
+- f31.054: portar `org.gnome.Orca.FlatReview` clave `restricted`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.055: portar `org.gnome.Orca.FlatReview` clave `speak-updates`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.056: portar `org.gnome.Orca.Keybindings` clave `desktop-modifier-keys`, tipo as, por defecto ['Insert', 'KP_Insert'], al toml, al modo hablado y a `blindtext config`.
+- f31.057: portar `org.gnome.Orca.Keybindings` clave `entries`, tipo a{saas}, por defecto @a{saas} {}, al toml, al modo hablado y a `blindtext config`.
+- f31.058: portar `org.gnome.Orca.Keybindings` clave `keyboard-layout`, tipo enum KeyboardLayout, por defecto 'desktop', al toml, al modo hablado y a `blindtext config`.
+- f31.059: portar `org.gnome.Orca.Keybindings` clave `laptop-modifier-keys`, tipo as, por defecto ['Caps_Lock', 'Shift_Lock'], al toml, al modo hablado y a `blindtext config`.
+- f31.060: portar `org.gnome.Orca.LiveRegions` clave `enabled`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.061: portar `org.gnome.Orca.LiveRegions` clave `present-from-inactive-tab`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.062: portar `org.gnome.Orca.MathPresentation` clave `auto-zoom-out`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.063: portar `org.gnome.Orca.MathPresentation` clave `braille-code`, tipo s, por defecto 'Nemeth', al toml, al modo hablado y a `blindtext config`.
+- f31.064: portar `org.gnome.Orca.MathPresentation` clave `braille-nav-highlight`, tipo enum MathBrailleNavHighlight, por defecto 'off', al toml, al modo hablado y a `blindtext config`.
+- f31.065: portar `org.gnome.Orca.MathPresentation` clave `copy-format`, tipo enum MathCopyFormat, por defecto 'mathml', al toml, al modo hablado y a `blindtext config`.
+- f31.066: portar `org.gnome.Orca.MathPresentation` clave `language`, tipo s, por defecto 'Auto', al toml, al modo hablado y a `blindtext config`.
+- f31.067: portar `org.gnome.Orca.MathPresentation` clave `nav-mode`, tipo enum MathNavMode, por defecto 'enhanced', al toml, al modo hablado y a `blindtext config`.
+- f31.068: portar `org.gnome.Orca.MathPresentation` clave `speech-style`, tipo s, por defecto 'ClearSpeak', al toml, al modo hablado y a `blindtext config`.
+- f31.069: portar `org.gnome.Orca.MathPresentation` clave `verbosity`, tipo s, por defecto 'Medium', al toml, al modo hablado y a `blindtext config`.
+- f31.070: portar `org.gnome.Orca.MouseReview` clave `enabled`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.071: portar `org.gnome.Orca.MouseReview` clave `present-tooltips`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.072: portar `org.gnome.Orca.ProfileMetadata` clave `display-name`, tipo s, por defecto '', al toml, al modo hablado y a `blindtext config`.
+- f31.073: portar `org.gnome.Orca.ProfileMetadata` clave `internal-name`, tipo s, por defecto '', al toml, al modo hablado y a `blindtext config`.
+- f31.074: portar `org.gnome.Orca.Pronunciations` clave `entries`, tipo a{ss}, por defecto @a{ss} {}, al toml, al modo hablado y a `blindtext config`.
+- f31.075: portar `org.gnome.Orca.SayAll` clave `announce-article`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.076: portar `org.gnome.Orca.SayAll` clave `announce-blockquote`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.077: portar `org.gnome.Orca.SayAll` clave `announce-code-block`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.078: portar `org.gnome.Orca.SayAll` clave `announce-document`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.079: portar `org.gnome.Orca.SayAll` clave `announce-form`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.080: portar `org.gnome.Orca.SayAll` clave `announce-grouping`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.081: portar `org.gnome.Orca.SayAll` clave `announce-landmark`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.082: portar `org.gnome.Orca.SayAll` clave `announce-list`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.083: portar `org.gnome.Orca.SayAll` clave `announce-table`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.084: portar `org.gnome.Orca.SayAll` clave `announce-tracked-changes`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.085: portar `org.gnome.Orca.SayAll` clave `only-speak-displayed-text`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.086: portar `org.gnome.Orca.SayAll` clave `rewind-and-fast-forward`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.087: portar `org.gnome.Orca.SayAll` clave `structural-navigation`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.088: portar `org.gnome.Orca.SayAll` clave `style`, tipo enum SayAllStyle, por defecto 'sentence', al toml, al modo hablado y a `blindtext config`.
+- f31.089: portar `org.gnome.Orca.SayAll` clave `text-attribute-change-mode`, tipo enum TextAttributeChangeMode, por defecto 'off', al toml, al modo hablado y a `blindtext config`.
+- f31.090: portar `org.gnome.Orca.SleepMode` clave `apps`, tipo as, por defecto @as [], al toml, al modo hablado y a `blindtext config`.
+- f31.091: portar `org.gnome.Orca.Sound` clave `beep-progress-bar-updates`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.092: portar `org.gnome.Orca.Sound` clave `enabled`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.093: portar `org.gnome.Orca.Sound` clave `progress-bar-beep-interval`, tipo i, por defecto 0, al toml, al modo hablado y a `blindtext config`.
+- f31.094: portar `org.gnome.Orca.Sound` clave `progress-bar-beep-verbosity`, tipo enum ProgressBarVerbosity, por defecto 'application', al toml, al modo hablado y a `blindtext config`.
+- f31.095: portar `org.gnome.Orca.Sound` clave `volume`, tipo d, por defecto 0.5, al toml, al modo hablado y a `blindtext config`.
+- f31.096: portar `org.gnome.Orca.Speech` clave `always-announce-selected-range-in-spreadsheet`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.097: portar `org.gnome.Orca.Speech` clave `announce-article`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.098: portar `org.gnome.Orca.Speech` clave `announce-blockquote`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.099: portar `org.gnome.Orca.Speech` clave `announce-cell-coordinates`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.100: portar `org.gnome.Orca.Speech` clave `announce-cell-headers`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.101: portar `org.gnome.Orca.Speech` clave `announce-cell-span`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.102: portar `org.gnome.Orca.Speech` clave `announce-code-block`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.103: portar `org.gnome.Orca.Speech` clave `announce-document`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.104: portar `org.gnome.Orca.Speech` clave `announce-form`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.105: portar `org.gnome.Orca.Speech` clave `announce-grouping`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.106: portar `org.gnome.Orca.Speech` clave `announce-landmark`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.107: portar `org.gnome.Orca.Speech` clave `announce-list`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.108: portar `org.gnome.Orca.Speech` clave `announce-spreadsheet-cell-coordinates`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.109: portar `org.gnome.Orca.Speech` clave `announce-table`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.110: portar `org.gnome.Orca.Speech` clave `announce-tracked-changes`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.111: portar `org.gnome.Orca.Speech` clave `auto-language-switching`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.112: portar `org.gnome.Orca.Speech` clave `auto-language-switching-ui`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.113: portar `org.gnome.Orca.Speech` clave `capitalization-style`, tipo enum CapitalizationStyle, por defecto 'none', al toml, al modo hablado y a `blindtext config`.
+- f31.114: portar `org.gnome.Orca.Speech` clave `enable`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.115: portar `org.gnome.Orca.Speech` clave `insert-pauses-between-utterances`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.116: portar `org.gnome.Orca.Speech` clave `messages-are-detailed`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.117: evaluar `org.gnome.Orca.Speech` clave `monitor-background`, tipo s, por defecto '#000000': es del monitor visual y puede no aplicar.
+- f31.118: evaluar `org.gnome.Orca.Speech` clave `monitor-font-size`, tipo i, por defecto 14: es del monitor visual y puede no aplicar.
+- f31.119: evaluar `org.gnome.Orca.Speech` clave `monitor-foreground`, tipo s, por defecto '#ffffff': es del monitor visual y puede no aplicar.
+- f31.120: portar `org.gnome.Orca.Speech` clave `only-speak-displayed-text`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.121: portar `org.gnome.Orca.Speech` clave `only-switch-configured-languages`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.122: portar `org.gnome.Orca.Speech` clave `progress-bar-speech-interval`, tipo i, por defecto 10, al toml, al modo hablado y a `blindtext config`.
+- f31.123: portar `org.gnome.Orca.Speech` clave `progress-bar-speech-verbosity`, tipo enum ProgressBarVerbosity, por defecto 'application', al toml, al modo hablado y a `blindtext config`.
+- f31.124: portar `org.gnome.Orca.Speech` clave `punctuation-level`, tipo enum PunctuationStyle, por defecto 'most', al toml, al modo hablado y a `blindtext config`.
+- f31.125: portar `org.gnome.Orca.Speech` clave `repeated-character-limit`, tipo i, por defecto 4, al toml, al modo hablado y a `blindtext config`.
+- f31.126: portar `org.gnome.Orca.Speech` clave `speak-blank-lines`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.127: portar `org.gnome.Orca.Speech` clave `speak-description`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.128: portar `org.gnome.Orca.Speech` clave `speak-indentation`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.129: portar `org.gnome.Orca.Speech` clave `speak-indentation-only-if-changed`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.130: portar `org.gnome.Orca.Speech` clave `speak-misspelled-indicator`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.131: portar `org.gnome.Orca.Speech` clave `speak-numbers-as-digits`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.132: portar `org.gnome.Orca.Speech` clave `speak-position-in-set`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.133: portar `org.gnome.Orca.Speech` clave `speak-progress-bar-updates`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.134: portar `org.gnome.Orca.Speech` clave `speak-row-in-document-table`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.135: portar `org.gnome.Orca.Speech` clave `speak-row-in-gui-table`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.136: portar `org.gnome.Orca.Speech` clave `speak-row-in-spreadsheet`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.137: portar `org.gnome.Orca.Speech` clave `speak-text-attribute-changes`, tipo enum TextAttributeChangeMode, por defecto 'off', al toml, al modo hablado y a `blindtext config`.
+- f31.138: portar `org.gnome.Orca.Speech` clave `speak-tutorial-messages`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.139: portar `org.gnome.Orca.Speech` clave `speak-widget-mnemonic`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.140: portar `org.gnome.Orca.Speech` clave `speech-server`, tipo s, por defecto '', al toml, al modo hablado y a `blindtext config`.
+- f31.141: portar `org.gnome.Orca.Speech` clave `speech-server-factory`, tipo s, por defecto 'speechdispatcherfactory', al toml, al modo hablado y a `blindtext config`.
+- f31.142: portar `org.gnome.Orca.Speech` clave `synthesizer`, tipo s, por defecto '', al toml, al modo hablado y a `blindtext config`.
+- f31.143: portar `org.gnome.Orca.Speech` clave `use-color-names`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.144: portar `org.gnome.Orca.Speech` clave `use-pronunciation-dictionary`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.145: portar `org.gnome.Orca.Speech` clave `verbosity-level`, tipo enum VerbosityLevel, por defecto 'verbose', al toml, al modo hablado y a `blindtext config`.
+- f31.146: portar `org.gnome.Orca.Spellcheck` clave `present-context`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.147: portar `org.gnome.Orca.Spellcheck` clave `spell-error`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.148: portar `org.gnome.Orca.Spellcheck` clave `spell-suggestion`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.149: portar `org.gnome.Orca.StructuralNavigation` clave `enabled`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.150: portar `org.gnome.Orca.StructuralNavigation` clave `large-object-text-length`, tipo i, por defecto 75, al toml, al modo hablado y a `blindtext config`.
+- f31.151: portar `org.gnome.Orca.StructuralNavigation` clave `skip-unlabeled-images`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.152: portar `org.gnome.Orca.StructuralNavigation` clave `triggers-focus-mode`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.153: portar `org.gnome.Orca.StructuralNavigation` clave `wraps`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.154: portar `org.gnome.Orca.SystemInformation` clave `date-format`, tipo s, por defecto '%x', al toml, al modo hablado y a `blindtext config`.
+- f31.155: portar `org.gnome.Orca.SystemInformation` clave `time-format`, tipo s, por defecto '%X', al toml, al modo hablado y a `blindtext config`.
+- f31.156: portar `org.gnome.Orca.TableNavigation` clave `enabled`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.157: portar `org.gnome.Orca.TableNavigation` clave `skip-blank-cells`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.158: portar `org.gnome.Orca.TextAttributes` clave `attributes-to-braille`, tipo as, por defecto @as [], al toml, al modo hablado y a `blindtext config`.
+- f31.159: portar `org.gnome.Orca.TextAttributes` clave `attributes-to-speak`, tipo as, por defecto @as [], al toml, al modo hablado y a `blindtext config`.
+- f31.160: portar `org.gnome.Orca.TypingEcho` clave `action-keys`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.161: portar `org.gnome.Orca.TypingEcho` clave `alphabetic-keys`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.162: portar `org.gnome.Orca.TypingEcho` clave `character-echo`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.163: portar `org.gnome.Orca.TypingEcho` clave `diacritical-keys`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.164: portar `org.gnome.Orca.TypingEcho` clave `function-keys`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.165: portar `org.gnome.Orca.TypingEcho` clave `key-echo`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.166: portar `org.gnome.Orca.TypingEcho` clave `modifier-keys`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.167: portar `org.gnome.Orca.TypingEcho` clave `navigation-keys`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.168: portar `org.gnome.Orca.TypingEcho` clave `numeric-keys`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.169: portar `org.gnome.Orca.TypingEcho` clave `punctuation-keys`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.170: portar `org.gnome.Orca.TypingEcho` clave `sentence-echo`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.171: portar `org.gnome.Orca.TypingEcho` clave `space`, tipo b, por defecto true, al toml, al modo hablado y a `blindtext config`.
+- f31.172: portar `org.gnome.Orca.TypingEcho` clave `word-echo`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.173: portar `org.gnome.Orca.Voice` clave `established`, tipo b, por defecto false, al toml, al modo hablado y a `blindtext config`.
+- f31.174: portar `org.gnome.Orca.Voice` clave `family-dialect`, tipo s, por defecto '', al toml, al modo hablado y a `blindtext config`.
+- f31.175: portar `org.gnome.Orca.Voice` clave `family-gender`, tipo s, por defecto '', al toml, al modo hablado y a `blindtext config`.
+- f31.176: portar `org.gnome.Orca.Voice` clave `family-lang`, tipo s, por defecto '', al toml, al modo hablado y a `blindtext config`.
+- f31.177: portar `org.gnome.Orca.Voice` clave `family-name`, tipo s, por defecto '', al toml, al modo hablado y a `blindtext config`.
+- f31.178: portar `org.gnome.Orca.Voice` clave `family-variant`, tipo s, por defecto '', al toml, al modo hablado y a `blindtext config`.
+- f31.179: portar `org.gnome.Orca.Voice` clave `pitch`, tipo d, por defecto 5.0, al toml, al modo hablado y a `blindtext config`.
+- f31.180: portar `org.gnome.Orca.Voice` clave `pitch-range`, tipo d, por defecto 5.0, al toml, al modo hablado y a `blindtext config`.
+- f31.181: portar `org.gnome.Orca.Voice` clave `rate`, tipo i, por defecto 50, al toml, al modo hablado y a `blindtext config`.
+- f31.182: portar `org.gnome.Orca.Voice` clave `volume`, tipo d, por defecto 10.0, al toml, al modo hablado y a `blindtext config`.
+- f31.183: cerrar la fase: correr `scripts/verificar.sh`, autorrevisar con `engineering-principles.md`, correr `scripts/limpiar.sh`, y actualizar `CLAUDE.md` y `docs/plan/estado.md`.

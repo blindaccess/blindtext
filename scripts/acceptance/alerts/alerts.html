@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<title>Banco de alertas</title>
+<button id="trigger">Ejecutar aviso</button>
+<div id="form"><p>Formulario sin avisos.</p></div>
+<div id="errors"></div>
+<div id="lists"></div>
+<p id="places" aria-live="polite">En espera.</p>
+<p id="hidden" role="alert" style="display: none">La contraseña venció.</p>
+<script>
+const element = id => document.getElementById(id);
+const ORDINALS = ["primer", "segundo", "tercer", "cuarto", "quinto", "sexto"];
+
+// Prepare six live regions and six live containers before any change.
+for (const ordinal of ORDINALS) {
+  const error = document.createElement("p");
+  error.setAttribute("aria-live", "polite");
+  error.textContent = "En espera.";
+  element("errors").append(error);
+  const list = document.createElement("div");
+  list.setAttribute("role", "log");
+  element("lists").append(list);
+}
+
+// Add one element with a role and its content to the ordinary container.
+function insert(role, content) {
+  const added = document.createElement("div");
+  if (role) added.setAttribute("role", role);
+  added.innerHTML = content;
+  element("form").append(added);
+}
+
+const actions = [
+  () => insert("alert", "El código no es correcto."),
+  () => insert("alert", '<strong>Error:</strong> falta el <a href="#mail">correo</a>.'),
+  () => insert("", "Texto común que no se anuncia."),
+  () => [...element("errors").children].forEach((error, index) => {
+    error.textContent = `Falta el ${ORDINALS[index]} dato.`;
+  }),
+  () => [...element("lists").children].forEach((list, index) => {
+    const item = document.createElement("p");
+    item.textContent = `Llegó el ${ORDINALS[index]} mensaje.`;
+    list.append(item);
+  }),
+  () => { element("hidden").style.display = "block"; },
+  () => insert("status", "Se guardó el borrador."),
+  () => { element("places").innerHTML = 'Quedan <a href="#places">tres</a> lugares libres.'; },
+];
+
+let next = 0;
+document.addEventListener("keydown", event => {
+  if (event.key !== "F8") return;
+  event.preventDefault();
+  const action = actions[next++];
+  if (action) setTimeout(action, 250);
+});
+</script>
+</html>

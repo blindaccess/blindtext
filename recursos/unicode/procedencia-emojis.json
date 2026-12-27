@@ -1,0 +1,67 @@
+{
+  "version_cldr": "49",
+  "commit_cldr": "96e54b273d2da4ec6fbad350ba19ff23fa24a588",
+  "version_emoji": "18.0",
+  "idioma": "es",
+  "licencia": "Unicode-3.0",
+  "fuentes": {
+    "es.xml": {
+      "url": "https://raw.githubusercontent.com/unicode-org/cldr/96e54b273d2da4ec6fbad350ba19ff23fa24a588/common/annotations/es.xml",
+      "sha256": "af090fb0b18517b5692a710e74ff52dcbffe1c18ff5de54e35d8e5f3ba97edd7",
+      "bytes": 298191,
+      "ruta": "recursos/unicode/cldr-49/es.xml"
+    },
+    "es-derivados.xml": {
+      "url": "https://raw.githubusercontent.com/unicode-org/cldr/96e54b273d2da4ec6fbad350ba19ff23fa24a588/common/annotationsDerived/es.xml",
+      "sha256": "f436e202a35e123c53afce849662bb6ac8b14bc4225a378394cc00502c5c4aa8",
+      "bytes": 542430,
+      "ruta": "recursos/unicode/cldr-49/es-derivados.xml"
+    },
+    "LICENSE-UNICODE": {
+      "url": "https://raw.githubusercontent.com/unicode-org/cldr/96e54b273d2da4ec6fbad350ba19ff23fa24a588/LICENSE",
+      "sha256": "65eb33419e22a297550a811b5b535f5e532f9a7e0114b516c0ea18afd53c3804",
+      "bytes": 3193,
+      "ruta": "recursos/unicode/cldr-49/LICENSE-UNICODE"
+    },
+    "emoji-test.txt": {
+      "url": "https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt",
+      "sha256": "8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57ab21a",
+      "bytes": 671655,
+      "ruta": "recursos/unicode/emoji-18.0/emoji-test.txt"
+    },
+    "GraphemeBreakProperty.txt": {
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/GraphemeBreakProperty.txt",
+      "sha256": "0839dcb79e4ac639ecd538b1abf7c9d22e3f9dd265b7e182d33627aa4d75b45a",
+      "bytes": 100009,
+      "ruta": "recursos/unicode/emoji-18.0/GraphemeBreakProperty.txt",
+      "licencia": "Unicode-3.0",
+      "aviso": "© 2026 Unicode®, Inc.",
+      "terminos": "https://www.unicode.org/terms_of_use.html",
+      "licencia_completa": "recursos/unicode/cldr-49/LICENSE-UNICODE"
+    }
+  },
+  "generacion": {
+    "script": "scripts/generate-emojis.py",
+    "toolchain_rustfmt": "1.99.1",
+    "regla_clave": "Solo se quita U+FE0F para buscar TTS al generar; el catálogo conserva cada secuencia exacta de emoji-test.txt.",
+    "modificacion": "Selección de type=tts español explícito y derivado, unión por clave sin VS16, filtro a Emoji 18.0, orden UTF-8 y serialización Rust. Sin herencia CLDR, red ni nombres inventados.",
+    "salidas": [
+      "crates/messages/src/emojis/catalog.rs",
+      "crates/messages/src/emojis/properties.rs",
+      "crates/messages/src/emojis/component_parts.rs"
+    ],
+    "propiedades": "GCB Extend y SpacingMark unidos como EXTENSIONES; Prepend como PREFIJOS_GRAFEMA; Control, CR y LF como CONTROLES_GRAFEMA. Rangos inclusivos ordenados y fusionados solo por adyacencia. No implementa UAX #29 completo.",
+    "componentes_emoji": {
+      "fuente": "emoji-test.txt",
+      "derivacion": "Unión de todos los caracteres de los 5244 registros de todos los estados, excluyendo únicamente ASCII 0..9, # y *. Rangos inclusivos ordenados y fusionados solo por adyacencia. No es Extended_Pictographic completo ni UAX #29.",
+      "excluidos_ascii": "0123456789#*",
+      "conteos": {
+        "CANDIDATES_EMOJI": {
+          "intervalos": 158,
+          "puntos": 1448
+        }
+      }
+    }
+  },
+  "version_ucd": "18.0.0"
+}

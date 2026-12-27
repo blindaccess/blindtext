@@ -1,0 +1,67 @@
+# Provisional baseline for f15.024. See compuerta-normalizacion.md.
+version = 1
+margen_ns = 350
+
+[origen]
+serie = "docs/mediciones/2026-11-15-costo-importes-espaciados/resultados"
+perfil = "medicion"
+rustc = "1.100.0"
+sha256 = [
+  "72d7d871fc676f31deaaafd8d5169448f2dc1864a7e75aba713f11264af9658d",
+  "541e39f5f4ecf983e1042da47d19c258a93881e685695a73b03d89bf9f9d60cd",
+  "550859c5e126c4bcbbd5675a6c30b0e3ea03ca136e58f35c12dc486612ce9cf0",
+  "55993e100a98ef16de826addc85c54397eceaf32e613b34273f8fe4b4f0520e8",
+]
+
+[origen_ampliado]
+serie = "docs/mediciones/2026-11-23-normalizacion-e4"
+revision = "2c087725cc20eff467334bc890236a8e544646be"
+perfil = "medicion"
+rustc = "1.100.0"
+binario_sha256 = "aadff09a4f8c8cf9ad1362cbb43f106a3dfd493f6cc6de3a9bc0295412b8e9ad"
+# Fingerprints of the decompressed CSVs, in run order.
+sha256 = [
+  "2d0df31d87a345ae1ef8bd3b48f099e1aed19fe3e9fad7c694dd7285f4efacc3",
+  "e3fc6012eae6e239362fa6dc31bed78a89e4414c6c185e5216860ee6b4ac00cb",
+  "6754b054bf0d631d03557ac42cdbb36d8762bc7d3a4e1b29a862c2a2e4e441b5",
+]
+
+[[caso]]
+nombre = "simple"
+entrada = "esta es una oración breve para el lector."
+opciones = "palabras; puntuacion=ninguna; separar=false; umbral=0; texto; diccionarios vacios"
+salida = "esta es una oración breve para el lector."
+p95_ns = 819
+p99_ns = 1005
+
+[[caso]]
+nombre = "formatos"
+entrada = "el dr. recibió 21 informes el 02/11/2026 a las 09:07 y USD21,50."
+opciones = "palabras; puntuacion=ninguna; separar=false; umbral=0; texto; diccionarios vacios"
+salida = "el doctor recibió veintiún informes el dos de noviembre de dos mil veintiséis a las nueve horas, siete minutos y veintiún dólares estadounidenses con cincuenta centavos."
+p95_ns = 1243
+p99_ns = 1539
+
+[[caso]]
+nombre = "identificadores"
+entrada = "la función obtenerNombre_usuario2 llama a HTTPServer_id42."
+opciones = "palabras; puntuacion=la_mayoria; separar=true; umbral=0; texto; diccionarios vacios"
+salida = "la función obtener Nombre _ usuario 2 llama a HTTP Server _ id 42 punto"
+p95_ns = 1217
+p99_ns = 1493
+
+[[caso_ampliado]]
+nombre = "unidades"
+entrada = "1m² 21 m³ 1,00 km/h"
+opciones = "palabras; puntuacion=ninguna; separar=false; umbral=0; texto; diccionarios vacios"
+salida = "un metro cuadrado veintiún metros cúbicos uno coma cero cero kilómetro por hora"
+p95_ns = 394
+p99_ns = 434
+
+[[caso_ampliado]]
+nombre = "importes"
+entrada = "USD 21 EUR 1,50"
+opciones = "palabras; puntuacion=ninguna; separar=false; umbral=0; texto; diccionarios vacios"
+salida = "veintiún dólares estadounidenses un euro con cincuenta céntimos"
+p95_ns = 269
+p99_ns = 291

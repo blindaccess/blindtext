@@ -1,0 +1,58 @@
+# Latency baseline for the synthetic bench (f01.031). The gate fails if the p95 or p99 of a stage
+# exceeds the figure here plus the margin. It is regenerated with `scripts/banco-latencia.sh
+# --escribir-linea` and explained in `docs/mediciones/2026-11-16-banco-sintetico.md`.
+
+[meta]
+descripcion = "banco sintético caliente, 60 eventos por corrida, perfil dev, vm 201 (2026-11-18); cifras: mediana de 10 corridas con las semillas 1 a 10; el tramo de evento a foco resuelto se parte en evento filtrado y decisión (f01.027)"
+corridas = 10
+margen_relativo = 0.3
+margen_absoluto_ns = 250000
+causas_minimas = 54
+
+[[etapa]]
+nombre = "evento_recibido->evento_filtrado"
+p50_ns = 66703
+p95_ns = 93527
+p99_ns = 124193
+
+[[etapa]]
+nombre = "evento_filtrado->decision"
+p50_ns = 13670
+p95_ns = 37550
+p99_ns = 62437
+
+[[etapa]]
+nombre = "decision->foco_resuelto"
+p50_ns = 19521
+p95_ns = 43244
+p99_ns = 65613
+
+[[etapa]]
+nombre = "foco_resuelto->orden_a_voz"
+p50_ns = 8558
+p95_ns = 27159
+p99_ns = 36989
+
+[[etapa]]
+nombre = "orden_a_voz->primer_pcm_escrito"
+p50_ns = 180003
+p95_ns = 256857
+p99_ns = 280371
+
+[[etapa]]
+nombre = "primer_pcm_escrito->primer_cuadro_entregado"
+p50_ns = 10278612
+p95_ns = 20687444
+p99_ns = 21442525
+
+[[etapa]]
+nombre = "primer_cuadro_entregado->primer_cuadro_audible"
+p50_ns = 4399092
+p95_ns = 4399092
+p99_ns = 4399092
+
+[[etapa]]
+nombre = "punta_a_punta"
+p50_ns = 13291887
+p95_ns = 24984836
+p99_ns = 25729754

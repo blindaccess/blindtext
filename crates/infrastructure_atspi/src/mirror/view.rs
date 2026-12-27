@@ -1,0 +1,86 @@
+//! Read-only view of a mirror object.
+
+use domain::{AccessibleObject, Attributes, ObjectId, Role, StateSet};
+
+use super::interfaces::Interfaces;
+use super::table::option_flags;
+
+/// Application an object belongs to: position in the mirror's list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ApplicationId(pub(super) u16);
+
+impl ApplicationId {
+    /// The number, to display it.
+    #[must_use]
+    pub const fn input_value(self) -> u16 {
+        self.0
+    }
+}
+
+/// The data of an object, borrowed from the mirror. Data that an event announced as changed,
+/// without carrying the value, keeps its old value but is reported in [`obsoleto`](Self::obsolete).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewObject<'a> {
+    pub id: ObjectId,
+    pub application_layer: ApplicationId,
+    pub role: Role,
+    pub states: StateSet,
+    pub object_name: Option<&'a str>,
+    pub details: Option<&'a str>,
+    pub parent_node: Option<ObjectId>,
+    pub amount_children: Option<u32>,
+    pub index_in_parent: Option<u32>,
+    pub interfaces: Interfaces,
+    pub(super) option_flags: u16,
+}
+
+impl<'a> ViewObject<'a> {
+    /// The object reported that it is destroyed.
+    #[must_use]
+    pub const fn defunct(&self) -> bool {
+        self.option_flags & option_flags::DEFUNCT != 0
+    }
+
+    /// `true` if the data of that `OBSOLETO_*` flag is stale.
+    #[must_use]
+    pub const fn obsolete(&self, option_flag: u16) -> bool {
+        self.option_flags & option_flag != 0
+    }
+
+    /// `true` if any stale data asks to query the object.
+    #[must_use]
+    pub const fn with_data_obsolete(&self) -> bool {
+        self.option_flags & option_flags::ALL_OBSOLETE != 0
+    }
+
+    /// The view the domain uses. A stale name or description comes out as unknown. Attributes do
+    /// not travel here because the domain asks for borrowed pairs from a list, and the mirror
+    /// stores them packed in the arena: they are read with `Espejo::atributos`.
+    #[must_use]
+    pub fn as_domain(&self) -> AccessibleObject<'a> {
+        AccessibleObject {
+            id: self.id,
+            role: if self.obsolete(option_flags::OBSOLETE_ROLE) {
+                Role::Invalid
+            } else {
+                self.role
+            },
+            states: self.states,
+            object_name: self
+                .object_name
+                .filter(|_| !self.obsolete(option_flags::OBSOLETE_NAME)),
+            details: self
+                .details
+                .filter(|_| !self.obsolete(option_flags::OBSOLETE_DESCRIPTION)),
+            parent_node: self
+                .parent_node
+                .filter(|_| !self.obsolete(option_flags::OBSOLETE_PARENT)),
+            amount_children: self.amount_children,
+            size_of_group: None,
+            index_in_parent: self
+                .index_in_parent
+                .filter(|_| !self.obsolete(option_flags::OBSOLETE_INDEX)),
+            attributes: Attributes::default(),
+        }
+    }
+}

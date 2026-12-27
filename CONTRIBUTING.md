@@ -1,0 +1,24 @@
+# Contributing to BlindText
+
+Thank you for being here. You do not need to program to help.
+
+## If you use it
+
+Tell what happened in an [issue](https://github.com/blindaccess/blindtext/issues): what you did, what the
+reader said and what you expected. The program, the desktop and the voice help a lot. Please do not paste
+private text.
+
+## If you program
+
+- Code, comments and new documents are in English. The phrases of the reader are in `crates/messages`, in
+  Spanish and in English.
+- Read the [architecture](docs/arquitectura.md) and the rules in [CLAUDE.md](CLAUDE.md). Many documents are still
+  in Spanish.
+- Orca's code may be read but not copied.
+- `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` have to pass.
+  Most tests that touch the desktop need Linux.
+- `bash scripts/verify_project.sh` is the whole gate, and the
+  [checks with real programs](scripts/acceptance/README.md) say what is heard.
+- Try your change without looking at the screen.
+
+By contributing you accept the [GPL 3 or later](LICENSE).

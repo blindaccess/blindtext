@@ -1,0 +1,5 @@
+# Opcional: requiere que exista el grupo del sistema «blindtext».
+# Da lectura de evdev solo a dispositivos que input_id clasifica como teclado.
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event[0-9]*", ENV{ID_INPUT_KEYBOARD}=="1", OWNER="root", GROUP="blindtext", MODE="0640"
+# Da escritura de uinput al grupo, también en el nodo fijo de cada arranque: abrirlo carga el módulo.
+ACTION=="add|change", KERNEL=="uinput", SUBSYSTEM=="misc", OWNER="root", GROUP="blindtext", MODE="0620", OPTIONS+="static_node=uinput"

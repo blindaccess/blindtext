@@ -1,0 +1,22 @@
+[package]
+name = "infrastructure_audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+application_layer = { path = "../application_layer" }
+domain = { path = "../domain" }
+concurrency = { path = "../concurrency" }
+ffi_alsa = { path = "../ffi_alsa" }
+thiserror.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ffi_pipewire = { path = "../ffi_pipewire" }
+ffi_linux = { path = "../ffi_linux" }

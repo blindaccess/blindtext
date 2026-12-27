@@ -1,0 +1,9 @@
+original,english,kind
+decir-todo-al-cargar-pagina,say-all-on-page-load,preference
+eco,echo,preference
+formato-al-navegar,format-on-navigation,preference
+pausa-final-ms,final-pause-ms,preference
+pausa-maxima-ms,maximum-pause-ms,preference
+sangria,indentation,preference
+tecla-lector,screen-reader-key,preference
+voz,voice,preference

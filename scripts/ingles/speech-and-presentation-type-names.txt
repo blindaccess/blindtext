@@ -1,0 +1,13 @@
+AnuncioAprendizaje
+ClaveDiccionarioAplicacion
+DiccionarioPronunciacion
+EntradaDiccionario
+ErrorAyudaTeclado
+ErrorClaveDiccionarioAplicacion
+ErrorPresentacion
+FuenteAccesible
+MotorVoz
+PresentarCambioDeFoco
+PresentarCambioDeVentana
+SalidaAudio
+TipoContenido

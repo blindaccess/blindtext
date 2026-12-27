@@ -1,0 +1,234 @@
+"""Try the reader's own keyboard in a Sway session of this machine, with two keyboards of `uinput`.
+
+Usage, as root in the VM: check-two-keyboards.py READER_BINARY NEW_OUTPUT_FOLDER
+
+It opens a real session of the user on the terminal 2, holds keys on both keyboards, unplugs one
+and goes to the terminal 3 and back. At the end it leaves the machine on the terminal 1.
+"""
+
+import fcntl
+import glob
+import os
+from pathlib import Path
+import pwd
+import shutil
+import struct
+import subprocess
+import sys
+import time
+
+USER, UNIT, HOME_TERMINAL, OTHER_TERMINAL = "blindtext", "two-keyboards", 2, 3
+PROMPTS = [f"{name}@tty{HOME_TERMINAL}.service" for name in ("getty", "autovt")]
+WINDOW = Path(__file__).resolve().parents[1] / "compositors/key-window.py"
+EV_SYN, EV_KEY = 0, 1
+CTRL, SHIFT, INSERT = 29, 42, 110
+LETTERS = {"a": 30, "s": 31, "d": 32, "t": 20, "x": 45, "y": 21}
+VT_ACTIVATE, VT_WAITACTIVE, EVIOCGRAB = 0x5606, 0x5607, 0x40044590
+
+
+def request(number, size=4):
+    return 1 << 30 | size << 16 | ord("U") << 8 | number
+
+
+class Keyboard:
+    """A keyboard that this program types on."""
+
+    def __init__(self, name):
+        self.name = name
+        self.device = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        fcntl.ioctl(self.device, request(100), EV_KEY)
+        for code in range(1, 120):
+            fcntl.ioctl(self.device, request(101), code)
+        identity = struct.pack("=4H", 3, 0x46D, 0xC52B, 1) + name.encode().ljust(80, b"\0")
+        fcntl.ioctl(self.device, request(3, 92), identity + struct.pack("=I", 0))
+        fcntl.ioctl(self.device, ord("U") << 8 | 1)
+
+    def change(self, code, value):
+        for event in ((EV_KEY, code, value), (EV_SYN, 0, 0)):
+            os.write(self.device, struct.pack("=qqHHi", 0, 0, *event))
+        time.sleep(0.12)
+
+    def tap(self, *codes):
+        for code in codes:
+            self.change(code, 1)
+        for code in reversed(codes):
+            self.change(code, 0)
+
+    def unplug(self):
+        os.close(self.device)
+        time.sleep(0.6)
+
+    def path(self):
+        return device_named(self.name)
+
+    # Tell whether another program has this keyboard for itself.
+    def is_captured(self):
+        device = os.open(self.path(), os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            fcntl.ioctl(device, EVIOCGRAB, 1)
+            fcntl.ioctl(device, EVIOCGRAB, 0)
+            return False
+        except OSError:
+            return True
+        finally:
+            os.close(device)
+
+
+# Find a device by its name, or nothing if it is not there.
+def device_named(name):
+    for path in glob.glob("/sys/class/input/event*/device/name"):
+        if Path(path).read_text().strip() == name:
+            return "/dev/input/" + path.split("/")[4]
+    return None
+
+
+def wait_for(condition, seconds, what):
+    limit = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > limit:
+            raise SystemExit(f"it did not come: {what}")
+        time.sleep(0.05)
+
+
+def show_terminal(number):
+    with open("/dev/tty0", "wb", buffering=0) as terminal:
+        fcntl.ioctl(terminal, VT_ACTIVATE, number)
+        fcntl.ioctl(terminal, VT_WAITACTIVE, number)
+
+
+GRANTED = []
+
+
+# Let the user read the keyboards and write to uinput, as the optional rule does.
+def allow(*paths):
+    paths = ["/dev/uinput", *paths]
+    before = subprocess.run(["getfacl", "--absolute-names", *paths], check=True, capture_output=True, text=True)
+    GRANTED.append(before.stdout)
+    subprocess.run(["setfacl", "-m", f"u:{USER}:rw", *paths], check=True)
+
+
+# Leave the permissions as they were. A device that is not there any more has none.
+def take_back_permissions():
+    while GRANTED:
+        subprocess.run(["setfacl", "--restore=-"], input=GRANTED.pop(), check=False, text=True,
+                       stderr=subprocess.DEVNULL)
+
+
+# Tell the sessions that are on the terminal of the test.
+def sessions_there():
+    sessions = subprocess.run(["loginctl", "--no-legend", "list-sessions"], check=False, capture_output=True, text=True)
+    return [line.split()[0] for line in sessions.stdout.splitlines() if f"tty{HOME_TERMINAL}" in line.split()]
+
+
+# Never take a terminal or a unit that somebody else uses.
+def refuse_busy_terminal():
+    is_active = subprocess.run(["systemctl", "is-active", "--quiet", UNIT], check=False).returncode == 0
+    if is_active or sessions_there():
+        raise SystemExit(f"tty{HOME_TERMINAL} is in use")
+
+
+# Start Sway, the reader and the window on the terminal of the user.
+def open_session(reader, output):
+    config = output / "sway.conf"
+    config.write_text(
+        f"exec sh -c 'BLINDTEXT_REGISTRAR_DICHOS={output}/reader.speech {reader} 2>{output}/reader.log'\n"
+        f"exec sh -c 'sleep 3; exec python3 {output}/key-window.py {output}/keys.log 2>{output}/window.log'\n")
+    session = output / "session.sh"
+    session.write_text(f"""#!/bin/sh
+export XDG_CURRENT_DESKTOP=sway XDG_CONFIG_HOME={output}/config
+export WLR_BACKENDS=headless,libinput WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+exec dbus-run-session -- sway --config {config} >{output}/sway.log 2>&1
+""")
+    session.chmod(0o755)
+    shutil.copy(WINDOW, output / "key-window.py")
+    owner = pwd.getpwnam(USER)
+    for path in (output, *output.iterdir()):
+        os.chown(path, owner.pw_uid, owner.pw_gid)
+    terminal = f"/dev/tty{HOME_TERMINAL}"
+    # a login prompt, which starts when the terminal is shown, would keep it
+    subprocess.run(["systemctl", "mask", "--quiet", "--runtime", "--now", *PROMPTS], check=False)
+    subprocess.run(["systemd-run", "--quiet", f"--unit={UNIT}", f"--uid={USER}", "-p", "PAMName=login",
+                    "-p", f"TTYPath={terminal}", "-p", "StandardInput=tty", "-p", "TTYReset=yes",
+                    "-E", "XDG_SEAT=seat0", "-E", f"XDG_VTNR={HOME_TERMINAL}",
+                    "-E", "XDG_SESSION_TYPE=wayland", "-E", "XDG_SESSION_CLASS=user", str(session)], check=True)
+    show_terminal(HOME_TERMINAL)
+
+
+# End the session of the user, whose programs outlive the unit that started it.
+def close_session():
+    subprocess.run(["systemctl", "stop", UNIT], check=False, stderr=subprocess.DEVNULL)
+    for session in sessions_there():
+        subprocess.run(["systemctl", "kill", "-s", "KILL", f"session-{session}.scope"], check=False)
+    subprocess.run(["systemctl", "unmask", "--quiet", "--runtime", *PROMPTS], check=False)
+    take_back_permissions()
+    show_terminal(1)
+
+
+def main():
+    reader, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    refuse_busy_terminal()
+    output.mkdir(mode=0o755)
+    subprocess.run(["modprobe", "uinput"], check=True)
+    first, second = Keyboard("First keyboard"), Keyboard("Second keyboard")
+    wait_for(lambda: first.path() and second.path(), 5, "the keyboards")
+    time.sleep(0.5)
+    allow(*glob.glob("/dev/input/event*"))
+    results = {}
+    log = output / "keys.log"
+
+    # Do something and give what the window received meanwhile.
+    def received(name, action):
+        start = log.stat().st_size
+        action()
+        time.sleep(0.6)
+        results[name] = " ".join(log.read_text()[start:].split())
+
+    try:
+        open_session(reader, output)
+        wait_for(log.exists, 20, "the window")
+        wait_for(lambda: first.is_captured() and second.is_captured(), 10, "the capture")
+        time.sleep(2)
+        received("typing", lambda: (first.tap(LETTERS["a"]), second.tap(SHIFT, LETTERS["s"])))
+        received("command", lambda: first.tap(INSERT, LETTERS["t"]))
+        # one Ctrl on each keyboard, and the second one goes up first
+        received("both", lambda: (first.change(CTRL, 1), second.change(CTRL, 1), second.change(CTRL, 0),
+                                  first.tap(LETTERS["s"]), first.change(CTRL, 0)))
+        received("unplugged", lambda: (first.change(CTRL, 1), second.change(CTRL, 1), second.unplug(),
+                                       first.tap(LETTERS["s"]), first.change(CTRL, 0)))
+        # another terminal frees the keyboard before anyone types there
+        start = time.monotonic()
+        show_terminal(OTHER_TERMINAL)
+        wait_for(lambda: not first.is_captured(), 5, "the keyboard for the other terminal")
+        results["freed"] = f"{(time.monotonic() - start) * 1000:.0f} ms"
+        received("elsewhere", lambda: first.tap(LETTERS["x"], LETTERS["y"]))
+        show_terminal(HOME_TERMINAL)
+        wait_for(first.is_captured, 5, "the keyboard after coming back")
+        time.sleep(1)
+        received("return", lambda: first.tap(LETTERS["d"]))
+        # the reader writes what it said when it ends
+        subprocess.run(["pkill", "-TERM", "-u", USER, "-f", f"^{reader}$"], check=False)
+        speech = output / "reader.speech"
+        wait_for(speech.exists, 10, "what the reader said")
+        time.sleep(0.5)
+        results["speech"] = " | ".join(line.partition("\t")[2] for line in speech.read_text().splitlines())
+    finally:
+        close_session()
+        for name, result in results.items():
+            print(f"{name}: {result}")
+
+    # Compare with what each key has to do.
+    ctrl_s = "press Control_L press s release s release Control_L"
+    expected = {
+        "typing": "press a release a press Shift_L press S release S release Shift_L", "command": "",
+        "both": ctrl_s, "unplugged": ctrl_s, "elsewhere": "", "return": "press d release d",
+    }
+    wrong = {name: results.get(name) for name, keys in expected.items() if results.get(name) != keys}
+    said = results.get("speech", "").split(" | ")
+    wrong.update({key: "not said" for key in "ad" if key not in said})
+    wrong.update({key: "said" for key in "xy" if key in said})
+    print("wrong:", wrong or "nothing")
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

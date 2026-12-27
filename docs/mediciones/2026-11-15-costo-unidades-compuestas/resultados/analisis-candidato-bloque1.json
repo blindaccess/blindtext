@@ -1,0 +1,140 @@
+{
+  "corridas": [
+    {
+      "archivo": "/tmp/blindtext-costo-compuestas-20261115.ShtX15/resultados/candidato-1.csv",
+      "sha256": "5de9d6e8644926030a9321922cc7468da061edca55f7083a1b61363b2cb53746",
+      "casos": {
+        "0": {
+          "nombre": "simple",
+          "entrada": "esta es una oración breve para el lector.",
+          "opciones": "palabras; puntuacion=ninguna; separar=false; umbral=0; texto; diccionarios vacios",
+          "salida": "esta es una oración breve para el lector.",
+          "bytes": 42,
+          "fnv1a64": 15842799125785303496,
+          "estadistica": {
+            "muestras": 1000,
+            "min_ns": 730,
+            "max_ns": 2047,
+            "p50_ns": 765,
+            "p95_ns": 826,
+            "p99_ns": 969,
+            "media_ns": 776.538
+          }
+        },
+        "1": {
+          "nombre": "formatos",
+          "entrada": "el dr. recibió 21 informes el 02/11/2026 a las 09:07 y USD21,50.",
+          "opciones": "palabras; puntuacion=ninguna; separar=false; umbral=0; texto; diccionarios vacios",
+          "salida": "el doctor recibió veintiún informes el dos de noviembre de dos mil veintiséis a las nueve horas, siete minutos y veintiún dólares estadounidenses con cincuenta centavos.",
+          "bytes": 174,
+          "fnv1a64": 8262282132137269217,
+          "estadistica": {
+            "muestras": 1000,
+            "min_ns": 1134,
+            "max_ns": 9485,
+            "p50_ns": 1182,
+            "p95_ns": 1248,
+            "p99_ns": 1542,
+            "media_ns": 1207.899
+          }
+        },
+        "2": {
+          "nombre": "identificadores",
+          "entrada": "la función obtenerNombre_usuario2 llama a HTTPServer_id42.",
+          "opciones": "palabras; puntuacion=la_mayoria; separar=true; umbral=0; texto; diccionarios vacios",
+          "salida": "la función obtener Nombre _ usuario 2 llama a HTTP Server _ id 42 punto",
+          "bytes": 72,
+          "fnv1a64": 16470978531913425263,
+          "estadistica": {
+            "muestras": 1000,
+            "min_ns": 1090,
+            "max_ns": 11577,
+            "p50_ns": 1146,
+            "p95_ns": 1229,
+            "p99_ns": 1444,
+            "media_ns": 1175.483
+          }
+        }
+      },
+      "primera_proceso_ns": 11570,
+      "control": {
+        "muestras": 1000,
+        "min_ns": 20,
+        "max_ns": 35,
+        "p50_ns": 22,
+        "p95_ns": 23,
+        "p99_ns": 23,
+        "media_ns": 21.616
+      }
+    },
+    {
+      "archivo": "/tmp/blindtext-costo-compuestas-20261115.ShtX15/resultados/candidato-2.csv",
+      "sha256": "d6d997aae8087757386e8f1cccd1c0494bcf16ee855eeba827f398b159c4fc8b",
+      "casos": {
+        "0": {
+          "nombre": "simple",
+          "entrada": "esta es una oración breve para el lector.",
+          "opciones": "palabras; puntuacion=ninguna; separar=false; umbral=0; texto; diccionarios vacios",
+          "salida": "esta es una oración breve para el lector.",
+          "bytes": 42,
+          "fnv1a64": 15842799125785303496,
+          "estadistica": {
+            "muestras": 1000,
+            "min_ns": 747,
+            "max_ns": 1398,
+            "p50_ns": 778,
+            "p95_ns": 987,
+            "p99_ns": 1009,
+            "media_ns": 805.26
+          }
+        },
+        "1": {
+          "nombre": "formatos",
+          "entrada": "el dr. recibió 21 informes el 02/11/2026 a las 09:07 y USD21,50.",
+          "opciones": "palabras; puntuacion=ninguna; separar=false; umbral=0; texto; diccionarios vacios",
+          "salida": "el doctor recibió veintiún informes el dos de noviembre de dos mil veintiséis a las nueve horas, siete minutos y veintiún dólares estadounidenses con cincuenta centavos.",
+          "bytes": 174,
+          "fnv1a64": 8262282132137269217,
+          "estadistica": {
+            "muestras": 1000,
+            "min_ns": 1140,
+            "max_ns": 2480,
+            "p50_ns": 1193,
+            "p95_ns": 1514,
+            "p99_ns": 1544,
+            "media_ns": 1233.396
+          }
+        },
+        "2": {
+          "nombre": "identificadores",
+          "entrada": "la función obtenerNombre_usuario2 llama a HTTPServer_id42.",
+          "opciones": "palabras; puntuacion=la_mayoria; separar=true; umbral=0; texto; diccionarios vacios",
+          "salida": "la función obtener Nombre _ usuario 2 llama a HTTP Server _ id 42 punto",
+          "bytes": 72,
+          "fnv1a64": 16470978531913425263,
+          "estadistica": {
+            "muestras": 1000,
+            "min_ns": 1111,
+            "max_ns": 12335,
+            "p50_ns": 1165,
+            "p95_ns": 1481,
+            "p99_ns": 1505,
+            "media_ns": 1217.959
+          }
+        }
+      },
+      "primera_proceso_ns": 6256,
+      "control": {
+        "muestras": 1000,
+        "min_ns": 19,
+        "max_ns": 29,
+        "p50_ns": 22,
+        "p95_ns": 23,
+        "p99_ns": 23,
+        "media_ns": 21.645
+      }
+    }
+  ],
+  "sin_restar_control": true,
+  "sin_agrupar_corridas": true
+}

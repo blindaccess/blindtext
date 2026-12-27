@@ -1,0 +1,226 @@
+//! Retrieves text from cells whose accessible name is only a coordinate.
+
+use std::error::Error;
+
+use domain::{ObjectId, Role, TextFixed, is_cell_coordinate, object_current};
+use infrastructure_atspi::mirror::{Mirror, table::option_flags};
+use infrastructure_atspi::service::{
+    BatchFocus, ObjectChildReply, RequestObjectChild, RequestText, StateBatchFocus, StateText,
+    TextGranularity,
+};
+
+use super::super::REFERENCE_BYTES;
+use super::cell_name::NAME_BYTES;
+use super::{Destination, ReaderLoop};
+
+enum LookupStage {
+    Child(RequestObjectChild),
+    Metadata(Box<BatchFocus>),
+    Text(ObjectId, Box<RequestText>),
+}
+
+pub(super) struct CellTextLookup {
+    stage: LookupStage,
+    cell: Destination,
+    child_path: TextFixed<REFERENCE_BYTES>,
+    fallback: TextFixed<NAME_BYTES>,
+    cause: u32,
+}
+
+impl ReaderLoop {
+    // Follows only the first child when the cell's name adds no content.
+    pub(super) fn start_cell_text(
+        &mut self,
+        cell: &Destination,
+        fallback: &TextFixed<NAME_BYTES>,
+        cause: u32,
+    ) -> bool {
+        if !is_cell_coordinate(fallback.as_str()) {
+            return false;
+        }
+        let mut request = RequestObjectChild::new_item();
+        if self
+            .live
+            .service()
+            .start_object_child(&mut request, cell.reference(), 0)
+            .is_err()
+        {
+            return false;
+        }
+        self.commands.navigation.table.cell_text = Some(Box::new(CellTextLookup {
+            stage: LookupStage::Child(request),
+            cell: *cell,
+            child_path: TextFixed::new_item(),
+            fallback: *fallback,
+            cause,
+        }));
+        true
+    }
+
+    // Returns the content, or keeps the coordinate if the provider does not expose it.
+    pub(super) fn advance_cell_text(&mut self) -> Result<(), Box<dyn Error>> {
+        let Some(mut lookup) = self.commands.navigation.table.cell_text.take() else {
+            return Ok(());
+        };
+        if matches!(lookup.stage, LookupStage::Text(..)) {
+            return self.finish_cell_text(lookup);
+        }
+        if !self.resolve_cell_child(&mut lookup) {
+            return self.say_cell_name(Some(&lookup.fallback), lookup.cause);
+        }
+        self.commands.navigation.table.cell_text = Some(lookup);
+        Ok(())
+    }
+
+    // Resolve the first child without requesting its contents.
+    fn resolve_cell_child(&mut self, lookup: &mut CellTextLookup) -> bool {
+        let bus = lookup.cell.bus.as_str();
+        let service = self.live.service();
+        match &mut lookup.stage {
+            LookupStage::Child(request) => {
+                match service.advance_object_child(request, bus, &mut lookup.child_path) {
+                    Ok(ObjectChildReply::Pending) => return true,
+                    Ok(ObjectChildReply::Found) => {}
+                    _ => return false,
+                }
+                let path = lookup.child_path.as_str();
+                if service.mirror().id_de(bus, path).is_none() {
+                    let Ok(batch) = service.start_batch_focus(bus, path) else {
+                        return false;
+                    };
+                    lookup.stage = LookupStage::Metadata(Box::new(batch));
+                    return true;
+                }
+            }
+            LookupStage::Metadata(batch) => match service.advance_batch_focus(batch) {
+                Ok(StateBatchFocus::InProgress) => return true,
+                Ok(StateBatchFocus::Completed(_)) => {}
+                Err(_) => return false,
+            },
+            LookupStage::Text(..) => return false,
+        }
+        self.request_cell_line(lookup)
+    }
+
+    // Read only a verified paragraph from a coordinate-only cell.
+    fn request_cell_line(&mut self, lookup: &mut CellTextLookup) -> bool {
+        let service = self.live.service();
+        let Some(child) = lookup.paragraph(service.mirror()) else {
+            return false;
+        };
+        let mut text = Box::new(RequestText::new_item());
+        let bus = lookup.cell.bus.as_str();
+        let path = lookup.child_path.as_str();
+        if service
+            .start_text(&mut text, bus, path, 0, TextGranularity::Line)
+            .is_err()
+        {
+            return false;
+        }
+        lookup.stage = LookupStage::Text(child, text);
+        true
+    }
+
+    // Discard a reply if the child identity or role changed.
+    fn finish_cell_text(&mut self, mut lookup: Box<CellTextLookup>) -> Result<(), Box<dyn Error>> {
+        let service = self.live.service();
+        let current = lookup.paragraph(service.mirror());
+        let LookupStage::Text(child, request) = &mut lookup.stage else {
+            return Ok(());
+        };
+        if current != Some(*child) {
+            service.cancel_text(request);
+            return self.say_cell_name(Some(&lookup.fallback), lookup.cause);
+        }
+        let mut text = TextFixed::<NAME_BYTES>::new_item();
+        match service.advance_text(request, &mut text) {
+            Ok(StateText::InProgress) => {
+                self.commands.navigation.table.cell_text = Some(lookup);
+                Ok(())
+            }
+            Ok(StateText::Completed) if !text.as_str().trim().is_empty() => {
+                self.say_cell_name(Some(&text), lookup.cause)
+            }
+            _ => self.say_cell_name(Some(&lookup.fallback), lookup.cause),
+        }
+    }
+
+    // Withdraws the child or text request if the user browses again.
+    pub(super) fn cancel_cell_text(&mut self) {
+        if let Some(mut lookup) = self.commands.navigation.table.cell_text.take() {
+            let service = self.live.service();
+            match &mut lookup.stage {
+                LookupStage::Child(request) => service.cancel_object_child(request),
+                LookupStage::Metadata(batch) => service.cancel_batch_focus(batch),
+                LookupStage::Text(_, request) => service.cancel_text(request),
+            }
+        }
+    }
+}
+
+impl CellTextLookup {
+    // Reject protected, stale and missing children.
+    fn paragraph(&self, mirror: &Mirror) -> Option<ObjectId> {
+        let child = mirror.id_de(self.cell.bus.as_str(), self.child_path.as_str())?;
+        let view = mirror.accessible_object(child)?;
+        (view.role == Role::Paragraph
+            && !view.defunct()
+            && object_current(view.states)
+            && !view.obsolete(option_flags::OBSOLETE_ROLE))
+        .then_some(child)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::{State, StateSet};
+    use infrastructure_atspi::mirror::LimitsMirror;
+    use infrastructure_atspi::mirror::interfaces::Interfaces;
+    use std::fmt::Write as _;
+
+    // A role change must invalidate the pending text request.
+    #[test]
+    fn cell_rejects_password_child() {
+        let mut mirror = Mirror::new_item(LimitsMirror {
+            applications: 1,
+            objects_per_application: 8,
+            bytes_arena: 4096,
+        })
+        .unwrap();
+        let sender = ":1.7";
+        mirror.register_application(sender).unwrap();
+        let mut lookup = CellTextLookup {
+            cell: Destination::new_item(),
+            child_path: TextFixed::new_item(),
+            fallback: TextFixed::new_item(),
+            stage: LookupStage::Child(RequestObjectChild::new_item()),
+            cause: 1,
+        };
+        lookup.cell.bus.write_str(sender).unwrap();
+        lookup.child_path.write_str("/child").unwrap();
+        assert!(lookup.paragraph(&mirror).is_none());
+        let mut states = StateSet::default();
+        states.insert_item(State::VisibleInScreen);
+        for role in [Role::Paragraph, Role::FieldOfPassword, Role::Unknown] {
+            {
+                let mut child = mirror.edit(sender, "/child").unwrap();
+                child.index_card("", "", 0, Some((sender, "/cell")));
+                child.role(role.input_value());
+                child.states(states);
+                child.interfaces(Interfaces::default());
+            }
+            assert_eq!(lookup.paragraph(&mirror).is_some(), role == Role::Paragraph);
+        }
+    }
+
+    // Keeps names with spaces or their own content.
+    #[test]
+    fn recognizes_only_spreadsheet_coordinates() {
+        assert!(is_cell_coordinate("A1"));
+        assert!(is_cell_coordinate("AA140"));
+        for name in ["", "A0", "Año 2026", "Dato1", "C31 precio", "2026"] {
+            assert!(!is_cell_coordinate(name), "{name}");
+        }
+    }
+}

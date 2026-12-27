@@ -1,0 +1,160 @@
+//! The local time offset read from `/etc/localtime`, in `TZif` format (f20.029).
+
+use std::io;
+use std::path::Path;
+
+/// Maximum accepted size of the zone file.
+const MAXIMUM_ZONE: u64 = 1 << 16;
+const HEADER: usize = 44;
+
+/// The counts from a `TZif` header.
+struct Counts {
+    utc_flags: usize,
+    standard_flags: usize,
+    leaps: usize,
+    transitions: usize,
+    types: usize,
+    characters: usize,
+}
+
+impl Counts {
+    fn read(header: &[u8]) -> Option<Self> {
+        let count = |index: usize| -> Option<usize> {
+            let start = 20 + index * 4;
+            let bytes: [u8; 4] = header.get(start..start + 4)?.try_into().ok()?;
+            usize::try_from(u32::from_be_bytes(bytes)).ok()
+        };
+        Some(Self {
+            utc_flags: count(0)?,
+            standard_flags: count(1)?,
+            leaps: count(2)?,
+            transitions: count(3)?,
+            types: count(4)?,
+            characters: count(5)?,
+        })
+    }
+
+    /// The length of the data block with instants of the given width.
+    const fn block(&self, width: usize) -> usize {
+        self.transitions * (width + 1)
+            + self.types * 6
+            + self.characters
+            + self.leaps * (width + 4)
+            + self.standard_flags
+            + self.utc_flags
+    }
+}
+
+/// Local offset in seconds for the given instant; without a zone file it is UTC.
+/// # Errors
+/// Propagates the read errors other than the file's absence.
+pub fn local_offset(now: i64) -> io::Result<i32> {
+    local_offset_in(Path::new("/etc/localtime"), now)
+}
+
+/// Variant with an injectable path for tests.
+/// # Errors
+/// Propagates read errors except absence, and rejects invalid files.
+pub fn local_offset_in(file_path: &Path, now: i64) -> io::Result<i32> {
+    let bytes = match ffi_linux::read_regular(file_path, MAXIMUM_ZONE) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    offset_of(&bytes, now)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "zona.invalida"))
+}
+
+/// Looks for the offset in the 64-bit block if there is one, or in the 32-bit one.
+fn offset_of(bytes: &[u8], now: i64) -> Option<i32> {
+    if bytes.get(..4)? != b"TZif" {
+        return None;
+    }
+    let first = Counts::read(bytes.get(..HEADER)?)?;
+    if *bytes.get(4)? == 0 {
+        return offset_in_block(bytes.get(HEADER..)?, &first, 4, now);
+    }
+    let (data, second, footer) = wide_block(bytes, &first)?;
+    let offset = offset_in_block(data, &second, 8, now)?;
+    let beyond = last_transition(data, &second, 8).is_none_or(|last| now >= last);
+    Some(
+        beyond
+            .then(|| footer_offset(footer))
+            .flatten()
+            .unwrap_or(offset),
+    )
+}
+
+/// The 64-bit block from version 2 onward, with its counts and the footer.
+fn wide_block<'a>(bytes: &'a [u8], first: &Counts) -> Option<(&'a [u8], Counts, &'a [u8])> {
+    let second_start = HEADER + first.block(4);
+    let second = Counts::read(bytes.get(second_start..second_start + HEADER)?)?;
+    let data = bytes.get(second_start + HEADER..)?;
+    let footer = data.get(second.block(8)..).unwrap_or_default();
+    Some((data, second, footer))
+}
+
+/// The instant of the block's last transition.
+fn last_transition(data: &[u8], counts: &Counts, width: usize) -> Option<i64> {
+    let index = counts.transitions.checked_sub(1)?;
+    instant_at(data, index, width)
+}
+
+fn instant_at(data: &[u8], index: usize, width: usize) -> Option<i64> {
+    let bytes = data.get(index * width..(index + 1) * width)?;
+    match width {
+        4 => Some(i64::from(i32::from_be_bytes(bytes.try_into().ok()?))),
+        _ => Some(i64::from_be_bytes(bytes.try_into().ok()?)),
+    }
+}
+
+/// The offset of the current type at the instant: that of the last earlier transition.
+fn offset_in_block(data: &[u8], counts: &Counts, width: usize, now: i64) -> Option<i32> {
+    let passed = (0..counts.transitions)
+        .take_while(|&index| instant_at(data, index, width).is_some_and(|when| when <= now))
+        .count();
+    let type_index = match passed.checked_sub(1) {
+        Some(last) => usize::from(*data.get(counts.transitions * width + last)?),
+        None => 0,
+    };
+    // Outside the table of types, or in a block that is not whole, any bytes look like an offset.
+    if type_index >= counts.types || data.len() < counts.block(width) {
+        return None;
+    }
+    let start = counts.transitions * (width + 1) + type_index * 6;
+    let bytes: [u8; 4] = data.get(start..start + 4)?.try_into().ok()?;
+    Some(i32::from_be_bytes(bytes))
+}
+
+/// The fixed offset of the POSIX footer, such as `<-03>3`; with a summer rule it does not decide.
+fn footer_offset(footer: &[u8]) -> Option<i32> {
+    let rule = std::str::from_utf8(footer).ok()?.trim();
+    if rule.is_empty() || rule.contains(',') {
+        return None;
+    }
+    let after_name = match rule.strip_prefix('<') {
+        Some(quoted) => &quoted[quoted.find('>')? + 1..],
+        None => rule.trim_start_matches(|character: char| character.is_ascii_alphabetic()),
+    };
+    // In POSIX the sign goes the other way: `3` is three hours west.
+    posix_seconds(after_name).map(|seconds| -seconds)
+}
+
+/// Seconds of an offset `[+-]hh[:mm[:ss]]`.
+fn posix_seconds(spoken_text: &str) -> Option<i32> {
+    let (sign, digits) = match spoken_text.as_bytes().first()? {
+        b'-' => (-1, &spoken_text[1..]),
+        b'+' => (1, &spoken_text[1..]),
+        _ => (1, spoken_text),
+    };
+    let mut total = 0_i32;
+    for (part, unit) in digits.split(':').zip([3600, 60, 1]) {
+        // The longest valid part is 167 hours, so a larger one is not a rule.
+        total += i32::from(part.parse::<u8>().ok()?) * unit;
+    }
+    Some(sign * total)
+}
+
+#[cfg(test)]
+#[path = "local_zone/test_suite.rs"]
+mod test_suite;

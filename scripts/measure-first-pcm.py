@@ -1,0 +1,200 @@
+#!/usr/bin/python3
+"""Enlaza un único stream propio en el grafo privado y conserva dos series completas."""
+from __future__ import annotations
+import dataclasses
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+
+from first_pcm import analyze_preparation
+
+
+@dataclass(frozen=True)
+class Disambiguation:
+    source_object: int
+    output_sink: int
+    output_result: int | None
+    entries: tuple[int, ...]
+    links: tuple[tuple[int, int, str], ...]
+
+
+def reader_command(args):
+    r = subprocess.run(args, capture_output=True, timeout=3)
+    if r.returncode or len(r.stdout) > 4 * 1024 * 1024:
+        raise RuntimeError(
+            "falló herramienta " + args[0] + ": " + r.stderr.decode(errors="replace")
+        )
+    return r.stdout
+
+
+def props(o):
+    return o.get("info", {}).get("props", {})
+
+
+def number(v):
+    if isinstance(v, bool):
+        return None
+    try:
+        n = int(v)
+        return n if 0 <= n <= 2**32 - 1 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def select_item(pid):
+    listing = json.loads(reader_command(["pw-dump"]))
+    if not isinstance(listing, list) or not all(isinstance(o, dict) for o in listing):
+        raise RuntimeError("grafo ilegible")
+    clients = {
+        o["id"]: number(props(o).get("pipewire.sec.pid", props(o).get("application.process.id")))
+        for o in listing
+        if o.get("type") == "PipeWire:Interface:Client"
+    }
+    nodes = [o for o in listing if o.get("type") == "PipeWire:Interface:Node"]
+    source_items = [o["id"] for o in nodes if clients.get(number(props(o).get("client.id"))) == pid]
+    sinks = [
+        o["id"]
+        for o in nodes
+        if props(o).get("node.name") == "blindtext.audio.nulo"
+        and props(o).get("media.class") == "Audio/Sink"
+    ]
+    if len(source_items) > 1 or len(sinks) > 1:
+        raise RuntimeError("nodos ambiguos")
+    if not source_items or not sinks:
+        return None
+    ports = [o for o in listing if o.get("type") == "PipeWire:Interface:Port"]
+    outputs = [
+        o["id"]
+        for o in ports
+        if number(props(o).get("node.id")) == source_items[0]
+        and o.get("info", {}).get("direction") == "output"
+        and props(o).get("audio.channel") == "MONO"
+    ]
+    entries = tuple(
+        o["id"]
+        for o in ports
+        if number(props(o).get("node.id")) == sinks[0]
+        and o.get("info", {}).get("direction") == "input"
+        and props(o).get("audio.channel") in ("FL", "FR")
+    )
+    links = tuple(
+        (
+            number(o["info"].get("output-port-id")),
+            number(o["info"].get("input-port-id")),
+            o["info"].get("state"),
+        )
+        for o in listing
+        if o.get("type") == "PipeWire:Interface:Link" and "info" in o
+    )
+    if len(outputs) > 1 or len(entries) > 2:
+        raise RuntimeError("puertos ambiguos")
+    return Disambiguation(source_items[0], sinks[0], outputs[0] if outputs else None, entries, links)
+
+
+def configure(selection, configured_values):
+    for node, direction_value, channels, lacks in [
+        (selection.source_object, "Output", "channels = 1 position = [ MONO ]", selection.output_result is None),
+        (selection.output_sink, "Input", "channels = 2 position = [ FL FR ]", len(selection.entries) != 2),
+    ]:
+        # Reconfiguring a ready sink may remove its monitor ports.
+        if not lacks or node in configured_values:
+            continue
+        reader_command(
+            [
+                "pw-cli",
+                "set-param",
+                str(node),
+                "PortConfig",
+                "{ direction = "
+                + direction_value
+                + " mode = dsp format = { mediaType = audio mediaSubtype = raw format = F32P rate = 48000 "
+                + channels
+                + " } }",
+            ]
+        )
+        configured_values.add(node)
+
+
+def associate(child):
+    upper_bound = time.monotonic() + 10
+    configured_values = set()
+    while time.monotonic() < upper_bound:
+        if child.poll() is not None:
+            raise RuntimeError("sonda terminó antes de enlazar")
+        s = select_item(child.pid)
+        if s is not None:
+            if s.output_result is None or len(s.entries) != 2:
+                configure(s, configured_values)
+            else:
+                states = {(a, b): e for a, b, e in s.links}
+                desired = [(s.output_result, b) for b in s.entries]
+                if any(states.get(couple) == "error" for couple in desired):
+                    raise RuntimeError("enlace rechazado")
+                if all(states.get(couple) == "active" for couple in desired):
+                    return s
+                missing_items = [couple for couple in desired if couple not in states]
+                if missing_items:
+                    reader_command(["pw-link", *(str(x) for x in missing_items[0])])
+        time.sleep(0.02)
+    raise RuntimeError("no se activó el enlace en diez segundos")
+
+
+def sequence_set(binary, destination, item_index):
+    csv = destination / f"serie-{item_index}.csv"
+    with csv.open("xb") as output_result, (destination / f"serie-{item_index}.log").open("xb") as faults:
+        child = subprocess.Popen(
+            [str(binary)], stdin=subprocess.PIPE, stdout=output_result, stderr=faults
+        )
+        try:
+            selection = associate(child)
+            child.stdin.write(b"enlazado\n")
+            child.stdin.flush()
+            child.stdin.close()
+            if child.wait(timeout=400) != 0:
+                raise RuntimeError("sonda falló; descartar CSV parcial")
+            duration_ns = analyze_preparation(
+                (destination / f"serie-{item_index}.log").read_text(encoding="utf-8")
+            )
+            (destination / f"preparacion-{item_index}.json").write_text(
+                json.dumps(
+                    {
+                        "duracion_ns": duration_ns,
+                        "ambito": "PreparacionEspeak::nueva()",
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (destination / f"grafo-{item_index}.json").write_text(
+                json.dumps(dataclasses.asdict(selection), indent=2) + "\n"
+            )
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+
+
+def main():
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"]).resolve()
+    if runtime.name != "runtime" or not runtime.parent.name.startswith("blindtext-sesion-audio."):
+        raise RuntimeError("requiere audio-null.sh privado")
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    destination = Path(sys.argv[2])
+    destination.mkdir()
+    for item_index in (1, 2):
+        sequence_set(binary, destination, item_index)
+    print("dos series completas de primer PCM, con enlaces activos y cierre de cada stream")
+
+
+if __name__ == "__main__":
+    main()

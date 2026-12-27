@@ -1,0 +1,146 @@
+# f16: presentación por rol
+
+objetivo: decidir cómo se dice y cómo se muestra en braille cada rol que existe.
+
+crates: `dominio`, `mensajes`, `aplicacion`.
+
+depende de: f11.
+
+terminado cuando: cada rol tiene texto, generación de voz y de braille, y su prueba. orca como referencia en `speech_generator.py` y `braille_generator.py`.
+
+cantidad de puntos: 132.
+
+## puntos
+
+- f16.001: definir voz, braille y prueba del rol `ATSPI_ROLE_INVALID`, valor 0: se dice inválido.
+- f16.002: definir voz, braille y prueba del rol `ATSPI_ROLE_ACCELERATOR_LABEL`, valor 1: se dice etiqueta de atajo.
+- f16.003: definir voz, braille y prueba del rol `ATSPI_ROLE_ALERT`, valor 2: se dice alerta.
+- f16.004: definir voz, braille y prueba del rol `ATSPI_ROLE_ANIMATION`, valor 3: se dice animación.
+- f16.005: definir voz, braille y prueba del rol `ATSPI_ROLE_ARROW`, valor 4: se dice flecha.
+- f16.006: definir voz, braille y prueba del rol `ATSPI_ROLE_CALENDAR`, valor 5: se dice calendario.
+- f16.007: definir voz, braille y prueba del rol `ATSPI_ROLE_CANVAS`, valor 6: se dice lienzo.
+- f16.008: definir voz, braille y prueba del rol `ATSPI_ROLE_CHECK_BOX`, valor 7: se dice casilla de verificación.
+- f16.009: definir voz, braille y prueba del rol `ATSPI_ROLE_CHECK_MENU_ITEM`, valor 8: se dice elemento de menú con casilla.
+- f16.010: definir voz, braille y prueba del rol `ATSPI_ROLE_COLOR_CHOOSER`, valor 9: se dice selector de color.
+- f16.011: definir voz, braille y prueba del rol `ATSPI_ROLE_COLUMN_HEADER`, valor 10: se dice encabezado de columna.
+- f16.012: definir voz, braille y prueba del rol `ATSPI_ROLE_COMBO_BOX`, valor 11: se dice cuadro combinado.
+- f16.013: definir voz, braille y prueba del rol `ATSPI_ROLE_DATE_EDITOR`, valor 12: se dice editor de fecha.
+- f16.014: definir voz, braille y prueba del rol `ATSPI_ROLE_DESKTOP_ICON`, valor 13: se dice icono de escritorio.
+- f16.015: definir voz, braille y prueba del rol `ATSPI_ROLE_DESKTOP_FRAME`, valor 14: se dice escritorio.
+- f16.016: definir voz, braille y prueba del rol `ATSPI_ROLE_DIAL`, valor 15: se dice dial.
+- f16.017: definir voz, braille y prueba del rol `ATSPI_ROLE_DIALOG`, valor 16: se dice diálogo.
+- f16.018: definir voz, braille y prueba del rol `ATSPI_ROLE_DIRECTORY_PANE`, valor 17: se dice panel de carpetas.
+- f16.019: definir voz, braille y prueba del rol `ATSPI_ROLE_DRAWING_AREA`, valor 18: se dice área de dibujo.
+- f16.020: definir voz, braille y prueba del rol `ATSPI_ROLE_FILE_CHOOSER`, valor 19: se dice selector de archivos.
+- f16.021: definir voz, braille y prueba del rol `ATSPI_ROLE_FILLER`, valor 20: se dice relleno.
+- f16.022: definir voz, braille y prueba del rol `ATSPI_ROLE_FOCUS_TRAVERSABLE`, valor 21: se dice recorrible con foco.
+- f16.023: definir voz, braille y prueba del rol `ATSPI_ROLE_FONT_CHOOSER`, valor 22: se dice selector de fuente.
+- f16.024: definir voz, braille y prueba del rol `ATSPI_ROLE_FRAME`, valor 23: se dice ventana.
+- f16.025: definir voz, braille y prueba del rol `ATSPI_ROLE_GLASS_PANE`, valor 24: se dice panel de vidrio.
+- f16.026: definir voz, braille y prueba del rol `ATSPI_ROLE_HTML_CONTAINER`, valor 25: se dice contenedor html.
+- f16.027: definir voz, braille y prueba del rol `ATSPI_ROLE_ICON`, valor 26: se dice icono.
+- f16.028: definir voz, braille y prueba del rol `ATSPI_ROLE_IMAGE`, valor 27: se dice imagen.
+- f16.029: definir voz, braille y prueba del rol `ATSPI_ROLE_INTERNAL_FRAME`, valor 28: se dice ventana interna.
+- f16.030: definir voz, braille y prueba del rol `ATSPI_ROLE_LABEL`, valor 29: se dice etiqueta.
+- f16.031: definir voz, braille y prueba del rol `ATSPI_ROLE_LAYERED_PANE`, valor 30: se dice panel en capas.
+- f16.032: definir voz, braille y prueba del rol `ATSPI_ROLE_LIST`, valor 31: se dice lista.
+- f16.033: definir voz, braille y prueba del rol `ATSPI_ROLE_LIST_ITEM`, valor 32: se dice elemento de lista.
+- f16.034: definir voz, braille y prueba del rol `ATSPI_ROLE_MENU`, valor 33: se dice menú.
+- f16.035: definir voz, braille y prueba del rol `ATSPI_ROLE_MENU_BAR`, valor 34: se dice barra de menús.
+- f16.036: definir voz, braille y prueba del rol `ATSPI_ROLE_MENU_ITEM`, valor 35: se dice elemento de menú.
+- f16.037: definir voz, braille y prueba del rol `ATSPI_ROLE_OPTION_PANE`, valor 36: se dice panel de opciones.
+- f16.038: definir voz, braille y prueba del rol `ATSPI_ROLE_PAGE_TAB`, valor 37: se dice pestaña.
+- f16.039: definir voz, braille y prueba del rol `ATSPI_ROLE_PAGE_TAB_LIST`, valor 38: se dice lista de pestañas.
+- f16.040: definir voz, braille y prueba del rol `ATSPI_ROLE_PANEL`, valor 39: se dice panel.
+- f16.041: definir voz, braille y prueba del rol `ATSPI_ROLE_PASSWORD_TEXT`, valor 40: se dice campo de contraseña.
+- f16.042: definir voz, braille y prueba del rol `ATSPI_ROLE_POPUP_MENU`, valor 41: se dice menú emergente.
+- f16.043: definir voz, braille y prueba del rol `ATSPI_ROLE_PROGRESS_BAR`, valor 42: se dice barra de progreso.
+- f16.044: definir voz, braille y prueba del rol `ATSPI_ROLE_BUTTON`, valor 43: se dice botón.
+- f16.045: definir voz, braille y prueba del rol `ATSPI_ROLE_RADIO_BUTTON`, valor 44: se dice botón de opción.
+- f16.046: definir voz, braille y prueba del rol `ATSPI_ROLE_RADIO_MENU_ITEM`, valor 45: se dice elemento de menú de opción.
+- f16.047: definir voz, braille y prueba del rol `ATSPI_ROLE_ROOT_PANE`, valor 46: se dice panel raíz.
+- f16.048: definir voz, braille y prueba del rol `ATSPI_ROLE_ROW_HEADER`, valor 47: se dice encabezado de fila.
+- f16.049: definir voz, braille y prueba del rol `ATSPI_ROLE_SCROLL_BAR`, valor 48: se dice barra de desplazamiento.
+- f16.050: definir voz, braille y prueba del rol `ATSPI_ROLE_SCROLL_PANE`, valor 49: se dice panel con desplazamiento.
+- f16.051: definir voz, braille y prueba del rol `ATSPI_ROLE_SEPARATOR`, valor 50: se dice separador.
+- f16.052: definir voz, braille y prueba del rol `ATSPI_ROLE_SLIDER`, valor 51: se dice control deslizante.
+- f16.053: definir voz, braille y prueba del rol `ATSPI_ROLE_SPIN_BUTTON`, valor 52: se dice campo numérico.
+- f16.054: definir voz, braille y prueba del rol `ATSPI_ROLE_SPLIT_PANE`, valor 53: se dice panel dividido.
+- f16.055: definir voz, braille y prueba del rol `ATSPI_ROLE_STATUS_BAR`, valor 54: se dice barra de estado.
+- f16.056: definir voz, braille y prueba del rol `ATSPI_ROLE_TABLE`, valor 55: se dice tabla.
+- f16.057: definir voz, braille y prueba del rol `ATSPI_ROLE_TABLE_CELL`, valor 56: se dice celda.
+- f16.058: definir voz, braille y prueba del rol `ATSPI_ROLE_TABLE_COLUMN_HEADER`, valor 57: se dice encabezado de columna.
+- f16.059: definir voz, braille y prueba del rol `ATSPI_ROLE_TABLE_ROW_HEADER`, valor 58: se dice encabezado de fila.
+- f16.060: definir voz, braille y prueba del rol `ATSPI_ROLE_TEAROFF_MENU_ITEM`, valor 59: se dice elemento de menú desprendible.
+- f16.061: definir voz, braille y prueba del rol `ATSPI_ROLE_TERMINAL`, valor 60: se dice terminal.
+- f16.062: definir voz, braille y prueba del rol `ATSPI_ROLE_TEXT`, valor 61: se dice texto.
+- f16.063: definir voz, braille y prueba del rol `ATSPI_ROLE_TOGGLE_BUTTON`, valor 62: se dice botón de alternancia.
+- f16.064: definir voz, braille y prueba del rol `ATSPI_ROLE_TOOL_BAR`, valor 63: se dice barra de herramientas.
+- f16.065: definir voz, braille y prueba del rol `ATSPI_ROLE_TOOL_TIP`, valor 64: se dice mensaje emergente.
+- f16.066: definir voz, braille y prueba del rol `ATSPI_ROLE_TREE`, valor 65: se dice árbol.
+- f16.067: definir voz, braille y prueba del rol `ATSPI_ROLE_TREE_TABLE`, valor 66: se dice tabla en árbol.
+- f16.068: definir voz, braille y prueba del rol `ATSPI_ROLE_UNKNOWN`, valor 67: se dice desconocido.
+- f16.069: definir voz, braille y prueba del rol `ATSPI_ROLE_VIEWPORT`, valor 68: se dice vista.
+- f16.070: definir voz, braille y prueba del rol `ATSPI_ROLE_WINDOW`, valor 69: se dice ventana.
+- f16.071: definir voz, braille y prueba del rol `ATSPI_ROLE_EXTENDED`, valor 70: se dice extendido.
+- f16.072: definir voz, braille y prueba del rol `ATSPI_ROLE_HEADER`, valor 71: se dice encabezado.
+- f16.073: definir voz, braille y prueba del rol `ATSPI_ROLE_FOOTER`, valor 72: se dice pie.
+- f16.074: definir voz, braille y prueba del rol `ATSPI_ROLE_PARAGRAPH`, valor 73: se dice párrafo.
+- f16.075: definir voz, braille y prueba del rol `ATSPI_ROLE_RULER`, valor 74: se dice regla.
+- f16.076: definir voz, braille y prueba del rol `ATSPI_ROLE_APPLICATION`, valor 75: se dice aplicación.
+- f16.077: definir voz, braille y prueba del rol `ATSPI_ROLE_AUTOCOMPLETE`, valor 76: se dice autocompletado.
+- f16.078: definir voz, braille y prueba del rol `ATSPI_ROLE_EDITBAR`, valor 77: se dice barra de edición.
+- f16.079: definir voz, braille y prueba del rol `ATSPI_ROLE_EMBEDDED`, valor 78: se dice objeto incrustado.
+- f16.080: definir voz, braille y prueba del rol `ATSPI_ROLE_ENTRY`, valor 79: se dice campo de texto.
+- f16.081: definir voz, braille y prueba del rol `ATSPI_ROLE_CHART`, valor 80: se dice gráfico.
+- f16.082: definir voz, braille y prueba del rol `ATSPI_ROLE_CAPTION`, valor 81: se dice leyenda.
+- f16.083: definir voz, braille y prueba del rol `ATSPI_ROLE_DOCUMENT_FRAME`, valor 82: se dice documento.
+- f16.084: definir voz, braille y prueba del rol `ATSPI_ROLE_HEADING`, valor 83: se dice título.
+- f16.085: definir voz, braille y prueba del rol `ATSPI_ROLE_PAGE`, valor 84: se dice página.
+- f16.086: definir voz, braille y prueba del rol `ATSPI_ROLE_SECTION`, valor 85: se dice sección.
+- f16.087: definir voz, braille y prueba del rol `ATSPI_ROLE_REDUNDANT_OBJECT`, valor 86: se dice objeto redundante.
+- f16.088: definir voz, braille y prueba del rol `ATSPI_ROLE_FORM`, valor 87: se dice formulario.
+- f16.089: definir voz, braille y prueba del rol `ATSPI_ROLE_LINK`, valor 88: se dice enlace.
+- f16.090: definir voz, braille y prueba del rol `ATSPI_ROLE_INPUT_METHOD_WINDOW`, valor 89: se dice ventana de método de entrada.
+- f16.091: definir voz, braille y prueba del rol `ATSPI_ROLE_TABLE_ROW`, valor 90: se dice fila.
+- f16.092: definir voz, braille y prueba del rol `ATSPI_ROLE_TREE_ITEM`, valor 91: se dice elemento de árbol.
+- f16.093: definir voz, braille y prueba del rol `ATSPI_ROLE_DOCUMENT_SPREADSHEET`, valor 92: se dice hoja de cálculo.
+- f16.094: definir voz, braille y prueba del rol `ATSPI_ROLE_DOCUMENT_PRESENTATION`, valor 93: se dice presentación.
+- f16.095: definir voz, braille y prueba del rol `ATSPI_ROLE_DOCUMENT_TEXT`, valor 94: se dice documento de texto.
+- f16.096: definir voz, braille y prueba del rol `ATSPI_ROLE_DOCUMENT_WEB`, valor 95: se dice documento web.
+- f16.097: definir voz, braille y prueba del rol `ATSPI_ROLE_DOCUMENT_EMAIL`, valor 96: se dice correo.
+- f16.098: definir voz, braille y prueba del rol `ATSPI_ROLE_COMMENT`, valor 97: se dice comentario.
+- f16.099: definir voz, braille y prueba del rol `ATSPI_ROLE_LIST_BOX`, valor 98: se dice cuadro de lista.
+- f16.100: definir voz, braille y prueba del rol `ATSPI_ROLE_GROUPING`, valor 99: se dice grupo.
+- f16.101: definir voz, braille y prueba del rol `ATSPI_ROLE_IMAGE_MAP`, valor 100: se dice mapa de imagen.
+- f16.102: definir voz, braille y prueba del rol `ATSPI_ROLE_NOTIFICATION`, valor 101: se dice notificación.
+- f16.103: definir voz, braille y prueba del rol `ATSPI_ROLE_INFO_BAR`, valor 102: se dice barra de información.
+- f16.104: definir voz, braille y prueba del rol `ATSPI_ROLE_LEVEL_BAR`, valor 103: se dice barra de nivel.
+- f16.105: definir voz, braille y prueba del rol `ATSPI_ROLE_TITLE_BAR`, valor 104: se dice barra de título.
+- f16.106: definir voz, braille y prueba del rol `ATSPI_ROLE_BLOCK_QUOTE`, valor 105: se dice cita.
+- f16.107: definir voz, braille y prueba del rol `ATSPI_ROLE_AUDIO`, valor 106: se dice audio.
+- f16.108: definir voz, braille y prueba del rol `ATSPI_ROLE_VIDEO`, valor 107: se dice video.
+- f16.109: definir voz, braille y prueba del rol `ATSPI_ROLE_DEFINITION`, valor 108: se dice definición.
+- f16.110: definir voz, braille y prueba del rol `ATSPI_ROLE_ARTICLE`, valor 109: se dice artículo.
+- f16.111: definir voz, braille y prueba del rol `ATSPI_ROLE_LANDMARK`, valor 110: se dice punto de referencia.
+- f16.112: definir voz, braille y prueba del rol `ATSPI_ROLE_LOG`, valor 111: se dice registro.
+- f16.113: definir voz, braille y prueba del rol `ATSPI_ROLE_MARQUEE`, valor 112: se dice marquesina.
+- f16.114: definir voz, braille y prueba del rol `ATSPI_ROLE_MATH`, valor 113: se dice matemática.
+- f16.115: definir voz, braille y prueba del rol `ATSPI_ROLE_RATING`, valor 114: se dice calificación.
+- f16.116: definir voz, braille y prueba del rol `ATSPI_ROLE_TIMER`, valor 115: se dice temporizador.
+- f16.117: definir voz, braille y prueba del rol `ATSPI_ROLE_STATIC`, valor 116: se dice texto estático.
+- f16.118: definir voz, braille y prueba del rol `ATSPI_ROLE_MATH_FRACTION`, valor 117: se dice fracción.
+- f16.119: definir voz, braille y prueba del rol `ATSPI_ROLE_MATH_ROOT`, valor 118: se dice raíz.
+- f16.120: definir voz, braille y prueba del rol `ATSPI_ROLE_SUBSCRIPT`, valor 119: se dice subíndice.
+- f16.121: definir voz, braille y prueba del rol `ATSPI_ROLE_SUPERSCRIPT`, valor 120: se dice superíndice.
+- f16.122: definir voz, braille y prueba del rol `ATSPI_ROLE_DESCRIPTION_LIST`, valor 121: se dice lista de descripciones.
+- f16.123: definir voz, braille y prueba del rol `ATSPI_ROLE_DESCRIPTION_TERM`, valor 122: se dice término.
+- f16.124: definir voz, braille y prueba del rol `ATSPI_ROLE_DESCRIPTION_VALUE`, valor 123: se dice descripción.
+- f16.125: definir voz, braille y prueba del rol `ATSPI_ROLE_FOOTNOTE`, valor 124: se dice nota al pie.
+- f16.126: definir voz, braille y prueba del rol `ATSPI_ROLE_CONTENT_DELETION`, valor 125: se dice texto eliminado.
+- f16.127: definir voz, braille y prueba del rol `ATSPI_ROLE_CONTENT_INSERTION`, valor 126: se dice texto insertado.
+- f16.128: definir voz, braille y prueba del rol `ATSPI_ROLE_MARK`, valor 127: se dice resaltado.
+- f16.129: definir voz, braille y prueba del rol `ATSPI_ROLE_SUGGESTION`, valor 128: se dice sugerencia.
+- f16.130: definir voz, braille y prueba del rol `ATSPI_ROLE_PUSH_BUTTON_MENU`, valor 129: se dice botón con menú.
+- f16.131: definir voz, braille y prueba del rol `ATSPI_ROLE_SWITCH`, valor 130: se dice interruptor.
+- f16.132: cerrar la fase: correr `scripts/verificar.sh`, autorrevisar con `engineering-principles.md`, correr `scripts/limpiar.sh`, y actualizar `CLAUDE.md` y `docs/plan/estado.md`.

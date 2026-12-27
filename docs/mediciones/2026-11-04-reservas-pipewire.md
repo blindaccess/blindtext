@@ -1,0 +1,6 @@
+# reservas rust en el hilo nativo de audio
+
+- vm201 linux x86_64, debug, pipewire estándar1.6.11 privado, ejemplo de pruebas_extremo_a_extremo con AsignadorContador como asignador global. logs y manifiesto en ../revisiones/2026-11-04-reservas-pipewire/nativo/.
+- intervalo TLS empieza al entrar al procesador del primer callback y termina al entrar al cuarto. cubre completos los callbacks2y3(incluyendo trampoline, lectura de buffers y devolución), parte del1y entrada del4. se publica resultado atómico y solo se imprime desde control después de cerrar. no se alteró el callback productivo de ffi_pipewire.
+- stream1 fuerza vec4096solo como control del instrumento:1reserva exitosa observada. stream2 normal:0reservas rust observadas. porstream cuatro callbacks,1024muestras no cero del anillo y4096muestras totales de callback; cierre repetido y destructorcontrol comprobados.
+- cuenta alloc/alloc_zeroed/realloc exitosos que pasan por GlobalAlloc de rust en ese hilo. no cuenta malloc/realloc directos de c ni demuestra todas las rutas, primera entrada completa, cola final del cuarto callback, latencia, ausencia de bloqueo o rendimiento. la instrumentación modifica la ejecución; no usar sus tiempos como benchmark. f09.009 queda parcial hasta completar medición nativa c.

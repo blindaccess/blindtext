@@ -1,0 +1,209 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import latency_gate as c
+
+
+def text_line(value_type, **data_fields):
+    return json.dumps(dict(tipo=value_type, **data_fields))
+
+
+def run_instance(p95=10_000_000, p99=12_000_000, complete_items=60, losses=0, stages=None):
+    """texto de `diagnostico latencia --json` con dos etapas y el total."""
+    stages = stages or [("a", "b"), ("b", "c")]
+    line_count = [text_line("latencia", completas=complete_items, incompletas=0, marcas_perdidas=losses)]
+    for desde, hasta in stages:
+        line_count.append(
+            text_line("etapa", desde=desde, hasta=hasta, p50_ns=p95 // 2, p95_ns=p95, p99_ns=p99, maximo_ns=p99)
+        )
+    line_count.append(
+        text_line("punta_a_punta", desde="a", hasta="c", p50_ns=p95, p95_ns=p95 * 2, p99_ns=p99 * 2, maximo_ns=p99 * 2)
+    )
+    return c.read_run("\n".join(line_count))
+
+
+BASE = """# comentario
+[meta]
+descripcion = "prueba"
+margen_relativo = 0.5
+margen_absoluto_ns = 1000000
+causas_minimas = 40
+
+[[etapa]]
+nombre = "a->b"
+p50_ns = 5000000
+p95_ns = 10000000
+p99_ns = 12000000
+
+[[etapa]]
+nombre = "punta_a_punta"
+p50_ns = 10000000
+p95_ns = 20000000
+p99_ns = 24000000
+"""
+
+
+class GateLatency(unittest.TestCase):
+    def line_base(self):
+        return c.read_toml(BASE)
+
+    def test_read_the_run_with_stages_and_total(self):
+        reading = run_instance()
+        self.assertEqual(reading["resumen"]["completas"], 60)
+        self.assertEqual(sorted(reading["etapas"]), ["a->b", "b->c", "punta_a_punta"])
+
+    def test_a_run_without_summary_no_works(self):
+        with self.assertRaises(c.ErrorGate):
+            c.read_run("listo:\n")
+
+    # A second record would hide the first one, which may be the one that failed.
+    def test_a_run_with_a_repeated_record_is_refused(self):
+        figures = {"p50_ns": 1, "p95_ns": 2, "p99_ns": 3}
+        records = [text_line("latencia", completas=60, incompletas=0, marcas_perdidas=0),
+                   text_line("etapa", desde="a", hasta="b", **figures),
+                   text_line("punta_a_punta", desde="a", hasta="b", **figures)]
+        c.read_run("\n".join(records))
+        for record in records:
+            for repeated in ([record, *records], [*records, record]):
+                with self.subTest(record=record), self.assertRaisesRegex(c.ErrorGate, "dos"):
+                    c.read_run("\n".join(repeated))
+
+    def test_read_the_line_base(self):
+        data = self.line_base()
+        self.assertEqual(data["meta"]["margen_relativo"], 0.5)
+        self.assertEqual(data["meta"]["causas_minimas"], 40)
+        self.assertEqual([e["nombre"] for e in data["etapa"]], ["a->b", "punta_a_punta"])
+
+    def test_the_same_latency_passes(self):
+        report, issues = c.compare([run_instance()], self.line_base())
+        self.assertEqual(issues, 0, report)
+
+    def test_within_of_margin_passes_and_outside_fails(self):
+        # p95 limit for a->b: 10 ms * 1,5 + 1 ms = 16 ms
+        _, issues = c.compare([run_instance(p95=15_400_000)], self.line_base())
+        self.assertEqual(issues, 0)
+        report, issues = c.compare([run_instance(p95=16_100_000)], self.line_base())
+        self.assertGreater(issues, 0)
+        self.assertTrue(any(l.startswith("falla: a->b: p95") for l in report), report)
+
+    def test_the_p99_also_monitors(self):
+        # p99 limit for a->b: 12 ms * 1,5 + 1 ms = 19 ms
+        report, issues = c.compare([run_instance(p99=19_100_000)], self.line_base())
+        self.assertGreater(issues, 0)
+        self.assertTrue(any("p99" in l and l.startswith("falla") for l in report), report)
+
+    def test_improve_never_fails(self):
+        _, issues = c.compare([run_instance(p95=1_000_000, p99=2_000_000)], self.line_base())
+        self.assertEqual(issues, 0)
+
+    def test_missing_of_a_stage_of_the_line_base_fails(self):
+        sin_a_b = run_instance(stages=[("x", "y")])
+        report, issues = c.compare([sin_a_b], self.line_base())
+        self.assertGreater(issues, 0)
+        self.assertTrue(any("falta la etapa a->b" in l for l in report), report)
+
+    # A stage that only some runs measured has not been measured enough, whatever their order.
+    def test_a_stage_that_one_run_does_not_have_fails(self):
+        whole, partial = run_instance(), run_instance(stages=[("x", "y")])
+        for number, runs in enumerate(([partial, whole, whole], [whole, partial, whole],
+                                       [whole, whole, partial]), start=1):
+            report, issues = c.compare(runs, self.line_base())
+            self.assertGreater(issues, 0)
+            self.assertTrue(any(f"falta la etapa a->b en la corrida {number}" in l for l in report), report)
+
+    def test_marks_lost_invalidate_the_run(self):
+        _, issues = c.compare([run_instance(losses=3)], self.line_base())
+        self.assertGreater(issues, 0)
+
+    def test_few_causes_complete_invalidate_the_run(self):
+        _, issues = c.compare([run_instance(complete_items=39)], self.line_base())
+        self.assertGreater(issues, 0)
+
+    def test_with_several_runs_controls_the_median(self):
+        # one bad run out of three does not fail it; two bad ones do.
+        poor_values = run_instance(p95=30_000_000)
+        _, issues = c.compare([run_instance(), poor_values, run_instance()], self.line_base())
+        self.assertEqual(issues, 0)
+        _, issues = c.compare([poor_values, poor_values, run_instance()], self.line_base())
+        self.assertGreater(issues, 0)
+
+    def test_the_line_written_can_return_to_read_and_the_same_run_passes(self):
+        run_instances = [run_instance(p95=9_000_000), run_instance(p95=11_000_000), run_instance(p95=10_000_000)]
+        spoken_text = c.write_line(run_instances, 0.5, 1_000_000, 40, "prueba")
+        data = c.read_toml(spoken_text)
+        self.assertEqual(data["meta"]["corridas"], 3)
+        self.assertEqual(data["etapa"][0]["p95_ns"], 10_000_000)
+        _, issues = c.compare(run_instances, data)
+        self.assertEqual(issues, 0)
+
+    def test_the_dispersion_says_minimum_median_and_maximum(self):
+        line_count = c.dispersion([run_instance(p95=8_000_000), run_instance(p95=10_000_000), run_instance(p95=12_000_000)])
+        a_b = [l for l in line_count if l.startswith("a->b p95")][0]
+        self.assertIn("mínimo 8.00 ms", a_b)
+        self.assertIn("mediana 10.00 ms", a_b)
+        self.assertIn("máximo 12.00 ms", a_b)
+        self.assertIn("separación 40 %", a_b)
+
+    def test_a_line_base_without_margin_no_works(self):
+        with self.assertRaises(c.ErrorGate):
+            c.read_toml("basura sin igual\n")
+
+
+class Benchmark(unittest.TestCase):
+    """Writes a baseline with substitute measurements, in a folder with spaces."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name) / "a folder"
+        self.folder.mkdir()
+        for name in ("latency-benchmark.sh", "latency_gate.py"):
+            shutil.copy(Path(__file__).with_name(name), self.folder)
+        summary = {"tipo": "latencia", "marcas_perdidas": 0, "completas": 50}
+        stage = {"tipo": "etapa", "desde": "a", "hasta": "b", "p50_ns": 1, "p95_ns": 2, "p99_ns": 3}
+        lines = f"echo '{json.dumps(summary)}'\necho '{json.dumps(stage)}'"
+        for name, body in (("synthetic-benchmark.sh", "exit 0"), ("blindtext", lines), ("uname", "echo Linux")):
+            program = self.folder / name
+            program.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+            program.chmod(0o755)
+        self.baseline = self.folder / "baseline.toml"
+
+    def write(self, runs):
+        command = ["sh", str(self.folder / "latency-benchmark.sh"), "--corridas", runs, "--binario",
+                   str(self.folder / "blindtext"), "--directorio", str(self.folder / "some runs"),
+                   "--escribir-linea", str(self.baseline), "--margen-relativo", "0.5",
+                   "--margen-absoluto-ns", "1000", "--causas-minimas", "40"]
+        environment = os.environ | {"PATH": f"{self.folder}:{os.environ['PATH']}"}
+        return subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
+
+    # Neither a failure nor runs that a comparison would refuse replace the baseline.
+    def test_a_baseline_is_only_replaced_by_a_complete_one(self):
+        self.assertEqual(self.write("1").returncode, 0)
+        previous = self.baseline.read_text(encoding="utf-8")
+        self.assertEqual(self.write("0").returncode, 2)
+        self.assertEqual(self.baseline.read_text(encoding="utf-8"), previous)
+        (self.folder / "latency_gate.py").rename(self.folder / "missing.py")
+        self.assertEqual(self.write("2").returncode, 1)
+        self.assertEqual(self.baseline.read_text(encoding="utf-8"), previous)
+        (self.folder / "missing.py").rename(self.folder / "latency_gate.py")
+        result = self.write("2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(c.read_line_base(self.baseline)["meta"]["corridas"], 2)
+        gone = previous + '\n[[etapa]]\nnombre = "x a y"\np50_ns = 1\np95_ns = 2\np99_ns = 3\n'
+        self.baseline.write_text(gone, encoding="utf-8")
+        result = self.write("2")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("falta la etapa x a y", result.stderr)
+        self.assertEqual(self.baseline.read_text(encoding="utf-8"), gone)
+        self.assertEqual(sorted(path.name for path in self.folder.glob("baseline*")), ["baseline.toml"])
+
+
+if __name__ == "__main__":
+    unittest.main()

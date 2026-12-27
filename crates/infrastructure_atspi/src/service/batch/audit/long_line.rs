@@ -1,0 +1,156 @@
+//! Reads by parts a line of a document that does not fit in one fragment.
+//!
+//! A log or a data file without line breaks can be one line of thousands of characters. Each part
+//! ends in a whole word and is a line of its own, so nothing of it is lost.
+
+use std::fmt::Write as _;
+
+use domain::{RangeText, TextFixed, whole_words};
+
+use super::protocol::Container;
+use super::{FragmentReview, MAXIMUM_DOCUMENT_FRAGMENTS, RequestReview, StateText, Step};
+use crate::input_event::ReferenceObject;
+use crate::review_content::BYTES_FRAGMENT;
+use crate::service::{ErrorService, ServiceMirror};
+
+/// A part is a line to go through with the arrows, and its numbers in words have to fit in a phrase.
+const PART_BYTES: usize = 400;
+
+impl RequestReview {
+    // Keep what came of the rest of a line, and go on after it.
+    pub(super) fn save_part(&mut self, view: Container, rest: RangeText, text: &str) {
+        let text = &text[..text.floor_char_boundary(PART_BYTES)];
+        let is_whole = text.chars().count() >= rest.sequence_length();
+        let kept = if is_whole { text } else { whole_words(text) };
+        let end = rest.startup_state() + kept.chars().count();
+        let (Ok(range_extent), Ok(remaining)) = (
+            RangeText::new_item(rest.startup_state(), end, rest.end_point()),
+            RangeText::new_item(end, rest.end_point(), rest.end_point()),
+        ) else {
+            self.incomplete();
+            return;
+        };
+        // The break at the end of the line is not a line of its own.
+        if !kept.trim().is_empty() {
+            let mut spoken_text = TextFixed::new_item();
+            let _ = spoken_text.write_str(kept);
+            self.fragments.push(FragmentReview {
+                range_extent,
+                spoken_text,
+                strip_off: None,
+            });
+        }
+        if range_extent.is_empty_value() || self.fragments.len() >= MAXIMUM_DOCUMENT_FRAGMENTS {
+            self.incomplete();
+        } else if remaining.is_empty_value() {
+            self.advance_after_line(view, rest.end_point(), None, true);
+        } else {
+            self.step = Step::Part(view, remaining);
+        }
+    }
+}
+
+impl ServiceMirror {
+    // Ask for the next part, which is never longer than what fits.
+    pub(super) fn advance_part_review(
+        &mut self,
+        request: &mut RequestReview,
+        view: Container,
+        rest: RangeText,
+    ) -> Result<(), ErrorService> {
+        if !request.text_line.active_state() {
+            let end = rest.end_point().min(rest.startup_state() + PART_BYTES);
+            let source = ReferenceObject {
+                sender: &request.accessible_object.sender,
+                file_path: &request.accessible_object.file_path,
+            };
+            let place = |offset: usize| i32::try_from(offset).unwrap_or(i32::MAX);
+            let range = place(rest.startup_state())..place(end);
+            self.start_text_range(&mut request.text_line, source, range)?;
+        }
+        let mut text = TextFixed::<BYTES_FRAGMENT>::new_item();
+        match self.advance_text(&mut request.text_line, &mut text)? {
+            StateText::InProgress => {}
+            StateText::Completed => request.save_part(view, rest, text.as_str()),
+            StateText::Unsuccessful => request.incomplete(),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::*;
+    use crate::service::StateReview;
+
+    const VIEW: Container = Container {
+        x: 0,
+        y: 0,
+        width: 1,
+        high: 1,
+    };
+
+    fn request(length: i32) -> RequestReview {
+        let mut request = RequestReview::new_document_lines(ReferenceObject {
+            sender: ":1.1",
+            file_path: "/text",
+        });
+        request.sequence_length = length;
+        request
+    }
+
+    fn range(start: usize, end: usize) -> RangeText {
+        RangeText::new_item(start, end, end).unwrap()
+    }
+
+    // Every word of a long line is in one part, and the reading goes on in the next line.
+    #[test]
+    fn a_long_line_is_read_whole_by_parts() {
+        let line = "año ".repeat(700) + "fin\n";
+        let length = line.chars().count();
+        let mut request = request(i32::try_from(length + 5).unwrap());
+        let mut rest = range(0, length);
+        loop {
+            let mut text = TextFixed::<BYTES_FRAGMENT>::new_item();
+            let asked: String = line
+                .chars()
+                .skip(rest.startup_state())
+                .take(BYTES_FRAGMENT)
+                .collect();
+            text.write_str(&asked).unwrap();
+            request.save_part(VIEW, rest, text.as_str());
+            match request.step {
+                Step::Part(_, next) => rest = next,
+                _ => break,
+            }
+        }
+        assert!(request.step == Step::Line(VIEW, i32::try_from(length).unwrap()));
+        assert_eq!(request.fragments.len(), 9);
+        let words = |text: &str| {
+            text.split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let read: Vec<_> = request
+            .fragments
+            .iter()
+            .flat_map(|part| words(part.spoken_text.as_str()))
+            .collect();
+        assert_eq!(read, words(&line));
+        for part in &request.fragments {
+            let place = line.chars().skip(part.range_extent.startup_state());
+            let expected: String = place.take(part.range_extent.sequence_length()).collect();
+            assert_eq!(part.spoken_text.as_str(), expected);
+        }
+    }
+
+    // A single word without end is cut where it no longer fits, and an empty answer ends the reading.
+    #[test]
+    fn a_line_without_spaces_is_cut_anywhere_and_never_repeats() {
+        let mut request = request(3_000);
+        request.save_part(VIEW, range(0, 3_000), &"a".repeat(BYTES_FRAGMENT));
+        assert!(request.step == Step::Part(VIEW, range(PART_BYTES, 3_000)));
+        request.save_part(VIEW, range(PART_BYTES, 3_000), "");
+        assert_eq!(request.current_status, StateReview::Partial);
+    }
+}

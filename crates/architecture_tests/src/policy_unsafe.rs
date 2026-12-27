@@ -1,0 +1,441 @@
+//! policy for `unsafe`: only `concurrencia` and the `ffi_*` crates, and each root with its
+//! attributes (decision d23).
+
+use crate::cleaner::clean_up;
+use crate::layers::{Layer, layer_of};
+use crate::lexicon::{Element, Token, tokenize};
+use crate::source_items::FileSource;
+use crate::violations::{AttributeRequired, Violation};
+
+/// an inner attribute `#![nivel(lint, ...)]` at crate level or root module level.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttributeInternal {
+    pub tier: String,
+    pub lints: Vec<String>,
+}
+
+impl AttributeInternal {
+    #[must_use]
+    pub fn is_value(&self, tier: &str, lint: &str) -> bool {
+        self.tier == tier && self.lints.iter().any(|own| own == lint)
+    }
+}
+
+/// `true` if the crate may contain `unsafe`: `concurrencia` and the `ffi_*` crates. A crate without
+/// a layer is treated as safe.
+#[must_use]
+pub fn allows_unsafe(object_name: &str) -> bool {
+    matches!(layer_of(object_name), Some(Layer::Concurrency | Layer::Ffi))
+}
+
+/// lines where the word `unsafe` appears as code. `unsafe_code` does not count: it is another word.
+#[must_use]
+pub fn lines_with_unsafe(tokens: &[Token]) -> Vec<usize> {
+    let mut line_count: Vec<usize> = tokens
+        .iter()
+        .filter(|token| token.is_word("unsafe"))
+        .map(|token| token.text_line)
+        .collect();
+    line_count.dedup();
+    line_count
+}
+
+/// reads the lints of `#![nivel( ... )]` from `tokens[inicio]`, right after the parenthesis.
+fn read_lints(tokens: &[Token], startup_state: usize) -> Vec<String> {
+    let mut lints = Vec::new();
+    let mut current_item = String::new();
+    for token in &tokens[startup_state..] {
+        match &token.element {
+            Element::Word(lexical_item) => current_item.push_str(lexical_item),
+            Element::TwoPoints => current_item.push_str("::"),
+            Element::Symbol(',') => lints.push(std::mem::take(&mut current_item)),
+            Element::Symbol(')' | ']') => break,
+            Element::Symbol(_) => {}
+        }
+    }
+    if !current_item.is_empty() {
+        lints.push(current_item);
+    }
+    lints
+}
+
+/// inner attributes `#![...]` that are outside any brace, that is, those of the file itself. Those
+/// of a `mod x { #![...] }` are not counted.
+#[must_use]
+pub fn attributes_internal(tokens: &[Token]) -> Vec<AttributeInternal> {
+    let mut attributes = Vec::new();
+    let mut depth = 0_usize;
+    for (i, token) in tokens.iter().enumerate() {
+        if token.is_symbol('{') {
+            depth += 1;
+        } else if token.is_symbol('}') {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0
+            && token.is_symbol('#')
+            && let [bang, corchete, tier, parentheses, ..] = &tokens[i + 1..]
+            && bang.is_symbol('!')
+            && corchete.is_symbol('[')
+            && parentheses.is_symbol('(')
+            && let Element::Word(tier) = &tier.element
+        {
+            attributes.push(AttributeInternal {
+                tier: tier.clone(),
+                lints: read_lints(tokens, i + 5),
+            });
+        }
+    }
+    attributes
+}
+
+/// attributes each root must have, depending on whether it may or may not have `unsafe`.
+fn attributes_required(
+    object_name: &str,
+) -> &'static [(AttributeRequired, &'static str, &'static str)] {
+    const CON_UNSAFE: [(AttributeRequired, &str, &str); 2] = [
+        (AttributeRequired::AllowUnsafeCode, "allow", "unsafe_code"),
+        (
+            AttributeRequired::DenyUnsafeOpEnUnsafeFn,
+            "deny",
+            "unsafe_op_in_unsafe_fn",
+        ),
+    ];
+    const SAFE: [(AttributeRequired, &str, &str); 1] =
+        [(AttributeRequired::ForbidUnsafeCode, "forbid", "unsafe_code")];
+    if allows_unsafe(object_name) {
+        &CON_UNSAFE
+    } else {
+        &SAFE
+    }
+}
+
+/// checks the files of a crate: no `unsafe` word in the safe ones, and the required attributes in
+/// each root. Everything is searched in code already cleaned of comments and strings.
+#[must_use]
+pub fn check_unsafe(origin_state: &str, files: &[FileSource]) -> Vec<Violation> {
+    let can_have_unsafe = allows_unsafe(origin_state);
+    let mut violations = Vec::new();
+    for file_item in files {
+        let tokens = tokenize(&clean_up(&file_item.contents_value));
+        if !can_have_unsafe {
+            violations.extend(lines_with_unsafe(&tokens).into_iter().map(|text_line| {
+                Violation::UnsafeInCrateSafe {
+                    object_name: origin_state.to_owned(),
+                    file_path: file_item.file_path.clone(),
+                    text_line,
+                }
+            }));
+        }
+        if file_item.is_root {
+            let present_items = attributes_internal(&tokens);
+            violations.extend(
+                attributes_required(origin_state)
+                    .iter()
+                    .filter(|(_, tier, lint)| !present_items.iter().any(|a| a.is_value(tier, lint)))
+                    .map(|(attribute_field, _, _)| Violation::MissingAttribute {
+                        object_name: origin_state.to_owned(),
+                        file_path: file_item.file_path.clone(),
+                        attribute_field: *attribute_field,
+                    }),
+            );
+        }
+    }
+    violations.sort();
+    violations.dedup();
+    violations
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::*;
+
+    fn root(contents_value: &str) -> FileSource {
+        file_item("crates/x/src/lib.rs", contents_value, true)
+    }
+
+    fn file_item(file_path: &str, contents_value: &str, is_root: bool) -> FileSource {
+        FileSource {
+            file_path: file_path.to_owned(),
+            contents_value: contents_value.to_owned(),
+            is_root,
+        }
+    }
+
+    fn messages(origin_state: &str, files: &[FileSource]) -> Vec<String> {
+        check_unsafe(origin_state, files)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    fn line_count(source_code: &str) -> Vec<usize> {
+        lines_with_unsafe(&tokenize(&clean_up(source_code)))
+    }
+
+    const SAFE: &str = "#![forbid(unsafe_code)]\npub fn f() {}\n";
+    const CON_UNSAFE: &str =
+        "#![allow(unsafe_code)]\n#![deny(unsafe_op_in_unsafe_fn)]\npub fn f() {}\n";
+
+    #[test]
+    fn unsafe_is_allowed_only_in_concurrency_and_ffi() {
+        for object_name in ["concurrency", "ffi_linux", "ffi_alsa", "ffi_onnxruntime"] {
+            assert!(allows_unsafe(object_name), "{object_name}");
+        }
+        for object_name in [
+            "domain",
+            "messages",
+            "application_layer",
+            "infrastructure_dbus",
+            "presentation",
+            "startup_layer",
+            "keyboard_capture",
+            "latency_benchmark",
+            "interface_generator",
+            "architecture_tests",
+            "end_to_end_tests",
+            "sin_capa",
+        ] {
+            assert!(!allows_unsafe(object_name), "{object_name}");
+        }
+    }
+
+    #[test]
+    fn finds_unsafe_code_in_all_forms() {
+        assert_eq!(line_count("fn f() { unsafe { g() } }"), [1]);
+        assert_eq!(line_count("\n\nunsafe fn f() {}"), [3]);
+        assert_eq!(line_count("unsafe impl Send for X {}"), [1]);
+        assert_eq!(line_count("unsafe extern \"C\" { fn f(); }"), [1]);
+        assert_eq!(line_count("unsafe trait T {}"), [1]);
+    }
+
+    #[test]
+    fn unsafe_code_and_unsafe_op_in_unsafe_fn_do_not_match_keyword() {
+        assert_eq!(line_count("#![forbid(unsafe_code)]"), Vec::<usize>::new());
+        assert_eq!(
+            line_count("#![deny(unsafe_op_in_unsafe_fn)]"),
+            Vec::<usize>::new()
+        );
+        assert_eq!(
+            line_count("#[allow(unsafe_code)] fn f() {}"),
+            Vec::<usize>::new()
+        );
+        assert_eq!(
+            line_count("let no_unsafe = 1; let unsafe2 = 2;"),
+            Vec::<usize>::new()
+        );
+    }
+
+    #[test]
+    fn unsafe_in_comments_and_strings_is_ignored() {
+        assert_eq!(line_count("// unsafe"), Vec::<usize>::new());
+        assert_eq!(
+            line_count("/// unsafe en la documentación"),
+            Vec::<usize>::new()
+        );
+        assert_eq!(
+            line_count("/* unsafe /* anidado unsafe */ */"),
+            Vec::<usize>::new()
+        );
+        assert_eq!(line_count(r#"let s = "unsafe";"#), Vec::<usize>::new());
+        assert_eq!(
+            line_count(r##"let s = r#"un "unsafe" crudo"#;"##),
+            Vec::<usize>::new()
+        );
+        assert_eq!(line_count("let c = 'u';"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn reports_two_unsafe_blocks_on_same_line_once() {
+        assert_eq!(line_count("unsafe { unsafe { } }"), [1]);
+    }
+
+    #[test]
+    fn correct_safe_crate_has_no_violations() {
+        assert_eq!(messages("domain", &[root(SAFE)]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn valid_unsafe_crate_has_no_violations() {
+        assert_eq!(
+            messages(
+                "ffi_linux",
+                &[root(&format!("{CON_UNSAFE}// SAFETY: x\nunsafe {{}}\n"))]
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            messages("concurrency", &[root(CON_UNSAFE)]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn unsafe_in_safe_crate_reports_path_and_line() {
+        let source_code = format!("{SAFE}unsafe {{}}\n");
+        assert_eq!(
+            messages("domain", &[root(&source_code)]),
+            [
+                "sobra la palabra unsafe en domain (crates/x/src/lib.rs:3): solo concurrencia y los \
+              crates ffi_* pueden contener código unsafe"
+            ]
+        );
+    }
+
+    #[test]
+    fn unsafe_is_checked_in_nested_files_and_tests_too() {
+        let files = [
+            root(SAFE),
+            file_item("crates/x/src/interno.rs", "fn f() { unsafe {} }", false),
+            file_item("crates/x/tests/t.rs", "\n\nunsafe fn g() {}", false),
+        ];
+        let issues = messages("messages", &files);
+        assert_eq!(issues.len(), 2);
+        assert!(issues[0].contains("crates/x/src/interno.rs:1"));
+        assert!(issues[1].contains("crates/x/tests/t.rs:3"));
+    }
+
+    #[test]
+    fn safe_crate_requires_forbid_unsafe() {
+        assert_eq!(
+            messages("messages", &[root("pub fn f() {}")]),
+            [
+                "falta #![forbid(unsafe_code)] en crates/x/src/lib.rs: el crate messages no puede \
+              tener código unsafe"
+            ]
+        );
+    }
+
+    #[test]
+    fn deny_and_allow_cannot_override_forbid_in_safe_crate() {
+        assert_eq!(
+            messages("domain", &[root("#![deny(unsafe_code)]")]).len(),
+            1
+        );
+        assert_eq!(
+            messages("domain", &[root("#![allow(unsafe_code)]")]).len(),
+            1
+        );
+        assert_eq!(
+            messages("domain", &[root("#![forbid(missing_docs)]")]).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn commented_or_string_attribute_is_not_counted() {
+        assert_eq!(
+            messages("domain", &[root("// #![forbid(unsafe_code)]")]).len(),
+            1
+        );
+        assert_eq!(
+            messages("domain", &[root("/* #![forbid(unsafe_code)] */")]).len(),
+            1
+        );
+        assert_eq!(
+            messages(
+                "domain",
+                &[root(r##"const A: &str = "#![forbid(unsafe_code)]";"##)]
+            )
+            .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn module_attribute_does_not_count_as_crate_attribute() {
+        let source_code = "mod interno {\n    #![forbid(unsafe_code)]\n}\n";
+        assert_eq!(messages("domain", &[root(source_code)]).len(), 1);
+    }
+
+    #[test]
+    fn external_attribute_is_not_counted() {
+        assert_eq!(
+            messages("domain", &[root("#[forbid(unsafe_code)]\nmod a {}")]).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn accepts_multiple_lints_in_one_spaced_attribute() {
+        let source_code = "#! [ forbid ( clippy::all , unsafe_code ) ]";
+        assert_eq!(
+            messages("domain", &[root(source_code)]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn unsafe_crate_requires_allow() {
+        assert_eq!(
+            messages("ffi_linux", &[root("#![deny(unsafe_op_in_unsafe_fn)]")]),
+            [
+                "falta #![allow(unsafe_code)] en crates/x/src/lib.rs: el crate ffi_linux es de los \
+              que pueden tener unsafe y debe declararlo"
+            ]
+        );
+    }
+
+    #[test]
+    fn unsafe_crate_requires_deny() {
+        assert_eq!(
+            messages("concurrency", &[root("#![allow(unsafe_code)]")]),
+            [
+                "falta #![deny(unsafe_op_in_unsafe_fn)] en crates/x/src/lib.rs: en el crate \
+              concurrency cada operación unsafe dentro de una función unsafe necesita su propio bloque"
+            ]
+        );
+    }
+
+    #[test]
+    fn both_missing_items_are_reported_in_unsafe_crate() {
+        assert_eq!(messages("ffi_alsa", &[root("pub fn f() {}")]).len(), 2);
+    }
+
+    #[test]
+    fn unsafe_crate_does_not_require_forbid() {
+        // and a forbid in an exception would not even compile with unsafe inside
+        assert_eq!(
+            messages("ffi_linux", &[root("#![forbid(unsafe_code)]")]).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn nonroot_files_do_not_need_attributes() {
+        let files = [
+            root(SAFE),
+            file_item("crates/x/src/otro.rs", "pub fn g() {}", false),
+        ];
+        assert_eq!(messages("domain", &files), Vec::<String>::new());
+    }
+
+    #[test]
+    fn each_root_requires_its_own_attributes() {
+        let files = [
+            file_item("crates/x/src/lib.rs", SAFE, true),
+            file_item("crates/x/src/main.rs", "fn main() {}", true),
+        ];
+        let issues = messages("startup_layer", &files);
+        assert_eq!(issues.len(), 1);
+        assert!(issues[0].contains("crates/x/src/main.rs"));
+    }
+
+    #[test]
+    fn reads_level_and_lints_from_internal_attributes() {
+        let tokens = tokenize(&clean_up(
+            "#![allow(unsafe_code)]\n#![warn(clippy::pedantic, missing_docs)]\nfn f() { }",
+        ));
+        assert_eq!(
+            attributes_internal(&tokens),
+            [
+                AttributeInternal {
+                    tier: "allow".to_owned(),
+                    lints: vec!["unsafe_code".to_owned()]
+                },
+                AttributeInternal {
+                    tier: "warn".to_owned(),
+                    lints: vec!["clippy::pedantic".to_owned(), "missing_docs".to_owned()]
+                },
+            ]
+        );
+    }
+}

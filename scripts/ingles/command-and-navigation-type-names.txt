@@ -1,0 +1,12 @@
+ComandoLector
+ConjuntoEstados
+DireccionNavegacion
+ElementoEstructural
+EstiloRolBraille
+IdObjeto
+ModoDeletreo
+ModoEco
+MovimientoRegionViva
+NivelTitulo
+ObjetoAccesible
+TeclaLector

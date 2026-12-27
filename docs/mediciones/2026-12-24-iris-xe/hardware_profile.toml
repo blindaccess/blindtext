@@ -1,0 +1,47 @@
+version = 1
+voice = "es_AR-daniela-high"
+model = "20bb102cbdeed7817b5f9b9b3914a33a32d00432e69431a65729f8cad6be3ebd"
+machine = "763af2fa36d5c89551ea23bac4eb7466eeace38e00a200db6a95d47267cf655e"
+benchmark = "2da7e1a31fb049b056499f3279f24a1ebe7d2aa98ab3fadee5e52fe1370c12f3"
+idle_seconds = 10
+max_rtf_ppm = 800000
+winner = "openvino-gpu"
+
+[[candidates]]
+id = "cpu"
+device = "cpu"
+driver = "native"
+runtime = "0eb4dbf156c4ff2000a1a5b4425c035478f44739fc513b00921a2d8f0ec96339"
+threads = 2
+samples_per_state = 12
+warm_p99_us = 132591
+idle_p99_us = 134533
+combined_p99_us = 134533
+navigation_p99_us = 104277
+rtf_ppm = 373582
+
+[[candidates]]
+id = "openvino-cpu"
+device = "cpu"
+driver = "openvino-cpu-libze_intel_gpu.so.1.18.40734"
+runtime = "b81062f6415eec06e1b60c18ad19f1c8a6c2f6b704f6b6cdf5cadd3a837c43fc"
+threads = 2
+samples_per_state = 12
+warm_p99_us = 176599
+idle_p99_us = 158827
+combined_p99_us = 176599
+navigation_p99_us = 158827
+rtf_ppm = 382817
+
+[[candidates]]
+id = "openvino-gpu"
+device = "integrated-gpu"
+driver = "openvino-gpu-libze_intel_gpu.so.1.18.40734"
+runtime = "b81062f6415eec06e1b60c18ad19f1c8a6c2f6b704f6b6cdf5cadd3a837c43fc"
+threads = 2
+samples_per_state = 12
+warm_p99_us = 72610
+idle_p99_us = 76645
+combined_p99_us = 76645
+navigation_p99_us = 39023
+rtf_ppm = 85763

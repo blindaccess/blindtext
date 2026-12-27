@@ -1,0 +1,54 @@
+Voz Daniela para blindtext
+
+Daniela es una voz neuronal en español de Argentina (Piper, calidad alta). Este paquete trae
+todo lo necesario para que blindtext hable con ella: la biblioteca de ONNX Runtime 1.31.1 y la
+voz ya preparada para el lector. No descarga nada y no pide contraseña.
+
+Antes: blindtext tiene que estar instalado con su propio paquete.
+
+Instalar, desde esta carpeta, con tu usuario:
+
+  ./instalar.sh
+
+El instalador necesita Python 3.11 o posterior. Primero mide la voz con el procesador del equipo,
+con doce muestras después del calentamiento y doce después de esperas de diez segundos. Las
+esperas llevan dos minutos. Si el tiempo de síntesis supera el 80 por ciento de la duración del
+audio, o falla la medición, conserva la voz anterior y los archivos instalados.
+
+Si pasa la medición, copia la biblioteca a ~/.local/lib/blindtext y la voz a
+~/.local/share/blindtext/voces (o XDG_DATA_HOME), elige la voz y reinicia el lector. Si Daniela
+tarda más de 60 milisegundos en empezar, deja la voz mixta: eSpeak habla al navegar y Daniela lee
+de corrido. Guarda las mediciones bajo ~/.local/state/blindtext/voices/es_AR-daniela-high
+(o XDG_STATE_HOME). Si Daniela no se pudiera cargar, el lector lo avisa al arrancar y sigue
+hablando con eSpeak.
+
+Oír a Daniela también al navegar:
+
+  blindtext config poner voz daniela
+  systemctl --user restart blindtext
+
+Cambiar la velocidad, en palabras por minuto. La normal es 175:
+
+  blindtext config poner velocidad 250
+  systemctl --user restart blindtext
+
+Para que Daniela acelere todo lo pedido hace falta la biblioteca Rubber Band. La agrega el
+instalador de blindtext. Si falta, en Debian se instala con:
+
+  sudo apt install librubberband2
+
+Volver a eSpeak sin desinstalar:
+
+  blindtext config poner voz espeak
+  systemctl --user restart blindtext
+
+Desinstalar Daniela:
+
+  ./desinstalar.sh
+
+Qué esperar: Daniela suena mucho más natural que eSpeak, pero tarda un poco más en empezar a
+hablar (alrededor de una décima de segundo, contra unas centésimas de eSpeak). Usa dos núcleos
+del procesador para generar la voz; el resto queda libre para el sonido.
+
+En LICENCIA-DANIELA.txt están el origen de la voz y el estado de su licencia.
+Las licencias de ONNX Runtime están en onnxruntime/LICENSE y onnxruntime/ThirdPartyNotices.txt.

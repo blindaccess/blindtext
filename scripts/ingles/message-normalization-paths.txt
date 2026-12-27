@@ -1,0 +1,11 @@
+diccionario
+formatos
+idioma
+importes
+normalizacion
+nucleo
+ordinales
+repeticiones
+sangria
+tramos
+unidades

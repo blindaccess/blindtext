@@ -1,0 +1,15 @@
+[package]
+name = "infrastructure_braille"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Future use, planned in docs/arquitectura.md (braille): no code yet.
+ffi_brlapi = { path = "../ffi_brlapi" }
+ffi_louis = { path = "../ffi_louis" }

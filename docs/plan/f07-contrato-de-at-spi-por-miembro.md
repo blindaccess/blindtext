@@ -1,0 +1,187 @@
+# f07: contrato de at-spi por miembro
+
+objetivo: comprobar contra aplicaciones reales cada método, propiedad y señal de la referencia 01 y 02, y escribir lo que cada toolkit hace distinto.
+
+crates: `infraestructura_atspi`, `pruebas_extremo_a_extremo`.
+
+depende de: f06.
+
+terminado cuando: existe `docs/particularidades.md` con cada diferencia, y una prueba por miembro.
+
+cantidad de puntos: 173.
+
+## puntos
+
+- f07.001: leer `Accessible.Name`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.002: leer `Accessible.Description`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.003: leer `Accessible.Parent`, tipo `(so)`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.004: leer `Accessible.ChildCount`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.005: leer `Accessible.Locale`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.006: leer `Accessible.AccessibleId`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.007: leer `Accessible.HelpText`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.008: llamar a `Accessible.GetChildAtIndex` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.009: llamar a `Accessible.GetChildren` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.010: llamar a `Accessible.GetIndexInParent` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.011: llamar a `Accessible.GetRelationSet` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.012: llamar a `Accessible.GetRole` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.013: llamar a `Accessible.GetRoleName` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.014: llamar a `Accessible.GetLocalizedRoleName` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.015: llamar a `Accessible.GetState` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.016: llamar a `Accessible.GetAttributes` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.017: llamar a `Accessible.GetApplication` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.018: llamar a `Accessible.GetInterfaces` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.019: leer `Action.NActions`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.020: llamar a `Action.GetDescription` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.021: llamar a `Action.GetName` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.022: llamar a `Action.GetLocalizedName` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.023: llamar a `Action.GetKeyBinding` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.024: llamar a `Action.GetActions` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.025: llamar a `Action.DoAction` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.026: leer `Application.ToolkitName`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.027: leer `Application.Version`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.028: leer `Application.ToolkitVersion`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.029: leer `Application.AtspiVersion`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.030: leer `Application.InterfaceVersion`, tipo `u`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.031: leer `Application.Id`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.032: llamar a `Application.GetLocale` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.033: llamar a `Application.GetApplicationBusAddress` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.034: llamar a `Cache.GetItems` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.035: recibir `Cache.AddAccessible` en gtk3, gtk4, qt, firefox, chromium y libreoffice, y comprobar quién la emite.
+- f07.036: recibir `Cache.RemoveAccessible` en gtk3, gtk4, qt, firefox, chromium y libreoffice, y comprobar quién la emite.
+- f07.037: recibir `Cache.Ready` en gtk3, gtk4, qt, firefox, chromium y libreoffice, y comprobar quién la emite.
+- f07.038: llamar a `Collection.GetMatches` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.039: llamar a `Collection.GetMatchesTo` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.040: llamar a `Collection.GetMatchesFrom` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.041: llamar a `Collection.GetActiveDescendant` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.042: llamar a `Component.Contains` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.043: llamar a `Component.GetAccessibleAtPoint` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.044: llamar a `Component.GetExtents` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.045: llamar a `Component.GetPosition` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.046: llamar a `Component.GetSize` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.047: llamar a `Component.GetLayer` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.048: llamar a `Component.GetMDIZOrder` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.049: llamar a `Component.GrabFocus` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.050: llamar a `Component.GetAlpha` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.051: llamar a `Component.SetExtents` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.052: llamar a `Component.SetPosition` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.053: llamar a `Component.SetSize` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.054: llamar a `Component.ScrollTo` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.055: llamar a `Component.ScrollToPoint` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.056: dejar `DeviceEventController.RegisterKeystrokeListener` listo solo para el respaldo x11, sin usarlo en wayland.
+- f07.057: dejar `DeviceEventController.DeregisterKeystrokeListener` listo solo para el respaldo x11, sin usarlo en wayland.
+- f07.058: dejar `DeviceEventController.GetKeystrokeListeners` listo solo para el respaldo x11, sin usarlo en wayland.
+- f07.059: dejar `DeviceEventController.GenerateKeyboardEvent` listo solo para el respaldo x11, sin usarlo en wayland.
+- f07.060: dejar `DeviceEventController.GenerateMouseEvent` listo solo para el respaldo x11, sin usarlo en wayland.
+- f07.061: dejar `DeviceEventController.NotifyListenersSync` listo solo para el respaldo x11, sin usarlo en wayland.
+- f07.062: dejar `DeviceEventController.NotifyListenersAsync` listo solo para el respaldo x11, sin usarlo en wayland.
+- f07.063: dejar `DeviceEventListener.NotifyEvent` listo solo para el respaldo x11, sin usarlo en wayland.
+- f07.064: dejar `DeviceEventListener.KeystrokeListenerRegistered` listo solo para el respaldo x11, sin usarlo en wayland.
+- f07.065: dejar `DeviceEventListener.KeystrokeListenerDeregistered` listo solo para el respaldo x11, sin usarlo en wayland.
+- f07.066: leer `Document.CurrentPageNumber`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.067: leer `Document.PageCount`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.068: llamar a `Document.GetLocale` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.069: llamar a `Document.GetAttributeValue` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.070: llamar a `Document.GetAttributes` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.071: llamar a `Document.GetTextSelections` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.072: llamar a `Document.SetTextSelections` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.073: llamar a `EditableText.SetTextContents` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.074: llamar a `EditableText.InsertText` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.075: llamar a `EditableText.CopyText` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.076: llamar a `EditableText.CutText` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.077: llamar a `EditableText.DeleteText` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.078: llamar a `EditableText.PasteText` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.079: leer `Hyperlink.NAnchors`, tipo `n`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.080: leer `Hyperlink.StartIndex`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.081: leer `Hyperlink.EndIndex`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.082: llamar a `Hyperlink.GetObject` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.083: llamar a `Hyperlink.GetURI` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.084: llamar a `Hyperlink.IsValid` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.085: llamar a `Hypertext.GetNLinks` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.086: llamar a `Hypertext.GetLink` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.087: llamar a `Hypertext.GetLinkIndex` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.088: leer `Image.ImageDescription`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.089: leer `Image.ImageLocale`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.090: llamar a `Image.GetImageExtents` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.091: llamar a `Image.GetImagePosition` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.092: llamar a `Image.GetImageSize` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.093: llamar a `Registry.RegisterEvent` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.094: llamar a `Registry.DeregisterEvent` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.095: llamar a `Registry.GetRegisteredEvents` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.096: recibir `Registry.EventListenerRegistered` en gtk3, gtk4, qt, firefox, chromium y libreoffice, y comprobar quién la emite.
+- f07.097: recibir `Registry.EventListenerDeregistered` en gtk3, gtk4, qt, firefox, chromium y libreoffice, y comprobar quién la emite.
+- f07.098: leer `Selection.NSelectedChildren`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.099: llamar a `Selection.GetSelectedChild` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.100: llamar a `Selection.SelectChild` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.101: llamar a `Selection.DeselectSelectedChild` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.102: llamar a `Selection.IsChildSelected` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.103: llamar a `Selection.SelectAll` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.104: llamar a `Selection.ClearSelection` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.105: llamar a `Selection.DeselectChild` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.106: llamar a `Socket.Embed` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.107: llamar a `Socket.Embedded` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.108: llamar a `Socket.Unembed` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.109: recibir `Socket.Available` en gtk3, gtk4, qt, firefox, chromium y libreoffice, y comprobar quién la emite.
+- f07.110: leer `Table.NRows`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.111: leer `Table.NColumns`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.112: leer `Table.Caption`, tipo `(so)`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.113: leer `Table.Summary`, tipo `(so)`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.114: leer `Table.NSelectedRows`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.115: leer `Table.NSelectedColumns`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.116: llamar a `Table.GetAccessibleAt` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.117: llamar a `Table.GetIndexAt` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.118: llamar a `Table.GetRowAtIndex` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.119: llamar a `Table.GetColumnAtIndex` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.120: llamar a `Table.GetRowDescription` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.121: llamar a `Table.GetColumnDescription` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.122: llamar a `Table.GetRowExtentAt` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.123: llamar a `Table.GetColumnExtentAt` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.124: llamar a `Table.GetRowHeader` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.125: llamar a `Table.GetColumnHeader` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.126: llamar a `Table.GetSelectedRows` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.127: llamar a `Table.GetSelectedColumns` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.128: llamar a `Table.IsRowSelected` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.129: llamar a `Table.IsColumnSelected` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.130: llamar a `Table.IsSelected` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.131: llamar a `Table.AddRowSelection` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.132: llamar a `Table.AddColumnSelection` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.133: llamar a `Table.RemoveRowSelection` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.134: llamar a `Table.RemoveColumnSelection` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.135: llamar a `Table.GetRowColumnExtentsAtIndex` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.136: leer `TableCell.ColumnSpan`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.137: leer `TableCell.Position`, tipo `(ii)`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.138: leer `TableCell.RowSpan`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.139: leer `TableCell.Table`, tipo `(so)`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.140: llamar a `TableCell.GetRowColumnSpan` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.141: llamar a `TableCell.GetColumnHeaderCells` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.142: llamar a `TableCell.GetRowHeaderCells` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.143: leer `Text.CharacterCount`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.144: leer `Text.CaretOffset`, tipo `i`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.145: llamar a `Text.GetStringAtOffset` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.146: llamar a `Text.GetText` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.147: llamar a `Text.SetCaretOffset` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.148: llamar a `Text.GetTextBeforeOffset` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.149: llamar a `Text.GetTextAtOffset` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.150: llamar a `Text.GetTextAfterOffset` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.151: llamar a `Text.GetCharacterAtOffset` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.152: llamar a `Text.GetAttributeValue` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.153: llamar a `Text.GetAttributes` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.154: llamar a `Text.GetDefaultAttributes` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.155: llamar a `Text.GetCharacterExtents` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.156: llamar a `Text.GetOffsetAtPoint` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.157: llamar a `Text.GetNSelections` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.158: llamar a `Text.GetSelection` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.159: llamar a `Text.AddSelection` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.160: llamar a `Text.RemoveSelection` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.161: llamar a `Text.SetSelection` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.162: llamar a `Text.GetRangeExtents` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.163: llamar a `Text.GetBoundedRanges` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.164: llamar a `Text.GetAttributeRun` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.165: llamar a `Text.GetDefaultAttributeSet` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.166: llamar a `Text.ScrollSubstringTo` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.167: llamar a `Text.ScrollSubstringToPoint` en gtk3, gtk4, qt, firefox, chromium y libreoffice, con caso normal, objeto destruido y plazo vencido.
+- f07.168: leer `Value.MinimumValue`, tipo `d`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.169: leer `Value.MaximumValue`, tipo `d`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.170: leer `Value.MinimumIncrement`, tipo `d`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.171: leer `Value.CurrentValue`, tipo `d`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.172: leer `Value.Text`, tipo `s`, en gtk3, gtk4, qt, firefox, chromium y libreoffice, y anotar qué devuelve cada uno.
+- f07.173: cerrar la fase: correr `scripts/verificar.sh`, autorrevisar con `engineering-principles.md`, correr `scripts/limpiar.sh`, y actualizar `CLAUDE.md` y `docs/plan/estado.md`.

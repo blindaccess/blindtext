@@ -1,0 +1,373 @@
+//! One order sequence for the navigation voice and the reading voice, Daniela.
+//!
+//! Navigation speaks with eSpeak, or with a second and smaller Piper voice.
+
+mod control;
+mod orders;
+mod reading;
+
+pub use control::ControlMixed;
+
+use std::thread::{self, Thread};
+
+use application_layer::{ChunkSpeech, SpeechEngine};
+use concurrency::MarkGeneration;
+use domain::Priority;
+
+use crate::espeak::{blocks_of_speech, hours_speech, take_start_order};
+use crate::{ErrorEngineSpeech, ErrorPiperEngine, Espeak, HoursSpeech, IdPhonemes, Piper};
+
+use super::engine_reader::ErrorConsumerOfSpeech;
+use orders::{OrderMixed, QueueMixed, TypeOrder};
+use reading::Phonemizer;
+
+const SIN_PCM: ChunkSpeech = ChunkSpeech {
+    samples: 0,
+    completed_record: false,
+};
+const END: ChunkSpeech = ChunkSpeech {
+    samples: 0,
+    completed_record: true,
+};
+const COMMANDS_FAST_RECORDADAS: usize = 256;
+
+#[derive(Clone, Copy)]
+enum Synthesis {
+    QuickPath(u64),
+    Phonemes(IdPhonemes, TypeOrder),
+    Neural(TypeOrder),
+}
+
+#[derive(Clone, Copy)]
+struct Active {
+    id: u64,
+    synthesis: Synthesis,
+}
+
+/// The two engines with a bounded queue and a single PCM output.
+pub struct EngineMixed {
+    espeak: Espeak,
+    piper: Piper,
+    navigation: Option<Piper>,
+    control: ControlMixed,
+    mark: MarkGeneration,
+    pending_queue: QueueMixed,
+    phonemizer: Phonemizer,
+    active: Option<Active>,
+    startup_state: Option<u64>,
+    ids_fast: [(u64, u64); COMMANDS_FAST_RECORDADAS],
+}
+
+impl EngineMixed {
+    pub(super) fn new_item(espeak: Espeak, piper: Piper, navigation: Option<Piper>) -> Self {
+        let control = ControlMixed::new_item(
+            espeak.control(),
+            piper.control(),
+            navigation.as_ref().map(Piper::control),
+        );
+        let mark = control.current_item();
+        Self {
+            espeak,
+            piper,
+            navigation,
+            control,
+            mark,
+            pending_queue: QueueMixed::new_instance(),
+            phonemizer: Phonemizer::new_item(),
+            active: None,
+            startup_state: None,
+            ids_fast: [(0, 0); COMMANDS_FAST_RECORDADAS],
+        }
+    }
+
+    pub(super) fn control(&self) -> ControlMixed {
+        self.control.clone()
+    }
+
+    pub(super) fn frequency(&self) -> u32 {
+        self.espeak.frequency()
+    }
+
+    pub(super) fn last_order(&self) -> u64 {
+        self.pending_queue.last_id()
+    }
+
+    pub(super) fn register_consumer(&self, threadlet: Thread) -> Result<(), ErrorConsumerOfSpeech> {
+        self.espeak
+            .register_consumer(threadlet.clone())
+            .map_err(ErrorConsumerOfSpeech::Espeak)?;
+        if let Some(navigation) = &self.navigation {
+            navigation
+                .register_consumer(threadlet.clone())
+                .map_err(ErrorConsumerOfSpeech::Daniela)?;
+        }
+        self.piper
+            .register_consumer(threadlet)
+            .map_err(ErrorConsumerOfSpeech::Daniela)
+    }
+
+    pub(super) fn without_activity(&self) -> bool {
+        self.mark != self.control.current_item()
+            || (self.active.is_none() && !self.pending_queue.has_pending_items())
+    }
+
+    pub(super) fn take_start(&mut self) -> Option<u64> {
+        self.startup_state
+            .take()
+            .filter(|_| self.mark == self.control.current_item())
+    }
+
+    pub(super) fn begin_reading(&mut self, spoken_text: &str) -> Result<(), ErrorEngineSpeech> {
+        self.admit(TypeOrder::Reading, spoken_text, Priority::Enqueue)
+    }
+
+    pub(super) fn blocks_of_speech(&self) -> (u64, u64) {
+        blocks_of_speech(&self.espeak)
+    }
+
+    pub(super) fn hours_speech(&self) -> Vec<HoursSpeech> {
+        hours_speech(&self.espeak)
+            .into_iter()
+            .filter_map(|mut hours| {
+                let (local, global) = self.ids_fast[index_fast(hours.order)];
+                if local != hours.order {
+                    return None;
+                }
+                hours.order = global;
+                Some(hours)
+            })
+            .collect()
+    }
+
+    fn admit(
+        &mut self,
+        value_type: TypeOrder,
+        spoken_text: &str,
+        precedence: Priority,
+    ) -> Result<(), ErrorEngineSpeech> {
+        self.adopt_cutoff()?;
+        self.make_way(spoken_text, precedence)?;
+        self.pending_queue
+            .admit(value_type, spoken_text, precedence, self.mark)?;
+        Ok(())
+    }
+
+    // Do to the phrases before a new one what its priority asks for.
+    fn make_way(
+        &mut self,
+        spoken_text: &str,
+        precedence: Priority,
+    ) -> Result<(), ErrorEngineSpeech> {
+        let busy = !self.without_activity();
+        match precedence {
+            Priority::Removal if busy => {
+                self.pending_queue.validate_input(spoken_text)?;
+                Err(ErrorEngineSpeech::Busy)
+            }
+            Priority::Interrupt if busy => {
+                self.pending_queue
+                    .validate_admission(spoken_text, self.mark)?;
+                self.cancel()
+            }
+            // A phrase that nobody has started to say stays before the notice.
+            Priority::Replace => {
+                self.pending_queue
+                    .validate_admission(spoken_text, self.mark)?;
+                let waiting = usize::from(self.active.is_none());
+                self.pending_queue.keep_first(waiting);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn adopt_cutoff(&mut self) -> Result<(), ErrorEngineSpeech> {
+        let mark = self.control.current_item();
+        if self.mark == mark {
+            return Ok(());
+        }
+        self.mark = mark;
+        self.pending_queue.drop_stale(mark);
+        self.startup_state = None;
+        match self.active.take().map(|active| active.synthesis) {
+            Some(Synthesis::QuickPath(_)) => self.espeak.cancel(),
+            Some(Synthesis::Neural(target)) => {
+                neural_voice(&mut self.piper, &mut self.navigation, target)
+                    .cancel()
+                    .map_err(|_| ErrorEngineSpeech::Disconnected)
+            }
+            Some(Synthesis::Phonemes(submission, _)) => {
+                self.phonemizer.cancel(&mut self.espeak, submission);
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn dispatch(&mut self, order: &OrderMixed) -> Result<Active, ErrorEngineSpeech> {
+        let id = order.id;
+        let synthesis = match order.value_type {
+            TypeOrder::QuickPath if self.navigation.is_none() => {
+                self.espeak
+                    .launch(order.spoken_text(), Priority::Enqueue)
+                    .map_err(|error| match error {
+                        ErrorEngineSpeech::QueueFull => {
+                            ErrorEngineSpeech::AnnouncementDiscarded { id }
+                        }
+                        _ => error,
+                    })?;
+                let local = self.espeak.last_order();
+                self.ids_fast[index_fast(local)] = (local, id);
+                Synthesis::QuickPath(local)
+            }
+            target => Synthesis::Phonemes(
+                Phonemizer::launch(&mut self.espeak, id, order.spoken_text())?,
+                target,
+            ),
+        };
+        Ok(Active { id, synthesis })
+    }
+
+    fn move_ahead(
+        &mut self,
+        active: &mut Active,
+        destination: &mut [f32],
+    ) -> Result<ChunkSpeech, ErrorEngineSpeech> {
+        match active.synthesis {
+            Synthesis::QuickPath(local) => self.remove_fast(active.id, local, destination),
+            Synthesis::Phonemes(submission, target) => {
+                let Some(ipa) = self
+                    .phonemizer
+                    .collect(&mut self.espeak, active.id, submission)?
+                else {
+                    return Ok(SIN_PCM);
+                };
+                let voice = neural_voice(&mut self.piper, &mut self.navigation, target);
+                reading::speak(voice, active.id, ipa)?;
+                active.synthesis = Synthesis::Neural(target);
+                self.remove_neural(active.id, target, destination)
+            }
+            Synthesis::Neural(target) => self.remove_neural(active.id, target, destination),
+        }
+    }
+
+    fn remove_fast(
+        &mut self,
+        id: u64,
+        local: u64,
+        destination: &mut [f32],
+    ) -> Result<ChunkSpeech, ErrorEngineSpeech> {
+        match self.espeak.synthesize_per_order(destination) {
+            Ok(audio_chunk) => {
+                self.startup_state = take_start_order(&mut self.espeak)
+                    .filter(|startup_state| *startup_state == local)
+                    .map(|_| id);
+                Ok(audio_chunk)
+            }
+            Err(
+                ErrorEngineSpeech::AnnouncementDiscarded { id: previous }
+                | ErrorEngineSpeech::AnnouncementFailed { id: previous, .. },
+            ) if previous < local => {
+                // The notice of a cut order may stay ahead of the current PCM; ensure another turn
+                // even if the worker is already asleep.
+                thread::current().unpark();
+                Ok(SIN_PCM)
+            }
+            Err(ErrorEngineSpeech::AnnouncementDiscarded { .. }) => {
+                Err(ErrorEngineSpeech::AnnouncementDiscarded { id })
+            }
+            Err(ErrorEngineSpeech::AnnouncementFailed { source_object, .. }) => {
+                Err(ErrorEngineSpeech::AnnouncementFailed { id, source_object })
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn remove_neural(
+        &mut self,
+        id: u64,
+        target: TypeOrder,
+        destination: &mut [f32],
+    ) -> Result<ChunkSpeech, ErrorEngineSpeech> {
+        let voice = neural_voice(&mut self.piper, &mut self.navigation, target);
+        let audio_chunk = voice
+            .synthesize_per_order(destination)
+            .map_err(|error| match error {
+                ErrorPiperEngine::AnnouncementFailed { source_object, .. } => {
+                    ErrorEngineSpeech::AnnouncementPiper { id, source_object }
+                }
+                _ => ErrorEngineSpeech::Disconnected,
+            })?;
+        self.startup_state = voice.take_start_order().map(|_| id);
+        Ok(audio_chunk)
+    }
+}
+
+impl SpeechEngine for EngineMixed {
+    type Error = ErrorEngineSpeech;
+
+    fn launch(&mut self, spoken_text: &str, precedence: Priority) -> Result<(), Self::Error> {
+        self.admit(TypeOrder::QuickPath, spoken_text, precedence)
+    }
+
+    fn synthesize(&mut self, destination: &mut [f32]) -> Result<ChunkSpeech, Self::Error> {
+        self.adopt_cutoff()?;
+        self.startup_state = None;
+        if self.active.is_none() {
+            let Some(order) = self.pending_queue.following(self.mark) else {
+                return Ok(END);
+            };
+            self.active = Some(self.dispatch(&order)?);
+        }
+        let Some(mut active) = self.active else {
+            return Err(ErrorEngineSpeech::Protocol);
+        };
+        let audio_chunk = self.move_ahead(&mut active, destination);
+        self.active = Some(active);
+        if self.mark != self.control.current_item() {
+            self.adopt_cutoff()?;
+            return Ok(END);
+        }
+        match audio_chunk {
+            Ok(mut audio_chunk) if audio_chunk.completed_record => {
+                self.active = None;
+                if self.pending_queue.has_pending_items() {
+                    audio_chunk.completed_record = false;
+                    thread::current().unpark();
+                }
+                Ok(audio_chunk)
+            }
+            Err(error) => {
+                self.active = None;
+                Err(error)
+            }
+            outcome => outcome,
+        }
+    }
+
+    fn cancel(&mut self) -> Result<(), Self::Error> {
+        let cutoff = self.control.cut_off().map_err(|error| match error {
+            crate::ErrorControlSpeech::ClosedItem => ErrorEngineSpeech::Disconnected,
+            crate::ErrorControlSpeech::GenerationExhausted => {
+                ErrorEngineSpeech::GenerationExhausted
+            }
+        });
+        cutoff.and(self.adopt_cutoff())
+    }
+}
+
+/// Reading always uses Daniela; navigation uses its own voice when there is one.
+fn neural_voice<'a>(
+    reading: &'a mut Piper,
+    navigation: &'a mut Option<Piper>,
+    target: TypeOrder,
+) -> &'a mut Piper {
+    match (target, navigation) {
+        (TypeOrder::QuickPath, Some(navigation)) => navigation,
+        _ => reading,
+    }
+}
+
+fn index_fast(local: u64) -> usize {
+    usize::try_from(local % COMMANDS_FAST_RECORDADAS as u64).unwrap_or_default()
+}

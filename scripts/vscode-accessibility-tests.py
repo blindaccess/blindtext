@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Checks the VS Code accessibility helper on temporary home folders."""
+
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import unittest.mock
+
+HELPER = Path(__file__).resolve().parents[1] / "project_data" / "debian" / "vscode-accessibility.py"
+SPEC = importlib.util.spec_from_file_location("vscode_accessibility", HELPER)
+helper = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(helper)
+# Only VS Code counts as installed in these tests.
+helper.find_command = lambda name: "/usr/bin/code" if name == "code" else None
+
+# The argv.json that VS Code 1.150 writes on first start, with a commented example key.
+ARGV = """// This configuration file allows you to pass permanent command line arguments to VS Code.
+{
+\t// "disable-hardware-acceleration": true,
+\t// "force-renderer-accessibility": false,
+\t"enable-crash-reporter": false,
+\t"crash-reporter-id": "f3de2ec9-2e2a-44f7-832c-5a8fd6ffdf6f"
+}
+"""
+
+
+def read_jsonc(path):
+    return helper.read_object(helper.read(path))
+
+
+class Helper(unittest.TestCase):
+    # Runs one action against a temporary home folder.
+    def run_action(self, home, action):
+        state = home / ".config" / "blindtext" / "vscode-before"
+        return getattr(helper, action)(home, state)
+
+    def test_enable_keeps_comments_and_restore_returns_original(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / ".vscode").mkdir()
+            (home / ".vscode" / "argv.json").write_text(ARGV, encoding="utf-8")
+            self.assertEqual(self.run_action(home, "enable"), 0)
+            argv = home / ".vscode" / "argv.json"
+            self.assertIs(read_jsonc(argv)[helper.ARGV_KEY], True)
+            self.assertIn('// "force-renderer-accessibility": false', argv.read_text())
+            settings = home / ".config" / "Code" / "User" / "settings.json"
+            self.assertEqual(read_jsonc(settings)[helper.SETTINGS_KEY], "on")
+            self.assertEqual(self.run_action(home, "enable"), 0)
+            self.assertEqual(self.run_action(home, "restore"), 0)
+            self.assertEqual(argv.read_text(encoding="utf-8"), ARGV)
+            self.assertFalse(settings.exists())
+            self.assertFalse((home / ".config" / "blindtext" / "vscode-before").exists())
+
+    def test_existing_value_is_replaced_and_other_settings_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            settings = home / ".config" / "VSCodium" / "User" / "settings.json"
+            settings.parent.mkdir(parents=True)
+            original = '{\n  "editor.accessibilitySupport": "off",\n  "editor.fontSize": 14,\n}\n'
+            settings.write_text(original, encoding="utf-8")
+            self.assertEqual(self.run_action(home, "enable"), 0)
+            values = read_jsonc(settings)
+            self.assertEqual(values, {"editor.accessibilitySupport": "on", "editor.fontSize": 14})
+            self.assertIs(read_jsonc(home / ".vscode-oss" / "argv.json")[helper.ARGV_KEY], True)
+            self.assertFalse((home / ".config" / "Code - OSS").exists())
+            self.run_action(home, "restore")
+            self.assertEqual(settings.read_text(encoding="utf-8"), original)
+            self.assertFalse((home / ".vscode-oss" / "argv.json").exists())
+
+    def test_unused_editors_and_broken_files_are_left_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            self.assertEqual(self.run_action(home, "enable"), 0)
+            self.assertEqual(list(home.iterdir()), [])
+            (home / ".vscode").mkdir()
+            (home / ".vscode" / "argv.json").write_text("[1, 2]", encoding="utf-8")
+            self.assertEqual(self.run_action(home, "enable"), 1)
+            self.assertEqual((home / ".vscode" / "argv.json").read_text(), "[1, 2]")
+
+    def test_strings_with_comment_markers_survive(self):
+        text = '{"url": "http://example.com/*x*/", "a": [1,], "b": "x,}",}'
+        self.assertEqual(
+            helper.read_object(text), {"url": "http://example.com/*x*/", "a": [1], "b": "x,}"}
+        )
+
+    def test_a_last_line_with_a_comma_or_a_comment_stays_valid(self):
+        for original in (
+            '{\n\t"a": 1,\n}\n',
+            '{\n\t"a": 1 // note\n}\n',
+            '{\n\t"a": 1, // note\n\t/* end */\n}\n',
+            "{} // nothing yet\n",
+        ):
+            with self.subTest(original):
+                changed = helper.set_key(original, "b", True)
+                self.assertIs(helper.read_object(changed)["b"], True)
+                self.assertEqual(changed.count("//"), original.count("//"))
+                removed = helper.remove_key(changed, "b")
+                self.assertEqual(helper.read_object(removed), helper.read_object(original))
+
+    def test_a_nested_key_with_the_same_name_is_not_touched(self):
+        nested = '{"[markdown]": {"k": 1}, "k": 2}'
+        self.assertEqual(helper.set_key(nested, "k", 3), '{"[markdown]": {"k": 1}, "k": 3}')
+        self.assertEqual(helper.remove_key(nested, "k"), '{"[markdown]": {"k": 1}}')
+
+    def test_restore_keeps_what_the_user_changed_later(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            settings = home / ".config" / "Code" / "User" / "settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.write_text('{"editor.accessibilitySupport": "off"}', encoding="utf-8")
+            self.run_action(home, "enable")
+            argv = home / ".vscode" / "argv.json"
+            for path in (settings, argv):
+                path.write_text(helper.set_key(helper.read(path), "later", 1), encoding="utf-8")
+            self.assertEqual(self.run_action(home, "restore"), 0)
+            expected = {"editor.accessibilitySupport": "off", "later": 1}
+            self.assertEqual(read_jsonc(settings), expected)
+            self.assertEqual(read_jsonc(argv), {"later": 1})
+
+    # The only copy of a folder that was moved away stays until it comes back.
+    def test_the_copy_of_a_moved_folder_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            settings = home / ".config" / "Code" / "User" / "settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.write_text('{"own": 1}', encoding="utf-8")
+            self.run_action(home, "enable")
+            moved = home / "moved"
+            settings.parent.rename(moved)
+            self.assertEqual(self.run_action(home, "restore"), 0)
+            moved.rename(settings.parent)
+            self.assertEqual(self.run_action(home, "restore"), 0)
+            self.assertEqual(settings.read_text(encoding="utf-8"), '{"own": 1}')
+
+    def test_restore_respects_another_value_and_a_removed_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            settings = home / ".config" / "Code" / "User" / "settings.json"
+            settings.parent.mkdir(parents=True)
+            self.run_action(home, "enable")
+            settings.write_text('{"editor.accessibilitySupport": "auto"}', encoding="utf-8")
+            (home / ".vscode" / "argv.json").unlink()
+            self.assertEqual(self.run_action(home, "restore"), 0)
+            self.assertEqual(read_jsonc(settings), {"editor.accessibilitySupport": "auto"})
+            self.assertFalse((home / ".vscode" / "argv.json").exists())
+
+    def test_links_and_line_endings_are_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            real = home / "dotfiles" / "settings.json"
+            real.parent.mkdir()
+            real.write_bytes(b'{\r\n\t"a": 1\r\n}\r\n')
+            real.chmod(0o600)
+            settings = home / ".config" / "Code" / "User" / "settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.symlink_to(real)
+            self.run_action(home, "enable")
+            self.assertTrue(settings.is_symlink())
+            self.assertIn(b'"a": 1\r\n', real.read_bytes())
+            self.assertEqual(real.stat().st_mode & 0o777, 0o600)
+            self.run_action(home, "restore")
+            self.assertEqual(real.read_bytes(), b'{\r\n\t"a": 1\r\n}\r\n')
+
+    # The editor and its settings are gone, but the file that it shared stays with its old value.
+    def test_an_editor_that_was_removed_gets_its_file_back(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            argv = home / ".vscode" / "argv.json"
+            settings = home / ".config" / "Code" / "User"
+            argv.parent.mkdir()
+            settings.mkdir(parents=True)
+            argv.write_text('{\n\t"force-renderer-accessibility": false\n}\n', encoding="utf-8")
+            self.assertEqual(self.run_action(home, "enable"), 0)
+            (settings / "settings.json").unlink()
+            settings.rmdir()
+            argv.write_text(helper.set_key(helper.read(argv), "locale", "es"), encoding="utf-8")
+            with unittest.mock.patch.object(helper, "find_command", return_value=None):
+                self.assertEqual(self.run_action(home, "restore"), 0)
+            self.assertEqual(read_jsonc(argv), {helper.ARGV_KEY: False, "locale": "es"})
+            self.assertFalse((home / ".config" / "blindtext" / "vscode-before").exists())
+
+    # A file that only looks like one of ours is not ours.
+    def test_other_files_beside_the_settings_are_not_touched(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            settings = home / ".config" / "Code" / "User" / "settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.write_text("{}\n", encoding="utf-8")
+            settings.chmod(0o640)
+            sentinel = settings.with_name("settings.json.blindtext")
+            sentinel.write_text("mine", encoding="utf-8")
+            for action in ("enable", "restore"):
+                self.assertEqual(self.run_action(home, action), 0)
+                self.assertEqual(sentinel.read_text(encoding="utf-8"), "mine")
+                self.assertEqual(settings.stat().st_mode & 0o777, 0o640)
+                self.assertEqual(sorted(path.name for path in settings.parent.iterdir()),
+                                 ["settings.json", "settings.json.blindtext"])
+
+
+if __name__ == "__main__":
+    unittest.main()

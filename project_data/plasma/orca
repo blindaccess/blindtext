@@ -1,0 +1,27 @@
+#!/bin/sh
+# Start BlindText when the screen reader switch of Plasma launches Orca.
+
+# Run under another process name, because "orca --replace" ends every "orca".
+if [ "${1:-}" != --watch-switch ]; then
+  exec /bin/sh "$0" --watch-switch "$@"
+fi
+shift
+
+# Leave this folder out, so the fallback finds the real Orca.
+PATH=/usr/local/bin:/usr/bin:/bin
+export PATH
+schema=org.gnome.desktop.a11y.applications
+
+systemctl --user start blindtext.service || exec orca "$@"
+
+# Plasma only clears this setting when the user turns the switch off.
+gsettings monitor "$schema" screen-reader-enabled | {
+  [ "$(gsettings get "$schema" screen-reader-enabled)" = false ] ||
+    while read -r _ value; do
+      [ "$value" = false ] && break
+    done
+  [ "$(gsettings get "$schema" screen-reader-enabled)" != false ] ||
+    systemctl --user stop blindtext.service
+  # End the monitor too, because it would wait for another change.
+  pkill -P $$ -x gsettings
+}

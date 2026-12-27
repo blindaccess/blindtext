@@ -1,0 +1,28 @@
+{
+  "provider": "gtk4",
+  "profile": "insert",
+  "sender": ":1.5",
+  "root": "/org/a11y/atspi/accessible/root",
+  "messages": [
+    {
+      "file": "registration.dbus",
+      "bytes": 216,
+      "sha256": "1cf78b09a86b5d3247c63aa50f31fe600b9948883390def06697ea334310f77a",
+      "interface": "org.a11y.atspi.Socket",
+      "member": "Embed",
+      "signature": "(so)",
+      "path": "/org/a11y/atspi/accessible/root",
+      "body": "((':1.5', objectpath '/org/a11y/atspi/accessible/root'),)"
+    },
+    {
+      "file": "focus.dbus",
+      "bytes": 232,
+      "sha256": "61aed088918d1710ecdf6a6a5c7e86046ae35950078911f209c1effa14a85bf6",
+      "interface": "org.a11y.atspi.Event.Object",
+      "member": "StateChanged",
+      "signature": "siiva{sv}",
+      "path": "/ar/blindtext/PruebaGtk4/a11y/b0b3d6f1_e53a_4597_9c97_801edfb5d8b0",
+      "body": "('focused', 1, 0, <'0'>, @a{sv} {})"
+    }
+  ]
+}

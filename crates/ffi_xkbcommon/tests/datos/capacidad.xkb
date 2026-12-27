@@ -1,0 +1,28 @@
+// LIMI=38 tiene exactamente 32 simbolos; EXCE=39 tiene 33: debe fallar sin truncar.
+xkb_keymap {
+    xkb_keycodes "prueba" {
+        minimum = 8;
+        maximum = 255;
+        <LIMI> = 38;
+        <EXCE> = 39;
+    };
+    xkb_types "prueba" {
+        type "ONE_LEVEL" {
+            modifiers = None;
+            map[None] = Level1;
+        };
+    };
+    xkb_compatibility "prueba" {};
+    xkb_symbols "prueba" {
+        key <LIMI> {
+            type="ONE_LEVEL",
+            [ { a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p,
+                q, r, s, t, u, v, w, x, y, z, A, B, C, D, E, F } ]
+        };
+        key <EXCE> {
+            type="ONE_LEVEL",
+            [ { a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p,
+                q, r, s, t, u, v, w, x, y, z, A, B, C, D, E, F, G } ]
+        };
+    };
+};

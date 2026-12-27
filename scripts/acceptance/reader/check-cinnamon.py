@@ -1,0 +1,117 @@
+"""Try the reader in a real Cinnamon session on X11, with a keyboard of `uinput`.
+
+Usage, as root in the VM with the kernel 6.12: check-cinnamon.py READER_BINARY NEW_OUTPUT_FOLDER
+
+The VM has no graphics card, so Xorg uses the driver of the package xserver-xorg-video-dummy.
+
+It opens the session on the terminal 2, types in a window, asks for its title, opens the menu of
+Cinnamon and searches in it, changes the window and opens the desktop. It prints the keys that reached
+the window and what the reader said at each step.
+"""
+
+import glob
+import importlib.util
+import os
+from pathlib import Path
+import pwd
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("two_keyboards", HERE / "check-two-keyboards.py")
+base = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(base)
+SUPER, ALT, TAB, ESCAPE, DOWN, UP, ENTER, D = 125, 56, 15, 1, 108, 103, 28, 32
+
+# Xorg only takes a file of this folder, so its name is a new one each time.
+SCREEN = Path(f"/etc/X11/blindtext-dummy-{os.getpid()}.conf")
+SCREEN_TEXT = """Section "Device"
+  Identifier "card"
+  Driver "dummy"
+  VideoRam 32768
+EndSection
+Section "Screen"
+  Identifier "screen"
+  Device "card"
+  DefaultDepth 24
+EndSection
+"""
+SESSION = """#!/bin/sh
+export XDG_CURRENT_DESKTOP=X-Cinnamon XDG_SESSION_DESKTOP=cinnamon DESKTOP_SESSION=cinnamon LIBGL_ALWAYS_SOFTWARE=1
+export XDG_CONFIG_HOME={output}/config XDG_CACHE_HOME={output}/cache XDG_DATA_HOME={output}/data
+gsettings set org.cinnamon.desktop.interface toolkit-accessibility true
+gsettings set org.gnome.desktop.interface toolkit-accessibility true
+sh -c 'BLINDTEXT_REGISTRAR_DICHOS={output}/reader.speech {reader} 2>{output}/reader.log' &
+sh -c 'sleep 14; exec python3 {output}/key-window.py {output}/keys.log 2>{output}/window.log' &
+exec cinnamon-session --session cinnamon >{output}/cinnamon.log 2>&1
+"""
+
+
+def open_session(reader, output):
+    with SCREEN.open("x", encoding="utf-8") as screen:
+        screen.write(SCREEN_TEXT)
+    session = output / "session.sh"
+    session.write_text(SESSION.format(output=output, reader=reader))
+    start = output / "start.sh"
+    start.write_text(f"#!/bin/sh\nexec dbus-run-session -- xinit {session} -- :7 vt{base.HOME_TERMINAL} "
+                     f"-keeptty -nolisten tcp -config {SCREEN.name} >{output}/xorg.log 2>&1\n")
+    shutil.copy(base.WINDOW, output / "key-window.py")
+    owner = pwd.getpwnam(base.USER)
+    for path in (output, *output.iterdir()):
+        os.chown(path, owner.pw_uid, owner.pw_gid)
+        path.chmod(0o755)
+    subprocess.run(["systemctl", "mask", "--quiet", "--runtime", "--now", *base.PROMPTS], check=False)
+    subprocess.run(["systemd-run", "--quiet", f"--unit={base.UNIT}", f"--uid={base.USER}", "-p", "PAMName=login",
+                    "-p", f"TTYPath=/dev/tty{base.HOME_TERMINAL}", "-p", "StandardInput=tty", "-p", "TTYReset=yes",
+                    "-E", "XDG_SEAT=seat0", "-E", f"XDG_VTNR={base.HOME_TERMINAL}", "-E", "XDG_SESSION_TYPE=x11",
+                    "-E", "XDG_SESSION_CLASS=user", str(start)], check=True)
+    base.show_terminal(base.HOME_TERMINAL)
+
+
+def main():
+    reader, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    base.refuse_busy_terminal()
+    output.mkdir(mode=0o755)
+    subprocess.run(["modprobe", "uinput"], check=True)
+    keyboard = base.Keyboard("First keyboard")
+    base.wait_for(keyboard.path, 5, "the keyboard")
+    time.sleep(0.5)
+    log, marks = output / "keys.log", []
+
+    def step(name, action, pause=2.0):
+        marks.append((name, time.monotonic_ns()))
+        action()
+        time.sleep(pause)
+
+    try:
+        base.allow(*glob.glob("/dev/input/event*"))
+        open_session(reader, output)
+        base.wait_for(log.exists, 60, "the window")
+        base.wait_for(keyboard.is_captured, 15, "the capture")
+        time.sleep(4)
+        step("letter a", lambda: keyboard.tap(base.LETTERS["a"]))
+        step("title", lambda: keyboard.tap(base.INSERT, base.LETTERS["t"]))
+        step("where am I", lambda: keyboard.tap(base.INSERT, TAB))
+        step("menu", lambda: keyboard.tap(SUPER), 3)
+        step("search t", lambda: keyboard.tap(base.LETTERS["t"]), 3)
+        step("down", lambda: keyboard.tap(DOWN))
+        step("down", lambda: keyboard.tap(DOWN))
+        step("escape", lambda: (keyboard.tap(ESCAPE), keyboard.tap(ESCAPE)))
+        step("change window", lambda: keyboard.tap(ALT, TAB))
+        step("show desktop", lambda: keyboard.tap(SUPER, D))
+        subprocess.run(["pkill", "-TERM", "-u", base.USER, "-f", f"^{reader}$"], check=False)
+        base.wait_for((output / "reader.speech").exists, 10, "what the reader said")
+        time.sleep(0.5)
+    finally:
+        base.close_session()
+        SCREEN.unlink(missing_ok=True)
+        print("keys:", " ".join(log.read_text().split()) if log.exists() else "none")
+        print("steps:", [name for name, _ in marks])
+        speech = output / "reader.speech"
+        print(speech.read_text() if speech.exists() else "no speech")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

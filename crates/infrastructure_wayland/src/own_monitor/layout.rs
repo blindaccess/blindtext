@@ -1,0 +1,183 @@
+//! Translates physical keys with the layout that the compositor uses.
+
+use ffi_xkbcommon::{CodeXkb, ErrorXkb, MapXkb, MasksLockXkb, StateModifiersXkb, StateXkb};
+
+// AT clients expect Num Lock in Mod2, whatever the layout says.
+const CAPS_LOCK: u32 = 0x2;
+const NUM_LOCK: u32 = 0x10;
+const REAL_MODIFIERS: u32 = 0xFF;
+
+/// Locks that are on before the first key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InitialLocks {
+    pub caps_lock: bool,
+    pub num_lock: bool,
+}
+
+/// Symbol, character and modifiers of a key before it moves the state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Translated {
+    pub(super) symbol: u32,
+    pub(super) character: u32,
+    pub(super) state: u32,
+}
+
+/// The layout in force and the keys that moved it.
+pub(super) struct Layout {
+    text: Vec<u8>,
+    state: StateXkb,
+    masks: MasksLockXkb,
+    pressed: Vec<u16>,
+}
+
+impl Layout {
+    /// Prepares a layout with the given locks.
+    pub(super) fn new(text: Vec<u8>, locks: InitialLocks) -> Result<Self, ErrorXkb> {
+        let map = MapXkb::from_text(&text)?;
+        let masks = map.masks_lock()?;
+        let mask = |active, bit: Option<std::num::NonZeroU32>| match bit {
+            Some(bit) if active => bit.get(),
+            _ => 0,
+        };
+        let state = map.create_state(StateModifiersXkb {
+            blocked_values: mask(locks.caps_lock, masks.capital_letters)
+                | mask(locks.num_lock, masks.numeric),
+            ..StateModifiersXkb::default()
+        })?;
+        Ok(Self {
+            text,
+            state,
+            masks,
+            pressed: Vec::with_capacity(32),
+        })
+    }
+
+    /// Changes the layout and keeps the locks and the keys that are down.
+    pub(super) fn replace(&mut self, text: Vec<u8>) -> Result<(), ErrorXkb> {
+        if text == self.text {
+            return Ok(());
+        }
+        let mut next = Self::new(text, self.locks())?;
+        for code in self.pressed.clone() {
+            next.apply(code, true);
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// Reads a key without moving the state; an undefined key has no symbol.
+    pub(super) fn translate(&self, code: u16) -> Translated {
+        let state = self.normalized(self.state.effective_modifiers());
+        let translation = CodeXkb::desde_evdev(code).and_then(|code| self.state.translate(code));
+        translation.map_or(
+            Translated {
+                state,
+                ..Translated::default()
+            },
+            |found| Translated {
+                symbol: found.symbols().first().copied().unwrap_or(0),
+                character: found.character().map_or(0, u32::from),
+                state,
+            },
+        )
+    }
+
+    /// Moves the state with one balanced press or release.
+    pub(super) fn apply(&mut self, code: u16, pressed: bool) {
+        let position = self.pressed.iter().position(|held| *held == code);
+        match (position, pressed) {
+            (None, true) => self.pressed.push(code),
+            (Some(index), false) => {
+                self.pressed.swap_remove(index);
+            }
+            _ => return,
+        }
+        if let Ok(code) = CodeXkb::desde_evdev(code) {
+            self.state.move_key(code, pressed);
+        }
+    }
+
+    /// The locks in force, by meaning and not by bit.
+    pub(super) fn locks(&self) -> InitialLocks {
+        let locked = self.state.locked_modifiers();
+        let active =
+            |mask: Option<std::num::NonZeroU32>| mask.is_some_and(|mask| locked & mask.get() != 0);
+        InitialLocks {
+            caps_lock: active(self.masks.capital_letters),
+            num_lock: active(self.masks.numeric),
+        }
+    }
+
+    /// Gives both locks the bits that the protocol's clients expect.
+    fn normalized(&self, state: u32) -> u32 {
+        let state = state & REAL_MODIFIERS;
+        let moved = [
+            (self.masks.capital_letters, CAPS_LOCK),
+            (self.masks.numeric, NUM_LOCK),
+        ];
+        let own = moved
+            .iter()
+            .filter_map(|(mask, _)| *mask)
+            .fold(0, |all, mask| all | mask.get());
+        moved
+            .iter()
+            .filter(|(mask, _)| mask.is_some_and(|mask| state & mask.get() != 0))
+            .fold(state & !own, |all, (_, bit)| all | bit)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use super::*;
+
+    // Two groups, with Num Lock in Mod3 instead of the usual Mod2.
+    const LAYOUT: &[u8] = include_bytes!("../../../ffi_xkbcommon/tests/datos/distribucion.xkb");
+    const WITHOUT_NUM_LOCK: &[u8] =
+        include_bytes!("../../../ffi_xkbcommon/tests/datos/sin_numlock.xkb");
+    const LETTER_A: u16 = 30;
+    const KEYPAD_ONE: u16 = 79;
+
+    #[test]
+    fn num_lock_uses_mod2_even_if_the_layout_uses_mod3() {
+        let locks = InitialLocks {
+            caps_lock: false,
+            num_lock: true,
+        };
+        let layout = Layout::new(LAYOUT.to_vec(), locks).unwrap();
+        let key = layout.translate(KEYPAD_ONE);
+        assert_eq!((key.symbol, key.state), (0xFFB1, NUM_LOCK));
+        assert_eq!(layout.locks(), locks);
+    }
+
+    #[test]
+    fn caps_lock_survives_a_change_of_layout() {
+        let locks = InitialLocks {
+            caps_lock: true,
+            num_lock: true,
+        };
+        let mut layout = Layout::new(LAYOUT.to_vec(), locks).unwrap();
+        assert_eq!(layout.translate(LETTER_A).symbol, u32::from('A'));
+        layout.replace(WITHOUT_NUM_LOCK.to_vec()).unwrap();
+        // The new layout has no Num Lock, so only Caps Lock remains.
+        assert_eq!(layout.translate(LETTER_A).state, CAPS_LOCK);
+        assert!(layout.locks().caps_lock && !layout.locks().num_lock);
+    }
+
+    #[test]
+    fn a_broken_layout_keeps_the_previous_one() {
+        let mut layout = Layout::new(LAYOUT.to_vec(), InitialLocks::default()).unwrap();
+        assert!(layout.replace(b"not a layout".to_vec()).is_err());
+        assert_eq!(layout.translate(LETTER_A).symbol, u32::from('a'));
+    }
+
+    #[test]
+    fn an_undefined_key_has_no_symbol_and_repeats_do_not_move_the_state() {
+        let mut layout = Layout::new(LAYOUT.to_vec(), InitialLocks::default()).unwrap();
+        assert_eq!(layout.translate(700).symbol, 0);
+        layout.apply(LETTER_A, true);
+        layout.apply(LETTER_A, true);
+        layout.apply(LETTER_A, false);
+        assert_eq!(layout.pressed, [] as [u16; 0]);
+    }
+}

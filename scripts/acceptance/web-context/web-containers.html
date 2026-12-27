@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<title>Banco de contexto web</title>
+<button id="start" autofocus>Comenzar el contexto</button>
+<p>Principio del recorrido.</p>
+<nav aria-label="Rutas del sitio">
+  <p>Información de viajes.</p>
+  <ul><li>Servicios en la costa.</li><li>Servicios en el valle.</li></ul>
+  <p>Más rutas en la estación.</p>
+</nav>
+<p>Entre navegación y cita.</p>
+<blockquote><p>El camino sigue junto al río.</p></blockquote>
+<p>Luego de la cita.</p>
+<table aria-label="Horarios del tren" aria-rowcount="100" aria-colcount="7">
+  <tr aria-rowindex="1"><th aria-colindex="3">Nombre</th><th aria-colindex="4">Salida</th></tr>
+  <tr aria-rowindex="18"><td aria-colindex="3">Regional</td><td aria-colindex="4">Trece</td></tr>
+</table>
+<p>Luego de los horarios.</p>
+<form aria-label="Pedido de pasaje">
+  <p>Elegí el destino del viaje.</p>
+</form>
+<p>Después del formulario.</p>
+<p>Final del recorrido.</p>
+<div role="listbox" aria-label="Destinos disponibles">
+  <div id="virtual" role="option" tabindex="-1" aria-posinset="23" aria-setsize="90">Valle virtual</div>
+</div>
+<script>
+  // Enfoca el único miembro materializado de un conjunto mayor.
+  document.addEventListener("keydown", event => {
+    if (event.key === "F9") {
+      event.preventDefault();
+      document.getElementById("virtual").focus();
+    }
+  });
+</script>
+</html>

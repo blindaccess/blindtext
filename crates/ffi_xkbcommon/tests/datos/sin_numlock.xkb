@@ -1,0 +1,18 @@
+// No declara el modificador virtual NumLock ni lo asigna a ninguna tecla.
+xkb_keymap {
+    xkb_keycodes "prueba" {
+        minimum = 8;
+        maximum = 255;
+        <AC01> = 38;
+    };
+    xkb_types "prueba" {
+        type "ONE_LEVEL" {
+            modifiers = None;
+            map[None] = Level1;
+        };
+    };
+    xkb_compatibility "prueba" {};
+    xkb_symbols "prueba" {
+        key <AC01> { type="ONE_LEVEL", [ a ] };
+    };
+};

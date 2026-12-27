@@ -1,0 +1,37 @@
+//! Exit the reader with its shortcut (f11.017).
+
+use std::error::Error;
+use std::time::Instant;
+
+use domain::ClassAnnouncement;
+use infrastructure_speech::ErrorEngineSpeech;
+
+use super::super::ReaderLoop;
+
+impl ReaderLoop {
+    /// closes the reader with its shortcut: says «Lector cerrado.» and the run ends when it sounds.
+    pub(in super::super) fn close_per_shortcut(&mut self) -> Result<(), Box<dyn Error>> {
+        self.commands.exit_request = true;
+        self.commands.cause = self.origin_state.of_source(self.indicator.now_ns());
+        self.voice.cut_off()?;
+        self.voice.assign_cause(self.commands.cause);
+        let closed =
+            messages::screen_reader::ReaderAnnouncement::Closed.text(self.voice.language());
+        match super::super::super::speech_output::announce(
+            &mut self.voice,
+            closed,
+            ClassAnnouncement::Notice,
+        ) {
+            Ok(()) => {
+                self.journal.note(self.commands.cause, closed);
+                self.last_order = Instant::now();
+            }
+            Err(ErrorEngineSpeech::QueueFull) => self.counters.rejections_queue += 1,
+            Err(ErrorEngineSpeech::TextLong | ErrorEngineSpeech::TextWithNul) => {
+                self.counters.declined_items += 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        Ok(())
+    }
+}

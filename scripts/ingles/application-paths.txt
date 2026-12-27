@@ -1,0 +1,17 @@
+aprendizaje
+capas
+casos_de_uso
+concordancia_estados
+corte_inmediato
+idioma_presentacion
+lectura_fuentes
+limpiador
+menciones
+normalizacion_contexto
+politica_unsafe
+prohibidas
+propiedades_texto
+puertos
+repositorio
+texto_acotado
+violaciones

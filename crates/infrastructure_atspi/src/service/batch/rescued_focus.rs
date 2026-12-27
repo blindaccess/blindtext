@@ -1,0 +1,85 @@
+//! Asynchronous confirmation of the real state of a recovered focus.
+
+use domain::{State, object_current};
+
+use super::individual_query::{EndIndividual, RequestIndividual};
+use crate::batch::Query;
+use crate::input_event::ReferenceObject;
+use crate::service::{ErrorService, ServiceMirror};
+use crate::states::set_from_response;
+
+/// Result of the recovered-focus confirmation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateFocusRescued {
+    InProgress,
+    ConfirmedItem,
+    Discarded,
+}
+
+/// Reusable storage to confirm a recovered focus.
+pub struct RequestFocusRescued(RequestIndividual);
+
+impl RequestFocusRescued {
+    /// Creates an empty request.
+    #[must_use]
+    pub fn new_item() -> Self {
+        Self(RequestIndividual::new_item())
+    }
+}
+
+impl ServiceMirror {
+    /// Starts the state query without waiting.
+    ///
+    /// # Errors
+    /// The application is not registered or the request could not be sent.
+    pub fn start_focus_rescued(
+        &mut self,
+        request: &mut RequestFocusRescued,
+        accessible_object: ReferenceObject<'_>,
+    ) -> Result<(), ErrorService> {
+        self.start_kept_individual(&mut request.0, accessible_object, Query::States)
+    }
+
+    /// Collects the reply and stores the states if they are valid.
+    ///
+    /// `objeto` must be the same one the request was started with.
+    ///
+    /// # Errors
+    /// The connection closed or the object could not be stored in the mirror.
+    pub fn advance_focus_rescued(
+        &mut self,
+        request: &mut RequestFocusRescued,
+        accessible_object: ReferenceObject<'_>,
+    ) -> Result<StateFocusRescued, ErrorService> {
+        let states = match self.advance_individual(&mut request.0, set_from_response)? {
+            EndIndividual::InProgress => return Ok(StateFocusRescued::InProgress),
+            EndIndividual::Response(Some(states)) => states,
+            EndIndividual::Response(None) | EndIndividual::Unsuccessful => {
+                return Ok(StateFocusRescued::Discarded);
+            }
+        };
+        let states = self
+            .mirror
+            .edit(accessible_object.sender, accessible_object.file_path)?
+            .of_question(request.0.question)
+            .states(states);
+        Ok(
+            if states.includes(State::Focused) && object_current(states) {
+                StateFocusRescued::ConfirmedItem
+            } else {
+                StateFocusRescued::Discarded
+            },
+        )
+    }
+
+    /// Wait for a reply or the existing request deadline during startup.
+    #[must_use]
+    pub fn wait_focus_rescued(&mut self, request: &RequestFocusRescued) -> bool {
+        self.wait_individual(&request.0)
+    }
+
+    /// Cancels the request and discards its later replies.
+    pub fn cancel_focus_rescued(&mut self, request: &mut RequestFocusRescued) {
+        self.cancel_individual(&mut request.0);
+    }
+}

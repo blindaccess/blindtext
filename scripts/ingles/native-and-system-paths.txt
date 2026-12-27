@@ -1,0 +1,12 @@
+ajustes_gsettings
+autoarranque_orca
+comprobar_cancelacion
+comprobar_modelo
+costo_marca
+despertar_park
+formato_ort
+modelo_ort
+nativo
+porcion
+recurso
+tensores

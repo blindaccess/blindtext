@@ -1,0 +1,242 @@
+//! Follows the seat's keyboard layout with the few Wayland messages that it needs.
+//!
+//! A compositor sends the layout to every client that asks for the keyboard, even without a
+//! window, and sends it again when it changes.
+
+use std::collections::VecDeque;
+use std::env;
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use ffi_linux::{InterestSocket, MAX_DESCRIPTORS_RECEIVED, SocketUnix};
+
+use super::wire::{Event, REGISTRY, RELEASE_VERSION, Request, SEAT, SEAT_VERSION, next_event};
+
+const FIRST_KEYBOARD: u32 = 4;
+const XKB_V1: u32 = 1;
+const KEYBOARD_CAPABILITY: u32 = 2;
+pub(super) const LAYOUT_LIMIT: usize = 1024 * 1024;
+const BUFFER: usize = 64 * 1024;
+/// Reads of one turn. What is left is read in the next one, after the keys that wait.
+pub(super) const READS_PER_TURN: usize = 16;
+pub(super) const DEFAULT_DELAY: Duration = Duration::from_millis(500);
+
+/// The connection with the compositor.
+pub(super) struct Seat {
+    socket: SocketUnix,
+    incoming: Vec<u8>,
+    descriptors: VecDeque<OwnedFd>,
+    /// The version of the seat in use, once it was offered.
+    version: Option<u32>,
+    keyboard: Option<u32>,
+    next_id: u32,
+    layout: Option<Vec<u8>>,
+    /// Time before a held key repeats, which is also the time for a second tap.
+    pub(super) delay: Duration,
+}
+
+impl Seat {
+    /// Connects and waits until the compositor has sent its first layout.
+    pub(super) fn open(limit: Instant) -> io::Result<Self> {
+        let socket = SocketUnix::establish_connection(&socket_path()?, limit)?;
+        let mut seat = Self::new(socket);
+        seat.complete_connection(limit)?;
+        seat.send(&Request::GetRegistry { id: REGISTRY })?;
+        while seat.layout.is_none() {
+            ffi_linux::wait_socket(seat.descriptor(), InterestSocket::Reading, limit)?;
+            seat.attend()?;
+        }
+        Ok(seat)
+    }
+
+    fn new(socket: SocketUnix) -> Self {
+        Self {
+            socket,
+            incoming: Vec::with_capacity(BUFFER),
+            descriptors: VecDeque::new(),
+            version: None,
+            keyboard: None,
+            next_id: FIRST_KEYBOARD,
+            layout: None,
+            delay: DEFAULT_DELAY,
+        }
+    }
+
+    /// Finishes a connection that the kernel left in progress.
+    fn complete_connection(&mut self, limit: Instant) -> io::Result<()> {
+        while !self.socket.confirm_connection()? {
+            ffi_linux::wait_socket(self.descriptor(), InterestSocket::Writing, limit)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn descriptor(&self) -> BorrowedFd<'_> {
+        self.socket.as_fd()
+    }
+
+    /// Whether the compositor has a keyboard for its applications now.
+    pub(super) fn has_keyboard(&self) -> bool {
+        self.keyboard.is_some()
+    }
+
+    /// The newest layout, if it changed since the last call.
+    pub(super) fn take_layout(&mut self) -> Option<Vec<u8>> {
+        self.layout.take()
+    }
+
+    /// Reads what is available without waiting, up to the limit of a turn.
+    pub(super) fn attend(&mut self) -> io::Result<()> {
+        for _ in 0..READS_PER_TURN {
+            if !self.receive()? {
+                break;
+            }
+            let mut read = 0;
+            while let Some((event, length)) = next_event(&self.incoming[read..], self.keyboard)? {
+                read += length;
+                self.apply(event)?;
+            }
+            self.incoming.drain(..read);
+        }
+        Ok(())
+    }
+
+    /// Adds one read to the pending bytes; false when nothing was available.
+    fn receive(&mut self) -> io::Result<bool> {
+        let start = self.incoming.len();
+        if start >= BUFFER {
+            return Err(io::Error::other("wayland.message_too_long"));
+        }
+        self.incoming.resize(BUFFER, 0);
+        let mut slots = [const { None }; MAX_DESCRIPTORS_RECEIVED];
+        let received = ffi_linux::receive_descriptors(
+            self.socket.as_fd(),
+            &mut self.incoming[start..],
+            &mut slots,
+        );
+        let length = received.as_ref().map_or(0, |result| result.bytes);
+        self.incoming.truncate(start + length);
+        self.descriptors.extend(slots.into_iter().flatten());
+        match received {
+            Ok(result) if result.bytes == 0 => Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(result) if result.descriptors_lost => {
+                Err(io::Error::other("wayland.descriptors_lost"))
+            }
+            Ok(_) => Ok(true),
+            Err(ffi_linux::ErrorReception::Platform(error)) => {
+                let error = io::Error::from(error);
+                match error.kind() {
+                    io::ErrorKind::WouldBlock => Ok(false),
+                    io::ErrorKind::Interrupted => Ok(true),
+                    _ => Err(error),
+                }
+            }
+            Err(error @ ffi_linux::ErrorReception::DataTruncated) => Err(io::Error::other(error)),
+        }
+    }
+
+    /// Reacts to one event.
+    fn apply(&mut self, event: Event) -> io::Result<()> {
+        match event {
+            Event::SeatOffered { name, version } if self.version.is_none() => {
+                let version = version.min(SEAT_VERSION);
+                self.version = Some(version);
+                self.send(&Request::BindSeat {
+                    registry: REGISTRY,
+                    name,
+                    version,
+                    id: SEAT,
+                })
+            }
+            Event::Capabilities(capabilities) => {
+                self.follow_keyboard(capabilities & KEYBOARD_CAPABILITY != 0)
+            }
+            Event::Layout { format, size } => self.read_layout(format, size),
+            Event::OldLayout => self.take_descriptor().map(drop),
+            Event::Repeat { delay } => {
+                if let Some(delay) = u64::try_from(delay).ok().filter(|delay| *delay > 0) {
+                    self.delay = Duration::from_millis(delay);
+                }
+                Ok(())
+            }
+            Event::Failed => Err(io::Error::other("wayland.rejected")),
+            Event::SeatOffered { .. } | Event::Other => Ok(()),
+        }
+    }
+
+    /// Asks for the keyboard each time that the seat gains one.
+    fn follow_keyboard(&mut self, available: bool) -> io::Result<()> {
+        match (available, self.keyboard) {
+            (true, None) => {
+                let id = self.next_id;
+                self.next_id += 1;
+                self.keyboard = Some(id);
+                self.send(&Request::GetKeyboard { seat: SEAT, id })
+            }
+            (false, Some(id)) => {
+                self.keyboard = None;
+                if self
+                    .version
+                    .is_some_and(|version| version >= RELEASE_VERSION)
+                {
+                    self.send(&Request::ReleaseKeyboard { id })?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The descriptor that came with a layout, also when it is of a keyboard that is no more.
+    fn take_descriptor(&mut self) -> io::Result<OwnedFd> {
+        self.descriptors
+            .pop_front()
+            .ok_or_else(|| io::Error::other("wayland.layout_without_descriptor"))
+    }
+
+    /// Copies a layout from the descriptor that came with its event.
+    fn read_layout(&mut self, format: u32, size: u32) -> io::Result<()> {
+        let descriptor = self.take_descriptor()?;
+        let length = usize::try_from(size).unwrap_or(usize::MAX);
+        if format != XKB_V1 || length > LAYOUT_LIMIT {
+            return Err(io::Error::other("wayland.layout_not_supported"));
+        }
+        let mut text = vec![0; length];
+        File::from(descriptor).read_exact_at(&mut text, 0)?;
+        let end = text.iter().position(|byte| *byte == 0);
+        text.truncate(end.unwrap_or(length));
+        self.layout = Some(text);
+        Ok(())
+    }
+
+    /// Sends a request; these few bytes always fit in an idle socket.
+    fn send(&self, request: &Request) -> io::Result<()> {
+        let message = request.encode();
+        let sent = ffi_linux::send_bytes(self.socket.as_fd(), &message)?;
+        if sent == message.len() {
+            Ok(())
+        } else {
+            Err(io::ErrorKind::WriteZero.into())
+        }
+    }
+}
+
+impl AsFd for Seat {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.descriptor()
+    }
+}
+
+/// The compositor's socket, as every Wayland client finds it.
+fn socket_path() -> io::Result<PathBuf> {
+    let display = env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
+    let display = PathBuf::from(display);
+    if display.is_absolute() {
+        return Ok(display);
+    }
+    let folder = env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
+    Ok(PathBuf::from(folder).join(display))
+}

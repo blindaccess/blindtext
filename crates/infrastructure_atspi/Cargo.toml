@@ -1,0 +1,20 @@
+[package]
+name = "infrastructure_atspi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+concurrency = { path = "../concurrency" }
+infrastructure_dbus = { path = "../infrastructure_dbus" }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+ffi_linux = { path = "../ffi_linux", features = ["medicion_asignaciones"] }

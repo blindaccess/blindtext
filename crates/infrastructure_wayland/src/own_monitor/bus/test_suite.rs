@@ -1,0 +1,159 @@
+//! Checks who may call the interface and what each call changes.
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+
+const OWNER: &str = ":1.7";
+const DENIED: Reply = Reply::Refused("org.freedesktop.DBus.Error.AccessDenied");
+const INVALID: Reply = Reply::Refused("org.freedesktop.DBus.Error.InvalidArgs");
+const UNKNOWN: Reply = Reply::Refused("org.freedesktop.DBus.Error.UnknownMethod");
+
+/// Writes a call as the bus would deliver it.
+fn call(sender: &str, member: &str, grabs: Option<GrabLists>) -> Vec<u8> {
+    let signature = if grabs.is_some() {
+        &b"aua(uu)"[..]
+    } else {
+        b""
+    };
+    let fields = DataFields {
+        sender: Some(StringValue::of_text(sender)),
+        ..DataFields::call_method(
+            Some(MANAGER),
+            DirectoryPath::new_instance(MANAGER_PATH).unwrap(),
+            INTERFACE,
+            member,
+            MethodSignature::new_instance(signature).unwrap(),
+        )
+    };
+    let mut buffer = vec![0; 32 * 1024];
+    let mut message =
+        WriterMessage::call_method(&mut buffer, OrderBytes::Small, 9, &fields).unwrap();
+    if let Some((modifiers, keystrokes)) = grabs {
+        write_grabs(message.message_body(), &modifiers, &keystrokes);
+    }
+    message.complete().unwrap().to_vec()
+}
+
+/// Writes both lists of `SetKeyGrabs`.
+fn write_grabs(
+    body: &mut infrastructure_dbus::Writer<'_>,
+    modifiers: &[u32],
+    keystrokes: &[(u32, u32)],
+) {
+    let list = body.open_list(TypeUnique::new_item(b"u").unwrap()).unwrap();
+    for symbol in modifiers {
+        body.write_u32(*symbol).unwrap();
+    }
+    body.close_list(list).unwrap();
+    let list = body
+        .open_list(TypeUnique::new_item(b"(uu)").unwrap())
+        .unwrap();
+    for (symbol, state) in keystrokes {
+        body.open_structure().unwrap();
+        body.write_u32(*symbol).unwrap();
+        body.write_u32(*state).unwrap();
+        body.close_structure();
+    }
+    body.close_list(list).unwrap();
+}
+
+/// Applies a call and returns its answer.
+fn answer(bytes: &[u8], request: &mut Request, reader: Option<&str>) -> Reply {
+    authorize(
+        &MessageText::decode_message(bytes).unwrap(),
+        request,
+        reader,
+    )
+}
+
+#[test]
+fn only_the_owner_of_the_reader_name_is_obeyed() {
+    let mut request = Request::default();
+    let grab = call(OWNER, "GrabKeyboard", None);
+    assert_eq!(answer(&grab, &mut request, None), DENIED);
+    assert_eq!(answer(&grab, &mut request, Some(":1.70")), DENIED);
+    assert_eq!(request, Request::default());
+    assert_eq!(answer(&grab, &mut request, Some(OWNER)), Reply::Done);
+    assert!(request.everything);
+}
+
+#[test]
+fn anybody_may_check_that_the_service_is_alive() {
+    let mut buffer = [0; MESSAGE];
+    let ping = infrastructure_dbus::ObjectDiagnostic {
+        destination: Some(MANAGER),
+        file_path: DirectoryPath::new_instance(MANAGER_PATH).unwrap(),
+    }
+    .ping(&mut buffer, OrderBytes::Small, 5)
+    .unwrap();
+    let mut request = Request::default();
+    assert_eq!(answer(ping, &mut request, None), Reply::Done);
+}
+
+#[test]
+fn each_call_changes_only_its_part() {
+    let mut request = Request::default();
+    let grabs = (vec![0xFF63], vec![(0x61, 4), (0x62, 0)]);
+    let calls = [
+        call(OWNER, "WatchKeyboard", None),
+        call(OWNER, "SetKeyGrabs", Some(grabs.clone())),
+        call(OWNER, "GrabKeyboard", None),
+        call(OWNER, "UngrabKeyboard", None),
+    ];
+    for bytes in calls {
+        assert_eq!(answer(&bytes, &mut request, Some(OWNER)), Reply::Done);
+    }
+    assert!(request.watch && !request.everything);
+    assert_eq!(
+        (request.modifiers.clone(), request.keystrokes.clone()),
+        grabs
+    );
+    let unwatch = call(OWNER, "UnwatchKeyboard", None);
+    assert_eq!(answer(&unwatch, &mut request, Some(OWNER)), Reply::Done);
+    assert!(!request.watch && !request.keystrokes.is_empty());
+}
+
+#[test]
+fn a_malformed_or_oversized_call_changes_nothing() {
+    let mut request = Request::default();
+    let without_lists = call(OWNER, "SetKeyGrabs", None);
+    let oversized = call(
+        OWNER,
+        "SetKeyGrabs",
+        Some((vec![1; GRAB_LIMIT + 1], vec![])),
+    );
+    for bytes in [without_lists, oversized] {
+        assert_eq!(answer(&bytes, &mut request, Some(OWNER)), INVALID);
+    }
+    let unknown = call(OWNER, "Other", None);
+    assert_eq!(answer(&unknown, &mut request, Some(OWNER)), UNKNOWN);
+    assert_eq!(request, Request::default());
+}
+
+#[test]
+fn the_reader_reads_the_key_that_the_service_writes() {
+    let key = Key {
+        code: 30,
+        symbol: 0x41,
+        state: 1,
+        pressed: true,
+        time: std::time::Duration::ZERO,
+    };
+    let found = Translated {
+        symbol: 0x41,
+        character: 0x41,
+        state: 1,
+    };
+    let mut buffer = [0; MESSAGE];
+    let bytes = write_key(&mut buffer, 3, OWNER, key, found).unwrap();
+    let message = MessageText::decode_message(bytes).unwrap();
+    let mut body = message.message_body();
+    assert!(!body.read_boolean().unwrap());
+    let words = [(); 3].map(|()| body.read_u32().unwrap());
+    assert_eq!((words, body.read_u16().unwrap()), ([1, 0x41, 0x41], 38));
+    let fields = message.masthead().data_fields;
+    assert_eq!(
+        fields.destination.map(StringValue::bytes),
+        Some(OWNER.as_bytes())
+    );
+}

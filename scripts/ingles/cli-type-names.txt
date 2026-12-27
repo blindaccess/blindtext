@@ -1,0 +1,10 @@
+AccionConfig
+AccionDiagnostico
+ArgumentosPoner
+OpcionesAjustes
+OpcionesArbol
+OpcionesEventos
+OpcionesFoco
+OpcionesHablarFoco
+OpcionesLatencia
+OpcionesLector

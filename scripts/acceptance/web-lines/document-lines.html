@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<title>Banco de líneas web</title>
+<style>
+  body { font: 22px sans-serif; }
+  button { display: block; }
+  .columns { display: flex; gap: 3em; }
+</style>
+<button autofocus>Comenzar la revisión</button>
+<p>Viaje por la llanura.</p>
+<p>El tren cruza el bosque.</p>
+<p>Termina junto al puente.</p>
+<div class="columns">
+  <p>Extremo izquierdo.</p>
+  <p>Extremo derecho.</p>
+</div>
+<p>Después de la estación, seguí por el <a href="#river">sendero de piedra</a>
+   hasta el <a href="#river">puente viejo</a>.</p>
+<p id="river">El río está tranquilo.</p>
+<label>Clave de ensayo <input type="password" value="contenido-secreto"></label>
+<p id="focus-status" aria-live="polite"></p>
+<script>
+const start = document.querySelector("button");
+const status = document.querySelector("#focus-status");
+let arrows = 0;
+
+// Anuncia el foco real del navegador cuando el botón recibe F8.
+start.addEventListener("keydown", event => {
+  if (event.key === "F8" && document.activeElement === start) {
+    event.preventDefault();
+    status.textContent = "Foco de página conservado.";
+  }
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    arrows += 1;
+    status.textContent = "Flechas entregadas a la página: " + arrows + ".";
+  }
+});
+</script>
+</html>

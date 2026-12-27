@@ -1,0 +1,14 @@
+afinidad
+asignador_contador
+cambios_entrada
+entrada_evdev
+entrada_uinput
+envio_descriptores
+espera_eventos
+identidad_entrada
+nombre_hilo
+politica_hilo
+recepcion_descriptores
+reloj_plazo
+senales_terminacion
+tiempo_cpu

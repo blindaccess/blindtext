@@ -1,0 +1,69 @@
+//! Reads the whole row when changing rows if the mode asks for it.
+
+use std::error::Error;
+use std::fmt::Write as _;
+
+use infrastructure_atspi::service::RequestTableRow;
+use messages::screen_reader::{object_navigation_unavailable, table_row_cut, table_row_reading};
+use messages::write_reader_text;
+
+use super::{Destination, ReaderLoop};
+
+pub(super) struct RowReading {
+    request: RequestTableRow,
+    cause: u32,
+}
+
+impl ReaderLoop {
+    // Toggles between saying the cell or the whole row.
+    pub(super) fn toggle_row_reading(&mut self) -> Result<(), Box<dyn Error>> {
+        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let table = &mut self.commands.navigation.table;
+        table.whole_rows = !table.whole_rows;
+        let notice = table_row_reading(table.whole_rows, self.voice.language());
+        self.phrase.clear();
+        let _ = self.phrase.write_str(notice);
+        self.say_response_command(cause)
+    }
+
+    // Requests the row's names without waiting for the table.
+    pub(super) fn start_row_reading(&mut self, table: &Destination, row: i32, cause: u32) {
+        let mut request = RequestTableRow::new_item();
+        self.live
+            .service()
+            .start_table_row(&mut request, table.reference(), row);
+        self.commands.navigation.table.row_reading = Some(Box::new(RowReading { request, cause }));
+    }
+
+    // Says the row when all its cells have finished.
+    pub(super) fn advance_row_reading(&mut self) -> Result<(), Box<dyn Error>> {
+        let Some(mut reading) = self.commands.navigation.table.row_reading.take() else {
+            return Ok(());
+        };
+        if !self.live.service().advance_table_row(&mut reading.request) {
+            self.commands.navigation.table.row_reading = Some(reading);
+            return Ok(());
+        }
+        let language = self.voice.language();
+        self.phrase.clear();
+        let text = reading.request.text();
+        if text.is_empty() {
+            let _ = self
+                .phrase
+                .write_str(object_navigation_unavailable(language));
+        } else {
+            let _ = write_reader_text(&mut self.phrase, text, language);
+            if reading.request.is_cut() {
+                let _ = write!(self.phrase, ". {}", table_row_cut(language));
+            }
+        }
+        self.say_response_command(reading.cause)
+    }
+
+    // Withdraws the row read that another shortcut made stale.
+    pub(super) fn cancel_row_reading(&mut self) {
+        if let Some(mut reading) = self.commands.navigation.table.row_reading.take() {
+            self.live.service().cancel_table_row(&mut reading.request);
+        }
+    }
+}

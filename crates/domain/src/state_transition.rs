@@ -1,0 +1,390 @@
+//! What to say when a state of the focused object changes (f17.004 to f17.044).
+//!
+//! The decision is pure: it receives what has already been said about the object, what the mirror
+//! knows now and the state that changed, and returns the item to say, or nothing. The rules for
+//! which states are said are those of focusing (`orden_presentacion`): they are not repeated here.
+//! The texts come from `mensajes`.
+
+use crate::presentation_order::{allows_say_state, says_per_absence};
+use crate::{PresentationData, Role, State, StateSet};
+
+/// Says whether the object is still alive and up to date: an `obsoleto` (defunct) or
+/// `desactualizado` (stale) object is no longer announced, neither when focused nor when its states
+/// change.
+#[must_use]
+pub const fn object_current(states: StateSet) -> bool {
+    !states.includes(State::Obsolete) && !states.includes(State::Stale)
+}
+
+/// What is said when `estado` changed on the focused object, or `None` if nothing is said.
+///
+/// `dicho` is the set the last announcement was built with; `actual`, the mirror's current one.
+/// Nothing is said if the object is not current or has lost focus, nor if the state is left as
+/// already said. When it is turned on, the state is said, and its text is decided by `mensajes`
+/// (internal states have none). When it is turned off, it is considered whether a phrase for
+/// absence applies, or an opposite state not yet announced.
+#[must_use]
+pub fn decide_change_state(
+    role: Role,
+    declared_value: StateSet,
+    current_item: StateSet,
+    current_status: State,
+) -> Option<PresentationData<'static>> {
+    if !object_current(current_item) || !current_item.includes(State::Focused) {
+        return None;
+    }
+    // Swing mirrors the check mark in the selection bit.
+    if role == Role::CheckboxOfVerification && current_status == State::Picked {
+        return None;
+    }
+    let is_present = current_item.includes(current_status);
+    if declared_value.includes(current_status) == is_present {
+        return None;
+    }
+    if is_present {
+        return allows_say_state(current_item, current_status)
+            .then_some(PresentationData::State(current_status));
+    }
+    phrase_to_the_be_removed(role, declared_value, current_item, current_status)
+}
+
+/// The opposite phrase of a state that was turned off, if it has one.
+fn phrase_to_the_be_removed(
+    role: Role,
+    declared_value: StateSet,
+    current_item: StateSet,
+    current_status: State,
+) -> Option<PresentationData<'static>> {
+    match current_status {
+        State::Marked | State::Picked | State::Pressed => {
+            says_per_absence(role, current_item, current_status)
+                .then_some(PresentationData::StateAbsent(current_status))
+        }
+        State::ExpandedState => opposite(current_item, State::Collapsed),
+        State::Collapsed => opposite(current_item, State::ExpandedState),
+        State::OnlyReading
+            if declared_value.includes(State::Editable)
+                && current_item.includes(State::Editable) =>
+        {
+            Some(PresentationData::State(State::Editable))
+        }
+        _ => None,
+    }
+}
+
+/// The opposite state of a pair, if it is not set (if it is, its own event says it) and it can be
+/// said.
+fn opposite(current_item: StateSet, other_item: State) -> Option<PresentationData<'static>> {
+    (!current_item.includes(other_item) && allows_say_state(current_item, other_item))
+        .then_some(PresentationData::State(other_item))
+}
+
+/// The set of what has been said after handling the change of `estado`: a copy of `actual` with
+/// only that bit.
+#[must_use]
+pub fn remember_state(
+    declared_value: StateSet,
+    current_item: StateSet,
+    current_status: State,
+) -> StateSet {
+    let mut recalled_state = declared_value;
+    if current_item.includes(current_status) {
+        recalled_state.insert_item(current_status);
+    } else {
+        recalled_state.remove_from(current_status);
+    }
+    recalled_state
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use super::*;
+    use crate::{AccessibleObject, Attributes, ObjectId, sort_presentation};
+
+    fn item_set(states: &[State]) -> StateSet {
+        let mut item_set = StateSet::default();
+        for current_status in states {
+            item_set.insert_item(*current_status);
+        }
+        item_set
+    }
+
+    /// The set for a focused and enabled object, with `mas`.
+    fn focused(more: &[State]) -> StateSet {
+        let mut item_set = item_set(more);
+        item_set.insert_item(State::Focused);
+        item_set.insert_item(State::Sensitive);
+        item_set
+    }
+
+    fn say(
+        role: Role,
+        declared_value: &[State],
+        current_item: &[State],
+        current_status: State,
+    ) -> Option<PresentationData<'static>> {
+        decide_change_state(
+            role,
+            focused(declared_value),
+            focused(current_item),
+            current_status,
+        )
+    }
+
+    #[test]
+    fn toggling_checkbox_announces_checked_and_unchecked() {
+        let checkbox = Role::CheckboxOfVerification;
+        // Selection changes must not repeat the checkbox state.
+        assert_eq!(
+            say(
+                checkbox,
+                &[],
+                &[State::Marked, State::Picked],
+                State::Picked
+            ),
+            None
+        );
+        assert_eq!(
+            say(
+                checkbox,
+                &[State::Marked, State::Picked],
+                &[],
+                State::Picked
+            ),
+            None
+        );
+        assert_eq!(
+            say(checkbox, &[], &[State::Marked], State::Marked),
+            Some(PresentationData::State(State::Marked))
+        );
+        assert_eq!(
+            say(checkbox, &[State::Marked], &[], State::Marked),
+            Some(PresentationData::StateAbsent(State::Marked))
+        );
+    }
+
+    #[test]
+    fn ordinary_button_losing_checked_state_does_not_say_unchecked() {
+        assert_eq!(
+            say(Role::ControlButton, &[State::Marked], &[], State::Marked),
+            None
+        );
+    }
+
+    #[test]
+    fn verifiable_state_extends_mark_to_roles_that_do_not_promise_it() {
+        let menu = Role::ElementOfMenu;
+        assert_eq!(say(menu, &[State::Marked], &[], State::Marked), None);
+        assert_eq!(
+            say(
+                menu,
+                &[State::Marked, State::Verifiable],
+                &[State::Verifiable],
+                State::Marked
+            ),
+            Some(PresentationData::StateAbsent(State::Marked))
+        );
+    }
+
+    #[test]
+    fn expand_and_collapse_speak_one_phrase_in_either_order() {
+        let tree = Role::ElementOfTree;
+        let collapsed = [State::Expandable, State::Collapsed];
+        let enlarged = [State::Expandable, State::ExpandedState];
+        // The expanded event arrives first, and then the collapsed one that is removed
+        assert_eq!(
+            say(tree, &collapsed, &enlarged, State::ExpandedState),
+            Some(PresentationData::State(State::ExpandedState))
+        );
+        assert_eq!(say(tree, &collapsed, &enlarged, State::Collapsed), None);
+        // And the other way round, and the same when collapsing
+        assert_eq!(
+            say(tree, &enlarged, &collapsed, State::Collapsed),
+            Some(PresentationData::State(State::Collapsed))
+        );
+        assert_eq!(say(tree, &enlarged, &collapsed, State::ExpandedState), None);
+    }
+
+    #[test]
+    fn removing_one_of_pair_announces_the_opposite() {
+        assert_eq!(
+            say(
+                Role::ElementOfTree,
+                &[State::Expandable, State::ExpandedState],
+                &[State::Expandable],
+                State::ExpandedState
+            ),
+            Some(PresentationData::State(State::Collapsed))
+        );
+    }
+
+    #[test]
+    fn collapsed_is_reported_only_when_expandable() {
+        let tree = Role::ElementOfTree;
+        assert_eq!(say(tree, &[], &[State::Collapsed], State::Collapsed), None);
+        assert_eq!(
+            say(tree, &[State::ExpandedState], &[], State::ExpandedState),
+            None
+        );
+        assert_eq!(
+            say(
+                tree,
+                &[],
+                &[State::Expandable, State::Collapsed],
+                State::Collapsed
+            ),
+            Some(PresentationData::State(State::Collapsed))
+        );
+    }
+
+    // Announces the enabled edit only once, even if both changes coincide.
+    #[test]
+    fn read_only_overrides_editable_in_state_changes() {
+        let text = Role::FieldOfText;
+        let read_only = [State::OnlyReading];
+        let editable = [State::Editable];
+        let both = [State::OnlyReading, State::Editable];
+        assert_eq!(say(text, &read_only, &both, State::Editable), None);
+        assert_eq!(
+            say(text, &both, &editable, State::OnlyReading),
+            Some(PresentationData::State(State::Editable))
+        );
+        assert_eq!(say(text, &read_only, &editable, State::OnlyReading), None);
+        assert_eq!(
+            say(text, &read_only, &editable, State::Editable),
+            Some(PresentationData::State(State::Editable))
+        );
+    }
+
+    #[test]
+    fn unselected_state_is_reported_only_when_selectable() {
+        let row_entry = Role::ElementOfList;
+        assert_eq!(say(row_entry, &[State::Picked], &[], State::Picked), None);
+        assert_eq!(
+            say(
+                row_entry,
+                &[State::Picked],
+                &[State::Selectable],
+                State::Picked
+            ),
+            Some(PresentationData::StateAbsent(State::Picked))
+        );
+        assert_eq!(
+            say(row_entry, &[], &[State::Picked], State::Picked),
+            Some(PresentationData::State(State::Picked))
+        );
+    }
+
+    #[test]
+    fn unpressed_is_announced_only_for_toggle_buttons() {
+        assert_eq!(
+            say(Role::ButtonOfToggle, &[State::Pressed], &[], State::Pressed),
+            Some(PresentationData::StateAbsent(State::Pressed))
+        );
+        assert_eq!(
+            say(Role::ControlButton, &[State::Pressed], &[], State::Pressed),
+            None
+        );
+    }
+
+    #[test]
+    fn stale_object_does_not_announce_changes() {
+        let checkbox = Role::CheckboxOfVerification;
+        for mark in [State::Obsolete, State::Stale] {
+            assert_eq!(
+                say(checkbox, &[], &[State::Marked, mark], State::Marked),
+                None
+            );
+            assert!(!object_current(item_set(&[mark])));
+        }
+        assert!(object_current(focused(&[State::Marked])));
+    }
+
+    #[test]
+    fn object_that_lost_focus_does_not_announce_changes() {
+        let without_focus = item_set(&[State::Marked, State::Sensitive]);
+        assert_eq!(
+            decide_change_state(
+                Role::CheckboxOfVerification,
+                StateSet::default(),
+                without_focus,
+                State::Marked
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn already_reported_state_is_not_repeated() {
+        let flagged = [State::Marked];
+        assert_eq!(
+            say(
+                Role::CheckboxOfVerification,
+                &flagged,
+                &flagged,
+                State::Marked
+            ),
+            None
+        );
+        let recalled_state = remember_state(focused(&[]), focused(&flagged), State::Marked);
+        assert!(recalled_state.includes(State::Marked));
+        let forgotten = remember_state(recalled_state, focused(&[]), State::Marked);
+        assert!(!forgotten.includes(State::Marked));
+    }
+
+    #[test]
+    fn without_opposite_phrase_removed_state_is_silent_and_set_state_is_announced() {
+        let data_field = Role::FieldOfText;
+        assert_eq!(
+            say(data_field, &[State::Editable], &[], State::Editable),
+            None
+        );
+        assert_eq!(
+            say(data_field, &[], &[State::Editable], State::Editable),
+            Some(PresentationData::State(State::Editable))
+        );
+        // Becoming insensitive has no phrase when it changes: when focused, it does say «no
+        // disponible»
+        assert_eq!(
+            decide_change_state(
+                Role::ControlButton,
+                focused(&[]),
+                item_set(&[State::Focused]),
+                State::Sensitive
+            ),
+            None
+        );
+    }
+
+    fn accessible_object(role: Role, states: StateSet) -> AccessibleObject<'static> {
+        AccessibleObject {
+            id: ObjectId::new_item(1).unwrap(),
+            role,
+            states,
+            object_name: None,
+            details: None,
+            parent_node: None,
+            amount_children: None,
+            size_of_group: None,
+            index_in_parent: None,
+            attributes: Attributes::default(),
+        }
+    }
+
+    #[test]
+    fn collapsed_focus_requires_expandable_and_verifiable_state() {
+        let says_collapsed = |states: &[State]| {
+            sort_presentation(&[], accessible_object(Role::ElementOfTree, focused(states)))
+                .any(|data_record| data_record == PresentationData::State(State::Collapsed))
+        };
+        assert!(!says_collapsed(&[State::Collapsed]));
+        assert!(says_collapsed(&[State::Collapsed, State::Expandable]));
+        let says_no_marked = |states: &[State]| {
+            sort_presentation(&[], accessible_object(Role::ElementOfMenu, focused(states)))
+                .any(|data_record| data_record == PresentationData::StateAbsent(State::Marked))
+        };
+        assert!(!says_no_marked(&[]));
+        assert!(says_no_marked(&[State::Verifiable]));
+    }
+}

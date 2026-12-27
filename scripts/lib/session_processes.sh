@@ -1,0 +1,25 @@
+# Processes of the private session where a measurement runs. It is loaded with a dot.
+
+# Stop the programs with this name that belong to the session of the caller, and no other. The ones
+# of a session have its runtime folder in their environment.
+stop_in_session() { # NAME
+  for session_process in $(pgrep -u "$(id -u)" -x "$1"); do
+    if tr '\0' '\n' <"/proc/$session_process/environ" 2>/dev/null |
+      grep -qxF "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"; then
+      kill -TERM "$session_process" 2>/dev/null
+    fi
+  done
+}
+
+# Ask a process of the caller to end, and end it if it does not in this many tenths of a second.
+# The status is the one of the process.
+end_child() { # PID TENTHS
+  kill -TERM "$1" 2>/dev/null
+  child_naps=$2
+  while [ "$child_naps" -gt 0 ] && kill -0 "$1" 2>/dev/null; do
+    sleep 0.1
+    child_naps=$((child_naps - 1))
+  done
+  ! kill -0 "$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null
+  wait "$1" 2>/dev/null
+}

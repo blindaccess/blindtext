@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<title>Banco de regiones vivas</title>
+<button id="trigger">Ejecutar aviso</button>
+<p id="polite" role="status" aria-live="polite" aria-atomic="false">En espera.</p>
+<p id="urgent" role="status" aria-live="assertive" aria-atomic="false">En espera.</p>
+<p id="atomic" role="status" aria-live="polite" aria-atomic="true">
+  <strong>Saldo disponible:</strong> <span id="balance">tres pesos</span>
+</p>
+<p id="quiet" role="status" aria-live="off">En espera.</p>
+<p id="removals" role="status" aria-live="polite" aria-atomic="false" aria-relevant="removals">
+  Ficha pendiente.
+</p>
+<div id="additions" role="log" aria-live="polite" aria-relevant="additions"></div>
+<label>Clave de prueba <input id="password" type="password"></label>
+<script>
+const element = id => document.getElementById(id);
+
+// Aplica cambios de contenido sin mover el foco del disparador.
+const actions = [
+  () => { element("polite").firstChild.data = "Entrega confirmada."; },
+  () => {
+    // La misma frase llega dos veces seguidas: el lector la dice una sola vez.
+    element("polite").textContent = "Pago recibido.";
+    setTimeout(() => { element("polite").textContent = "Pago recibido."; }, 120);
+  },
+  () => { element("urgent").firstChild.data = "Atención inmediata."; },
+  () => { element("balance").firstChild.data = "cinco pesos"; },
+  () => { element("quiet").firstChild.data = "Este texto queda en silencio."; },
+  () => { element("removals").firstChild.data = "Este reemplazo no se añade."; },
+  () => { element("removals").firstChild.remove(); },
+  () => {
+    const item = document.createElement("p");
+    item.textContent = "Llegó una ficha nueva.";
+    element("additions").appendChild(item);
+  },
+  () => document.ariaNotify?.("Aviso explícito del documento."),
+];
+
+let next = 0;
+function changeRegion() {
+  const action = actions[next++];
+  document.title = "Banco de regiones vivas " + next;
+  if (action) setTimeout(action, 250);
+}
+element("trigger").addEventListener("click", changeRegion);
+document.addEventListener("keydown", event => {
+  if (event.key === "F8") {
+    event.preventDefault();
+    changeRegion();
+  }
+});
+</script>
+</html>

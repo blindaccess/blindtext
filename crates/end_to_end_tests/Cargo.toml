@@ -1,0 +1,38 @@
+[package]
+name = "end_to_end_tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+application_layer = { path = "../application_layer" }
+domain = { path = "../domain" }
+messages = { path = "../messages" }
+concurrency = { path = "../concurrency" }
+infrastructure_audio = { path = "../infrastructure_audio" }
+ffi_pipewire = { path = "../ffi_pipewire" }
+ffi_linux = { path = "../ffi_linux", features = ["medicion_asignaciones"] }
+infrastructure_speech = { path = "../infrastructure_speech" }
+ffi_espeak = { path = "../ffi_espeak" }
+infrastructure_wayland = { path = "../infrastructure_wayland" }
+infrastructure_dbus = { path = "../infrastructure_dbus" }
+infrastructure_system = { path = "../infrastructure_system" }
+infrastructure_input = { path = "../infrastructure_input" }
+ffi_xkbcommon = { path = "../ffi_xkbcommon" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+ffi_onnxruntime = { path = "../ffi_onnxruntime" }
+
+[[example]]
+name = "first_pcm"
+test = true
+harness = true
+
+[[example]]
+name = "piper_output_null"
+test = true

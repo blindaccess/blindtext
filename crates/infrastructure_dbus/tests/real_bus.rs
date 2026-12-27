@@ -1,0 +1,1689 @@
+//! Linux integration with a private bus and a private properties service.
+//!
+//! Launches `dbus-daemon --print-address`, waits for its real address (with `guid`) on the daemon's
+//! own output, and connects with that address, by path and by abstract name. It requires
+//! `dbus-daemon` and, for the properties service, `python3` with `gi` (packages `python3-gi` and
+//! `gir1.2-glib-2.0`). If something is missing, the test fails with the reason: it is not skipped
+//! silently. The `_on_broker` variants run the same against a private `dbus-broker` (f02.031). On
+//! other systems the test is explicitly skipped and recorded as ignored.
+
+#![forbid(unsafe_code)]
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+#[ignore = "las pruebas del bus real requieren linux, dbus-daemon y python3-gi"]
+fn real_bus_requires_linux() {}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::error::Error;
+    use std::fs::{self, DirBuilder, File};
+    use std::io::{self, Read, Write};
+    use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    use std::path::PathBuf;
+    use std::process::{Child, ChildStdout, Command, Stdio};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use ffi_linux::{InterestSocket, send_bytes, send_with_descriptors, wait_socket};
+    use infrastructure_dbus::{
+        Amount, ClientLoop, ConfigurationLoop, ConnectionUnix, DataFields, DestinationProperties,
+        DirectoryPath, EndRequest, ErrorAuthenticationConnection, ErrorConnection, ErrorLoop,
+        Flags, IdentifierRequest, InputConnection, LoopDbus, MessageText, MethodSignature,
+        ObjectDiagnostic, OrderBytes, Pickup, Reading, ReasonEnd, Reception, RequestBus,
+        ResponseReleaseName, ResponseRequestName, StringValue, TableRequests, ThreadLoop,
+        TypeMessage, TypeUnique, WriterMessage, authenticate_connection, classify_response,
+        decode_change_owner, decode_response_empties, decode_response_get, decode_response_get_all,
+        decode_response_get_name_owner, decode_response_hello, decode_response_introspect,
+        decode_response_machine_id, decode_response_name_has_owner, decode_response_ping,
+        decode_response_release_name, decode_response_request_name,
+    };
+
+    type Outcome<T> = Result<T, Box<dyn Error>>;
+    type Change = (String, String, String);
+    type Descriptors = [Option<OwnedFd>; 4];
+    const TIMEOUT: Duration = Duration::from_secs(5);
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    const SERVICE: &str = "org.blindtext.Test";
+    const PATH_SERVICE: &[u8] = b"/org/blindtext/Test";
+
+    /// How the private bus listens, and therefore how it prints its address.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Transport {
+        /// `unix:path=`: a socket file inside the private directory.
+        DirectoryPath,
+        /// `unix:abstract=`: a name in the Linux abstract namespace, with no file.
+        AbstractConcept,
+        /// A private `dbus-broker` on a socket file, started by socket activation.
+        Broker,
+    }
+
+    struct DirectoryPrivate(PathBuf);
+
+    impl DirectoryPrivate {
+        fn new_item() -> io::Result<Self> {
+            let file_path = std::env::temp_dir().join(format!(
+                "blindtext-bus-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            DirBuilder::new().mode(0o700).create(&file_path)?;
+            Ok(Self(file_path))
+        }
+    }
+
+    impl Drop for DirectoryPrivate {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct ProcessPrivate {
+        child: Child,
+        output_result: Option<ChildStdout>,
+        registration: PathBuf,
+    }
+
+    impl ProcessPrivate {
+        /// Launches the command with standard output on its own pipe, to read its first line.
+        fn launch(
+            reader_command: &mut Command,
+            registration: PathBuf,
+            dependency: &str,
+        ) -> Outcome<Self> {
+            let faults = File::create(&registration)?;
+            let mut child = reader_command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(faults)
+                .spawn()
+                .map_err(|error| {
+                    io::Error::other(format!("setup linux: se requiere {dependency}: {error}"))
+                })?;
+            let output_result = child.stdout.take();
+            Ok(Self {
+                child,
+                output_result,
+                registration,
+            })
+        }
+
+        /// First line of standard output, waited for with `poll` up to the deadline. It does not
+        /// sleep: the process wakes the wait when it writes or when it exits.
+        fn first_line(&mut self) -> Outcome<String> {
+            let upper_bound = Instant::now() + TIMEOUT;
+            let mut text_line = Vec::new();
+            let mut partial = [0_u8; 256];
+            loop {
+                let output_result = self
+                    .output_result
+                    .as_mut()
+                    .ok_or("la salida del subproceso ya se leyó")?;
+                wait_socket(output_result.as_fd(), InterestSocket::Reading, upper_bound)?;
+                let read_values = output_result.read(&mut partial)?;
+                if read_values == 0 {
+                    return Err(self.completed_record().into());
+                }
+                text_line.extend_from_slice(&partial[..read_values]);
+                if let Some(end_point) = text_line.iter().position(|byte| *byte == b'\n') {
+                    text_line.truncate(end_point);
+                    return Ok(String::from_utf8(text_line)?);
+                }
+            }
+        }
+
+        /// The reason the subprocess closed its output without announcing that it was ready.
+        fn completed_record(&mut self) -> io::Error {
+            let current_status = self.child.wait().map_or_else(
+                |error| error.to_string(),
+                |current_status| current_status.to_string(),
+            );
+            let registration = fs::read_to_string(&self.registration).unwrap_or_default();
+            io::Error::other(format!(
+                "setup linux: el subproceso terminó con {current_status} sin avisar que estaba listo: {registration}"
+            ))
+        }
+    }
+
+    impl Drop for ProcessPrivate {
+        fn drop(&mut self) {
+            // Only the child created by this test is terminated, never processes by name.
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    struct BusPrivate {
+        // The fields are destroyed in this order: the daemon before its directory.
+        procedure: ProcessPrivate,
+        directory: DirectoryPrivate,
+        /// The address the daemon printed, with its real `guid`.
+        direction_value: String,
+    }
+
+    impl BusPrivate {
+        fn launch(transport: Transport) -> Outcome<Self> {
+            let directory = DirectoryPrivate::new_item()?;
+            if transport == Transport::Broker {
+                return Self::launch_broker(directory);
+            }
+            let listens = match transport {
+                Transport::DirectoryPath | Transport::Broker => {
+                    format!("unix:path={}", directory.0.join("bus.sock").display())
+                }
+                Transport::AbstractConcept => {
+                    format!("unix:abstract={}", directory.0.join("bus").display())
+                }
+            };
+            let mut reader_command = Command::new("dbus-daemon");
+            reader_command
+                .args(["--session", "--nofork", "--nopidfile", "--print-address"])
+                .arg(format!("--address={listens}"));
+            let mut procedure = ProcessPrivate::launch(
+                &mut reader_command,
+                directory.0.join("daemon.log"),
+                "dbus-daemon",
+            )?;
+            // The daemon prints the address once it is already listening: there is no race with
+            // bind and listen.
+            let direction_value = procedure.first_line()?;
+            let name_prefix = match transport {
+                Transport::DirectoryPath | Transport::Broker => "unix:path=",
+                Transport::AbstractConcept => "unix:abstract=",
+            };
+            assert!(
+                direction_value.starts_with(name_prefix),
+                "dirección inesperada: {direction_value}"
+            );
+            assert!(
+                direction_value.contains(",guid="),
+                "la dirección real trae guid: {direction_value}"
+            );
+            Ok(Self {
+                procedure,
+                directory,
+                direction_value,
+            })
+        }
+
+        // Starts dbus-broker the way the AT-SPI launcher does, on a socket passed by activation.
+        fn launch_broker(directory: DirectoryPrivate) -> Outcome<Self> {
+            let socket = directory.0.join("bus.sock");
+            let mut reader_command = Command::new("systemd-socket-activate");
+            reader_command
+                .args([
+                    "-E",
+                    "XDG_RUNTIME_DIR",
+                    "-E",
+                    "DBUS_SESSION_BUS_ADDRESS",
+                    "-l",
+                ])
+                .arg(&socket)
+                .args(["dbus-broker-launch", "--scope", "user"]);
+            let procedure = ProcessPrivate::launch(
+                &mut reader_command,
+                directory.0.join("broker.log"),
+                "systemd-socket-activate, dbus-broker and a user session bus",
+            )?;
+            let upper_bound = Instant::now() + TIMEOUT;
+            while !socket.exists() {
+                if Instant::now() >= upper_bound {
+                    return Err("setup linux: dbus-broker did not open its socket".into());
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            let direction_value = format!("unix:path={}", socket.display());
+            Ok(Self {
+                procedure,
+                directory,
+                direction_value,
+            })
+        }
+
+        /// The uid of the test process, which is the one that authenticates `EXTERNAL`.
+        fn uid() -> Outcome<u32> {
+            Ok(fs::metadata("/proc/self")?.uid())
+        }
+
+        fn service_properties(&self) -> Outcome<ProcessPrivate> {
+            let mut reader_command = Command::new("/usr/bin/python3");
+            reader_command.args(["-c", SERVICE_PYTHON, &self.direction_value]);
+            let mut procedure = ProcessPrivate::launch(
+                &mut reader_command,
+                self.directory.0.join("gio.log"),
+                "/usr/bin/python3 con gi y Gio (paquetes python3-gi y gir1.2-glib-2.0)",
+            )?;
+            let notice = procedure.first_line()?;
+            assert_eq!(notice, "listo");
+            Ok(procedure)
+        }
+    }
+
+    /// Connects to the daemon's address, retrying for a bounded time if it is not serving yet.
+    fn connect_with_retry(direction_value: &str, upper_bound: Instant) -> Outcome<ConnectionUnix> {
+        loop {
+            match ConnectionUnix::establish_connection(direction_value, upper_bound) {
+                Ok(connection) => return Ok(connection),
+                Err(ErrorConnection::Platform(error))
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                    ) && Instant::now() < upper_bound =>
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    struct Client<'a> {
+        connection: ConnectionUnix,
+        input_entry: InputConnection<'a>,
+        changes: Vec<Change>,
+        serial: u32,
+    }
+
+    impl<'a> Client<'a> {
+        fn establish_connection(bus: &BusPrivate, storage: &'a mut [u8]) -> Outcome<Self> {
+            let upper_bound = Instant::now() + TIMEOUT;
+            let mut connection = connect_with_retry(&bus.direction_value, upper_bound)?;
+            // dbus-daemon prints its guid; a socket-activated broker address has none.
+            assert_eq!(
+                connection.guid_expected().is_some(),
+                bus.direction_value.contains(",guid="),
+                "the guid in the address is verified while authenticating"
+            );
+            let mut reception = Reception::new_instance(storage);
+            let descriptors = authenticate_connection(
+                &mut connection,
+                BusPrivate::uid()?,
+                true,
+                &mut reception,
+                upper_bound,
+            )?;
+            assert!(descriptors, "el bus privado acepta pasar descriptores");
+            Ok(Self {
+                connection,
+                input_entry: InputConnection::new_instance(reception, descriptors),
+                changes: Vec::new(),
+                serial: 0,
+            })
+        }
+
+        fn next_serial(&mut self) -> u32 {
+            self.serial += 1;
+            self.serial
+        }
+
+        fn transmit_message(&self, mut bytes: &[u8], upper_bound: Instant) -> Outcome<()> {
+            while !bytes.is_empty() {
+                ensure_timeout(upper_bound)?;
+                match send_bytes(self.connection.as_fd(), bytes) {
+                    Ok(0) => return Err(io::Error::other("escritura sin progreso").into()),
+                    Ok(quantity) => bytes = &bytes[quantity..],
+                    Err(errno) => match io::Error::from_raw_os_error(errno.raw_os_error()).kind() {
+                        io::ErrorKind::Interrupted => {}
+                        io::ErrorKind::WouldBlock => {
+                            wait_socket(
+                                self.connection.as_fd(),
+                                InterestSocket::Writing,
+                                upper_bound,
+                            )?;
+                        }
+                        _ => return Err(errno.into()),
+                    },
+                }
+            }
+            Ok(())
+        }
+
+        /// Sends the message with a descriptor attached to the first byte, and the rest, if any,
+        /// separately.
+        fn send_with_descriptor(
+            &self,
+            bytes: &[u8],
+            descriptor: BorrowedFd<'_>,
+            upper_bound: Instant,
+        ) -> Outcome<()> {
+            loop {
+                ensure_timeout(upper_bound)?;
+                match send_with_descriptors(self.connection.as_fd(), bytes, &[descriptor]) {
+                    Ok(quantity) => return self.transmit_message(&bytes[quantity..], upper_bound),
+                    Err(errno) => match io::Error::from_raw_os_error(errno.raw_os_error()).kind() {
+                        io::ErrorKind::Interrupted => {}
+                        io::ErrorKind::WouldBlock => {
+                            wait_socket(
+                                self.connection.as_fd(),
+                                InterestSocket::Writing,
+                                upper_bound,
+                            )?;
+                        }
+                        _ => return Err(errno.into()),
+                    },
+                }
+            }
+        }
+
+        /// Waits for the next complete message and returns it together with its descriptors.
+        fn receive(&mut self, upper_bound: Instant) -> Outcome<(Vec<u8>, Descriptors)> {
+            loop {
+                ensure_timeout(upper_bound)?;
+                let mut descriptors: Descriptors = [None, None, None, None];
+                if let Some(bytes) = self
+                    .input_entry
+                    .with_first_message(&mut descriptors, |correspondence| {
+                        correspondence.bytes().to_vec()
+                    })?
+                {
+                    return Ok((bytes, descriptors));
+                }
+                match self.input_entry.read_from(&self.connection)? {
+                    Reading::Bytes(_) => {}
+                    Reading::WithoutData => {
+                        wait_socket(
+                            self.connection.as_fd(),
+                            InterestSocket::Reading,
+                            upper_bound,
+                        )?;
+                    }
+                    Reading::ClosedState => {
+                        return Err(io::Error::other("el bus cerró la conexión").into());
+                    }
+                }
+            }
+        }
+
+        fn observe(&mut self, correspondence: &MessageText<'_>) -> Outcome<()> {
+            if let Some(change_event) = decode_change_owner(correspondence)? {
+                self.changes.push((
+                    change_event.object_name.to_owned(),
+                    change_event.owner_previous.to_owned(),
+                    change_event.owner_new.to_owned(),
+                ));
+            }
+            Ok(())
+        }
+
+        fn invoke(&mut self, bytes: &[u8]) -> Outcome<Vec<u8>> {
+            let serial = MessageText::decode_message(bytes)?.masthead().fixed.serial;
+            let upper_bound = Instant::now() + TIMEOUT;
+            self.transmit_message(bytes, upper_bound)?;
+            loop {
+                let (bytes, _) = self.receive(upper_bound)?;
+                let correspondence = MessageText::decode_message(&bytes)?;
+                self.observe(&correspondence)?;
+                if correspondence.masthead().data_fields.serial_response == Some(serial) {
+                    if correspondence.masthead().fixed.value_type != TypeMessage::ReturnMethod {
+                        return Err(io::Error::other(format!(
+                            "el bus devolvió un error: {:?}",
+                            correspondence.masthead().data_fields.name_error
+                        ))
+                        .into());
+                    }
+                    return Ok(bytes);
+                }
+            }
+        }
+
+        fn submit_request(&mut self, submission: RequestBus<'_>) -> Outcome<Vec<u8>> {
+            let serial = self.next_serial();
+            let mut buffer_data = [0_u8; 1024];
+            let bytes = submission.author(&mut buffer_data, OrderBytes::Small, serial)?;
+            self.invoke(bytes)
+        }
+
+        fn wait_change(&mut self, anticipated: &Change) -> Outcome<()> {
+            let upper_bound = Instant::now() + TIMEOUT;
+            while !self.changes.contains(anticipated) {
+                let (bytes, _) = self.receive(upper_bound)?;
+                self.observe(&MessageText::decode_message(&bytes)?)?;
+            }
+            Ok(())
+        }
+    }
+
+    fn ensure_timeout(upper_bound: Instant) -> io::Result<()> {
+        if Instant::now() >= upper_bound {
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "se agotó el plazo de la prueba linux",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// `Hello`: returns the unique name the bus assigned.
+    fn greet(client: &mut Client<'_>) -> Outcome<String> {
+        let response = client.submit_request(RequestBus::Hello)?;
+        Ok(decode_response_hello(&MessageText::decode_message(&response)?)?.to_owned())
+    }
+
+    fn response_empties(bytes: &[u8]) -> Outcome<()> {
+        Ok(decode_response_empties(&MessageText::decode_message(
+            bytes,
+        )?)?)
+    }
+
+    fn has_owner(client: &mut Client<'_>, object_name: &str) -> Outcome<bool> {
+        let response = client.submit_request(RequestBus::NameHasOwner(object_name))?;
+        Ok(decode_response_name_has_owner(
+            &MessageText::decode_message(&response)?,
+        )?)
+    }
+
+    fn request_name(client: &mut Client<'_>, object_name: &str) -> Outcome<ResponseRequestName> {
+        let response = client.submit_request(RequestBus::RequestName(object_name, 0))?;
+        Ok(decode_response_request_name(&MessageText::decode_message(
+            &response,
+        )?)?)
+    }
+
+    fn release_name(client: &mut Client<'_>, object_name: &str) -> Outcome<ResponseReleaseName> {
+        let response = client.submit_request(RequestBus::ReleaseName(object_name))?;
+        Ok(decode_response_release_name(&MessageText::decode_message(
+            &response,
+        )?)?)
+    }
+
+    fn manage_a_bus_private(transport: Transport) -> Outcome<()> {
+        let bus = BusPrivate::launch(transport)?;
+        let mut storage = vec![0_u8; 65536];
+        let mut client = Client::establish_connection(&bus, &mut storage)?;
+        let unique = greet(&mut client)?;
+        assert!(unique.starts_with(':'));
+        let object_name = "org.blindtext.Integration";
+        let rule_set = "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'";
+        response_empties(&client.submit_request(RequestBus::AddMatch(rule_set))?)?;
+        assert!(!has_owner(&mut client, object_name)?);
+        assert_eq!(
+            request_name(&mut client, object_name)?,
+            ResponseRequestName::OwnerPrimary
+        );
+        client.wait_change(&(object_name.to_owned(), String::new(), unique.clone()))?;
+        assert!(has_owner(&mut client, object_name)?);
+        let possessor = client.submit_request(RequestBus::GetNameOwner(object_name))?;
+        assert_eq!(
+            decode_response_get_name_owner(&MessageText::decode_message(&possessor)?)?,
+            unique
+        );
+        assert_eq!(
+            request_name(&mut client, object_name)?,
+            ResponseRequestName::AlreadyIsOwner
+        );
+        assert_eq!(
+            release_name(&mut client, object_name)?,
+            ResponseReleaseName::Freed
+        );
+        client.wait_change(&(object_name.to_owned(), unique, String::new()))?;
+        assert!(!has_owner(&mut client, object_name)?);
+        assert_eq!(
+            release_name(&mut client, object_name)?,
+            ResponseReleaseName::Nonexistent
+        );
+        response_empties(&client.submit_request(RequestBus::RemoveMatch(rule_set))?)?;
+        let without_rule = "org.blindtext.WithoutRule";
+        assert_eq!(
+            request_name(&mut client, without_rule)?,
+            ResponseRequestName::OwnerPrimary
+        );
+        // This reply acts as a barrier: the previous change was already processed by the same bus.
+        assert!(has_owner(&mut client, without_rule)?);
+        assert!(
+            client
+                .changes
+                .iter()
+                .all(|change_event| change_event.0 != without_rule)
+        );
+        assert_eq!(
+            release_name(&mut client, without_rule)?,
+            ResponseReleaseName::Freed
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tracks_owner_changes_on_a_private_addressed_bus() -> Outcome<()> {
+        manage_a_bus_private(Transport::DirectoryPath)
+    }
+
+    #[test]
+    fn tracks_owner_changes_on_a_private_abstract_bus() -> Outcome<()> {
+        manage_a_bus_private(Transport::AbstractConcept)
+    }
+
+    #[test]
+    fn tracks_owner_changes_on_a_private_broker() -> Outcome<()> {
+        manage_a_bus_private(Transport::Broker)
+    }
+
+    #[test]
+    fn bus_answers_ping_and_machine_id_on_daemon() -> Outcome<()> {
+        bus_answers_ping_and_machine_id(Transport::DirectoryPath)
+    }
+
+    #[test]
+    fn bus_answers_ping_and_machine_id_on_broker() -> Outcome<()> {
+        bus_answers_ping_and_machine_id(Transport::Broker)
+    }
+
+    fn bus_answers_ping_and_machine_id(transport: Transport) -> Outcome<()> {
+        let bus = BusPrivate::launch(transport)?;
+        let mut storage = vec![0_u8; 8192];
+        let mut client = Client::establish_connection(&bus, &mut storage)?;
+        greet(&mut client)?;
+        let accessible_object = ObjectDiagnostic {
+            destination: Some("org.freedesktop.DBus"),
+            file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+        };
+        let mut buffer_data = [0_u8; 512];
+        let serial = client.next_serial();
+        let response = client.invoke(accessible_object.ping(
+            &mut buffer_data,
+            OrderBytes::Small,
+            serial,
+        )?)?;
+        decode_response_ping(&MessageText::decode_message(&response)?)?;
+        let serial = client.next_serial();
+        let response = client.invoke(accessible_object.machine_id(
+            &mut buffer_data,
+            OrderBytes::Large,
+            serial,
+        )?)?;
+        let id = decode_response_machine_id(&MessageText::decode_message(&response)?)?;
+        assert_eq!(id.len(), 32);
+        // The bus describes its own object: the borrowed text carries its interface.
+        let serial = client.next_serial();
+        let response = client.invoke(accessible_object.introspect(
+            &mut buffer_data,
+            OrderBytes::Small,
+            serial,
+        )?)?;
+        let xml = decode_response_introspect(&MessageText::decode_message(&response)?)?;
+        assert!(xml.contains("org.freedesktop.DBus.Introspectable"));
+        Ok(())
+    }
+
+    /// Why a request failed, or `None` if it got a reply.
+    type Reason = Option<String>;
+
+    fn name_of_error(correspondence: &MessageText<'_>) -> String {
+        correspondence
+            .masthead()
+            .data_fields
+            .name_error
+            .and_then(|object_name| object_name.spoken_text().ok())
+            .unwrap_or("")
+            .to_owned()
+    }
+
+    /// The reason for a finished request: the remote error name or how it ended.
+    fn reason_code(end_point: EndRequest, correspondence: Option<&MessageText<'_>>) -> Reason {
+        match end_point {
+            EndRequest::Response => None,
+            EndRequest::ErrorRemote => Some(correspondence.map_or_default(name_of_error)),
+            EndRequest::Deadline => Some("plazo".to_owned()),
+            EndRequest::ClosedState => Some("cerrada".to_owned()),
+            EndRequest::CancelledRequest => Some("cancelado".to_owned()),
+            EndRequest::OverLimit => Some("excedida".to_owned()),
+            EndRequest::Denied => Some("rechazado".to_owned()),
+        }
+    }
+
+    /// Collects results, waiting for the loop's signal without sleeping in a loop, until it has at
+    /// least `cantidad`.
+    fn gather(client: &mut ClientLoop, quantity: usize) -> Outcome<Vec<(u64, Reason)>> {
+        let upper_bound = Instant::now() + TIMEOUT;
+        let mut collected_items = Vec::with_capacity(quantity);
+        while collected_items.len() < quantity {
+            let pickup = client.gather(|completed_record| {
+                let correspondence = completed_record.correspondence().ok();
+                collected_items.push((
+                    completed_record.context(),
+                    reason_code(completed_record.end_point(), correspondence.as_ref()),
+                ));
+            });
+            if pickup.closed_item && collected_items.len() < quantity {
+                return Err(
+                    format!("el lazo terminó con {} resultados", collected_items.len()).into(),
+                );
+            }
+            if pickup.completed_jobs == 0 && !client.wait_results(upper_bound)? {
+                return Err(format!("faltan resultados: hay {}", collected_items.len()).into());
+            }
+        }
+        Ok(collected_items)
+    }
+
+    fn request_ping(
+        client: &mut ClientLoop,
+        context: u64,
+        deadline: Option<Duration>,
+        destination: &str,
+    ) -> Outcome<IdentifierRequest> {
+        let accessible_object = ObjectDiagnostic {
+            destination: Some(destination),
+            file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+        };
+        Ok(
+            client.send_request(context, deadline, |buffer_data, serial| {
+                accessible_object
+                    .ping(buffer_data, OrderBytes::Small, serial)
+                    .map(<[u8]>::len)
+            })?,
+        )
+    }
+
+    /// Signal function that announces, with the name of the thread running it, each time the
+    /// `Marca` signal arrives.
+    fn notify_marks(
+        marks: mpsc::Sender<Option<String>>,
+    ) -> impl FnMut(&MessageText<'_>) + Send + 'static {
+        move |event_signal| {
+            if event_signal
+                .masthead()
+                .data_fields
+                .member
+                .map(StringValue::bytes)
+                == Some(b"Marca")
+            {
+                let _ = marks.send(thread::current().name().map(str::to_owned));
+            }
+        }
+    }
+
+    /// The other end replies late: it receives the call, replies, and sends a mark signal. The mark
+    /// travels the same path as the reply, so when the mark reaches the loop, the late reply has
+    /// already passed through it.
+    fn respond_late(peer: &mut Client<'_>, destination_mark: &str) -> Outcome<()> {
+        let upper_bound = Instant::now() + TIMEOUT;
+        let (serial, sender) = loop {
+            let (bytes, _) = peer.receive(upper_bound)?;
+            let correspondence = MessageText::decode_message(&bytes)?;
+            if correspondence.masthead().fixed.value_type == TypeMessage::CallMethod {
+                let sender = correspondence
+                    .masthead()
+                    .data_fields
+                    .sender
+                    .ok_or("la llamada no trae remitente")?
+                    .spoken_text()?
+                    .to_owned();
+                break (correspondence.masthead().fixed.serial, sender);
+            }
+        };
+        let mut buffer_data = [0_u8; 512];
+        let data_fields = DataFields {
+            serial_response: Some(serial),
+            destination: Some(StringValue::of_text(&sender)),
+            signature: Some(MethodSignature::EMPTIES),
+            ..DataFields::default()
+        };
+        let own = peer.next_serial();
+        let response = WriterMessage::new_item(
+            &mut buffer_data,
+            OrderBytes::Small,
+            TypeMessage::ReturnMethod,
+            Flags::default(),
+            own,
+            &data_fields,
+        )?
+        .complete()?;
+        peer.transmit_message(response, upper_bound)?;
+
+        let mut data_fields = DataFields::event_signal(
+            DirectoryPath::new_instance(b"/org/blindtext/Test")?,
+            "org.blindtext.Test",
+            "Marca",
+            MethodSignature::EMPTIES,
+        );
+        data_fields.destination = Some(StringValue::of_text(destination_mark));
+        let own = peer.next_serial();
+        let mark = WriterMessage::new_item(
+            &mut buffer_data,
+            OrderBytes::Small,
+            TypeMessage::Signal,
+            Flags::default(),
+            own,
+            &data_fields,
+        )?
+        .complete()?;
+        peer.transmit_message(mark, upper_bound)
+    }
+
+    /// Two greeted clients: the loop's, and a peer that never replies on its own.
+    struct Scenario<'a> {
+        connection: ConnectionUnix,
+        input_entry: InputConnection<'a>,
+        object_name: String,
+        peer: Client<'a>,
+        name_peer: String,
+    }
+
+    fn scenario<'a>(
+        bus: &BusPrivate,
+        storage: &'a mut [u8],
+        storage_peer: &'a mut [u8],
+    ) -> Outcome<Scenario<'a>> {
+        let mut client = Client::establish_connection(bus, storage)?;
+        let object_name = greet(&mut client)?;
+        let mut peer = Client::establish_connection(bus, storage_peer)?;
+        let name_peer = greet(&mut peer)?;
+        let Client {
+            connection,
+            input_entry,
+            ..
+        } = client;
+        Ok(Scenario {
+            connection,
+            input_entry,
+            object_name,
+            peer,
+            name_peer,
+        })
+    }
+
+    /// Signal function that gathers the owner changes the loop sees.
+    fn notify_changes(
+        changes: mpsc::Sender<Change>,
+    ) -> impl FnMut(&MessageText<'_>) + Send + 'static {
+        move |event_signal| {
+            if let Ok(Some(change_event)) = decode_change_owner(event_signal) {
+                let _ = changes.send((
+                    change_event.object_name.to_owned(),
+                    change_event.owner_previous.to_owned(),
+                    change_event.owner_new.to_owned(),
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn bus_rejects_add_match_without_greeting_on_daemon() -> Outcome<()> {
+        bus_rejects_add_match_without_greeting(Transport::DirectoryPath)
+    }
+
+    #[test]
+    fn bus_rejects_add_match_without_greeting_on_broker() -> Outcome<()> {
+        bus_rejects_add_match_without_greeting(Transport::Broker)
+    }
+
+    fn bus_rejects_add_match_without_greeting(transport: Transport) -> Outcome<()> {
+        let bus = BusPrivate::launch(transport)?;
+        let mut a = vec![0_u8; 65536];
+        let mut client = Client::establish_connection(&bus, &mut a)?;
+        let rule_set = "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'";
+        let serial = client.next_serial();
+        let mut buffer_data = [0_u8; 1024];
+        let bytes =
+            RequestBus::AddMatch(rule_set).author(&mut buffer_data, OrderBytes::Small, serial)?;
+        let upper_bound = Instant::now() + TIMEOUT;
+        client.transmit_message(bytes, upper_bound)?;
+        let (response, _) = client.receive(upper_bound)?;
+        let correspondence = MessageText::decode_message(&response)?;
+        // Without `Hello`, the bus rejects the rule: if the client does not look at the reply, it
+        // seems accepted, and afterwards no signal arrives.
+        let error = correspondence
+            .masthead()
+            .data_fields
+            .name_error
+            .ok_or("el bus tenía que rechazar el AddMatch sin saludar")?;
+        assert_eq!(
+            error.spoken_text()?,
+            "org.freedesktop.DBus.Error.AccessDenied"
+        );
+        Ok(())
+    }
+
+    /// A loop over a newly authenticated connection, and a peer greeted with its unique name.
+    #[allow(clippy::type_complexity)]
+    fn loop_with_notifications<'a>(
+        bus: &BusPrivate,
+        stored_value: &'a mut [u8],
+        saved_peer: &'a mut [u8],
+    ) -> Outcome<(
+        ThreadLoop,
+        ClientLoop,
+        mpsc::Receiver<Change>,
+        Client<'a>,
+        String,
+    )> {
+        let raw_bytes = Client::establish_connection(bus, stored_value)?;
+        let mut peer = Client::establish_connection(bus, saved_peer)?;
+        let name_peer = greet(&mut peer)?;
+        let Client {
+            connection,
+            input_entry,
+            ..
+        } = raw_bytes;
+        let (changes, receive_change) = mpsc::channel::<Change>();
+        let (threadlet, client) = LoopDbus::fire(
+            ConfigurationLoop::default(),
+            connection,
+            &input_entry,
+            notify_changes(changes),
+        )?;
+        Ok((threadlet, client, receive_change, peer, name_peer))
+    }
+
+    const MEASURE_ZBUS: &str = "BLINDTEXT_MEASURE_ZBUS";
+
+    // Sequential pings per series: the full series only with the measurement variable.
+    fn ping_count() -> u64 {
+        if std::env::var_os(MEASURE_ZBUS).is_some() {
+            20_000
+        } else {
+            50
+        }
+    }
+
+    // Nanoseconds of each sequential `Peer.Ping` to the bus through this crate's loop.
+    fn ping_through_loop(bus: &BusPrivate) -> Outcome<Vec<u64>> {
+        let mut a = vec![0_u8; 65536];
+        let mut b = vec![0_u8; 8192];
+        let Scenario {
+            connection,
+            input_entry,
+            ..
+        } = scenario(bus, &mut a, &mut b)?;
+        let (threadlet, mut client) = LoopDbus::fire(
+            ConfigurationLoop::default(),
+            connection,
+            &input_entry,
+            |_| {},
+        )?;
+        let mut delays = Vec::new();
+        for context in 0..ping_count() {
+            let started = Instant::now();
+            request_ping(&mut client, context, Some(TIMEOUT), "org.freedesktop.DBus")?;
+            assert_eq!(gather(&mut client, 1)?, [(context, None)]);
+            delays.push(u64::try_from(started.elapsed().as_nanos())?);
+        }
+        client.shut()?;
+        let _ = threadlet.wait_until_ready();
+        Ok(delays)
+    }
+
+    // The same pings written and read by this crate on the calling thread, without the loop.
+    fn ping_on_calling_thread(bus: &BusPrivate) -> Outcome<Vec<u64>> {
+        let mut storage = vec![0_u8; 8192];
+        let mut client = Client::establish_connection(bus, &mut storage)?;
+        greet(&mut client)?;
+        let accessible_object = ObjectDiagnostic {
+            destination: Some("org.freedesktop.DBus"),
+            file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+        };
+        let mut buffer_data = [0_u8; 512];
+        let mut delays = Vec::new();
+        for _ in 0..ping_count() {
+            let started = Instant::now();
+            let serial = client.next_serial();
+            client.invoke(accessible_object.ping(
+                &mut buffer_data,
+                OrderBytes::Small,
+                serial,
+            )?)?;
+            delays.push(u64::try_from(started.elapsed().as_nanos())?);
+        }
+        Ok(delays)
+    }
+
+    // The same pings through a zbus connection on zbus's own single-thread runtime.
+    fn ping_through_zbus(bus: &BusPrivate) -> Outcome<Vec<u64>> {
+        zbus::block_on(async {
+            let connection = zbus::connection::Builder::address(bus.direction_value.as_str())
+                .build()
+                .await?;
+            let mut delays = Vec::new();
+            for _ in 0..ping_count() {
+                let started = Instant::now();
+                connection
+                    .call_method(
+                        Some("org.freedesktop.DBus"),
+                        "/org/freedesktop/DBus",
+                        Some("org.freedesktop.DBus.Peer"),
+                        "Ping",
+                        &(),
+                    )
+                    .await?;
+                delays.push(u64::try_from(started.elapsed().as_nanos())?);
+            }
+            Ok::<_, Box<dyn Error>>(delays)
+        })
+    }
+
+    // p50, p99 in nanoseconds and round trips per second of a sequential series.
+    fn ping_summary(mut delays: Vec<u64>) -> (u64, u64, u64) {
+        let total: u64 = delays.iter().sum();
+        let per_second = u64::try_from(delays.len()).unwrap_or(0) * 1_000_000_000 / total.max(1);
+        delays.sort_unstable();
+        let at = |percent: usize| delays[(delays.len() - 1) * percent / 100];
+        (at(50), at(99), per_second)
+    }
+
+    #[test]
+    fn ping_round_trips_against_zbus() -> Outcome<()> {
+        let bus = BusPrivate::launch(Transport::DirectoryPath)?;
+        // two rounds in rotated order, so no client always runs first on the bus
+        for round in 0..2 {
+            let mut series = [(0, 0, 0); 3];
+            for step in 0..3 {
+                let client = (step + round) % 3;
+                series[client] = ping_summary(match client {
+                    0 => ping_through_loop(&bus)?,
+                    1 => ping_on_calling_thread(&bus)?,
+                    _ => ping_through_zbus(&bus)?,
+                });
+            }
+            let [ours, direct, theirs] = series;
+            eprintln!(
+                "ping round={round} count={} loop p50={} ns p99={} ns {}/s; \
+                 direct p50={} ns p99={} ns {}/s; zbus p50={} ns p99={} ns {}/s",
+                ping_count(),
+                ours.0,
+                ours.1,
+                ours.2,
+                direct.0,
+                direct.1,
+                direct.2,
+                theirs.0,
+                theirs.1,
+                theirs.2
+            );
+            assert!(ours.2 > 0 && direct.2 > 0 && theirs.2 > 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn standard_match_rules_also_deliver() -> Outcome<()> {
+        for rule_set in [
+            "type='signal',member='NameOwnerChanged'",
+            "type='signal'",
+            "type='signal',interface='org.freedesktop.DBus'",
+        ] {
+            a_rule_delivery(rule_set)?;
+        }
+        Ok(())
+    }
+
+    /// With that rule set by the loop, the registration of a foreign name reaches the signal
+    /// function.
+    fn a_rule_delivery(rule_set: &str) -> Outcome<()> {
+        let bus = BusPrivate::launch(Transport::DirectoryPath)?;
+        let mut a = vec![0_u8; 65536];
+        let mut b = vec![0_u8; 8192];
+        let (threadlet, mut client, changes, mut peer, _) =
+            loop_with_notifications(&bus, &mut a, &mut b)?;
+        call_per_the_loop(&mut client, 1, RequestBus::Hello)?;
+        call_per_the_loop(&mut client, 2, RequestBus::AddMatch(rule_set))?;
+        request_name(&mut peer, "org.blindtext.Rule")?;
+        changes
+            .recv_timeout(TIMEOUT)
+            .map_err(|_| format!("la regla no entregó el alta: {rule_set}"))?;
+        client.shut()?;
+        let _ = threadlet.wait_until_ready();
+        Ok(())
+    }
+
+    /// Sends a call to the bus itself through the loop and waits for it to finish without error.
+    fn call_per_the_loop(
+        client: &mut ClientLoop,
+        context: u64,
+        submission: RequestBus<'_>,
+    ) -> Outcome<()> {
+        client.send_request(context, Some(TIMEOUT), |buffer_data, serial| {
+            submission
+                .author(buffer_data, OrderBytes::Small, serial)
+                .map(<[u8]>::len)
+        })?;
+        assert_eq!(gather(client, 1)?, [(context, None)]);
+        Ok(())
+    }
+
+    #[test]
+    fn loop_delivers_bus_owner_changes_on_daemon() -> Outcome<()> {
+        loop_delivers_bus_owner_changes(Transport::DirectoryPath)
+    }
+
+    #[test]
+    fn loop_delivers_bus_owner_changes_on_broker() -> Outcome<()> {
+        loop_delivers_bus_owner_changes(Transport::Broker)
+    }
+
+    fn loop_delivers_bus_owner_changes(transport: Transport) -> Outcome<()> {
+        let bus = BusPrivate::launch(transport)?;
+        let mut a = vec![0_u8; 65536];
+        let mut b = vec![0_u8; 8192];
+        let (threadlet, mut client, changes, mut peer, name_peer) =
+            loop_with_notifications(&bus, &mut a, &mut b)?;
+        // The reader's path: `Hello` first, and then the subscription.
+        call_per_the_loop(&mut client, 1, RequestBus::Hello)?;
+        let rule_set = "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'";
+        call_per_the_loop(&mut client, 2, RequestBus::AddMatch(rule_set))?;
+        let claimed = "org.blindtext.Coexistence";
+        assert_eq!(
+            request_name(&mut peer, claimed)?,
+            ResponseRequestName::OwnerPrimary
+        );
+        let addition = changes.recv_timeout(TIMEOUT)?;
+        assert_eq!(
+            addition,
+            (claimed.to_owned(), String::new(), name_peer.clone())
+        );
+        assert_eq!(
+            release_name(&mut peer, claimed)?,
+            ResponseReleaseName::Freed
+        );
+        let removal_event = changes.recv_timeout(TIMEOUT)?;
+        assert_eq!(
+            removal_event,
+            (claimed.to_owned(), name_peer, String::new())
+        );
+        client.shut()?;
+        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
+        Ok(())
+    }
+
+    #[test]
+    fn loop_chains_100_requests_and_only_missing_service_fails_on_daemon() -> Outcome<()> {
+        loop_chains_100_requests_and_only_missing_service_fails(Transport::DirectoryPath)
+    }
+
+    #[test]
+    fn loop_chains_100_requests_and_only_missing_service_fails_on_broker() -> Outcome<()> {
+        loop_chains_100_requests_and_only_missing_service_fails(Transport::Broker)
+    }
+
+    fn loop_chains_100_requests_and_only_missing_service_fails(
+        transport: Transport,
+    ) -> Outcome<()> {
+        let bus = BusPrivate::launch(transport)?;
+        let mut a = vec![0_u8; 65536];
+        let mut b = vec![0_u8; 8192];
+        let Scenario {
+            connection,
+            input_entry,
+            ..
+        } = scenario(&bus, &mut a, &mut b)?;
+        let (threadlet, mut client) = LoopDbus::fire(
+            ConfigurationLoop::default(),
+            connection,
+            &input_entry,
+            |_| {},
+        )?;
+        for context in 0..100_u64 {
+            let destination = if context == 50 {
+                "org.blindtext.DoesNotExist"
+            } else {
+                "org.freedesktop.DBus"
+            };
+            request_ping(&mut client, context, Some(TIMEOUT), destination)?;
+        }
+        let mut results = gather(&mut client, 100)?;
+        results.sort_by_key(|(context, _)| *context);
+        for (context, reason_code) in &results {
+            if *context == 50 {
+                let reason_code = reason_code.as_deref().ok_or("el pedido 50 debía fallar")?;
+                assert!(
+                    reason_code.ends_with("ServiceUnknown"),
+                    "error: {reason_code}"
+                );
+            } else {
+                assert_eq!(reason_code, &None, "el pedido {context} debía responder");
+            }
+        }
+        assert_eq!(results.len(), 100);
+        // The connection stays healthy after a request's error.
+        request_ping(&mut client, 100, Some(TIMEOUT), "org.freedesktop.DBus")?;
+        assert_eq!(gather(&mut client, 1)?, [(100, None)]);
+        assert_eq!(client.requests_in_flight(), 0);
+        client.shut()?;
+        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
+        Ok(())
+    }
+
+    #[test]
+    fn expired_deadline_ends_request_and_ignores_late_reply() -> Outcome<()> {
+        let bus = BusPrivate::launch(Transport::DirectoryPath)?;
+        let mut a = vec![0_u8; 8192];
+        let mut b = vec![0_u8; 8192];
+        let Scenario {
+            connection,
+            input_entry,
+            object_name,
+            mut peer,
+            name_peer,
+        } = scenario(&bus, &mut a, &mut b)?;
+        let (marks, receive_mark) = mpsc::channel::<Option<String>>();
+        let (threadlet, mut client) = LoopDbus::fire(
+            ConfigurationLoop::default(),
+            connection,
+            &input_entry,
+            notify_marks(marks),
+        )?;
+        let startup_state = Instant::now();
+        request_ping(&mut client, 1, Some(Duration::from_millis(150)), &name_peer)?;
+        let results = gather(&mut client, 1)?;
+        assert_eq!(results, [(1, Some("plazo".to_owned()))]);
+        assert!(startup_state.elapsed() >= Duration::from_millis(140));
+
+        respond_late(&mut peer, &object_name)?;
+        // Signals arrive on the loop's thread.
+        let thread_of_the_signal = receive_mark.recv_timeout(TIMEOUT)?;
+        assert_eq!(thread_of_the_signal.as_deref(), Some("hilo_bus"));
+        // The late reply already passed through the loop and produced no other result.
+        let pickup = client.gather(|_| {});
+        assert_eq!(
+            pickup,
+            Pickup {
+                completed_jobs: 0,
+                closed_item: false
+            }
+        );
+        // The loop stays alive and matches new requests.
+        request_ping(&mut client, 2, None, "org.freedesktop.DBus")?;
+        assert_eq!(gather(&mut client, 1)?, [(2, None)]);
+        client.shut()?;
+        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
+        Ok(())
+    }
+
+    // Once a later request has its answer, the first one has gone out and cannot be taken back.
+    fn ping_that_went_out(client: &mut ClientLoop, peer: &str) -> Outcome<IdentifierRequest> {
+        let id = request_ping(client, 1, None, peer)?;
+        request_ping(client, 4, None, "org.freedesktop.DBus")?;
+        assert_eq!(gather(client, 1)?, [(4, None)]);
+        Ok(id)
+    }
+
+    #[test]
+    fn cancellation_ignores_late_response() -> Outcome<()> {
+        let bus = BusPrivate::launch(Transport::DirectoryPath)?;
+        let mut a = vec![0_u8; 8192];
+        let mut b = vec![0_u8; 8192];
+        let Scenario {
+            connection,
+            input_entry,
+            object_name,
+            mut peer,
+            name_peer,
+        } = scenario(&bus, &mut a, &mut b)?;
+        let (marks, receive_mark) = mpsc::channel::<Option<String>>();
+        let (threadlet, mut client) = LoopDbus::fire(
+            ConfigurationLoop::default(),
+            connection,
+            &input_entry,
+            notify_marks(marks),
+        )?;
+        let id = ping_that_went_out(&mut client, &name_peer)?;
+        assert!(client.cancel(id)?);
+        assert!(!client.cancel(id)?, "cancelar dos veces no hace nada");
+        // The request sent afterwards completes after the loop handled the cancellation.
+        request_ping(&mut client, 2, None, "org.freedesktop.DBus")?;
+        assert_eq!(
+            gather(&mut client, 2)?,
+            [(1, Some("cancelado".to_owned())), (2, None)]
+        );
+        assert!(!client.cancel(id)?, "el identificador viejo ya no vale");
+
+        respond_late(&mut peer, &object_name)?;
+        receive_mark.recv_timeout(TIMEOUT)?;
+        // The late reply of the cancelled request completes nothing.
+        assert_eq!(client.gather(|_| {}).completed_jobs, 0);
+        request_ping(&mut client, 3, None, "org.freedesktop.DBus")?;
+        assert_eq!(gather(&mut client, 1)?, [(3, None)]);
+        client.shut()?;
+        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
+        Ok(())
+    }
+
+    #[test]
+    fn socket_close_terminates_all_pending_requests() -> Result<(), Box<dyn Error>> {
+        let mut bus = BusPrivate::launch(Transport::DirectoryPath)?;
+        let mut a = vec![0_u8; 8192];
+        let mut b = vec![0_u8; 8192];
+        let Scenario {
+            connection,
+            input_entry,
+            peer,
+            name_peer,
+            ..
+        } = scenario(&bus, &mut a, &mut b)?;
+        let (threadlet, mut client) = LoopDbus::fire(
+            ConfigurationLoop::default(),
+            connection,
+            &input_entry,
+            |_| {},
+        )?;
+        // The peer never replies: all three stay in flight, with no deadline.
+        for context in 0..3_u64 {
+            request_ping(&mut client, context, None, &name_peer)?;
+        }
+        // The bus goes down: its sockets close.
+        bus.procedure.child.kill()?;
+        let results = gather(&mut client, 3)?;
+        assert!(
+            results
+                .iter()
+                .all(|(_, reason_code)| reason_code.as_deref() == Some("cerrada"))
+        );
+        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::ConnectionClosed);
+        // With the connection closed, the client sees the end, and new requests fail instead of
+        // hanging.
+        assert!(client.gather(|_| {}).closed_item);
+        let new_item = request_ping(&mut client, 9, None, &name_peer);
+        assert!(matches!(
+            new_item
+                .err()
+                .and_then(|e| e.downcast::<infrastructure_dbus::ErrorLoop>().ok())
+                .as_deref(),
+            Some(infrastructure_dbus::ErrorLoop::ClosedState)
+        ));
+        drop(peer);
+        Ok(())
+    }
+
+    /// Two threads, the client and the loop, against a private `dbus-daemon`: one hundred thousand
+    /// `Peer.Ping` with a window of requests in flight, and each one must finish exactly once with
+    /// its reply.
+    #[test]
+    fn preserves_100k_requests_between_client_and_loop() -> Outcome<()> {
+        const TOTAL: u64 = 100_000;
+        let bus = BusPrivate::launch(Transport::DirectoryPath)?;
+        let mut a = vec![0_u8; 65536];
+        let mut b = vec![0_u8; 8192];
+        let Scenario {
+            connection,
+            input_entry,
+            ..
+        } = scenario(&bus, &mut a, &mut b)?;
+        let configuration = ConfigurationLoop {
+            requests: 256,
+            orders: 512,
+            bytes_message: 1024,
+            bytes_output: 64 * 1024,
+            bytes_reception: 64 * 1024,
+        };
+        let (threadlet, mut client) =
+            LoopDbus::fire(configuration, connection, &input_entry, |_| {})?;
+        let accessible_object = ObjectDiagnostic {
+            destination: Some("org.freedesktop.DBus"),
+            file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+        };
+        // How many times each request finished with a reply.
+        let mut seen_items = vec![0_u8; usize::try_from(TOTAL)?];
+        let (mut delivered_items, mut incoming, mut failed_items) = (0_u64, 0_u64, 0_u64);
+        let startup_state = Instant::now();
+        let upper_bound = startup_state + Duration::from_secs(120);
+        while incoming < TOTAL {
+            while delivered_items < TOTAL {
+                let outcome = client.send_request(delivered_items, None, |buffer_data, serial| {
+                    accessible_object
+                        .ping(buffer_data, OrderBytes::Small, serial)
+                        .map(<[u8]>::len)
+                });
+                match outcome {
+                    Ok(_) => delivered_items += 1,
+                    // The window is full: one must collect before sending more.
+                    Err(ErrorLoop::RequestsInFlight | ErrorLoop::CommandsFull) => break,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            let pickup = client.gather(|completed_record| {
+                incoming += 1;
+                let mark = usize::try_from(completed_record.context())
+                    .ok()
+                    .and_then(|item_position| seen_items.get_mut(item_position));
+                match (completed_record.end_point(), mark) {
+                    (EndRequest::Response, Some(mark)) => *mark = mark.saturating_add(1),
+                    _ => failed_items += 1,
+                }
+            });
+            if pickup.closed_item && incoming < TOTAL {
+                return Err(format!("el lazo terminó con {incoming} resultados").into());
+            }
+            if pickup.completed_jobs == 0 && !client.wait_results(upper_bound)? {
+                return Err(format!(
+                    "sin progreso: {delivered_items} enviados, {incoming} recibidos"
+                )
+                .into());
+            }
+        }
+        eprintln!(
+            "estrés del lazo: {TOTAL} pedidos en {:?}",
+            startup_state.elapsed()
+        );
+        assert_eq!(failed_items, 0, "todos los pedidos debían responder");
+        assert!(
+            seen_items.iter().all(|times| *times == 1),
+            "cada pedido termina exactamente una vez"
+        );
+        assert_eq!(client.requests_in_flight(), 0);
+        assert_eq!(client.gather(|_| {}).completed_jobs, 0, "no sobra ninguno");
+        client.shut()?;
+        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
+        Ok(())
+    }
+
+    #[test]
+    fn table_pairs_100_chained_requests_without_waiting_for_replies() -> Outcome<()> {
+        let bus = BusPrivate::launch(Transport::DirectoryPath)?;
+        let mut storage = vec![0_u8; 65536];
+        let mut client = Client::establish_connection(&bus, &mut storage)?;
+        greet(&mut client)?;
+        let mut table = TableRequests::<u64>::new_instance(128)?;
+        let upper_bound = Instant::now() + TIMEOUT;
+        let mut buffer_data = [0_u8; 512];
+        // The hundred go out one after another; the 50th goes to a service that does not exist.
+        for context in 0..100_u64 {
+            let serial = u32::try_from(context)? + 1;
+            table
+                .register_entry(serial, context, None)
+                .map_err(|rejection| rejection.error)?;
+            let destination = if context == 50 {
+                "org.blindtext.DoesNotExist"
+            } else {
+                "org.freedesktop.DBus"
+            };
+            let accessible_object = ObjectDiagnostic {
+                destination: Some(destination),
+                file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+            };
+            let bytes = accessible_object.ping(&mut buffer_data, OrderBytes::Small, serial)?;
+            client.transmit_message(bytes, upper_bound)?;
+        }
+        assert_eq!(table.pending_items(), 100);
+        let mut annotations_list: Vec<(u64, Reason)> = Vec::new();
+        while table.pending_items() > 0 {
+            let (bytes, _) = client.receive(upper_bound)?;
+            let correspondence = MessageText::decode_message(&bytes)?;
+            if let Some((serial, end_point)) = classify_response(&correspondence)
+                && let Some(context) = table.finish_work(serial)
+            {
+                annotations_list.push((context, reason_code(end_point, Some(&correspondence))));
+            }
+        }
+        annotations_list.sort_by_key(|(context, _)| *context);
+        assert_eq!(annotations_list.len(), 100);
+        for (context, reason_code) in &annotations_list {
+            if *context == 50 {
+                let reason_code = reason_code.as_deref().ok_or("el pedido 50 debía fallar")?;
+                assert!(
+                    reason_code.ends_with("ServiceUnknown"),
+                    "error inesperado: {reason_code}"
+                );
+            } else {
+                assert_eq!(reason_code, &None, "el pedido {context} debía responder");
+            }
+        }
+        // The connection stays healthy after a request's error.
+        assert!(has_owner(&mut client, "org.freedesktop.DBus")?);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_guid_that_does_not_match_bus() -> Outcome<()> {
+        let bus = BusPrivate::launch(Transport::DirectoryPath)?;
+        // The last hexadecimal digit of the real guid is changed.
+        let mut direction_value = bus.direction_value.clone();
+        let last_item = direction_value.pop().ok_or("dirección vacía")?;
+        direction_value.push(if last_item == '0' { '1' } else { '0' });
+        let upper_bound = Instant::now() + TIMEOUT;
+        let mut connection = connect_with_retry(&direction_value, upper_bound)?;
+        let mut storage = [0_u8; 256];
+        let mut reception = Reception::new_instance(&mut storage);
+
+        let outcome = authenticate_connection(
+            &mut connection,
+            BusPrivate::uid()?,
+            true,
+            &mut reception,
+            upper_bound,
+        );
+
+        assert!(matches!(
+            outcome,
+            Err(ErrorAuthenticationConnection::GuidNoMatches)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn passes_real_descriptor_between_connections_over_bus_on_daemon() -> Outcome<()> {
+        passes_real_descriptor_between_connections_over_bus(Transport::DirectoryPath)
+    }
+
+    #[test]
+    fn passes_real_descriptor_between_connections_over_bus_on_broker() -> Outcome<()> {
+        passes_real_descriptor_between_connections_over_bus(Transport::Broker)
+    }
+
+    fn passes_real_descriptor_between_connections_over_bus(transport: Transport) -> Outcome<()> {
+        let bus = BusPrivate::launch(transport)?;
+        let mut storage_to = vec![0_u8; 8192];
+        let mut storage_b = vec![0_u8; 8192];
+        let mut emitter = Client::establish_connection(&bus, &mut storage_to)?;
+        let mut receiver = Client::establish_connection(&bus, &mut storage_b)?;
+        let _ = greet(&mut emitter)?;
+        let unique_receiver = greet(&mut receiver)?;
+        // The pipe is what travels: what goes in one end comes out here.
+        let (mut reader, output_writer) = io::pipe()?;
+
+        let mut buffer_data = [0_u8; 512];
+        let data_fields = {
+            let mut data_fields = DataFields::call_method(
+                Some(&unique_receiver),
+                DirectoryPath::new_instance(PATH_SERVICE)?,
+                SERVICE,
+                "Pasar",
+                MethodSignature::new_instance(b"h")?,
+            );
+            data_fields.descriptors = Some(1);
+            data_fields
+        };
+        let serial = emitter.next_serial();
+        let mut correspondence = WriterMessage::new_item(
+            &mut buffer_data,
+            OrderBytes::Small,
+            TypeMessage::CallMethod,
+            Flags::WITHOUT_RESPONSE,
+            serial,
+            &data_fields,
+        )?;
+        correspondence.message_body().write_descriptor(0)?;
+        let bytes = correspondence.complete()?;
+        emitter.send_with_descriptor(bytes, output_writer.as_fd(), Instant::now() + TIMEOUT)?;
+        drop(output_writer);
+
+        let upper_bound = Instant::now() + TIMEOUT;
+        let (delivered_value, mut descriptors) = loop {
+            let (bytes, descriptors) = receiver.receive(upper_bound)?;
+            let correspondence = MessageText::decode_message(&bytes)?;
+            // The bus also sends its own signals (NameAcquired): they are ignored.
+            if correspondence.masthead().fixed.value_type == TypeMessage::CallMethod {
+                break (bytes, descriptors);
+            }
+        };
+        let correspondence = MessageText::decode_message(&delivered_value)?;
+        let masthead = correspondence.masthead();
+        assert_eq!(masthead.data_fields.amount_descriptors(), 1);
+        assert_eq!(masthead.data_fields.signature_body().bytes(), b"h");
+        assert_eq!(
+            masthead
+                .data_fields
+                .member
+                .map(infrastructure_dbus::StringValue::bytes),
+            Some(&b"Pasar"[..])
+        );
+        assert!(matches!(
+            correspondence.input_values().next(),
+            Some(Ok(Amount::Descriptor(0)))
+        ));
+        assert!(descriptors[1..].iter().all(Option::is_none));
+        let delivered_value = descriptors[0]
+            .take()
+            .ok_or("el bus no entregó el descriptor")?;
+        File::from(delivered_value).write_all(b"hola por el bus")?;
+        let mut spoken_text = String::new();
+        reader.read_to_string(&mut spoken_text)?;
+        assert_eq!(spoken_text, "hola por el bus");
+        Ok(())
+    }
+
+    fn list_strings(input_value: Amount<'_>) -> Outcome<Vec<String>> {
+        let Amount::List(listing) = input_value else {
+            return Err(io::Error::other("se esperaba una lista de cadenas").into());
+        };
+        listing
+            .map(|input_value| match input_value? {
+                Amount::StringValue(string) => Ok(string.spoken_text()?.to_owned()),
+                _ => Err(io::Error::other("se esperaba una cadena en la lista").into()),
+            })
+            .collect()
+    }
+
+    fn property_booleana(bytes: &[u8]) -> Outcome<bool> {
+        let correspondence = MessageText::decode_message(bytes)?;
+        let variant = decode_response_get(&correspondence)?;
+        assert_eq!(variant.value_type().bytes(), b"b");
+        let Amount::Boolean(input_value) = variant.input_value()? else {
+            return Err(io::Error::other("se esperaba una propiedad booleana").into());
+        };
+        Ok(input_value)
+    }
+
+    fn verify_properties_bus(client: &mut Client<'_>) -> Outcome<()> {
+        let destination_bus = DestinationProperties {
+            destination: "org.freedesktop.DBus",
+            file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+            interface: "org.freedesktop.DBus",
+        };
+        let mut buffer_data = [0_u8; 1024];
+        let serial = client.next_serial();
+        let response = client.invoke(destination_bus.get(
+            &mut buffer_data,
+            OrderBytes::Large,
+            serial,
+            "Features",
+        )?)?;
+        let correspondence = MessageText::decode_message(&response)?;
+        let variant = decode_response_get(&correspondence)?;
+        assert_eq!(variant.value_type().bytes(), b"as");
+        let functions = list_strings(variant.input_value()?)?;
+        let serial = client.next_serial();
+        let response = client.invoke(destination_bus.get_all(
+            &mut buffer_data,
+            OrderBytes::Small,
+            serial,
+        )?)?;
+        let correspondence = MessageText::decode_message(&response)?;
+        let mut found_functions = false;
+        let mut found_interfaces = false;
+        for input_entry in decode_response_get_all(&correspondence)? {
+            let (Amount::StringValue(keycode), Amount::Alternative(input_value)) = input_entry?
+            else {
+                return Err(io::Error::other("respuesta de propiedades inválida").into());
+            };
+            match keycode.spoken_text()? {
+                "Features" => {
+                    assert_eq!(list_strings(input_value.input_value()?)?, functions);
+                    found_functions = true;
+                }
+                "Interfaces" => {
+                    assert_ne!(
+                        list_strings(input_value.input_value()?)?,
+                        Vec::<String>::new()
+                    );
+                    found_interfaces = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(found_functions && found_interfaces);
+        Ok(())
+    }
+
+    #[test]
+    fn queries_bus_properties_and_updates_gio_service_on_daemon() -> Outcome<()> {
+        queries_bus_properties_and_updates_gio_service(Transport::DirectoryPath)
+    }
+
+    #[test]
+    fn queries_bus_properties_and_updates_gio_service_on_broker() -> Outcome<()> {
+        queries_bus_properties_and_updates_gio_service(Transport::Broker)
+    }
+
+    fn queries_bus_properties_and_updates_gio_service(transport: Transport) -> Outcome<()> {
+        let bus = BusPrivate::launch(transport)?;
+        let _service = bus.service_properties()?;
+        let mut storage = vec![0_u8; 65536];
+        let mut client = Client::establish_connection(&bus, &mut storage)?;
+        let _ = greet(&mut client)?;
+        verify_properties_bus(&mut client)?;
+        let mut buffer_data = [0_u8; 1024];
+        let destination = DestinationProperties {
+            destination: SERVICE,
+            file_path: DirectoryPath::new_instance(PATH_SERVICE)?,
+            interface: SERVICE,
+        };
+        let serial = client.next_serial();
+        assert!(!property_booleana(&client.invoke(destination.get(
+            &mut buffer_data,
+            OrderBytes::Small,
+            serial,
+            "Activo"
+        )?)?)?);
+        let serial = client.next_serial();
+        response_empties(&client.invoke(destination.set(
+            &mut buffer_data,
+            OrderBytes::Large,
+            serial,
+            "Activo",
+            TypeUnique::new_item(b"b")?,
+            |output_writer| output_writer.write_boolean(true),
+        )?)?)?;
+        let serial = client.next_serial();
+        assert!(property_booleana(&client.invoke(destination.get(
+            &mut buffer_data,
+            OrderBytes::Small,
+            serial,
+            "Activo"
+        )?)?)?);
+        Ok(())
+    }
+
+    /// Properties service with gio. Announces `listo` on its output once it has its name.
+    const SERVICE_PYTHON: &str = r#"
+import sys
+import gi
+gi.require_version('Gio', '2.0')
+from gi.repository import Gio, GLib
+conexion = Gio.DBusConnection.new_for_address_sync(
+    sys.argv[1],
+    Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+    None, None)
+interfaz = Gio.DBusNodeInfo.new_for_xml('''
+<node><interface name="org.blindtext.Test">
+<property name="Activo" type="b" access="readwrite"/>
+</interface></node>''').interfaces[0]
+estado = {'activo': False}
+def obtener(conexion, remitente, ruta, interfaz, propiedad):
+    return GLib.Variant('b', estado['activo'])
+def fijar(conexion, remitente, ruta, interfaz, propiedad, valor):
+    estado['activo'] = valor.unpack()
+    return True
+registro = conexion.register_object('/org/blindtext/Test', interfaz, None, obtener, fijar)
+respuesta = conexion.call_sync(
+    'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'RequestName',
+    GLib.Variant('(su)', ('org.blindtext.Test', 0)), GLib.VariantType.new('(u)'),
+    Gio.DBusCallFlags.NONE, 2000, None)
+if respuesta.unpack() != (1,):
+    raise RuntimeError('no se pudo obtener el nombre del servicio de prueba')
+print('listo', flush=True)
+GLib.MainLoop().run()
+"#;
+}

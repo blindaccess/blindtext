@@ -1,0 +1,182 @@
+//! Measures how long the first espeak PCM takes after cutting the previous phrase, without
+//! pipewire.
+//!
+//! Reproduces what the `hablar-foco` loop does with the voice: it cuts (`ControlVoz::cortar`),
+//! sends the new phrase (`iniciar` with `Interrumpir`) and takes out PCM with `sintetizar`. The
+//! consumption imitates an 8192-sample audio ring that empties in real time, so the worker feels
+//! the same backpressure as with the pipewire stream. It does not measure the audio: it measures
+//! from the command to the first chunk with samples that `sintetizar` returns.
+//!
+//! Usage: `cargo run --release -p pruebas_extremo_a_extremo --example corte_primer_pcm [vueltas]
+//! [pausa_ms] [anillo]` the pause between phrases is fixed (500 ms by default, as in the test
+//! application) or, with `0`, random between 0 and 1200 ms. `anillo` is the samples the simulated
+//! consumption accepts all at once when each phrase starts (8192 by default); with `0` the espeak
+//! worker waits for room in its ring for about 350 ms, and a cut during that time tests the
+//! backpressure. It prints one line per phrase (`corte: ...`) and a summary per phrase.
+
+#[cfg(target_os = "linux")]
+#[path = "support/ring_capacity.rs"]
+mod ring_capacity;
+
+#[cfg(target_os = "linux")]
+mod measurement {
+    use std::error::Error;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use application_layer::SpeechEngine;
+    use domain::Priority;
+    use ffi_espeak::PreparationEspeak;
+    use infrastructure_speech::{ConfigurationEspeak, Espeak};
+
+    use super::ring_capacity::ring_capacity;
+
+    const PHRASES: [&str; 3] = ["Aceptar, botón", "Cancelar, botón", "texto"];
+    /// Samples that fit in the loop's audio ring (128 blocks of 64).
+    const RING_AUDIO: f64 = 8192.0;
+    const TIMEOUT_FIRST_PCM: Duration = Duration::from_secs(2);
+    const SAMPLES_PER_CHUNK: usize = 512;
+
+    /// What was measured for a phrase.
+    struct Measurement {
+        phrase: usize,
+        from_previous_ms: f64,
+        first_pcm_us: f64,
+    }
+
+    pub fn execute() -> Result<(), Box<dyn Error>> {
+        let mut call_arguments = std::env::args().skip(1);
+        let rounds: usize = call_arguments
+            .next()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(60);
+        let pause_ms: u64 = call_arguments
+            .next()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(500);
+        let ring = ring_capacity(call_arguments.next().as_deref(), RING_AUDIO)?;
+        let preparation = PreparationEspeak::new_instance()?;
+        let mut engine = Espeak::make(preparation, ConfigurationEspeak::default())?;
+        let frequency = f64::from(engine.frequency());
+        let control = engine.control();
+        let mut randomness = 0x2545_F491_4F6C_DD1D_u64;
+        let mut measured_values = Vec::with_capacity(rounds);
+        let mut previous: Option<Instant> = None;
+        for turnaround in 0..rounds {
+            let phrase = turnaround % PHRASES.len();
+            control.cut_off()?;
+            let order = Instant::now();
+            engine.launch(PHRASES[phrase], Priority::Interrupt)?;
+            let from_previous_ms = previous.map_or(0.0, |prior_entry| {
+                order.duration_since(prior_entry).as_secs_f64() * 1e3
+            });
+            previous = Some(order);
+            let initial = remove_passive(
+                &mut engine,
+                order,
+                (frequency, ring),
+                pause_ms,
+                &mut randomness,
+            )?;
+            measured_values.push(Measurement {
+                phrase,
+                from_previous_ms,
+                first_pcm_us: initial,
+            });
+        }
+        print_output(&measured_values);
+        Ok(())
+    }
+
+    /// Takes out PCM like the loop does until this phrase's pause is met; returns the microseconds
+    /// from the command to the first chunk with samples.
+    fn remove_passive(
+        engine: &mut Espeak,
+        order: Instant,
+        (frequency, ring): (f64, f64),
+        pause_ms: u64,
+        randomness: &mut u64,
+    ) -> Result<f64, Box<dyn Error>> {
+        let pause = if pause_ms == 0 {
+            *randomness = following(*randomness);
+            Duration::from_micros(*randomness % 1_200_000)
+        } else {
+            Duration::from_millis(pause_ms)
+        };
+        let mut destination = [0.0_f32; SAMPLES_PER_CHUNK];
+        let mut consumed_items = 0.0_f64;
+        let mut initial = None;
+        while order.elapsed() < pause || initial.is_none() {
+            // Also while there is no place for more sound.
+            if order.elapsed() > TIMEOUT_FIRST_PCM && initial.is_none() {
+                return Err("no llegó pcm".into());
+            }
+            let allowed_item = ring + order.elapsed().as_secs_f64() * frequency;
+            if consumed_items + 1.0 > allowed_item {
+                thread::yield_now();
+                continue;
+            }
+            let audio_chunk = engine.synthesize(&mut destination)?;
+            if audio_chunk.samples > 0 {
+                initial.get_or_insert(order.elapsed());
+                #[allow(clippy::cast_precision_loss)]
+                {
+                    consumed_items += audio_chunk.samples as f64;
+                }
+            }
+            thread::yield_now();
+        }
+        Ok(initial.map_or(f64::NAN, |t| t.as_secs_f64() * 1e6))
+    }
+
+    fn print_output(measured_values: &[Measurement]) {
+        for metric in measured_values {
+            println!(
+                "corte: frase={} desde_anterior_ms={:.1} primer_pcm_us={:.0}",
+                metric.phrase, metric.from_previous_ms, metric.first_pcm_us
+            );
+        }
+        for (item_index, phrase) in PHRASES.iter().enumerate() {
+            let mut sequence_set: Vec<f64> = measured_values
+                .iter()
+                .filter(|m| m.phrase == item_index && m.first_pcm_us.is_finite())
+                .map(|m| m.first_pcm_us)
+                .collect();
+            summarize(phrase, &mut sequence_set);
+        }
+    }
+
+    fn summarize(phrase: &str, sequence_set: &mut [f64]) {
+        sequence_set.sort_by(f64::total_cmp);
+        let (Some(first_element), Some(last_entry)) = (sequence_set.first(), sequence_set.last())
+        else {
+            return;
+        };
+        let range_extent =
+            |p: usize| sequence_set[((p * sequence_set.len()).div_ceil(100)).max(1) - 1];
+        println!(
+            "resumen: frase=\"{phrase}\" n={} min={first_element:.0} p50={:.0} p95={:.0} max={last_entry:.0} (us)",
+            sequence_set.len(),
+            range_extent(50),
+            range_extent(95)
+        );
+    }
+
+    /// xorshift64.
+    const fn following(mut current_status: u64) -> u64 {
+        current_status ^= current_status << 13;
+        current_status ^= current_status >> 7;
+        current_status ^= current_status << 17;
+        current_status
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    measurement::execute()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("Esta medición requiere Linux y espeak-ng.");
+}

@@ -1,0 +1,938 @@
+"""Check the installers that change the session or the login screen, with substitute programs."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+ROOT = Path(__file__).resolve().parent.parent
+DEBIAN = ROOT / "project_data/debian"
+GREETER = ROOT / "project_data/greeter"
+PLASMA = ROOT / "project_data/plasma/plasma-session.sh"
+# The programs of the system that the scripts use. Any other one is missing for them.
+TOOLS = ("cat", "chmod", "cmp", "cp", "dirname", "env", "flock", "grep", "id", "install", "ln",
+         "mkdir", "mktemp", "mv", "nohup", "python3", "rm", "rmdir", "sed", "sh", "touch", "tr")
+
+
+# Read a tree of files as names and contents.
+def contents(folder):
+    return {str(path.relative_to(folder)): os.readlink(path) if path.is_symlink() else path.read_bytes()
+            for path in sorted(folder.rglob("*")) if path.is_symlink() or path.is_file()}
+
+
+@unittest.skipUnless(sys.platform == "linux", "the installers use GNU programs")
+class ScriptTests(unittest.TestCase):
+    # Prepare a home folder and a PATH that only has these programs.
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name) / "home"
+        self.programs = Path(temporary.name) / "bin"
+        self.home.mkdir()
+        self.programs.mkdir()
+        for tool in TOOLS:
+            (self.programs / tool).symlink_to(shutil.which(tool))
+        self.program("sleep", "exit 0")
+
+    def program(self, name, body):
+        path = self.programs / name
+        path.unlink(missing_ok=True)
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    # Let a program of the system fail the Nth time that it is used.
+    def fail_program(self, name, failure):
+        (self.home / "count").write_text("0")
+        self.program(name, f"""count=$(($(cat "$HOME/count") + 1))
+echo "$count" > "$HOME/count"
+[ "$count" -ne {failure} ] || exit 1
+exec {shutil.which(name)} "$@"
+""")
+
+    # Write a file and its folders.
+    def write(self, path, text, mode=0o644):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(mode)
+
+    def run_script(self, script, *arguments, status, **environment):
+        result = subprocess.run(
+            ["sh", str(script), *arguments], check=False, capture_output=True, text=True, timeout=30,
+            stdin=subprocess.DEVNULL,
+            env={"HOME": str(self.home), "PATH": str(self.programs), **environment})
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+
+class UninstallerTests(ScriptTests):
+    # Install a reader in an account where Orca was reading, or not.
+    def setUp(self):
+        super().setUp()
+        self.package = self.home / "package"
+        self.package.mkdir()
+        for name in ("desinstalar.sh", "orca-sesion.sh", "own-keyboard.sh", "cinnamon-menu.sh",
+                     "vscode-accessibility.py"):
+            shutil.copy(DEBIAN / name, self.package)
+        shutil.copy(PLASMA, self.package)
+        self.reader = self.home / ".local/bin/blindtext"
+        self.autostart = self.home / ".config/autostart/orca-autostart.desktop"
+        self.write(self.reader, "reader")
+        self.write(self.home / ".config/systemd/user/blindtext.service", "unit")
+        self.write(self.autostart, "[Desktop Entry]\nType=Application\nName=Orca\nHidden=true\nX-BlindText=true\n")
+        self.write(Path(f"{self.autostart}.blindtext-antes"), "the entry of the user")
+        self.state = self.home / ".config/blindtext/orca-antes"
+        self.write(self.home / "service", "active")
+        self.write(self.home / "gnome", "true")
+        self.program("systemctl", """shift
+case "$1" in
+  is-active) cat "$HOME/service" ;;
+  disable) echo inactive > "$HOME/service" ;;
+  restart) echo active > "$HOME/service" ;;
+esac""")
+        self.program("gsettings", """case "$1" in
+  get) cat "$HOME/gnome" ;;
+  set) case "$2" in
+    org.cinnamon.*) echo "$4" > "$HOME/cinnamon-switch" ;;
+    *) [ ! -e "$HOME/locked" ] && echo "$4" > "$HOME/gnome" ;;
+  esac ;;
+esac""")
+        # Each question takes the next answer, and the last one stays. A name with an owner gives
+        # its process.
+        self.program("pgrep", "exit 1")
+        self.program("gdbus", """answer=$(sed -n 1p "$HOME/orca")
+[ "$(sed -n '$=' "$HOME/orca")" -eq 1 ] || sed -i 1d "$HOME/orca"
+[ "$answer" != false ] || exit 1
+echo "(uint32 $answer,)"
+""")
+
+    # Remove the reader with these answers about whether Orca is there, one for each question.
+    def uninstall(self, previous, answers, *arguments, status=0):
+        self.write(self.state, f"{previous}\n")
+        self.write(self.home / "orca", "\n".join(answers) + "\n")
+        return self.run_script(self.package / "desinstalar.sh", *arguments, status=status)
+
+    def assert_reader_stays(self):
+        self.assertEqual(self.reader.read_text(), "reader")
+        self.assertEqual((self.home / "service").read_text().strip(), "active")
+        self.assertIn("X-BlindText=true", self.autostart.read_text())
+        self.assertTrue(self.state.exists())
+
+    # Cinnamon had its reader on and GNOME did not, so nobody is left without a voice.
+    def test_the_switch_of_cinnamon_counts_too(self):
+        self.program("cinnamon", "exit 0")
+        self.write(self.home / ".config/blindtext/cinnamon-antes", "true\n")
+        self.program("orca", "exit 0")
+        self.assertIn("Orca está hablando de nuevo", self.uninstall("false", ["false", "false", "1"]))
+        self.assertEqual((self.home / "cinnamon-switch").read_text().strip(), "true")
+        self.assertEqual((self.home / "gnome").read_text().strip(), "false")
+        self.assertFalse(self.reader.exists())
+
+    # Orca reads before the other reader goes away, and its entry is the one of the user.
+    def test_orca_comes_back_first(self):
+        self.program("orca", "exit 0")
+        # two names are asked each time
+        output = self.uninstall("true", ["false", "false", "1"])
+        self.assertIn("Orca está hablando de nuevo", output)
+        self.assertFalse(self.reader.exists())
+        self.assertFalse(self.state.exists())
+        self.assertEqual(self.autostart.read_text(), "the entry of the user")
+
+    # The Orca of Debian 13 has no name in the bus, only its process, which starts and stays.
+    def test_an_orca_without_a_name_comes_back_too(self):
+        self.program("orca", 'touch "$HOME/runs"')
+        self.program("pgrep", '[ "$*" = "-u $(id -u) -x orca" ] && [ -e "$HOME/runs" ] && echo 1')
+        output = self.uninstall("true", ["false"])
+        self.assertIn("Orca está hablando de nuevo", output)
+        self.assertFalse(self.reader.exists())
+
+    # An Orca that reads another desktop of the same user leaves this one without a voice.
+    def test_only_an_orca_of_this_screen_counts(self):
+        other = subprocess.Popen(["/bin/sleep", "60"], env={"WAYLAND_DISPLAY": "wayland-0"})
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        # It is known by its process, or by its name in the bus that both desktops share.
+        for process, owner in (("exit 1", other.pid), (f"echo {other.pid}", "false")):
+            self.program("pgrep", process)
+            self.write(self.reader, "reader")
+            for screen, status in (("wayland-1", 1), ("wayland-0", 0)):
+                with self.subTest(owner=owner, screen=screen):
+                    self.write(self.state, "true\n")
+                    self.write(self.home / "orca", f"{owner}\n")
+                    self.run_script(self.package / "desinstalar.sh", status=status,
+                                    WAYLAND_DISPLAY=screen)
+                    self.assertEqual(self.reader.exists(), status == 1)
+
+    # The real Orca erases its own variables, and it still counts when no other desktop is open.
+    def test_an_orca_that_hides_its_screen_counts(self):
+        orca = subprocess.Popen(["/bin/sleep", "60"], env={})
+        self.addCleanup(orca.wait)
+        self.addCleanup(orca.kill)
+        self.program("pgrep", f"echo {orca.pid}")
+        self.write(self.state, "true\n")
+        self.write(self.home / "orca", "false\n")
+        self.run_script(self.package / "desinstalar.sh", status=0, WAYLAND_DISPLAY="wayland-0")
+        self.assertFalse(self.reader.exists())
+
+    # Without a clear note of how Orca was, the reader is not removed unless another one speaks.
+    def test_an_unknown_state_keeps_the_reader(self):
+        for previous in ("desconocido", "", "tru", "falsee"):
+            self.uninstall(previous, ["false"], status=1)
+            self.assert_reader_stays()
+        self.state.unlink()
+        self.run_script(self.package / "desinstalar.sh", status=1)
+        self.assertEqual(self.reader.read_text(), "reader")
+
+    # Without Orca, or with one that falls at once, the reader that works stays.
+    def test_the_reader_stays_if_orca_cannot_come_back(self):
+        output = self.uninstall("true", ["false"], status=1)
+        self.assertIn("No está instalado", output)
+        self.assert_reader_stays()
+        self.program("orca", "exit 0")
+        output = self.uninstall("true", ["false", "false", "1", "false"], status=1)
+        self.assertIn("No desinstalé nada", output)
+        self.assert_reader_stays()
+
+    # The user may prefer to stay without a reader.
+    def test_it_can_be_removed_anyway(self):
+        output = self.uninstall("true", ["false"], "--forzar")
+        self.assertIn("Orca no habla", output)
+        self.assertFalse(self.reader.exists())
+
+    # The entry of Orca cannot be put back, so nothing else changes.
+    def test_the_reader_stays_if_the_entry_cannot_be_restored(self):
+        self.program("mv", "exit 1")
+        output = self.uninstall("true", ["1"], status=1)
+        self.assertIn("No pude devolver el autoarranque", output)
+        self.assert_reader_stays()
+
+    # Whoever had no reader stays without one, and the setting changes before anything else.
+    def test_a_disabled_reader_stays_disabled(self):
+        (self.home / "locked").touch()
+        self.uninstall("false", ["false"], status=1)
+        self.assert_reader_stays()
+        (self.home / "locked").unlink()
+        self.uninstall("false", ["false"])
+        self.assertEqual((self.home / "gnome").read_text().strip(), "false")
+        self.assertFalse(self.reader.exists())
+
+
+    # GNOME had its reader off, but Plasma had it on: its user needs a voice too.
+    def test_the_reader_stays_if_plasma_had_one(self):
+        self.write(self.home / ".config/blindtext/plasma-before", "true\n")
+        self.assertIn("No desinstalé nada", self.uninstall("false", ["false"], status=1))
+        self.assert_reader_stays()
+        self.program("orca", "exit 0")
+        output = self.uninstall("false", ["false", "false", "1"])
+        self.assertIn("Orca está hablando de nuevo", output)
+        self.assertEqual((self.home / "gnome").read_text().strip(), "false")
+        self.assertFalse(self.reader.exists())
+
+    # A service that cannot be stopped goes on with its files.
+    def test_a_service_that_does_not_stop_keeps_its_files(self):
+        self.program("systemctl", "shift; [ \"$1\" != is-active ] || echo active")
+        self.assertIn("No pude apagar el servicio", self.uninstall("false", ["false"], status=1))
+        self.assert_reader_stays()
+
+    # What could not end is told, and can be tried again.
+    def test_a_step_that_fails_is_left_pending(self):
+        plasma = self.home / ".config/blindtext/plasma-before"
+        self.write(plasma, "false\n")
+        self.program("plasmashell", "exit 0")
+        self.program("kwriteconfig6", '[ ! -e "$HOME/stuck" ]')
+        self.program("rm", f'''for path in "$@"; do
+  [ "$path" != "{self.reader}" ] || [ ! -e "$HOME/stuck" ] || exit 1
+done
+exec {shutil.which("rm")} "$@"''')
+        self.write(self.home / "stuck", "")
+        output = self.uninstall("false", ["false"], status=1)
+        for problem in (f"No pude borrar {self.reader}", "el interruptor de Plasma", "quedó a medias"):
+            self.assertIn(problem, output)
+        self.assertTrue(plasma.exists() and self.state.exists() and self.reader.exists())
+        (self.home / "stuck").unlink()
+        self.assertIn("quedó desinstalado", self.uninstall("false", ["false"]))
+        self.assertFalse(plasma.exists() or self.state.exists() or self.reader.exists())
+
+    # The access to the keyboard is taken back, and what fails is tried again.
+    def test_the_access_to_the_keyboard_is_taken_back(self):
+        access = self.home / ".config/blindtext/keyboard-access"
+        self.write(access, "prepared\n")
+        self.program("id", '[ "$1" = -u ] && echo 1000 || { [ "$1" = -nG ] && echo "ana blindtext" || echo ana; }')
+        self.program("getent", "echo blindtext:x:999:")
+        self.program("sudo", '[ ! -e "$HOME/denied" ] || exit 1\necho "$*" >>"$HOME/sudo"')
+        self.write(self.home / "denied", "")
+        self.assertIn("el permiso del teclado", self.uninstall("false", ["false"], status=1))
+        self.assertTrue(access.exists())
+        (self.home / "denied").unlink()
+        self.uninstall("false", ["false"])
+        self.assertFalse(access.exists())
+        orders = (self.home / "sudo").read_text()
+        self.assertIn("gpasswd -d ana blindtext", orders)
+        self.assertIn("rm -f -- /etc/udev/rules.d/90-blindtext-input.rules", orders)
+
+    # A launcher of Plasma that stays also keeps what is needed to try again.
+    def test_a_launcher_that_stays_is_left_pending(self):
+        plasma = self.home / ".config/blindtext/plasma-before"
+        launcher = self.home / ".local/share/blindtext/plasma/orca"
+        self.write(launcher, "launcher")
+        self.program("rm", f'''for path in "$@"; do
+  [ "$path" != "{launcher}" ] || [ ! -e "$HOME/stuck" ] || exit 1
+done
+exec {shutil.which("rm")} "$@"''')
+        self.write(self.home / "stuck", "")
+        for before in ("true\n", None):
+            if before:
+                self.write(plasma, before)
+                self.program("orca", "exit 0")
+            else:
+                plasma.unlink()
+            output = self.uninstall("false", ["false", "false", "1"], status=1)
+            self.assertIn("el interruptor de Plasma", output)
+            self.assertEqual(plasma.exists(), before is not None)
+            self.assertTrue(launcher.exists() and self.state.exists())
+        (self.home / "stuck").unlink()
+        self.uninstall("false", ["false", "false", "1"])
+        self.assertFalse(launcher.exists() or self.state.exists())
+
+
+class CinnamonMenuTests(ScriptTests):
+    # An account of Cinnamon that already has an extension of its own.
+    def setUp(self):
+        super().setUp()
+        self.enabled = self.home / "enabled"
+        self.write(self.enabled, "['other@somebody']\n")
+        self.copied = self.home / ".local/share/cinnamon/extensions/blindtext-menu@blindtext"
+        self.program("cinnamon", "exit 0")
+        self.program("gsettings", """case "$1" in
+  get) cat "$HOME/enabled" ;;
+  set) echo "$4" > "$HOME/enabled" ;;
+esac""")
+        source = DEBIAN.parent / "cinnamon/blindtext-menu@blindtext"
+        self.script = self.home / "menu.sh"
+        self.write(self.script, f""". '{DEBIAN / "cinnamon-menu.sh"}'
+if [ "$1" = install ]; then install_menu_extension '{source}'; else remove_menu_extension; fi
+""")
+
+    # The extension is added once, and removing it leaves the one of the user.
+    def test_the_extension_comes_and_goes(self):
+        for _ in range(2):
+            self.run_script(self.script, "install", status=0)
+            self.assertEqual(self.enabled.read_text(), "['other@somebody', 'blindtext-menu@blindtext']\n")
+        self.assertEqual(sorted(path.name for path in self.copied.iterdir()), ["extension.js", "metadata.json"])
+        self.run_script(self.script, "remove", status=0)
+        self.assertEqual(self.enabled.read_text(), "['other@somebody']\n")
+        self.assertFalse(self.copied.exists())
+
+    # The folder of somebody else is not touched, and what the user added to this one stays.
+    def test_only_the_files_of_the_package_go_away(self):
+        self.write(self.copied / "metadata.json", '{"name": "Mine"}')
+        self.run_script(self.script, "install", status=1)
+        self.run_script(self.script, "remove", status=0)
+        self.assertEqual((self.copied / "metadata.json").read_text(), '{"name": "Mine"}')
+        (self.copied / "metadata.json").unlink()
+        self.copied.rmdir()
+        self.run_script(self.script, "install", status=0)
+        self.write(self.copied / "notes", "mine")
+        self.run_script(self.script, "remove", status=0)
+        self.assertEqual([path.name for path in self.copied.iterdir()], ["notes"])
+
+    # An update that cannot copy leaves the extension that worked.
+    def test_a_copy_that_fails_leaves_the_extension(self):
+        self.run_script(self.script, "install", status=0)
+        self.write(self.copied / "extension.js", "old")
+        self.fail_program("install", 2)
+        self.run_script(self.script, "install", status=1)
+        self.assertEqual((self.copied / "extension.js").read_text(), "old")
+
+    # A list that was never written has its own form.
+    def test_an_empty_list_is_understood(self):
+        self.write(self.enabled, "@as []\n")
+        self.run_script(self.script, "install", status=0)
+        self.assertEqual(self.enabled.read_text(), "['blindtext-menu@blindtext']\n")
+
+    # Without Cinnamon nothing is written.
+    def test_other_desktops_are_left_alone(self):
+        (self.programs / "cinnamon").unlink()
+        self.run_script(self.script, "install", status=0)
+        self.assertFalse(self.copied.exists())
+
+
+class KeyboardAccessTests(ScriptTests):
+    # An account and a rule that these programs keep in files.
+    def setUp(self):
+        super().setUp()
+        self.rule, self.members = self.home / "rule", self.home / "members"
+        self.write(self.members, "")
+        self.write(self.home / "source", "rule")
+        self.program("id", """[ ! -e "$HOME/broken-id" ] || exit 1
+case "$1" in -un) echo ana ;; *) echo "ana $(grep -qx ana "$HOME/members" && echo blindtext)" ;; esac""")
+        self.program("getent", """[ ! -e "$HOME/broken-getent" ] || exit 1
+echo "blindtext:x:9:$(paste -sd, "$HOME/members")" """)
+        self.program("sudo", """case "$1" in
+  install) cp "$5" "$HOME/rule" ;;
+  usermod) grep -qx ana "$HOME/members" || echo ana >>"$HOME/members" ;;
+  gpasswd) grep -vx ana "$HOME/members" >"$HOME/rest"; mv "$HOME/rest" "$HOME/members" ;;
+  udevadm) [ ! -e "$HOME/broken-udev" ] ;;
+  rm) rm -f "$HOME/rule" ;;
+esac""")
+        for tool in ("paste", "grep", "cp", "mv", "rm", "cat", "mkdir", "dirname"):
+            if not (self.programs / tool).exists():
+                (self.programs / tool).symlink_to(shutil.which(tool))
+        self.script = self.home / "keyboard.sh"
+        self.write(self.script, f""". '{DEBIAN / "own-keyboard.sh"}'
+keyboard_rule="$HOME/rule"
+if [ "$1" = prepare ]; then prepare_own_keyboard "$HOME/source"; else remove_own_keyboard; fi
+""")
+
+    def state(self):
+        return self.members.read_text().split(), self.rule.exists()
+
+    # Whatever was there before the installation is there after the uninstall.
+    def test_only_what_was_added_goes_away(self):
+        for members, rule in (([], False), ([], True), (["ana"], False), (["ana"], True), (["eva"], True)):
+            with self.subTest(members=members, rule=rule):
+                self.write(self.members, "".join(f"{name}\n" for name in members))
+                self.rule.unlink(missing_ok=True)
+                if rule:
+                    self.write(self.rule, "own")
+                self.run_script(self.script, "prepare", status=0)
+                self.assertEqual(self.state(), (sorted({*members, "ana"}, key=lambda name: name != "eva"), True))
+                self.run_script(self.script, "remove", status=0)
+                # the rule that others in the group still use stays
+                self.assertEqual(self.state(), (members, rule))
+
+    # A preparation that fails at its last step leaves nothing.
+    def test_a_preparation_that_fails_is_taken_back(self):
+        self.write(self.home / "broken-udev", "")
+        self.run_script(self.script, "prepare", status=1)
+        self.assertEqual(self.state()[0], [])
+        (self.home / "broken-udev").unlink()
+        self.run_script(self.script, "remove", status=0)
+        self.assertEqual(self.state(), ([], False))
+
+    # What cannot be known is not taken for an answer.
+    def test_a_question_without_answer_deletes_nothing(self):
+        self.write(self.members, "eva\n")
+        self.run_script(self.script, "prepare", status=0)
+        self.write(self.home / "broken-id", "")
+        self.run_script(self.script, "remove", status=1)
+        self.assertEqual(self.state(), (["eva", "ana"], True))
+        (self.home / "broken-id").unlink()
+        self.write(self.home / "broken-getent", "")
+        self.run_script(self.script, "remove", status=1)
+        self.assertEqual(self.state(), (["eva"], True))
+        (self.home / "broken-getent").unlink()
+        self.run_script(self.script, "remove", status=0)
+        self.assertEqual(self.state(), (["eva"], True))
+
+
+class InstallerTests(ScriptTests):
+    # Prepare a package, and an account without Orca where the version before is reading.
+    def setUp(self):
+        super().setUp()
+        self.package = self.home / "package"
+        self.package.mkdir()
+        for path in (DEBIAN / "instalar.sh", DEBIAN / "orca-sesion.sh",
+                     DEBIAN / "vscode-accessibility.py", PLASMA):
+            shutil.copy(path, self.package)
+        shutil.copy(DEBIAN / "own-keyboard.sh", self.package)
+        shutil.copy(DEBIAN / "cinnamon-menu.sh", self.package)
+        self.write(self.package / "90-blindtext-input.rules", "rule")
+        self.write(self.package / "package-platform.sh", '''package_release() { echo debian13; }
+package_fits() { [ "$1" = "$2" ]; }
+''')
+        self.write(self.package / "package-dependencies.sh", """select_package_dependencies() {
+  distribution=Debian; package_manager=apt; requirements=; optional=
+}
+missing_packages() { :; }
+""")
+        self.write(self.package / "package-release.txt", "debian13")
+        self.reader = self.home / ".local/bin/blindtext"
+        config = self.home / ".config"
+        self.installed = [self.reader, config / "systemd/user/blindtext.service",
+                          config / "autostart/blindtext-autostart.desktop"]
+        for path in self.installed:
+            self.write(path, "old", mode=0o755)
+            self.write(self.package / path.name, "new", mode=0o755)
+        self.write(self.package / "blindtext-generico", "new", mode=0o755)
+        self.write(self.home / "service", "active\n")
+        self.write(self.home / "process", "7\n")
+        self.write(self.home / "gnome", "false\n")
+        self.program("gnome-shell", "exit 0")
+        self.program("pgrep", "exit 1")
+        self.program("gdbus", "exit 1")
+        self.program("gsettings", """case "$1" in
+  get) cat "$HOME/gnome" ;;
+  set) echo "$4" > "$HOME/gnome" ;;
+esac""")
+        self.manager("start")
+
+    # A service manager that remembers the reader. RESTART says what a restart does.
+    def manager(self, restart, reload="exit 0"):
+        self.program("systemctl", f"""start() {{ echo active >"$HOME/service"; echo 8 >"$HOME/process"; }}
+shift
+case "$1 $2 $3" in
+  is-active*) cat "$HOME/service" ;;
+  "show -p MainPID") cat "$HOME/process" ;;
+  "show -p NRestarts") echo 0 ;;
+  daemon-reload*) {reload} ;;
+  "disable --now "*) echo inactive >"$HOME/service"; echo 0 >"$HOME/process" ;;
+  restart*) {restart} ;;
+esac""")
+
+    def install(self, status):
+        return self.run_script(self.package / "instalar.sh", status=status)
+
+    def assert_installed(self, version, process):
+        self.assertEqual({path.read_text() for path in self.installed}, {version})
+        self.assertEqual((self.home / "service").read_text(), "active\n")
+        self.assertEqual((self.home / "process").read_text(), f"{process}\n")
+
+    def test_an_update_replaces_the_reader(self):
+        self.assertIn("blindtext quedó instalado", self.install(0))
+        self.assert_installed("new", 8)
+
+    # The manager does not even load the new unit, so the reader never stopped.
+    def test_a_reader_that_never_stopped_stays(self):
+        self.manager("start", reload="exit 1")
+        self.assertIn("Volví a la versión que tenías", self.install(1))
+        self.assert_installed("old", 7)
+
+    # Wherever the copy fails, the files are the ones before.
+    def test_a_copy_that_fails_leaves_the_version_before(self):
+        for failure in (1, 2, 3):
+            self.fail_program("install", failure)
+            with self.subTest(failure=failure):
+                self.assertIn("Volví a la versión que tenías", self.install(1))
+                self.assert_installed("old", 8)
+
+    # The disk is full: neither the new version nor the old one can be written, and the reader that
+    # still runs is the only voice.
+    def test_a_reader_whose_files_cannot_come_back_goes_on(self):
+        self.fail_program("install", 2)
+        self.program("cp", f'''for path in "$@"; do
+  case "$path" in *.previous) exit 1 ;; esac
+done
+exec {shutil.which("cp")} "$@"''')
+        output = self.install(1)
+        self.assertIn("Dejo encendido el blindtext que tenías", output)
+        self.assertEqual((self.home / "service").read_text(), "active\n")
+        self.assertEqual((self.home / "process").read_text(), "7\n")
+        self.assertTrue(self.installed[2].exists())
+        saved = Path(output.split("Quedó guardada en ")[1].split("\n")[0].rstrip("."))
+        self.addCleanup(shutil.rmtree, saved, ignore_errors=True)
+        self.assertEqual((saved / "blindtext").read_text(), "old")
+
+    def test_a_version_that_does_not_start_is_replaced(self):
+        self.manager("""grep -q old "$HOME/.local/bin/blindtext" && start || echo failed >"$HOME/service" """)
+        self.assertIn("blindtext no arrancó", self.install(1))
+        self.assert_installed("old", 8)
+
+    # Nobody else can speak, so whatever is left of the reader is not stopped.
+    def test_the_reader_only_stops_when_orca_reads(self):
+        self.manager("""echo 9 >"$HOME/process"; exit 1""")
+        self.assertIn("Dejo encendido el blindtext que tenías", self.install(1))
+        self.assert_installed("old", 9)
+        self.write(self.home / "process", "7\n")
+        self.program("orca", "exit 0")
+        self.program("gdbus", 'echo "(uint32 1,)"')
+        self.assertIn("Orca está hablando de nuevo", self.install(1))
+        self.assertEqual((self.home / "service").read_text(), "inactive\n")
+
+    # The setting of the desktop fails before anything of the reader changes.
+    def test_a_locked_setting_changes_nothing(self):
+        self.program("gsettings", "echo false")
+        self.assertIn("No pude activar", self.install(1))
+        self.assert_installed("old", 7)
+
+    # Cinnamon gives no keys to a reader, so its user gets the access once, and only with a password.
+    def test_cinnamon_gives_the_access_to_the_keyboard(self):
+        self.program("cinnamon", "exit 0")
+        self.program("sudo", '[ ! -e "$HOME/denied" ] || exit 1\necho "$*" >>"$HOME/sudo"')
+        self.write(self.home / "denied", "")
+        self.assertIn("No instalé nada", self.install(1))
+        self.assert_installed("old", 7)
+        (self.home / "denied").unlink()
+        output = self.install(0)
+        self.assertIn("reiniciá la computadora", output)
+        orders = (self.home / "sudo").read_text()
+        self.assertIn("usermod -aG blindtext", orders)
+        self.assertIn("/etc/udev/rules.d/90-blindtext-input.rules", orders)
+        self.assertTrue((self.home / ".config/blindtext/keyboard-access").exists())
+
+    # What was made in Debian 13 also works in Ubuntu and Mint, and never the other way round.
+    def test_a_package_fits_the_systems_with_its_libraries(self):
+        script = self.home / "fits.sh"
+        self.write(script, f'. {DEBIAN / "package-platform.sh"}\npackage_fits "$1" "$2"\n')
+        for target, local, fits in (("debian13", "debian13", True), ("debian13", "linuxmint27", True),
+                                    ("debian13", "ubuntu26.04", True), ("debian13", "fedora45", False),
+                                    ("ubuntu26.04", "debian13", False), ("unknown", "debian13", False)):
+            with self.subTest(target=target, local=local):
+                self.run_script(script, target, local, status=0 if fits else 1)
+
+
+class PackageTests(ScriptTests):
+    # Prepare the files that the package takes, and another package from before.
+    def setUp(self):
+        super().setUp()
+        for tool in ("cut", "du", "gzip", "tar"):
+            (self.programs / tool).symlink_to(shutil.which(tool))
+        self.program("uname", '[ "$1" = -s ] && echo Linux || echo x86_64')
+        self.root = self.home / "root"
+        shutil.copytree(ROOT / "project_data", self.root / "project_data")
+        shutil.copytree(ROOT / "recursos/udev", self.root / "recursos/udev")
+        for name in ("package-linux.sh", "lib/publish_package.sh"):
+            (self.root / "scripts/lib").mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "scripts" / name, self.root / "scripts" / name)
+        platform = self.root / "project_data/debian/package-platform.sh"
+        self.write(platform, "package_release() { echo debian13; }\n")
+        self.write(self.root / "VERSION", "1.0")
+        for folder in ("release", "generico/release"):
+            self.write(self.root / "target" / folder / "blindtext", "new", mode=0o755)
+        self.output = self.home / "packages"
+        self.name = "blindtext-1.0-debian13-x86_64"
+        self.write(self.output / self.name / "blindtext", "old")
+        self.write(self.output / f"{self.name}.tar.gz", "old")
+        # A folder of somebody else, with the name of a variable of the script.
+        self.other = self.home / "other"
+        self.write(self.other / "file", "kept")
+
+    def build(self, status):
+        output = self.run_script(self.root / "scripts/package-linux.sh", "--sin-compilar", "--salida",
+                                 str(self.output), status=status, package_scratch=str(self.other))
+        self.assertEqual((self.other / "file").read_text(), "kept")
+        return output
+
+    def test_a_package_takes_the_place_of_the_one_before(self):
+        self.build(0)
+        self.assertEqual((self.output / self.name / "blindtext").read_text(), "new")
+        self.assertNotEqual((self.output / f"{self.name}.tar.gz").read_bytes(), b"old")
+        self.assertEqual(len(list(self.output.iterdir())), 2)
+
+    # Whatever fails, the package from before is whole and nothing else is left.
+    def test_a_package_that_fails_leaves_the_one_before(self):
+        before = contents(self.output)
+        self.program("tar", "exit 1")
+        self.build(1)
+        self.assertEqual(contents(self.output), before)
+        (self.programs / "tar").unlink()
+        (self.programs / "tar").symlink_to(shutil.which("tar"))
+        for failure in (1, 2, 3):
+            self.fail_program("mv", failure)
+            with self.subTest(failure=failure):
+                self.assertIn("quedó el anterior", self.build(1))
+                self.assertEqual(contents(self.output), before)
+
+    # Neither the new package nor the one before can be moved: that one is kept where it is.
+    def test_the_package_before_is_never_lost(self):
+        (self.home / "count").write_text("0")
+        self.program("mv", f'''count=$(($(cat "$HOME/count") + 1))
+echo "$count" > "$HOME/count"
+[ "$count" -eq 1 ] || exit 1
+exec {shutil.which("mv")} "$@"''')
+        output = self.build(1)
+        self.assertNotIn("quedó el anterior", output)
+        kept = Path(output.split("el paquete anterior quedó en ")[1].split("\n")[0])
+        self.assertEqual((kept / "blindtext").read_text(), "old")
+        self.assertEqual((self.output / f"{self.name}.tar.gz").read_text(), "old")
+
+    # A folder in the place of the archive is not filled with it.
+    def test_a_folder_is_not_an_archive(self):
+        archive = self.output / f"{self.name}.tar.gz"
+        archive.unlink()
+        self.write(archive / "file", "kept")
+        before = contents(self.output)
+        self.assertIn("es una carpeta", self.build(1))
+        self.assertEqual(contents(self.output), before)
+
+    # The new folder cannot be taken away again: the one before is not put inside it.
+    def test_a_new_folder_that_stays_is_not_mixed(self):
+        (self.home / "count").write_text("0")
+        self.program("mv", f'''count=$(($(cat "$HOME/count") + 1))
+echo "$count" > "$HOME/count"
+[ "$count" -le 2 ] || exit 1
+exec {shutil.which("mv")} "$@"''')
+        output = self.build(1)
+        kept = Path(output.split("el paquete anterior quedó en ")[1].split("\n")[0])
+        self.assertEqual((kept / "blindtext").read_text(), "old")
+        self.assertEqual((self.output / self.name / "blindtext").read_text(), "new")
+        self.assertFalse((self.output / self.name / "previous").exists())
+
+
+class DanielaTests(ScriptTests):
+    # Prepare a reader that speaks, and a voice package whose tools always succeed.
+    def setUp(self):
+        super().setUp()
+        self.package = self.home / "package"
+        shutil.copytree(DEBIAN / "daniela", self.package)
+        benchmark = self.package / "benchmark"
+        for name in ("tool.py", "piper_benchmark", "blindtext-voice-check.service"):
+            self.write(benchmark / name, "", mode=0o755)
+        self.program("python3", '''case "$*" in
+  *measure-piper-profile.py*)
+    while [ "$1" != --output ]; do shift; done
+    mkdir -p "$2" && : >"$2/measured.toml" ;;
+esac''')
+        self.voice = self.home / "voice"
+        self.write(self.voice, "daniela")
+        self.write(self.home / ".local/bin/blindtext", '''#!/bin/sh
+[ ! -e "$HOME/locked" ] || exit 1
+[ "$3" != voice ] || echo "$4" >"$HOME/voice"
+''', mode=0o755)
+        self.service = self.home / "service"
+        self.write(self.service, "active")
+
+    # A service manager that remembers the reader. RESTART says what a restart does.
+    def manager(self, restart):
+        self.program("systemctl", f'''shift
+case "$1" in
+  is-active) [ "$(cat "$HOME/service")" = active ] ;;
+  is-failed) [ "$(cat "$HOME/service")" = failed ] ;;
+  restart) {restart} ;;
+esac''')
+
+    # Daniela cannot start, and the reader comes back with the voice that needs nothing else.
+    def test_a_reader_that_does_not_start_with_daniela_speaks_again(self):
+        self.manager('''case "$(cat "$HOME/voice")" in
+    espeak) echo active >"$HOME/service" ;;
+    *) echo failed >"$HOME/service"; exit 1 ;;
+  esac''')
+        output = self.run_script(self.package / "instalar.sh", status=1)
+        self.assertIn("volvió a hablar con eSpeak", output)
+        self.assertEqual(self.service.read_text().strip(), "active")
+
+    # Removing the voice also starts a reader that had failed, but not one that was stopped.
+    def test_removing_daniela_brings_back_a_failed_reader(self):
+        self.manager('echo active >"$HOME/service"')
+        for before, after in (("failed", "active"), ("active", "active"), ("inactive", "inactive")):
+            self.write(self.service, before)
+            self.assertIn("Listo", self.run_script(self.package / "desinstalar.sh", status=0))
+            self.assertEqual(self.service.read_text().strip(), after)
+        self.assertEqual(self.voice.read_text().strip(), "espeak")
+
+    # A folder that somebody put in the place of a file is not of the voice.
+    def test_a_folder_in_the_place_of_a_file_stays(self):
+        self.manager("exit 0")
+        state = ".local/state/blindtext/voices/es_AR-daniela-high"
+        for place in (".local/lib/blindtext/libonnxruntime.so", f"{state}/hardware_profile.toml",
+                      f"{state}/measured.toml", ".config/systemd/user/blindtext-voice-check.service"):
+            work = self.home / place / "work"
+            self.write(work, "kept")
+            with self.subTest(place=place):
+                output = self.run_script(self.package / "desinstalar.sh", status=1)
+                self.assertIn(f"No pude borrar {self.home / place}", output)
+                self.assertEqual(work.read_text(), "kept")
+            shutil.rmtree(self.home / place)
+
+    # A preference that cannot be written is told, and it is not a success.
+    def test_a_removal_that_does_not_end_says_so(self):
+        self.manager("exit 1")
+        self.write(self.home / "locked", "")
+        output = self.run_script(self.package / "desinstalar.sh", status=1)
+        for problem in ("volver la preferencia", "El lector no arrancó", "quedó a medias"):
+            self.assertIn(problem, output)
+
+
+class ServiceScriptTests(ScriptTests):
+    # The uninstaller of the development service only says that it ended when it did.
+    def test_each_step_of_the_removal_is_checked(self):
+        script = ROOT / "scripts/install-service.sh"
+        self.program("uname", "echo Linux")
+        unit = self.home / ".config/systemd/user/blindtext.service"
+        binary = self.home / ".local/bin/blindtext"
+        for failing, status, remains in (("disable", 1, True), ("daemon-reload", 1, False), ("none", 0, False)):
+            self.write(unit, "unit")
+            self.write(binary, "reader")
+            self.program("systemctl", f'[ "$2" != {failing} ]')
+            with self.subTest(failing=failing):
+                output = self.run_script(script, "--desinstalar", status=status)
+                self.assertEqual("listo" in output, status == 0)
+                self.assertEqual((unit.exists(), binary.exists()), (remains, remains))
+        self.write(unit, "unit")
+        self.program("rm", "exit 1")
+        self.assertIn("no se pudieron borrar", self.run_script(script, "--desinstalar", status=1))
+
+
+class LoginInstallerTests(ScriptTests):
+    # Prepare a system with SDDM and a package of this version.
+    def setUp(self):
+        super().setUp()
+        self.system = self.home / "system"
+        for folder in ("run/lock", "usr/share/sddm", "etc"):
+            (self.system / folder).mkdir(parents=True)
+        self.package = self.home / "package"
+        shutil.copytree(GREETER, self.package)
+        self.program("id", "echo 0")
+
+    def install(self, reader, status=0):
+        self.write(self.home / "reader", reader)
+        script = self.package / "install-login-reader.sh"
+        return self.run_script(script, "enable", str(self.home / "reader"), status=status,
+                               DESTDIR=str(self.system))
+
+    # Wherever an update fails, the installation that worked is still there.
+    def test_a_failed_update_keeps_the_previous_installation(self):
+        self.install("first")
+        before = contents(self.system)
+        self.assertEqual(before["usr/local/libexec/blindtext-login/blindtext"], b"first")
+        for failure in range(1, 8):
+            self.fail_program("install", failure)
+            with self.subTest(failure=failure):
+                self.assertIn("Nothing was changed", self.install("second", status=1))
+                self.assertEqual(contents(self.system), before)
+
+    # A first installation that fails leaves nothing.
+    def test_a_failed_installation_leaves_nothing(self):
+        before = contents(self.system)
+        self.program("ln", "exit 1")
+        self.install("first", status=1)
+        after = contents(self.system)
+        after.pop("run/lock/blindtext-login.lock")
+        self.assertEqual(after, before)
+
+
+class LoginStopTests(ScriptTests):
+    # Prepare both login screens, with real naps.
+    def setUp(self):
+        super().setUp()
+        (self.programs / "sleep").unlink()
+        (self.programs / "sleep").symlink_to(shutil.which("sleep"))
+        self.folder = self.home / "login"
+        self.folder.mkdir()
+        for path in (ROOT / "project_data/live/greeter-start.sh", GREETER / "login-reader.sh"):
+            shutil.copy(path, self.folder)
+        self.write(self.folder / "greeter", "#!/bin/sh\nexec sleep 60\n", mode=0o755)
+
+    # Start a login screen with this reader, ask it to end, and give the seconds that it took. The
+    # processes of its session that stay are given too.
+    def stop(self, reader, *command, wait=0, **environment):
+        self.write(self.folder / "blindtext", f'#!/bin/sh\n{reader}\n', mode=0o755)
+        ready = self.home / "ready"
+        ready.unlink(missing_ok=True)
+        wrapper = subprocess.Popen(["sh", *command], cwd=self.folder, start_new_session=True,
+                                   env={"HOME": str(self.home), "PATH": str(self.programs), **environment})
+        self.addCleanup(subprocess.run, ["pkill", "-KILL", "-s", str(wrapper.pid)], check=False)
+        self.addCleanup(wrapper.wait)
+        for _ in range(200):
+            if ready.exists():
+                break
+            time.sleep(0.05)
+        self.assertTrue(ready.exists(), "the reader did not start")
+        time.sleep(wait)
+        start = time.monotonic()
+        wrapper.terminate()
+        self.assertEqual(wrapper.wait(timeout=10), 0)
+        return time.monotonic() - start, self.left(wrapper.pid)
+
+    # What stays of a session. The last nap of a reader that was killed is given its time.
+    def left(self, session):
+        for _ in range(20):
+            running = subprocess.run(["pgrep", "-a", "-s", str(session)], check=False,
+                                     capture_output=True, text=True).stdout
+            if not running:
+                break
+            time.sleep(0.05)
+        return running
+
+    # A reader that ends does not leave anything waiting, and the login goes on at once.
+    def test_a_reader_that_ends_holds_nothing(self):
+        for command in (["greeter-start.sh"], ["login-reader.sh", "./greeter"]):
+            for _ in range(6):
+                with self.subTest(command=command[0]):
+                    seconds, left = self.stop(': >"$HOME/ready"; exec sleep 60', *command)
+                    self.assertLess(seconds, 1)
+                    self.assertEqual(left, "")
+
+    # Both readers failed while the login screen is there, so the reader starts again. One that ended
+    # well does not.
+    def test_a_login_screen_gets_its_reader_back(self):
+        script = self.folder / "login-reader.sh"
+        script.write_text(script.read_text().replace("/usr/bin/orca", str(self.programs / "orca")))
+        self.program("orca", "exit 1")
+        runs = self.home / "runs"
+        for failures, ready in ((2, 'exec sleep 60'), (0, 'sleep 2; exit 0')):
+            runs.unlink(missing_ok=True)
+            reader = f'''echo run >>"$HOME/runs"
+[ "$(sed -n '$=' "$HOME/runs")" -gt {failures} ] || exit 1
+: >"$HOME/ready"
+{ready}'''
+            with self.subTest(failures=failures):
+                _, left = self.stop(reader, "login-reader.sh", "./greeter", wait=2.5)
+                self.assertEqual(left, "")
+                self.assertEqual(len(runs.read_text().split()), failures + 1)
+
+    # A process that the login screen did not start keeps running, whatever its environment says.
+    def test_only_its_own_reader_is_stopped(self):
+        stranger = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(stranger.wait)
+        self.addCleanup(stranger.kill)
+        # The signal comes when the script has not started its reader yet.
+        self.program("dirname", f': >"$HOME/ready"; sleep 0.5; exec {shutil.which("dirname")} "$@"')
+        self.stop("exec sleep 60", "greeter-start.sh", reader_pid=str(stranger.pid))
+        self.assertIsNone(stranger.poll())
+
+    # A reader that ignores the end of the login does not hold it.
+    def test_a_hung_reader_does_not_hold_the_login(self):
+        hung = 'trap "" TERM; : >"$HOME/ready"; while :; do sleep 0.2; done'
+        for command in (["greeter-start.sh"], ["login-reader.sh", "./greeter"]):
+            with self.subTest(command=command[0]):
+                seconds, left = self.stop(hung, *command)
+                self.assertLess(seconds, 6)
+                self.assertEqual(left, "")
+
+    # The checks of this class notice a login screen that starts no reader, or leaves it there.
+    def test_a_login_screen_that_fails_is_noticed(self):
+        self.write(self.folder / "mute.sh", "exec sleep 60\n")
+        with self.assertRaisesRegex(AssertionError, "the reader did not start"):
+            self.stop(': >"$HOME/ready"', "mute.sh")
+        self.write(self.folder / "leaving.sh", './blindtext &\ntrap "exit 0" TERM\nwait\n')
+        _, left = self.stop('trap "" TERM; : >"$HOME/ready"; while :; do sleep 0.2; done', "leaving.sh")
+        self.assertIn("blindtext", left)
+
+
+class GreeterInstallerTests(ScriptTests):
+    # Prepare a Debian whose login screen already has another version.
+    def setUp(self):
+        super().setUp()
+        self.system = self.home / "system"
+        self.entry = self.system / "usr/share/gdm/greeter/autostart/orca-autostart.desktop"
+        self.runtime = self.system / "usr/local/libexec/blindtext-greeter"
+        self.package = self.home / "package"
+        (self.system / "run/lock").mkdir(parents=True)
+        self.write(self.system / "etc/os-release", 'ID=debian\nVERSION_ID="13"\n')
+        self.write(Path(f"{self.entry}.blindtext-distrib"), "Orca")
+        self.write(self.entry, "installed")
+        for name, text in (("greeter.desktop", "installed"), ("blindtext", "old"), ("greeter-start.sh", "")):
+            self.write(self.runtime / name, text)
+        for name, text in (("blindtext-generico", "new"), ("greeter-start.sh", ""),
+                           ("blindtext-greeter.desktop", ""), ("package-release.txt", "debian13")):
+            self.write(self.package / name, text)
+        shutil.copy(DEBIAN / "install-greeter.sh", self.package)
+        self.program("id", "echo 0")
+        self.program("dpkg-divert", """case "$1" in
+  --truename) echo "$2.blindtext-distrib" ;;
+  --listpackage) echo LOCAL ;;
+  *) exit 1 ;;
+esac""")
+
+    def refuse(self, action):
+        before = contents(self.system)
+        script = self.package / "install-greeter.sh"
+        output = self.run_script(script, action, status=1, DESTDIR=str(self.system))
+        before["run/lock/blindtext-greeter.lock"] = b""
+        self.assertEqual(contents(self.system), before)
+        return output
+
+    # Each refusal says its reason and changes nothing.
+    def test_each_refusal_has_a_reason(self):
+        self.assertIn("Ya hay otra versión instalada", self.refuse("enable"))
+        self.entry.write_text("edited")
+        self.assertIn("La entrada cambió", self.refuse("disable"))
+
+
+if __name__ == "__main__":
+    unittest.main()

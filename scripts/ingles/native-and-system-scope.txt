@@ -1,0 +1,14 @@
+comprobar_cancelacion crates/ffi_onnxruntime/examples/comprobar_cancelacion.rs
+nativo crates/ffi_onnxruntime/examples/comprobar_cancelacion.rs
+nativo crates/ffi_onnxruntime/src/lib.rs
+nativo crates/ffi_onnxruntime/src/nativo.rs
+recurso crates/ffi_onnxruntime/src/nativo.rs
+recurso crates/ffi_onnxruntime/src/nativo/entorno.rs
+recurso crates/ffi_onnxruntime/src/nativo/entorno/ejecucion.rs
+recurso crates/ffi_onnxruntime/src/nativo/entorno/tensores.rs
+recurso crates/ffi_onnxruntime/src/nativo/recurso.rs
+tensores crates/ffi_onnxruntime/src/nativo/entorno.rs
+tensores crates/ffi_onnxruntime/src/nativo/entorno/ejecucion.rs
+tensores crates/ffi_onnxruntime/src/nativo/entorno/tensores.rs
+porcion crates/ffi_linux/src/lib.rs
+porcion crates/ffi_linux/src/porcion.rs

@@ -1,0 +1,18 @@
+[package]
+name = "ffi_linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+medicion_asignaciones = []
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+rustix = { workspace = true, features = ["event", "fs", "net", "thread", "time"] }

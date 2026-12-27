@@ -1,0 +1,494 @@
+#!/usr/bin/env python3
+"""Check the scripts that measure or prove the reader, with substitutes of the programs they start."""
+
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+SLEEP = shutil.which("sleep")
+LINUX = unittest.skipUnless(sys.platform == "linux", "these scripts only run on Linux")
+# A program of a desktop that opens its socket and stays.
+DESKTOP = f"""{sys.executable} -c 'import os, socket
+socket.socket(socket.AF_UNIX).bind(os.environ["XDG_RUNTIME_DIR"] + "/wayland-0")'
+exec {SLEEP} 60"""
+
+
+class ScriptTests(unittest.TestCase):
+    # Prepare a folder for copies of scripts, and another one for the substitutes.
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name).resolve()
+        self.programs = self.folder / "bin"
+        self.scripts = self.folder / "scripts"
+        self.home = self.folder / "home"
+        for folder in (self.programs, self.scripts / "lib", self.home):
+            folder.mkdir(parents=True)
+        self.binary = self.program("blindtext", "exit 0")
+
+    def write(self, path, body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+        return path
+
+    def program(self, name, body):
+        return self.write(self.programs / name, body)
+
+    # The waits of the scripts are for real programs.
+    def shorten_waits(self):
+        self.program("sleep", f"exec {SLEEP} 0.01")
+
+    def copy(self, *names):
+        for name in names:
+            shutil.copy(SCRIPTS / name, self.scripts / name)
+
+    def start(self, script, *arguments, shell="sh", **environment):
+        return subprocess.run(
+            [shell, str(self.scripts / script), *map(str, arguments)], cwd=self.folder, check=False,
+            capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+            env=os.environ | {"PATH": f"{self.programs}:{os.environ['PATH']}", "HOME": str(self.home),
+                              "TMPDIR": str(self.folder)} | environment)
+
+    def run_script(self, script, *arguments, status, **options):
+        result = self.start(script, *arguments, **options)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def assert_gone(self, process):
+        for _ in range(100):
+            try:
+                os.kill(process, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.02)
+        self.fail(f"process {process} goes on")
+
+
+class RepositoryTests(ScriptTests):
+    # Prepare a repository with one version.
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q", "-b", "feature/audio")
+        for name, value in (("user.name", "test"), ("user.email", "test@localhost"), ("commit.gpgsign", "false")):
+            self.git("config", name, value)
+        (self.folder / ".gitignore").write_text("/bin\n/home\n/remote\n")
+        (self.folder / "VERSION").write_text("1.08.05\n")
+
+    def git(self, *arguments):
+        subprocess.run(["git", "-C", str(self.folder), *arguments], check=True, capture_output=True)
+
+    # The version is written in both files or in none.
+    def test_a_version_changes_both_files_or_none(self):
+        self.copy("version.sh")
+        manifest = self.folder / "Cargo.toml"
+        for heading, line, status in (("[workspace.package]", 'version = "1.8.5"', 0),
+                                      ("[workspace.package]", '  version = "1.8.5"', 0),
+                                      ("[workspace.package] # the version", 'version = "1.8.5"', 0),
+                                      ("[workspace.package]", 'edition = "2024"', 1),
+                                      ("[workspace.package]", 'version = "1.8.5"\nversion = "1.8.5"', 1),
+                                      ("[package]", 'version = "1.8.5"', 1)):
+            text = f'{heading}\n{line}\n[dependencies]\nversion = "1.8.5"\n'
+            manifest.write_text(text)
+            (self.folder / "VERSION").write_text("1.08.05\n")
+            with self.subTest(text=text):
+                self.run_script("version.sh", "punto", status=status, shell="bash")
+                self.assertEqual((self.folder / "VERSION").read_text(), "1.08.06\n" if status == 0 else "1.08.05\n")
+                self.assertEqual(manifest.read_text(), text.replace("1.8.5", "1.8.6", 1) if status == 0 else text)
+                self.assertEqual(list(self.folder.glob("Cargo.toml.*")), [])
+
+
+@LINUX
+class FocusSeriesTests(ScriptTests):
+    END = ("hablar_foco_fin: focos={0} segundos_dichos=0 segundos_descartados=0 lotes_iniciados={0} lotes_cancelados=0"
+           " lotes_fallidos=0 rechazadas=0 rechazos_cola=0 reintentos_ok=0 descartes_sobrecarga={1}")
+
+    # Give the series that a substitute of the benchmark leaves.
+    def series(self, said, heard, focuses=2, dropped=0):
+        # The warning about the audio comes first, and it is not the answer to a focus.
+        lines = [f'dicho: causa={cause} frase="x"' for cause in [0, *said]]
+        lines += [f"marca: etapa=9 nombre=primer_cuadro_audible causa={cause} nanos=5" for cause in heard]
+        return "\n".join([*lines, self.END.format(focuses, dropped)]) + "\n"
+
+    # The last focus is the last one that was said, and it has to be heard.
+    def test_the_last_focus_has_to_be_heard(self):
+        self.copy("last-focus-tests.sh")
+        self.write(self.scripts / "synthetic-benchmark.sh", 'cp "$HOME/series" "$2"')
+        for said, heard, status in (([1, 2], [2], 0), ([1, 2], [], 1), ([1, 2], [1], 1), ([2, 1], [2], 1),
+                                    ([1, 2], [21], 1), ([1, 1, 2], [2], 1)):
+            with self.subTest(said=said, heard=heard):
+                (self.home / "series").write_text(self.series(said, heard))
+                self.run_script("last-focus-tests.sh", "--eventos", 2, "--binario", self.binary, status=status)
+
+    # A load that never ran, or that ended before, proves nothing.
+    def test_every_load_runs_through_the_measurement(self):
+        self.copy("overload-tests.sh")
+        self.shorten_waits()
+        (self.home / "calm").write_text(self.series([39, 40], [], 40))
+        (self.home / "late").write_text(self.series([39, 40], [], 40, dropped=1))
+        (self.home / "few").write_text(self.series([2, 3], [], 3))
+        self.write(self.scripts / "synthetic-benchmark.sh", '''case "$*" in
+  *sin-carga.txt*) name=whole ;;
+  *pausa-caliente.txt*) name=late ;;
+  *ultimo-atrasado-frio.txt*) name=few ;;
+  *) name=calm ;;
+esac
+cp "$HOME/$name" "$2"''')
+        (self.home / "whole").write_text(self.series(range(1, 41), [], 40))
+        for body, status in (('shift 2\nexec "$@"', 0), ("exit 1", 1),
+                             ('shift 2\n[ "$1" = true ] || : >"$5"', 1), ('shift 2\n[ "$1" = true ]', 1)):
+            self.program("taskset", body)
+            with self.subTest(body=body):
+                self.run_script("overload-tests.sh", "--carga", 2, "--binario", self.binary, status=status)
+
+    # The keys that raise the generation have a goal, and the sound after the cut has to be there.
+    def test_a_cut_needs_its_frame_and_its_goal(self):
+        self.copy("key-cutoff-tests.sh")
+        stage = {"tipo": "etapa_corte", "desde": "tecla_llegada", "hasta": "generacion_subida"}
+        for frame, figure, series, status in ((1, 50_000, 1, 0), (0, 50_000, 1, 1), (1, 50_001, 1, 1),
+                                              (1, None, 1, 1), (1, 50_000, 0, 2)):
+            lines = ["audio_callback: descartadas=9", "hablar_foco_fin: cortes_tecla=1 cortes_fallidos=0",
+                     "marca: etapa=1 nombre=generacion_subida causa=1 nanos=1"]
+            lines += ["marca: etapa=2 nombre=primer_cuadro_tras_corte causa=1 nanos=2"] * frame
+            (self.home / "series").write_text("\n".join(lines) + "\n")
+            self.write(self.scripts / "speak-focus-tests.sh", 'cp "$HOME/series" "$4"')
+            self.write(self.binary, "exit 1" if figure is None else f"echo '{json.dumps(stage | {'p99_ns': figure})}'")
+            with self.subTest(frame=frame, figure=figure, series=series):
+                self.run_script("key-cutoff-tests.sh", "--series", series, "--binario", self.binary, status=status)
+
+    # A series without echoes would be the fastest of all.
+    def test_a_series_without_echoes_ends_the_comparison(self):
+        self.copy("echo-tests.sh")
+        self.shorten_waits()
+        self.write(self.scripts / "speak-focus-tests.sh", '''while [ "$1" != --salida ]; do shift; done
+echo "$2" >"$2"''')
+        total = "echo latencia_eco: completas=3; echo eco_total: p50_ns=2000000 p95_ns=3000000 p99_ns=4000000"
+        for body, status in ((total, 0), ("echo latencia_eco: completas=0", 1), ("exit 1", 1),
+                             (f'case "$3" in *confirmado-2*) exit 0 ;; esac\n{total}', 1)):
+            self.write(self.binary, body)
+            with self.subTest(body=body):
+                output = self.run_script("echo-tests.sh", "--series", 2, "--binario", self.binary, status=status)
+                self.assertEqual("p50: mediana_ms=2.0" in output, status == 0)
+
+    # A reader that hangs or that ends when it is asked to does not make a late run a good one.
+    def test_a_late_benchmark_fails_and_leaves_nothing(self):
+        self.copy("synthetic-benchmark.sh")
+        self.shorten_waits()
+        runtime = self.folder / "runtime"
+        self.program("dbus-daemon", f"""{sys.executable} -c 'import os, socket
+socket.socket(socket.AF_UNIX).bind(os.environ["XDG_RUNTIME_DIR"] + "/banco-a11y.sock")'
+exec {SLEEP} 60""")
+        self.program("python3", f"""case "$1" in
+  *benchmark-fake-application.py) echo listo:; trap 'echo fin:; exit 0' USR1; while :; do {SLEEP} 0.05; done ;;
+esac""")
+        for ending in ('""', '"exit 0"'):
+            shutil.rmtree(runtime, ignore_errors=True)
+            runtime.mkdir()
+            self.write(self.binary, f"""trap {ending} TERM
+echo "$$" >"$HOME/reader"
+echo listo:
+while :; do {SLEEP} 0.05; done""")
+            with self.subTest(ending=ending):
+                output = self.run_script(
+                    "synthetic-benchmark.sh", "--interno", "--eventos", 1, "--pausa-ms", 0, "--jitter-ms", 0,
+                    "--binario", self.binary, "--salida", self.folder / "run.txt", status=1,
+                    XDG_RUNTIME_DIR=str(runtime))
+                self.assertIn("no terminó a tiempo", output)
+                self.assert_gone(int((self.home / "reader").read_text()))
+
+
+@LINUX
+class SessionScriptTests(ScriptTests):
+    # Only the folder that the run made is removed.
+    def test_an_inherited_folder_is_not_removed(self):
+        self.copy("speak-focus-tests.sh")
+        self.write(self.scripts / "audio-null.sh", 'ls "$PIPEWIRE_CONFIG_DIR" >"$HOME/config"\nexit 3')
+        prefix = self.folder / "pipewire"
+        (prefix / "lib/spa-0.2").mkdir(parents=True)
+        (prefix / "share/pipewire").mkdir(parents=True)
+        (prefix / "share/pipewire/pipewire.conf").write_text("default.clock.min-quantum = 1024\n")
+        stranger = self.folder / "stranger"
+        stranger.mkdir()
+        for options in ((), ("--min-quantum", 256)):
+            with self.subTest(options=options):
+                self.run_script("speak-focus-tests.sh", "--binario", self.binary, "--prefijo-pipewire", prefix,
+                                *options, status=3, config_temporary=str(stranger))
+                self.assertEqual((self.home / "config").read_text(), "pipewire.conf\n")
+                self.assertTrue(stranger.is_dir())
+                self.assertEqual(list(self.folder.glob("blindtext-config-pw.*")), [])
+
+    # The report that the diagnostics announce is there when they end.
+    def test_the_default_reports_stay(self):
+        self.copy("atspi-event-tests.sh", "atspi-tree-tests.sh")
+        self.program("dbus-run-session", '''while [ "$1" != --salida ]; do shift; done
+echo toolkit=clutter >"$2"
+echo notes >"$2.notas"''')
+        for script, name in (("atspi-event-tests.sh", "eventos-atspi-salida.txt"),
+                             ("atspi-tree-tests.sh", "arbol-atspi-salida.txt")):
+            with self.subTest(script=script):
+                output = self.run_script(script, "--binario", self.binary, status=0)
+                self.assertIn(f"salida guardada en {self.folder / name}", output)
+                self.assertEqual((self.folder / name).read_text(), "toolkit=clutter\n")
+                self.assertIn("notes", (self.folder / f"{name}.notas").read_text())
+                self.assertEqual(list(self.folder.glob("blindtext-*")), [])
+
+    # Opening the log empties it, so it cannot be the program under any of its names.
+    def test_a_log_is_never_the_program(self):
+        self.copy("keyboard-monitor-tests.sh", "kwin-keyboard-tests.sh", "lib/session-isolated.sh")
+        for name in ("gnome-shell", "gdbus"):
+            self.program(name, "exit 1")
+        before = self.binary.read_bytes()
+        link, copy = self.folder / "link", self.folder / "copy"
+        link.symlink_to(self.binary)
+        os.link(self.binary, copy)
+        for script in ("keyboard-monitor-tests.sh", "kwin-keyboard-tests.sh"):
+            for output in (self.binary, link, copy):
+                with self.subTest(script=script, output=output.name):
+                    self.assertIn("no puede apuntar", self.run_script(
+                        script, "--binario", self.binary, "--salida", output, status=2,
+                        BLINDTEXT_PRUEBA_CAPTURA="repeticion"))
+                    self.assertEqual(self.binary.read_bytes(), before)
+
+    # What must not be announced makes the test of the private audio fail.
+    def test_the_audio_test_notices_a_forbidden_text(self):
+        self.copy("null-audio-tests.sh", "audio-null.sh", "lib/session-isolated.sh")
+        script = self.scripts / "audio-null.sh"
+        original = script.read_text()
+        self.run_script("null-audio-tests.sh", status=0)
+        for old, new in (("levanta un pipewire privado y", "tiene un modo interactivo, y levanta un pipewire y"),
+                         ('[ "$#" -gt 0 ] ||', '[ "$#" -gt 0 ] || echo "listo: sumidero"\n[ "$#" -gt 0 ] ||')):
+            with self.subTest(new=new):
+                self.assertEqual(original.count(old), 1)
+                script.write_text(original.replace(old, new))
+                self.assertIn("no tenía que estar", self.run_script("null-audio-tests.sh", status=1))
+
+    # In a language that writes decimals with a comma, `sleep` would refuse the wait.
+    def test_the_decimals_do_not_depend_on_the_language(self):
+        for script in SCRIPTS.rglob("*.sh"):
+            for line in script.read_text().splitlines():
+                if re.search(r"\bawk .*%\.\df", line):
+                    self.assertIn("LC_ALL=C awk", line, script.name)
+
+    # The journal of an earlier run is not the one of a reader that crashed.
+    def test_an_old_journal_does_not_pass_for_a_new_one(self):
+        self.copy("end-to-end-tests.sh")
+        expected = self.folder / "expected"
+        expected.write_text("uno\n")
+        prefix = self.folder / "run"
+        for body, status in (('echo 0 >"$2.estado"; printf "1\\tuno\\n" >"$2.dichos"', 0),
+                             ('echo 0 >"$2.estado"; printf "0\\tAviso: el audio no tiene tiempo real; la'
+                              ' latencia puede subir.\\n1\\tuno\\n2\\tuno\\n" >"$2.dichos"', 0),
+                             ('echo 0 >"$2.estado"; printf "1\\tuno\\n2\\tdos\\n3\\tuno\\n" >"$2.dichos"', 1),
+                             ('echo 139 >"$2.estado"', 1), ("exit 0", 1),
+                             ('echo 0 >"$2.estado"', 1),
+                             ('echo 139 >"$2.estado"; printf "1\\tuno\\n" >"$2.dichos"', 1)):
+            self.write(self.scripts / "measure-text.sh", body)
+            with self.subTest(body=body):
+                self.run_script("end-to-end-tests.sh", "--binario", self.binary, "--esperado", expected,
+                                "--salida", prefix, status=status)
+
+    # The layout of the library is compiled from a file that is there.
+    def test_the_piper_probe_compiles_the_layout(self):
+        self.program("cc", '''for source in "$@"; do
+  case "$source" in *.c) [ -f "$source" ] || exit 1; echo "${source##*/}" >>"$HOME/compiled" ;; esac
+done''')
+        self.program("cargo", "exit 0")
+        self.program("python3", "exit 0")
+        voice = self.folder / "voice"
+        (voice / "transmision").mkdir(parents=True)
+        for name in ("es_AR-daniela-high.onnx.json", "transmision/es_AR-daniela-high.encoder.onnx",
+                     "transmision/es_AR-daniela-high.decoder.onnx"):
+            (voice / name).write_text("x")
+        self.scripts = SCRIPTS
+        self.run_script("probes-piper-debian.sh", self.binary, voice, self.folder, status=0)
+        compiled = (self.home / "compiled").read_text().split()
+        self.assertEqual(sorted(compiled), ["check-layout.c", "convertir_daniela.c"])
+
+    # The model that is cut halfway is made with what the repository has.
+    def test_the_loop_model_is_generated(self):
+        model = self.folder / "loop.onnx"
+        script = ROOT / "crates/ffi_onnxruntime/abi/generar_bucle.py"
+        subprocess.run([sys.executable, "-B", "-s", str(script), str(model)], check=True, cwd=self.folder)
+        self.assertIn(b"bucle_de_prueba", model.read_bytes())
+
+    # A program with the same name in another session goes on.
+    def test_only_the_programs_of_the_session_are_stopped(self):
+        copy = self.programs / "pipewire-pulse"
+        shutil.copy(SLEEP, copy)
+        runtime = self.folder / "private"
+        own, other = (subprocess.Popen([str(copy), "60"], env={"XDG_RUNTIME_DIR": folder})
+                      for folder in (str(runtime), f"{runtime}2"))
+        for process in (own, other):
+            self.addCleanup(process.wait)
+            self.addCleanup(process.kill)
+        self.copy("lib/session_processes.sh")
+        self.write(self.scripts / "stop.sh", f". {self.scripts}/lib/session_processes.sh\nstop_in_session pipewire-pulse")
+        self.run_script("stop.sh", status=0, XDG_RUNTIME_DIR=str(runtime))
+        self.assertEqual(own.wait(timeout=5), -signal.SIGTERM)
+        self.assertIsNone(other.poll())
+
+
+@LINUX
+class MilestoneTests(ScriptTests):
+    # Substitutes of the measurement and of its analysis. SPEED is what the reader takes.
+    def prepare(self):
+        self.copy("measure-milestone1.sh", "measure-external-focus-series.sh", "gate-milestone1.py")
+        self.write(self.scripts / "measure-external-focus.sh", '''[ "$SPEED" != none ] || exit 1
+while [ "$1" != --salida ]; do shift; done
+echo "$SPEED" >"$2.bloques"''')
+        (self.scripts / "analyze-external-measurement.py").write_text('''import json, sys
+subjects = {}
+arguments = iter(sys.argv[3:])
+for argument in arguments:
+    name, _, prefixes = argument.partition("=")
+    if name == "--correlacion":
+        next(arguments)
+    elif name in ("orca", "blindtext"):
+        speeds = [float(open(prefix + ".bloques").read()) for prefix in prefixes.split(",")]
+        speed = 50.0 if name == "orca" else max(speeds)
+        subjects[name] = {"n": len(speeds), "p50_ms": speed, "p95_ms": speed}
+print(json.dumps({"escenario": sys.argv[2], "sujetos": subjects}))
+''')
+
+    # Neither a slower reader nor a run that failed or measured less keeps an earlier victory.
+    def test_a_run_never_inherits_a_victory(self):
+        self.prepare()
+        results = self.folder / "results"
+        every = "corte eco12 flecha"
+        for speed, scenarios, status, wins in (
+                ("5", every, 0, True), ("90", every, 0, False), ("5", every, 0, True), ("90", "eco15", 0, False),
+                ("5", every, 0, True), ("none", every, 1, False)):
+            with self.subTest(speed=speed, scenarios=scenarios):
+                self.run_script("measure-milestone1.sh", results, "--binario", self.binary, "--series", 2,
+                                "--escenarios", scenarios, status=status, SPEED=speed)
+                gate = subprocess.run([sys.executable, str(self.scripts / "gate-milestone1.py"), "--directorio",
+                                       str(results), "--json"], capture_output=True, text=True, check=False)
+                self.assertEqual(json.loads(gate.stdout)["pasa"], wins)
+
+    # A name that is not of a scenario deletes nothing.
+    def test_an_unknown_scenario_deletes_nothing(self):
+        self.prepare()
+        results = self.folder / "results"
+        results.mkdir()
+        files = [results / "other.json", results / "corte.json", self.folder / "outside.json"]
+        for file in files:
+            file.write_text("kept")
+        for name in ("other", "../outside", "*"):
+            with self.subTest(name=name):
+                self.run_script("measure-milestone1.sh", results, "--binario", self.binary,
+                                "--escenarios", f"corte {name}", status=2)
+                self.assertEqual({file.read_text() for file in files}, {"kept"})
+        # nor does a folder whose name only has one more line
+        self.run_script("measure-milestone1.sh", f"{results}\n", "--binario", self.binary,
+                        "--escenarios", "corte eco12 flecha", status=2, SPEED="5")
+        self.assertEqual({file.read_text() for file in files}, {"kept"})
+
+    def test_a_series_that_cannot_be_measured_is_a_failure(self):
+        self.copy("measure-speak-focus-series.sh")
+        for code in (0, 1):
+            self.write(self.scripts / "speak-focus-tests.sh", f"exit {code}")
+            self.run_script("measure-speak-focus-series.sh", self.folder / "series", f"a@{self.binary}@", status=code)
+
+
+@LINUX
+class PrivateDesktopTests(ScriptTests):
+    # Prepare the programs that a private desktop starts.
+    def setUp(self):
+        super().setUp()
+        self.shorten_waits()
+        self.runtime = self.folder / "runtime"
+        self.runtime.mkdir()
+        self.program("wireplumber", f"exec {SLEEP} 60")
+        self.program("pw-metadata", "echo default.audio.sink")
+        self.program("gnome-shell", DESKTOP)
+        self.program("gsettings", "exit 0")
+        self.write(self.binary, f"exec {SLEEP} 60")
+
+    def measure(self, script, *arguments, status, **environment):
+        shutil.rmtree(self.runtime)
+        self.runtime.mkdir()
+        return self.run_script(script, "--interno", "--binario", self.binary, "--salida", self.folder / "run",
+                               *arguments, status=status, XDG_RUNTIME_DIR=str(self.runtime), **environment)
+
+    # Yielding the keyboard is an answer of the bus, and somebody has to have taken the name of Orca.
+    def test_a_silent_bus_is_not_a_released_keyboard(self):
+        self.copy("coexistence-tests.sh", "lib/session-isolated.sh")
+        self.program("python3", f"""case "$1" in
+  *recording-sink.py) echo listo ;;
+  *fork-name.py) echo "reclamado: $2 $CLAIM" ;;
+esac
+exec {SLEEP} 60""")
+        for claim, answer, status in ((1, "echo '(false,)'", 0), (1, "echo '(true,)'", 1), (1, "exit 1", 1),
+                                      (3, "echo '(false,)'", 1)):
+            self.program("gdbus", f"""case "$*" in
+  *GetNameOwner*) echo "(':1.5',)" ;;
+  *NameHasOwner*) {answer} ;;
+esac""")
+            with self.subTest(claim=claim, answer=answer):
+                self.measure("coexistence-tests.sh", "--escenario", "orca-aparece", status=status, CLAIM=str(claim))
+
+    # The measurement of the restart never touches the reader of the account, and says when the
+    # keyboard is not given back.
+    def test_a_restart_is_measured_apart_from_the_account(self):
+        units = self.folder / "manager"
+        other = self.write(units / "systemd/user/blindtext-medicion-1.service", "other")
+        shutil.copytree(ROOT / "project_data/systemd", self.folder / "project_data/systemd")
+        self.copy("measure-restart.sh")
+        installed = self.write(self.home / ".local/bin/blindtext", "installed")
+        self.program("systemctl", '''echo "$*" >>"$HOME/manager"
+for unit in "$XDG_RUNTIME_DIR/systemd/user/blindtext-medicion-"*; do
+  case "$unit" in *-1.service) ;; *) [ ! -f "$unit" ] || cp "$unit" "$HOME/unit" ;; esac
+done''')
+        self.program("python3", f"""case "$1" in
+  -c | -) exec {sys.executable} "$@" ;;
+  *recording-sink.py) echo listo; echo "tramo ns_inicio=9000000000000000000 ns_fin=9000000000200000000" >"$4" ;;
+  *test-application-gtk.py) echo "1 texto-ventana" >"$PASO_ARCHIVO" ;;
+  *gnome-virtual-keyboard.py)
+    trap : USR1
+    echo listo
+    while [ "$KEYBOARD" != gone ]; do
+      read -r order <"$TECLADO_ORDENES" || continue
+      [ "$KEYBOARD" = deaf ] || echo "2 cursor" >>"{self.folder}/run.pasos"
+    done
+    exit 0 ;;
+esac
+exec {SLEEP} 60""")
+        for name in ("LD_LIBRARY_PATH", "SPA_PLUGIN_DIR"):
+            os.environ.setdefault(name, "")
+        for keyboard, status in (("good", 0), ("deaf", 1), ("gone", 1)):
+            (self.home / "manager").unlink(missing_ok=True)
+            with self.subTest(keyboard=keyboard):
+                output = self.measure("measure-restart.sh", "--repeticiones", 0, "--panicos", 0, status=status,
+                                      BLINDTEXT_MEDICION_GESTOR=str(units), KEYBOARD=keyboard, DBUS_SESSION_BUS_ADDRESS="unix:path=/private")
+                self.assertEqual("la flecha no llegó" in output, status == 1)
+                orders = (self.home / "manager").read_text()
+                self.assertNotIn("blindtext.service", orders)
+                self.assertNotIn("set-environment", orders)
+                self.assertEqual(installed.read_text(), "#!/bin/sh\ninstalled\n")
+                self.assertNotIn("medicion-1.service", orders)
+                self.assertEqual(list(units.glob("systemd/user/*")), [other])
+                self.assertEqual(other.read_text(), "#!/bin/sh\nother\n")
+        unit = (self.home / "unit").read_text()
+        self.assertIn(f'ExecStart="{self.runtime}/blindtext" --compatibilidad orca\n', unit)
+        self.assertIn('Environment="DBUS_SESSION_BUS_ADDRESS=unix:path=/private"\n', unit)
+        # Without audio there is nothing to stop yet.
+        (self.home / "manager").unlink()
+        self.program("pw-metadata", "exit 0")
+        self.measure("measure-restart.sh", status=1, BLINDTEXT_MEDICION_GESTOR=str(units))
+        self.assertFalse((self.home / "manager").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

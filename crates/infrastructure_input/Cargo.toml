@@ -1,0 +1,19 @@
+[package]
+name = "infrastructure_input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+application_layer = { path = "../application_layer" }
+ffi_linux = { path = "../ffi_linux" }
+ffi_xkbcommon = { path = "../ffi_xkbcommon" }
+domain = { path = "../domain" }
+thiserror.workspace = true

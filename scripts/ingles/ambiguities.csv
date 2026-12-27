@@ -1,0 +1,206 @@
+término,duda,resolución
+abi,ABI acronym,abi
+abiertas,meaning unclear from source examples,open
+abierto,meaning unclear from source examples,open
+abiertos,meaning unclear from source examples,open
+abstracta,meaning unclear from source examples,abstract
+aceptada,meaning unclear from source examples,accepted
+achicar,meaning unclear from source examples,shrink
+acorta,meaning unclear from source examples,shortens
+acotada,meaning unclear from source examples,bounded
+acotadas,meaning unclear from source examples,bounded
+acredita,meaning unclear from source examples,verifies
+activada,meaning unclear from source examples,activated
+actualizan,meaning unclear from source examples,update
+adaptador,meaning unclear from source examples,adapter
+adaptadores,meaning unclear from source examples,adapters
+adaptar,meaning unclear from source examples,adapt
+adaptativo,meaning unclear from source examples,adaptive
+aislada,meaning depends on context,isolated
+algo,meaning unclear from source examples,something
+allow,Rust lint attribute,allow
+alteradas,meaning unclear from source examples,altered
+area,area or memory region,area
+args,English argument abbreviation,args
+attributes,AT-SPI attributes,attributes
+available,English API term,available
+backend,English technical term,backend
+banco,"bank, sound bank, or benchmark bank",benchmark
+box,Rust type term,box
+cast,Rust cast term,cast
+cells,AT-SPI API term,cells
+choice,English API term,choice
+cloexec,Linux flag acronym,cloexec
+collection,AT-SPI collection interface,collection
+columns,AT-SPI API term,columns
+create,English method name,create
+curso,course or in-progress state,progress
+da,gives; does; from,gives
+decode,English technical term,decode
+delete,English API method,delete
+description,AT-SPI description property/method,description
+deselect,English API method,deselect
+dif,difference abbreviation or source token; examples are variable names,dif
+dir,directory abbreviation,dir
+extent,AT-SPI API term,extent
+extents,AT-SPI geometry API term,extents
+fd,file descriptor abbreviation,fd
+ficha,"card, token, record, or entry depending on code context",token
+fn,Rust function keyword/trait,fn
+gecko,proper name Gecko,gecko
+generate,English API method,generate
+gr,meaning unclear from source examples,gr
+graph,meaning unclear from source examples,graph
+greater,meaning unclear from source examples,greater
+gtk,technical shorthand; inspect context,gtk
+guarani,intentional language/currency name,guarani
+gui,GUI acronym,gui
+guid,GUID identifier,guid
+hash,hashing term,hash
+hashes,meaning unclear from source examples,hashes
+haya,meaning unclear from source examples,exists
+i,single-letter identifier,i
+ids,identifier abbreviation,ids
+image,AT-SPI image interface term,image
+interface,AT-SPI API term,interface
+invertidos,meaning unclear from source examples,inverted
+ipa,IPA phonetic alphabet or implementation-specific acronym,ipa
+iso,ISO acronym,iso
+items,English technical term,items
+iter,Rust iterator abbreviation,iter
+kernel,technical term kernel,kernel
+kwin,KWin proper name,kwin
+l,meaning unclear from source examples,l
+le,meaning unclear from source examples,le
+len,meaning unclear from source examples,len
+less,meaning unclear from source examples,less
+list,English API method,list
+local,local scope or local resource,local
+localized,AT-SPI API term,localized
+locator,API term,locator
+louis,proper name Liblouis,louis
+m,meaning unclear from source examples,m
+machine,English technical term,machine
+map,Rust iterator/result mapping method,map
+mdizorder,meaning unclear from source examples,mdizorder
+mem,meaning unclear from source examples,mem
+minimum,AT-SPI API term,minimum
+model,English API term,model
+modulo,meaning unclear from source examples,module
+monotonico,meaning unclear from source examples,monotonic
+muchas,meaning unclear from source examples,many
+mul,meaning unclear from source examples,mul
+mutar,meaning unclear from source examples,mutate
+n,single-letter identifier,n
+nactions,meaning unclear from source examples,nactions
+nanchors,meaning unclear from source examples,nanchors
+ncolumns,meaning unclear from source examples,ncolumns
+ne,meaning unclear from source examples,ne
+nlinks,meaning unclear from source examples,nlinks
+nonblock,meaning unclear from source examples,nonblock
+not,English Rust/test identifier,not
+nrows,meaning unclear from source examples,nrows
+nselections,meaning unclear from source examples,nselections
+number,meaning unclear from source examples,number
+numlock,Num Lock key name,numlock
+oaci,abbreviation OACI,oaci
+ok,Rust success variant,ok
+onnx,technical shorthand; inspect context,onnx
+op,Rust operator abbreviation,op
+or,Rust option/result fallback method,or
+ord,meaning unclear from source examples,ord
+overflow,English technical term,overflow
+p,letter or percentile shorthand,p
+paraguayo,intentional nationality/currency tag,paraguayo
+paraguayos,intentional language/currency tag,paraguayos
+parent,English/AT-SPI parent term,parent
+parser,English technical term,parser
+peruano,proper noun and regional currency adjective in code example,peruvian
+pico,meaning unclear from source examples,peak
+pierden,meaning unclear from source examples,lose
+piezas,meaning unclear from source examples,pieces
+pila,meaning unclear from source examples,stack
+pipe,Unix pipe term,pipe
+position,AT-SPI position method,position
+preferencia,meaning unclear from source examples,preference
+presentables,meaning unclear from source examples,displayable
+presente,meaning unclear from source examples,present
+profundo,meaning unclear from source examples,deep
+ptr,pointer abbreviation,ptr
+q,single-letter identifier,q
+range,English/Rust range term,range
+raw,Rust raw file descriptor method,raw
+read,Rust read method,read
+registered,English AT-SPI signal name,registered
+rel,meaning unclear from source examples,rel
+release,Rust trait/event or release build,release
+reregistros,technical identifier reregistros,registrations
+resets,English technical term,resets
+retardo,meaning unclear from source examples,delay
+retenidos,meaning unclear from source examples,retained
+rows,AT-SPI API term,rows
+runtime,runtime environment,runtime
+runtimes,meaning unclear from source examples,runtimes
+s,single-letter identifier,s
+scripts,meaning unclear from source examples,scripts
+se,reflexive or impersonal pronoun; translate from surrounding phrase,
+seat,Wayland seat term,seat
+select,English AT-SPI method,select
+selections,AT-SPI API term,selections
+session,ONNX session,session
+sha,SHA acronym,sha
+shell,shell environment term,shell
+shutdown,English API term,shutdown
+sig,meaning unclear from source examples,sig
+signal,English system term,signal
+since,meaning unclear from source examples,since
+size,English API field,size
+sobra,meaning unclear from source examples,excess
+sola,alone; only once,alone
+sort,Rust sorting method,sort
+stat,Unix API term,stat
+state,AT-SPI state interface,state
+stdout,standard output abbreviation,stdout
+stop,English API method,stop
+stream,English technical term,stream
+string,Rust string type,string
+struct,Rust keyword,struct
+substring,AT-SPI API term,substring
+sys,meaning unclear from source examples,sys
+sysname,Unix field name,sysname
+system,English system identifier,system
+tampoco,meaning unclear from source examples,neither
+thread,English/Rust thread term,thread
+tipado,meaning unclear from source examples,typed
+toml,TOML format name,toml
+tradado,unclear or misspelled token,tradado
+trait,Rust trait keyword,trait
+trim,Rust string method,trim
+try,Rust try conversion/reservation idiom,try
+uinput,Linux subsystem name,uinput
+unembed,meaning unclear from source examples,unembed
+unix,Unix platform name,unix
+unstable,meaning unclear from source examples,unstable
+unwatch,meaning unclear from source examples,unwatch
+unwrap,Rust method,unwrap
+up,meaning unclear from source examples,up
+us,microsecond abbreviation,us
+ushade,meaning unclear from source examples,ushade
+usize,Rust type,usize
+v,meaning unclear from source examples,v
+validado,meaning unclear from source examples,validated
+verbosidad,meaning unclear from source examples,verbosity
+verificable,meaning unclear from source examples,verifiable
+vigia,meaning unclear from source examples,watcher
+vigilancia,meaning unclear from source examples,monitoring
+violaciones,meaning unclear from source examples,violations
+visit,Rust visitor method,visit
+volcado,meaning unclear from source examples,dump
+vs,meaning unclear from source examples,vs
+wayland,Wayland proper name,wayland
+whitespace,meaning unclear from source examples,whitespace
+widgets,meaning unclear from source examples,widgets
+with,English keyword fragment,with
+xkb,X Keyboard Extension acronym,xkb
+zero,English/Rust term,zero
+zip,English/Rust zip term,zip

@@ -1,0 +1,2 @@
+o=~/neural-cores; mkdir -p $o; v=~/.local/share/blindtext/voces/es_AR-daniela-high; g=$v/transmision/es_AR-daniela-high
+ORT_DISABLE_TELEMETRY=1 flock -o ~/verificar.cerrojo taskset -c $3 ~/piper_benchmark ~/ort-1.31.1/libonnxruntime.so.1.31.1 $v/es_AR-daniela-high.onnx.json $g.encoder.onnx $g.decoder.onnx 20 --perfil 2,10,16,128,16 > $o/$1-$2.csv 2> $o/$1-$2.log; echo "$1 $2: $? $(wc -l < $o/$1-$2.csv)"

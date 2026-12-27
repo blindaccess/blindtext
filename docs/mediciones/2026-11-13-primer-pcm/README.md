@@ -1,0 +1,15 @@
+# Primer PCM observado en callback
+
+Fecha: 2026-11-13 Córdoba. Sonda optimizada primer_pcm, SHA256 7dda9df4514168c9e611198f65b337971c9ccd5505942f663eda32978ff87b4e, fuentes anteriores al incremento normal a1.01.79. VM201 Debian, eSpeak NG1.52.0+dfsg-5, PipeWire privado1.6.11, salida nula. Sin instalar paquetes ni alterar salida de audio de la sesión cotidiana.
+
+Inicio: justo antes de MotorVoz::iniciar sobre recorrido preparado. Fin: primera observación de una muestra f32 finita y distinta de cero, después de ProcesadorAudio::procesar dentro del callback. Ocurre antes de queue_buffer, sin compensar la posición de esa muestra dentro del búfer. No es consumo del servidor, presentación, sonido físico ni latencia desde una tecla. Inicio/fin son offsets a una única base Instant por proceso; no se mezclan tiempos absolutos entre procesos.
+
+Dos procesos independientes, cada uno con un stream y una instancia eSpeak: un pedido inicial, cuatro de calentamiento y veinte mediciones. Frase fija: «prueba de voz del lector de pantalla». Fuente única, sin cortes ni sonidos adicionales. Frecuencia del cliente/voz22050Hz; DSP privado configurado48000Hz, con conversión del grafo. Configuración solicitada:128cuadros, máximo4096; anillo64bloques de128. Este protocolo no mide velocidad de locución usable.
+
+El controlador selecciona el único stream por credenciales PID del cliente, configura puertos propios y exige ambos enlaces activos antes de confirmar por stdin. Rust exige callback silencioso posterior a esa confirmación. Entre pedidos: síntesis terminada, sintetizadas=aceptadas=copiadas, sin descartes, y callback posterior con copia0 y salida silenciosa. No se arma otro pedido antes de esa barrera. Se rechazan señal no finita, PCM sin secuencia, fallo/cierre del stream, tiempos incoherentes o plazos. CSV parcial no se acepta.
+
+Resultados: primera orden42,045ms y42,504ms. Para veinte órdenes de medición por serie: p50=41,705ms y42,023ms; p95=42,710ms y42,443ms; máximos42,721ms y42,578ms. Percentiles por rango más cercano, sin interpolación. Todas las filas conservan cantidades completas y frecuencia constante. Los datos y resumen en ns están junto a este archivo; no se promete el mismo resultado bajo otra carga, texto o dispositivo.
+
+Reproducción: construir cargo build --release -p pruebas_extremo_a_extremo --example primer_pcm. En el entorno de bibliotecas privadas que documentan scripts/pruebas-pipewire-salida.sh, ejecutar scripts/audio-nulo.sh -- python3 scripts/medir-primer-pcm.py BINARIO_ABSOLUTO DIRECTORIO_NUEVO. Validar con python3 -B scripts/primer_pcm.py serie-1.csv serie-2.csv. El controlador conserva dos series solo si ambos procesos terminaron bien.
+
+Tres regresiones de instrumentación incluidas en cargo test: cero copiado no es señal ni drenaje; un segundo bloque no reemplaza el primer instante; PCM sin secuencia invalida. Ocho pruebas independientes del CSV cubren pérdida, parcialidad, secuencia, fases, reloj, frecuencia, finitud y percentiles. Incluidas en verificar. Python nuevo formateado con Black25.1.0, objetivo3.11; no dependencia del producto. Compilación/logs de proceso fuera de Git.

@@ -1,0 +1,16 @@
+AjusteCaracter
+AlcanceVersalitas
+AlineacionCaracter
+AnchoCaracter
+ColorCaracter
+ColoresCaracter
+ComposicionCaracter
+DecoracionCaracter
+DireccionCaracter
+EstiloCaracter
+FormatoCaracter
+GradoAncho
+IdiomaCaracter
+PosicionCaracter
+SubrayadoCaracter
+TipografiaCaracter

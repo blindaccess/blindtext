@@ -1,0 +1,29 @@
+[package]
+name = "infrastructure_speech"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+concurrency = { path = "../concurrency" }
+domain = { path = "../domain" }
+ffi_onnxruntime = { path = "../ffi_onnxruntime" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+unicode-normalization = "0.1.25"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+application_layer = { path = "../application_layer" }
+ffi_linux = { path = "../ffi_linux" }
+ffi_espeak = { path = "../ffi_espeak" }
+ffi_rhvoice = { path = "../ffi_rhvoice" }
+ffi_rubberband = { path = "../ffi_rubberband" }
+
+[dev-dependencies]
+tempfile = "3.27.0"

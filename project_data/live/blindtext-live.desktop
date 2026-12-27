@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=BlindText
+OnlyShowIn=GNOME;
+TryExec=/usr/local/bin/blindtext-live-start
+Exec=/usr/local/bin/blindtext-live-start
+AutostartCondition=GSettings org.gnome.desktop.a11y.applications screen-reader-enabled

@@ -1,0 +1,12 @@
+Admitidos
+AfinidadNucleo
+ClavePreferencia
+Compatibilidad
+ConfiguracionLector
+DuracionDaniela
+Preferencias
+RutaVoz
+TonoDaniela
+ValorPreferencia
+VelocidadDaniela
+VozLector

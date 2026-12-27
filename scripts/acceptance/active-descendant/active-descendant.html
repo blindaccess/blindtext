@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<title>Banco de descendiente activo</title>
+<style>
+  body { font: 22px sans-serif; }
+  [role=listbox] { width: 16em; }
+  [aria-selected=true] { font-weight: bold; }
+</style>
+<div tabindex="0" role="listbox" aria-label="Materiales del taller" aria-activedescendant="wicker">
+    <div id="wicker" role="option" aria-selected="true">Mimbre</div>
+    <div id="orange" role="option" aria-selected="false">Naranjo</div>
+    <div id="olive" role="option" aria-selected="false">Olivo</div>
+    <div id="willow" role="option" aria-selected="false">Sauce</div>
+</div>
+<img tabindex="0" alt="Mapa del estuario" width="50" height="35"
+     src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+<img aria-hidden="true" alt="" title="Adorno oculto" width="50" height="35"
+     src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+<button>Salir del recorrido</button>
+<script>
+const list = document.querySelector('[role=listbox]');
+const options = [...list.children];
+let active = 0;
+
+// Actualiza el descendiente mientras el foco del teclado sigue en la lista.
+list.addEventListener("keydown", event => {
+    if (event.key !== "ArrowDown") return;
+    event.preventDefault();
+    options[active].setAttribute("aria-selected", "false");
+    active = (active + 1) % options.length;
+    list.setAttribute("aria-activedescendant", options[active].id);
+    options[active].setAttribute("aria-selected", "true");
+});
+window.addEventListener("load", () => list.focus());
+</script>
+</html>

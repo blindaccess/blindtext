@@ -1,0 +1,162 @@
+//! The `PipeWire` callback receiver: the audio processor plus its counters and the
+//! first-delivered-frame and first-audible-frame marks.
+//!
+//! Counts how many samples left the ring toward the `PipeWire` buffer. It is the proof that the
+//! written audio reached the callback; it says nothing about what happens later in the graph. The
+//! counters are atomic and the mark uses its own ring: the callback does not block or reserve. If
+//! the loop was waiting for room in the ring, the processor wakes it (`procesar_y_avisar`).
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use application_layer::RecordLatency;
+
+use super::registration::RecordInRing;
+use ffi_pipewire::ProcessAudio;
+use infrastructure_audio::ProcessorAudio;
+
+use super::assembly::{BLOCK_AUDIO, MAXIMUM_FRAMES};
+use super::audio_counters::CountersAudio;
+use super::cut_stages::StageCutoff;
+use super::frame_state::{Copied, MarkFrame};
+use super::input_entry::NoticeCutoff;
+use super::startup_trace::AudioStartupProbe;
+
+/// The mark of the first frame that no longer delivers the cut phrase. The callback writes it in
+/// its own ring and its cause is that of the cut the input thread announced.
+pub struct CutoffFrame {
+    pub notice: Arc<NoticeCutoff>,
+    pub output_writer: RecordInRing,
+    pub base: Instant,
+}
+
+impl CutoffFrame {
+    /// Marks the pending cut if the generation changed in this call. Does not reserve.
+    fn stamp(&mut self) {
+        let Some(cause) = self.notice.record() else {
+            return;
+        };
+        let nanos = u64::try_from(self.base.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.output_writer
+            .stamp(StageCutoff::FirstFrameAfterCutoff.number(), cause, nanos);
+    }
+}
+
+/// The audio processor with its counters and the first-frame marks.
+pub struct ReceiverAudio {
+    processor: ProcessorAudio<BLOCK_AUDIO>,
+    /// Mono samples of this callback; the flow is interleaved stereo and they are split between the
+    /// two channels. Fixed buffer: the callback does not reserve.
+    mono: [f32; MAXIMUM_FRAMES],
+    counters: Arc<CountersAudio>,
+    frame_state: MarkFrame,
+    /// The previous callback copied current samples.
+    previous_with_data: bool,
+    /// The first-frame mark after a per-key cut, if there is an input thread.
+    cutoff: Option<CutoffFrame>,
+    startup_probe: Option<AudioStartupProbe>,
+}
+
+impl ReceiverAudio {
+    /// Wraps the processor and also returns the counters, to read them from outside the callback.
+    #[must_use]
+    pub fn new_item(
+        processor: ProcessorAudio<BLOCK_AUDIO>,
+        frame_state: MarkFrame,
+        cutoff: Option<CutoffFrame>,
+    ) -> (Self, Arc<CountersAudio>) {
+        let counters = Arc::new(CountersAudio::new_entries());
+        let receiver = Self {
+            processor,
+            mono: [0.0; MAXIMUM_FRAMES],
+            counters: Arc::clone(&counters),
+            frame_state,
+            previous_with_data: false,
+            cutoff,
+            startup_probe: None,
+        };
+        (receiver, counters)
+    }
+
+    // Enable the first-callback mark for a measured startup.
+    #[must_use]
+    pub(super) fn with_startup_probe(mut self, probe: Option<AudioStartupProbe>) -> Self {
+        self.startup_probe = probe;
+        self
+    }
+}
+
+impl ProcessAudio for ReceiverAudio {
+    /// Two channels: the flow declares FL and FR and each mono sample goes to both.
+    fn channels(&self) -> u8 {
+        2
+    }
+
+    fn is_cut(&self) -> bool {
+        self.processor.is_cut()
+    }
+
+    fn execute_processing(&mut self, output_result: &mut [f32]) {
+        // The frames are half the samples; what does not fit in the buffer is discarded here.
+        let pictures = (output_result.len() / 2).min(MAXIMUM_FRAMES);
+        let Self {
+            processor,
+            counters,
+            frame_state,
+            previous_with_data,
+            cutoff,
+            mono,
+            startup_probe,
+        } = self;
+        if let Some(probe) = startup_probe {
+            probe.mark();
+        }
+        let expected_items = frame_state.expected_items();
+        let expected_echo = frame_state.expected_echo();
+        let expected_text = frame_state.expected_text();
+        let summary = processor.process_and_notify(&mut mono[..pictures]);
+        let copied_value = Copied {
+            samples: summary.copied_items,
+            first_no_null: summary.first_no_null,
+        };
+        frame_state.copied_value(expected_items, expected_echo, expected_text, copied_value);
+        if summary.generation_changed
+            && let Some(cutoff) = cutoff.as_mut()
+        {
+            cutoff.stamp();
+        }
+        counters.note(pictures, summary, *previous_with_data);
+        *previous_with_data = summary.copied_items > 0;
+        distribute_in_stereo(&mono[..pictures], output_result);
+    }
+}
+
+/// Distributes each mono sample to the two channels of the interleaved buffer: the voice comes out
+/// of the left ear and of the right (f09.001).
+fn distribute_in_stereo(mono: &[f32], output_result: &mut [f32]) {
+    for (item_index, demonstration) in mono.iter().enumerate() {
+        if let Some(couple) = output_result.get_mut(2 * item_index..2 * item_index + 2) {
+            couple[0] = *demonstration;
+            couple[1] = *demonstration;
+        }
+    }
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::distribute_in_stereo;
+
+    #[test]
+    fn each_mono_sample_reaches_both_channels() {
+        let mut output_result = [0.0_f32; 6];
+        distribute_in_stereo(&[1.0, 2.0, 3.0], &mut output_result);
+        assert_eq!(output_result, [1.0, 1.0, 2.0, 2.0, 3.0, 3.0]);
+    }
+
+    #[test]
+    fn oversized_input_leaves_state_unchanged() {
+        let mut output_result = [9.0_f32; 4];
+        distribute_in_stereo(&[1.0, 2.0, 3.0], &mut output_result);
+        assert_eq!(output_result, [1.0, 1.0, 2.0, 2.0]);
+    }
+}

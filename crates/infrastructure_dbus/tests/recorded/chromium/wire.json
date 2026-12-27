@@ -1,0 +1,28 @@
+{
+  "provider": "chromium",
+  "profile": "insert",
+  "sender": ":1.5",
+  "root": "/org/a11y/atspi/accessible/root",
+  "messages": [
+    {
+      "file": "registration.dbus",
+      "bytes": 216,
+      "sha256": "0c546896a698646a8352af83df621b31fa8587b7e80de4c24faf1142c55884d8",
+      "interface": "org.a11y.atspi.Socket",
+      "member": "Embed",
+      "signature": "(so)",
+      "path": "/org/a11y/atspi/accessible/root",
+      "body": "((':1.5', objectpath '/org/a11y/atspi/accessible/root'),)"
+    },
+    {
+      "file": "focus.dbus",
+      "bytes": 184,
+      "sha256": "829e8ea28279ea5f43374768acfd153a6438216b63718bc8af2a0386d615b904",
+      "interface": "org.a11y.atspi.Event.Object",
+      "member": "StateChanged",
+      "signature": "siiva{sv}",
+      "path": "/org/a11y/atspi/accessible/239",
+      "body": "('focused', 1, 0, <0>, @a{sv} {})"
+    }
+  ]
+}

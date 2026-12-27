@@ -1,0 +1,43 @@
+# blindtext's dependency policy, see decisions d02 and d25.
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+# Strict: any warning, unmaintained crate or withdrawn version fails.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# compatibles con gpl-3.0-or-later
+allow = [
+  "GPL-3.0-or-later",
+  "MIT",
+  "Apache-2.0",
+  "Unicode-3.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+]
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies between our own crates (publish = false) are not wildcards.
+allow-wildcard-paths = true
+# Decision d02: no async runtime.
+deny = [
+  { crate = "tokio" },
+  { crate = "async-std" },
+  { crate = "smol" },
+  { crate = "async-io" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

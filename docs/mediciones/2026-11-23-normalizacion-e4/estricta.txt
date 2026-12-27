@@ -1,0 +1,15 @@
+Normalización: todos los percentiles están dentro de los topes.
+3 procesos, 1000 muestras calientes por frase y por proceso.
+Proceso 1, corrida-1.csv: primera llamada 10330 ns. Control vacío sin restar: p50 22 ns, p95 23 ns, p99 23 ns.
+Proceso 2, corrida-2.csv: primera llamada 10706 ns. Control vacío sin restar: p50 22 ns, p95 23 ns, p99 23 ns.
+Proceso 3, corrida-3.csv: primera llamada 8785 ns. Control vacío sin restar: p50 22 ns, p95 23 ns, p99 23 ns.
+bien: simple, p95: mediana 944 ns, procesos 925, 944, 1046 ns, tope E4 200000 ns, base 819 ns, tope histórico 1169 ns
+bien: simple, p99: mediana 1092 ns, procesos 1031, 1097, 1092 ns, tope E4 200000 ns, base 1005 ns, tope histórico 1355 ns
+bien: formatos, p95: mediana 1271 ns, procesos 1249, 1271, 1423 ns, tope E4 200000 ns, base 1243 ns, tope histórico 1593 ns
+bien: formatos, p99: mediana 1479 ns, procesos 1340, 1479, 1481 ns, tope E4 200000 ns, base 1539 ns, tope histórico 1889 ns
+bien: identificadores, p95: mediana 1307 ns, procesos 1278, 1307, 1465 ns, tope E4 200000 ns, base 1217 ns, tope histórico 1567 ns
+bien: identificadores, p99: mediana 1506 ns, procesos 1379, 1506, 1530 ns, tope E4 200000 ns, base 1493 ns, tope histórico 1843 ns
+bien: unidades, p95: mediana 394 ns, procesos 377, 394, 420 ns, tope E4 200000 ns, sin referencia histórica
+bien: unidades, p99: mediana 434 ns, procesos 429, 434, 434 ns, tope E4 200000 ns, sin referencia histórica
+bien: importes, p95: mediana 269 ns, procesos 255, 269, 287 ns, tope E4 200000 ns, sin referencia histórica
+bien: importes, p99: mediana 291 ns, procesos 281, 291, 296 ns, tope E4 200000 ns, sin referencia histórica

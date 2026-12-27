@@ -1,0 +1,156 @@
+# Cambios
+
+## 1.08.08
+
+- La terminal dice el espacio y la letra que se borra. Insert+Fin lee el renglón donde se escribe.
+- Corregidos 30 hallazgos de las últimas lecturas: contraseñas, pausa con Control, avisos e instaladores.
+- Los comentarios del código están en inglés.
+- El repositorio queda ordenado para publicarse: README nuevo, sin notas internas ni datos personales.
+
+## 1.08.07
+
+- Control calla la voz, y Control otra vez sigue desde ahí.
+- Se dicen las letras que un programa lento escribe tarde, y en orden si llegan juntas.
+- El menú de Cinnamon habla en los programas ya visitados. El instalador acepta Linux Mint 27.
+- `web-mode-notice` elige un tono, una palabra o nada al cambiar de modo en una página.
+
+## 1.08.00 a 1.08.06
+
+- Siete lecturas estrictas del código: contraseñas, silencios, textos vivos, teclado, voces e instaladores.
+- Las barras de direcciones dicen cada letra, y las selecciones de un correo se leen con su texto.
+
+## 1.07.00
+
+- Daniela usa una placa Intel, dice los textos largos por oraciones y arranca antes.
+- La velocidad se elige para todas las voces.
+
+## 1.02.00 a 1.06.00
+
+- Primer lector usable, páginas web, correo, VS Code, terminales, escritorios y RHVoice.
+
+## 1.01.96
+
+- Se leen importes con ARS, USD o EUR separados de la cantidad por espacios normales, NBSP o NNBSP.
+- El separador se conserva antes del nombre de moneda; signos, centavos, diccionarios y tipos de contenido mantienen su contrato anterior.
+
+## 1.01.95
+
+- Se leen cantidades con los símbolos exactos m², m³, m/s y km/h, también decimales con coma y separadores admitidos.
+- Se conservan la concordancia, los espacios y la prioridad de diccionarios y tipos de contenido del normalizador.
+
+## 1.01.94
+
+- Se leen cantidades decimales con coma y kg, g, km, m, cm o mm, contiguas o espaciadas.
+- Se conservan el signo y todos los dígitos fraccionarios, incluidos los ceros; la unidad concuerda con la magnitud completa y los diccionarios mantienen su prioridad.
+
+## 1.01.93
+
+- Se puede elegir explícitamente durante la preparación una voz compatible de español latinoamericano o inglés americano del catálogo.
+- La selección comprueba identidad, frecuencia y señal PCM antes de entregar el dueño; un error consume la preparación.
+- La recuperación conserva la voz elegida y los ajustes confirmados, incluido volumen cero.
+
+## 1.01.92
+
+- Se pueden consultar los valores reales de velocidad, tono y volumen de eSpeak durante la preparación o entre síntesis.
+- La instantánea conserva sus valores tras cambios y cierre; se distingue de los comandos validados y del estado confirmado de Rust.
+
+## 1.01.91
+
+- Se leen cantidades enteras con kg, g, km, m, cm y mm separadas por espacios normales, de no separación o de no separación estrechos.
+- Se conserva el separador exacto, la prioridad de los diccionarios y el tratamiento ordinario de formatos fuera de alcance.
+
+## 1.01.90
+
+- El catálogo de voces permite consultar etiquetas de idioma exactas conservando orden, repeticiones y prioridad.
+- Las coincidencias prestan los metadatos propietarios y siguen disponibles después del cierre del motor. La consulta no selecciona una voz.
+
+## 1.01.89
+
+- El proyecto y su generador de emojis usan Rust 1.100.0; el MSRV del workspace y de Clippy pasa a 1.100.
+- Se adaptan cinco expresiones de pruebas y ejemplos a los diagnósticos nuevos de Clippy, conservando sus comprobaciones.
+- El toolchain incluye el archivador LLVM requerido para comprobar los objetivos Linux desde la Mac.
+- Se conserva el compilador original de las mediciones históricas.
+
+## 1.01.88
+
+- La recuperación de eSpeak comprueba señal antes de reanudar anuncios y falla con causa tipada si los datos recargados producen silencio.
+- La comprobación usa ajustes temporales y conserva los confirmados del usuario, incluido volumen cero. Los fixtures distinguen las tres fases de PCM.
+
+## 1.01.87
+
+- La preparación de eSpeak descarta una muestra interna completa y rechaza PCM vacío, silencioso o fuera de límite antes de entregar el motor.
+- Los fallos de esta guardia conservan causa tipada y se clasifican como errores de construcción; los cambios posteriores de datos siguen fuera de cobertura.
+- Fixtures de fallos y deletreo distinguen preparación de anuncios. La duración del constructor se registra aparte del primer PCM con el backend calentado.
+
+## 1.01.86
+
+- Lectura de cantidades enteras con kg, g, km, m, cm y mm contiguos, con signos, apócope y concordancia.
+- Se conserva prioridad de diccionarios, contextos explícitos, estilo dígitos y errores de escritura; f15.005 continúa parcial.
+
+## 1.01.85
+
+- Catálogo de voces eSpeak durante la preparación, con metadatos copiados y consulta reutilizable después de cerrar el motor. F10.001 sigue parcial.
+- Filtro conservador para evitar segmentar palabras ordinarias sin candidatos de emoji; medición comparada guardada con salidas idénticas en tres casos.
+- Tres incumplimientos heredados retirados sin excepciones nuevas.
+
+## 1.01.84
+
+- Lectura de emojis en español con nombres CLDR 49 y corpus Emoji 18.0 fijados, incluidos tonos, familias, banderas y teclas.
+- Repetición de secuencias completas y conservación de candidatos desconocidos, diccionarios y direcciones.
+- Generación offline y cotejo del recorrido compilado contra los XML originales en verificar; reducción de deuda del normalizador.
+
+## 1.01.83
+
+- Carga completa de diccionarios por claves configuradas, con límites y errores que identifican el archivo global o el índice del perfil.
+- Selección explícita de índices preparados sin reservas durante el recorrido ensayado; candidatos de renovación separados de los datos vigentes.
+- f15.018 continúa parcial: falta identidad de aplicación y conexión productiva de la normalización.
+
+## 1.01.82
+
+- Deletreo ordinario y alfabeto fonético OACI mediante una sola orden cancelable, sin perder letras por capacidad de cola.
+- Catálogo validado y conservación de caracteres fuera del alfabeto; pruebas nativas y testigo de llamadas a eSpeak.
+- Síntesis compartida extraída en módulos pequeños y reducción de deuda congelada.
+
+## 1.01.81
+
+- Consolidación del inventario de 229 puntos acreditados y del estado de reanudación.
+- README y arquitectura actualizados al estándar global y a las mediciones controladas disponibles; el lector cotidiano sigue en desarrollo.
+
+## 1.01.80
+
+- Aprendizaje de teclas con captura confirmada, descripciones en español y conservación de los errores del corte.
+- Base de señales de terminación confinada al hilo, con pruebas de liberación sobre teclado virtual propio; helper productivo pendiente.
+- Comparación de latencia entre lectura directa y reinyección de dispositivos propios, con datos y validación independiente.
+
+## 1.01.79
+
+- Medición optimizada de orden de voz hasta primera muestra PCM no nula en el callback, con dos series independientes y datos crudos.
+- Evaluación Sonic sobre la biblioteca real y conservación del rango de velocidad existente.
+- Barreras de enlace/drenaje, controles de instrumentación y validación independiente de tiempos y percentiles. La métrica termina antes de queue_buffer y no representa salida audible.
+
+## 1.01.78
+
+- Motor XKB con mapa explícito, máscaras sin asumir Mod2 y compatibilidad de capitalización con biblioteca1.7.
+- Reemplazo completo por generación y rechazo de estado viejo/ajeno sin mutar el mapa vigente.
+- Sondas reales de grupos, reservas Rust y mapas us/es de GNOME privado. Distribución global activa aún pendiente.
+
+## 1.01.77
+
+- Comparación de eventos del monitor con la herramienta oficial de Orca en GNOME Wayland privado. Alcance: pulsación y liberación de a, código, símbolo y máscara; sin mapeo completo ni latencia.
+
+## 1.01.76
+
+- Detección pasiva de teclados y evaluación de alternativas EIS; ver decisión0030.
+
+## 1.01.75
+
+- Adopción incremental del estándar global en reemplazo de la skill de Rust, con topes, guías de cierre y trinquete de deuda.
+- Verificación con resultado explícito para compuertas salteadas.
+- Continuación del corte pasivo optativo, conservando la configuración apagada y los resultados de fallos parciales.
+
+## 1.01.74
+
+- Sincronización de estado evdev, regla de permisos opcional y diagnóstico del canal del proceso de captura.
+- La regla se entrega sin instalar y el diagnóstico del canal no inicia captura.
+
+El historial anterior se conserva en docs/coordinacion y docs/revisiones; este archivo no reconstruye retrospectivamente resultados no verificados.

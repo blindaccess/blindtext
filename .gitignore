@@ -1,0 +1,16 @@
+target/
+.DS_Store
+*.onnx
+*.onnx.json
+*.bin
+*.blob
+voces/
+modelos/
+cache/
+docs/mediciones/*.raw
+fuzz/artifacts/
+fuzz/corpus/
+
+# temporales de los harnesses python
+__pycache__/
+*.pyc

@@ -1,0 +1,179 @@
+//! Fixed-size text for building phrases without allocating memory (f11.031).
+//!
+//! [`TextoFijo`] stores bytes in an array of the size the type fixes. It is written with
+//! [`std::fmt::Write`], like a `String`, but never allocates: if the text does not fit, it copies
+//! up to the last character boundary that fits, marks `recortado` and returns `Ok`. The truncation
+//! is marked even if nothing fit. `clear` leaves the buffer empty and clears the mark.
+
+use std::fmt;
+
+/// Text buffer with fixed capacity of `N` bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TextFixed<const N: usize> {
+    bytes: [u8; N],
+    length: usize,
+    trimmed: bool,
+}
+
+impl<const N: usize> TextFixed<N> {
+    /// Empty buffer, with no allocation or costly initialization.
+    #[must_use]
+    pub const fn new_item() -> Self {
+        Self {
+            bytes: [0; N],
+            length: 0,
+            trimmed: false,
+        }
+    }
+
+    /// The text written so far; what did not fit in the buffer is not here.
+    ///
+    /// The bytes are always a valid UTF-8 prefix: only whole strings or prefixes that end at a
+    /// character boundary are copied.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        // The invariant holds when writing; if it were broken, empty is the only safe state.
+        std::str::from_utf8(&self.bytes[..self.length]).unwrap_or_default()
+    }
+
+    /// Empties the buffer and forgets the truncation.
+    pub fn clear(&mut self) {
+        self.length = 0;
+        self.trimmed = false;
+    }
+
+    /// bytes escritos.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.length
+    }
+
+    /// `true` if nothing was written.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.length == 0
+    }
+
+    /// `true` if some of what was attempted did not fit.
+    #[must_use]
+    pub const fn trimmed(&self) -> bool {
+        self.trimmed
+    }
+
+    /// Take out the last word of a text that did not fit, unless it is the only one.
+    pub fn drop_cut_word(&mut self) {
+        if !self.trimmed {
+            return;
+        }
+        self.length = whole_words(self.as_str()).len();
+    }
+}
+
+/// The start of a text up to its last whole word, or all of it if there is only one.
+#[must_use]
+pub fn whole_words(text: &str) -> &str {
+    text.rfind(char::is_whitespace)
+        .and_then(|end| text.get(..end))
+        .map(str::trim_end)
+        .filter(|kept| !kept.is_empty())
+        .unwrap_or(text)
+}
+
+impl<const N: usize> Default for TextFixed<N> {
+    fn default() -> Self {
+        Self::new_item()
+    }
+}
+
+impl<const N: usize> fmt::Write for TextFixed<N> {
+    fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
+        let free = N.saturating_sub(self.length);
+        if spoken_text.len() <= free {
+            self.bytes[self.length..self.length + spoken_text.len()]
+                .copy_from_slice(spoken_text.as_bytes());
+            self.length += spoken_text.len();
+            return Ok(());
+        }
+        // Does not fit whole: it copies the longest prefix that ends at a character boundary
+        let mut end_point = free.min(spoken_text.len());
+        while !spoken_text.is_char_boundary(end_point) {
+            end_point -= 1;
+        }
+        self.bytes[self.length..self.length + end_point]
+            .copy_from_slice(&spoken_text.as_bytes()[..end_point]);
+        self.length += end_point;
+        self.trimmed = true;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use std::fmt::Write as _;
+
+    use super::TextFixed;
+
+    #[test]
+    fn a_text_that_does_not_fit_ends_in_a_whole_word() {
+        for (written, kept) in [
+            ("uno dos", "uno dos"),
+            ("uno dos tres", "uno dos"),
+            ("uno  dostres", "uno"),
+            ("unodostres", "unodostr"),
+            (" unodostres", " unodost"),
+        ] {
+            let mut text = TextFixed::<8>::new_item();
+            text.write_str(written).unwrap();
+            text.drop_cut_word();
+            assert_eq!(text.as_str(), kept);
+        }
+    }
+
+    #[test]
+    fn writes_text_that_exactly_fits() {
+        let mut spoken_text = TextFixed::<4>::new_item();
+        spoken_text.write_str("año").unwrap();
+        assert_eq!(spoken_text.as_str(), "año");
+        assert_eq!(spoken_text.len(), 4);
+        assert!(!spoken_text.trimmed());
+        assert!(!spoken_text.is_empty());
+    }
+
+    #[test]
+    fn copies_through_last_fitting_multibyte_character() {
+        let mut spoken_text = TextFixed::<3>::new_item();
+        spoken_text.write_str("año").unwrap();
+        assert_eq!(spoken_text.as_str(), "añ");
+        assert!(spoken_text.trimmed());
+        // A two-byte character does not fit in the two bytes left
+        let mut precise = TextFixed::<3>::new_item();
+        precise.write_str("aé").unwrap();
+        assert_eq!(precise.as_str(), "aé");
+        assert!(!precise.trimmed());
+    }
+
+    #[test]
+    fn marks_trim_even_when_nothing_fits() {
+        let mut spoken_text = TextFixed::<1>::new_item();
+        spoken_text.write_str("ñ").unwrap();
+        assert_eq!(spoken_text.as_str(), "");
+        assert!(spoken_text.is_empty());
+        assert!(spoken_text.trimmed());
+    }
+
+    #[test]
+    fn multiple_writes_and_clear_reset_marker() {
+        let mut spoken_text = TextFixed::<6>::new_item();
+        spoken_text.write_str("ab").unwrap();
+        spoken_text.write_str("cde").unwrap();
+        spoken_text.write_str("fg").unwrap();
+        assert_eq!(spoken_text.as_str(), "abcdef");
+        assert!(spoken_text.trimmed());
+        spoken_text.clear();
+        assert!(spoken_text.is_empty());
+        assert!(!spoken_text.trimmed());
+        spoken_text.write_str("ok").unwrap();
+        assert_eq!(spoken_text.as_str(), "ok");
+    }
+}

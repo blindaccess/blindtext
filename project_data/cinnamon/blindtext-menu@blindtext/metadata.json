@@ -1,0 +1,7 @@
+{
+  "uuid": "blindtext-menu@blindtext",
+  "name": "Speaking menu for screen readers",
+  "description": "Makes the menu of Cinnamon tell a screen reader about every program, also the ones already visited.",
+  "version": "1.0",
+  "cinnamon-version": ["6.4"]
+}

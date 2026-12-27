@@ -1,0 +1,13 @@
+# 0048: cuatro símbolos compuestos exactos de unidad
+
+Escala: ampliación pequeña de f15.005 sobre decisiones0040/0044/0047. El lector debe poder nombrar superficies, volúmenes y velocidades comunes sin interpretar expresiones matemáticas arbitrarias.
+
+Se añaden solo m², m³, m/s y km/h: metro cuadrado, metro cúbico, metro por segundo y kilómetro por hora, con sus plurales. Son símbolos completos exactos; no construir un parser de productos/cocientes o de exponentes. El [NIST, capítulo6](https://www.nist.gov/pml/special-publication-811/nist-guide-si-chapter-6-rules-and-style-conventions-printing-and-using) describe cocientes y potencias de unidades; [capítulo5](https://www.nist.gov/pml/special-publication-811/nist-guide-si-chapter-5-units-outside-si) identifica h como símbolo de hora. La pronunciación española es política de Blindtext, no una traducción normativa de esa guía.
+
+Reutilizar cantidad validada, signo, entero hasta i64::MAX, fracción ASCII con coma y ceros conservados, concordancia y separadores U+0020/U+00A0/U+202F. 1m² se lee «un metro cuadrado»;21m³ «veintiún metros cúbicos»;1,50 m/s «uno coma cinco cero metros por segundo»;1,00km/h «uno coma cero cero kilómetro por hora». No convertir medidas ni redondear. Mantener el «de» de múltiplos enteros de millón y el cardinal aislado antes de coma.
+
+Los diccionarios de cualquiera de los tokens preceden al reconocimiento. Digitos y contenido Ruta/Correo/Url no expanden estas unidades. En Texto, una cantidad y uno de esos símbolos exactos son el formato explícito, aunque contengan una barra; no detectar automáticamente rutas ni interpretar subcadenas de ellas. Sufijos/prefijos extra, otras mayúsculas, espacios dentro del símbolo, m2/m^2, otras potencias/denominadores/unidades continúan por el recorrido ordinario. La protección de direcciones con barra impide segmentar emojis allí:1m/s😀 no se reconoce como unidad completa;1m²😀 conserva el recorrido previo de fragmentos con emoji. No ampliar esa frontera en esta tanda.
+
+El nuevo catálogo se separa en un helper acotado para conservar CC10 sin modificar los seis símbolos anteriores. No reservas Rust nuevas, validación completa antes de escribir y primer error del escritor propagado con posible prefijo parcial. Pruebas públicas y de reservas; comparar el costo de oraciones habituales antes de integrar. No se acredita comprensión humana, audio o latencia del lector.
+
+F15.005 sigue parcial por otros compuestos y formatos monetarios generales; no sumar un punto por ampliar el subconjunto. Revertir retirando el helper/fallback de los cuatro símbolos y sus pruebas/contrato, sin tocar datos del usuario ni reglas de cantidades.

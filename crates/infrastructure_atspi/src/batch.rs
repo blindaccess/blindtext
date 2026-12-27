@@ -1,0 +1,400 @@
+//! The focus batch: what is asked of an object and how each reply is saved in the mirror.
+//!
+//! Everything that arrives is untrusted: an unexpected type or a truncated body gives an error and
+//! the datum stays as it was, stale.
+
+use infrastructure_dbus::{Amount, ErrorCable, MessageText};
+use thiserror::Error;
+
+use crate::generated::constants::{
+    INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE, INTERFACE_ORG_A11Y_ATSPI_ACTION,
+    INTERFACE_ORG_A11Y_ATSPI_HYPERLINK, INTERFACE_ORG_A11Y_ATSPI_HYPERTEXT,
+    INTERFACE_ORG_A11Y_ATSPI_VALUE, METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_ATTRIBUTES,
+    METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_INDEX_IN_PARENT,
+    METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_INTERFACES,
+    METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_RELATION_SET, METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_ROLE,
+    METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_STATE, METHOD_ORG_A11Y_ATSPI_ACTION_GET_ACTIONS,
+    METHOD_ORG_A11Y_ATSPI_HYPERLINK_GET_OBJECT, METHOD_ORG_A11Y_ATSPI_HYPERLINK_GET_URI,
+    METHOD_ORG_A11Y_ATSPI_HYPERTEXT_GET_LINK, PROPERTY_ORG_A11Y_ATSPI_VALUE_CURRENT_VALUE,
+};
+use crate::mirror::interfaces::Interfaces;
+use crate::mirror::{EditorObject, PlanQuery};
+use crate::responses::{apply_attributes, apply_property, apply_relations, apply_token};
+use crate::states::set_from_list;
+use crate::toolkit::ToolkitAdapter;
+
+mod arguments;
+mod collection;
+mod geometry;
+pub use arguments::ArgumentsBatch;
+pub use collection::{ArgumentsCollection, CollectionSearch};
+pub use geometry::ArgumentsGeometry;
+
+/// D-Bus properties interface.
+pub const INTERFACE_PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+
+/// Method of that interface that fetches a property by name.
+pub const METHOD_PROPERTIES_GET: &str = "Get";
+
+/// The `Accessible` properties that made up the `GetAll` record.
+pub const PROPERTY_NAME: &str = "Name";
+pub const PROPERTY_DESCRIPTION: &str = "Description";
+pub const PROPERTY_PARENT: &str = "Parent";
+pub const PROPERTY_CHILDREN: &str = "ChildCount";
+
+/// How the record of an object in the batch is requested (decision 0067).
+///
+/// `GetAll` brings name, description, parent and child count in a single request and is what is
+/// used with GTK, Gecko and Chromium. Debian's Qt 6.8 reads out of range in `GetAll` and the
+/// application crashes, so Qt and applications of unknown toolkit have each property requested with
+/// `Properties.Get`, in the same round and in parallel, as Orca does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModeToken {
+    /// A single `Properties.GetAll`.
+    GetAll,
+    /// Four `Properties.Get`, one per property.
+    PerProperties,
+}
+
+impl ModeToken {
+    /// Select the property mode for the declared toolkit.
+    #[must_use]
+    pub fn de_toolkit(toolkit: Option<&str>) -> Self {
+        ToolkitAdapter::from_toolkit_name(toolkit).property_mode()
+    }
+}
+
+/// Zero-based index of a Hypertext link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndexLink(i32);
+
+impl IndexLink {
+    #[must_use]
+    pub const fn new_item(input_value: i32) -> Option<Self> {
+        if input_value < 0 {
+            None
+        } else {
+            Some(Self(input_value))
+        }
+    }
+
+    // The link that comes after this one in the same text.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn following(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
+}
+
+/// One of the batch's questions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Query {
+    /// `Properties.GetAll` of `Accessible`: name, description, parent and child count.
+    EntryRecord,
+    /// `Properties.Get` of `Accessible.Name`, for applications that are not sent `GetAll` (decision
+    /// 0067).
+    TokenName,
+    /// `Properties.Get` de `Accessible.Description`.
+    TokenDescription,
+    /// `Properties.Get` de `Accessible.Parent`.
+    TokenParent,
+    /// `Properties.Get` de `Accessible.ChildCount`.
+    TokenChildren,
+    /// `Properties.Get` de `Value.CurrentValue`.
+    ValueCurrent,
+    Link(IndexLink),
+    FirstAnchor,
+    /// `Hyperlink.GetURI(0)`: the target of the link object.
+    Uri,
+    /// `Action.GetActions`: the name, description and shortcut of each action (f20.026).
+    Actions,
+    TableIndex,
+    Role,
+    States,
+    Interfaces,
+    Attributes,
+    Relations,
+}
+
+impl Query {
+    /// Interface of the method.
+    #[must_use]
+    pub const fn interface(self) -> &'static str {
+        match self {
+            Self::EntryRecord
+            | Self::TokenName
+            | Self::TokenDescription
+            | Self::TokenParent
+            | Self::TokenChildren
+            | Self::ValueCurrent => INTERFACE_PROPERTIES,
+            Self::Link(_) => INTERFACE_ORG_A11Y_ATSPI_HYPERTEXT,
+            Self::FirstAnchor | Self::Uri => INTERFACE_ORG_A11Y_ATSPI_HYPERLINK,
+            Self::Actions => INTERFACE_ORG_A11Y_ATSPI_ACTION,
+            _ => INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE,
+        }
+    }
+
+    /// Name of the method.
+    #[must_use]
+    pub const fn member(self) -> &'static str {
+        match self {
+            Self::EntryRecord => "GetAll",
+            Self::TokenName
+            | Self::TokenDescription
+            | Self::TokenParent
+            | Self::TokenChildren
+            | Self::ValueCurrent => METHOD_PROPERTIES_GET,
+            Self::Link(_) => METHOD_ORG_A11Y_ATSPI_HYPERTEXT_GET_LINK,
+            Self::FirstAnchor | Self::Uri | Self::Actions => self.hyperlink_member(),
+            Self::TableIndex => METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_INDEX_IN_PARENT,
+            Self::Role => METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_ROLE,
+            Self::States => METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_STATE,
+            Self::Interfaces => METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_INTERFACES,
+            Self::Attributes => METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_ATTRIBUTES,
+            Self::Relations => METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_RELATION_SET,
+        }
+    }
+
+    /// The method of `Hyperlink` (the object of the first anchor or the target) or of `Action`.
+    const fn hyperlink_member(self) -> &'static str {
+        match self {
+            Self::Uri => METHOD_ORG_A11Y_ATSPI_HYPERLINK_GET_URI,
+            Self::Actions => METHOD_ORG_A11Y_ATSPI_ACTION_GET_ACTIONS,
+            _ => METHOD_ORG_A11Y_ATSPI_HYPERLINK_GET_OBJECT,
+        }
+    }
+
+    /// Arguments of the method.
+    #[must_use]
+    pub const fn call_arguments(self) -> ArgumentsBatch<'static> {
+        match self {
+            Self::EntryRecord => ArgumentsBatch::AText(INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE),
+            Self::TokenName => {
+                ArgumentsBatch::TwoTexts(INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE, PROPERTY_NAME)
+            }
+            Self::TokenDescription => {
+                ArgumentsBatch::TwoTexts(INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE, PROPERTY_DESCRIPTION)
+            }
+            Self::TokenParent => {
+                ArgumentsBatch::TwoTexts(INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE, PROPERTY_PARENT)
+            }
+            Self::TokenChildren => {
+                ArgumentsBatch::TwoTexts(INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE, PROPERTY_CHILDREN)
+            }
+            Self::ValueCurrent => ArgumentsBatch::TwoTexts(
+                INTERFACE_ORG_A11Y_ATSPI_VALUE,
+                PROPERTY_ORG_A11Y_ATSPI_VALUE_CURRENT_VALUE,
+            ),
+            Self::Link(IndexLink(item_index)) => ArgumentsBatch::Integer(item_index),
+            Self::FirstAnchor | Self::Uri => ArgumentsBatch::Integer(0),
+            _ => ArgumentsBatch::NothingSelected,
+        }
+    }
+}
+
+/// Why a reply could not be saved.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+pub enum ErrorBatch {
+    #[error("respuesta mal formada: {0}")]
+    Cable(#[from] ErrorCable),
+    #[error("la respuesta no trae el tipo esperado")]
+    TypeUnexpected,
+}
+
+fn first_value<'a>(correspondence: &MessageText<'a>) -> Result<Amount<'a>, ErrorBatch> {
+    correspondence
+        .input_values()
+        .next()
+        .ok_or(ErrorBatch::TypeUnexpected)?
+        .map_err(ErrorBatch::from)
+}
+
+pub(crate) fn reference(input_value: Amount<'_>) -> Option<(&str, &str)> {
+    let Amount::Structure(mut data_fields) = input_value else {
+        return None;
+    };
+    let Some(Ok(Amount::StringValue(bus))) = data_fields.next() else {
+        return None;
+    };
+    let Some(Ok(Amount::DirectoryPath(file_path))) = data_fields.next() else {
+        return None;
+    };
+    Some((bus.spoken_text().ok()?, file_path.spoken_text()))
+}
+
+/// Saves to the mirror the reply of a query. `borrador` is the working buffer for packing
+/// attributes and relations.
+///
+/// # Errors
+/// The reply does not have the expected shape; the mirror stays as it was for that datum.
+pub fn apply_response(
+    search_query: Query,
+    correspondence: &MessageText<'_>,
+    editor: &mut EditorObject<'_>,
+    draft: &mut Vec<u8>,
+) -> Result<(), ErrorBatch> {
+    let input_value = first_value(correspondence)?;
+    if apply_property(search_query, &input_value, editor)? {
+        return Ok(());
+    }
+    match (search_query, input_value) {
+        (Query::Role, Amount::U32(role)) => editor.role(role),
+        (Query::TableIndex, Amount::I32(item_index)) => editor.item_index(item_index),
+        (Query::States, Amount::List(listing)) => {
+            editor.states(set_from_list(listing)?);
+        }
+        (Query::Interfaces, Amount::List(listing)) => {
+            let mut interfaces = Interfaces::default();
+            for element in listing {
+                let Amount::StringValue(object_name) = element? else {
+                    return Err(ErrorBatch::TypeUnexpected);
+                };
+                interfaces.add_to_end(object_name.spoken_text()?);
+            }
+            editor.interfaces(interfaces);
+        }
+        (Query::EntryRecord, Amount::Dictionary(entries)) => apply_token(entries, editor)?,
+        (Query::Attributes, Amount::Dictionary(entries)) => {
+            apply_attributes(&entries, editor, draft)?;
+        }
+        (Query::Relations, Amount::List(relations)) => {
+            apply_relations(relations, editor, draft)?;
+        }
+        _ => return Err(ErrorBatch::TypeUnexpected),
+    }
+    Ok(())
+}
+
+/// Queries that an object's plan may request: the record (which, with `Properties.Get`, is four
+/// requests), index, role, states, interfaces, attributes and relations. It is the cap of each
+/// batch task and does not grow.
+pub const QUERIES_OF_PLAN: usize = 10;
+
+/// Writes to `destino` the requests still missing according to the plan, one per flag, and returns
+/// how many there are. Does not allocate: the destination is lent by the caller.
+pub fn queries_of_plan(
+    plan: PlanQuery,
+    operation_mode: ModeToken,
+    destination: &mut [Query; QUERIES_OF_PLAN],
+) -> usize {
+    let mut quantity = 0;
+    let index_card: &[Query] = match operation_mode {
+        ModeToken::GetAll => &[Query::EntryRecord],
+        ModeToken::PerProperties => &[
+            Query::TokenName,
+            Query::TokenDescription,
+            Query::TokenParent,
+            Query::TokenChildren,
+        ],
+    };
+    if plan.index_card {
+        for search_query in index_card {
+            if let Some(gap) = destination.get_mut(quantity) {
+                *gap = *search_query;
+                quantity += 1;
+            }
+        }
+    }
+    for (does_missing, search_query) in [
+        (plan.item_index, Query::TableIndex),
+        (plan.role, Query::Role),
+        (plan.states, Query::States),
+        (plan.interfaces, Query::Interfaces),
+        (plan.attributes, Query::Attributes),
+        (plan.relations, Query::Relations),
+    ] {
+        if does_missing && let Some(gap) = destination.get_mut(quantity) {
+            *gap = search_query;
+            quantity += 1;
+        }
+    }
+    quantity
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::{ModeToken, QUERIES_OF_PLAN, Query, queries_of_plan};
+    use crate::mirror::PlanQuery;
+
+    fn only_token() -> PlanQuery {
+        PlanQuery {
+            index_card: true,
+            ..PlanQuery::default()
+        }
+    }
+
+    fn plan_of_mode(operation_mode: ModeToken) -> Vec<Query> {
+        let mut destination = [Query::TableIndex; QUERIES_OF_PLAN];
+        let quantity = queries_of_plan(only_token(), operation_mode, &mut destination);
+        destination[..quantity].to_vec()
+    }
+
+    #[test]
+    fn unknown_toolkit_and_qt_do_not_receive_get_all() {
+        assert_eq!(ModeToken::de_toolkit(None), ModeToken::PerProperties);
+        for object_name in ["Qt", "Qt5", "qt", "QT"] {
+            assert_eq!(
+                ModeToken::de_toolkit(Some(object_name)),
+                ModeToken::PerProperties,
+                "{object_name}"
+            );
+        }
+        // The rest keeps with a single request.
+        for object_name in ["gtk", "Gecko", "Chromium", "atspi", "工具"] {
+            assert_eq!(
+                ModeToken::de_toolkit(Some(object_name)),
+                ModeToken::GetAll,
+                "{object_name}"
+            );
+        }
+    }
+
+    #[test]
+    fn property_handle_uses_four_requests_and_one_get_all() {
+        assert_eq!(plan_of_mode(ModeToken::GetAll), vec![Query::EntryRecord]);
+        assert_eq!(
+            plan_of_mode(ModeToken::PerProperties),
+            vec![
+                Query::TokenName,
+                Query::TokenDescription,
+                Query::TokenParent,
+                Query::TokenChildren,
+            ]
+        );
+    }
+
+    #[test]
+    fn four_properties_use_properties_get_with_two_arguments() {
+        for (search_query, property) in [
+            (Query::TokenName, "Name"),
+            (Query::TokenDescription, "Description"),
+            (Query::TokenParent, "Parent"),
+            (Query::TokenChildren, "ChildCount"),
+        ] {
+            assert_eq!(search_query.member(), "Get", "{property}");
+            assert_eq!(search_query.interface(), super::INTERFACE_PROPERTIES);
+            assert_eq!(
+                search_query.call_arguments(),
+                super::ArgumentsBatch::TwoTexts(
+                    super::INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE,
+                    property
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn entire_plan_fits_within_task_limit() {
+        let plan = PlanQuery {
+            index_card: true,
+            item_index: true,
+            role: true,
+            states: true,
+            interfaces: true,
+            attributes: true,
+            relations: true,
+        };
+        let mut destination = [Query::TableIndex; QUERIES_OF_PLAN];
+        let quantity = queries_of_plan(plan, ModeToken::PerProperties, &mut destination);
+        assert_eq!(quantity, QUERIES_OF_PLAN);
+    }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "infrastructure_config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+ffi_linux = { path = "../ffi_linux" }
+tempfile = "3.27.0"
+thiserror.workspace = true
+toml_edit.workspace = true

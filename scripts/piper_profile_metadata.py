@@ -1,0 +1,77 @@
+"""Identify the production CPU configuration without recording private machine data."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+
+from openvino_devices import openvino_devices
+
+
+VOICE_NAME = "es_AR-daniela-high"
+CPU_THREADS = 2
+# Longest segment and margin in frames, and the usual duration of the audio.
+DECODER_PROFILE = "128,13,100"
+
+
+# Use the voice package's existing layout for both metadata and inference.
+def voice_model_files(voice):
+    return (
+        voice / f"{VOICE_NAME}.onnx.json",
+        voice / "transmision" / f"{VOICE_NAME}.encoder.onnx",
+        voice / "transmision" / f"{VOICE_NAME}.decoder.onnx",
+    )
+
+
+# Identify model and runtime revisions by content, independently of path names.
+def file_identity(paths):
+    digests = []
+    for path in paths:
+        with path.open("rb") as stream:
+            digests.append(hashlib.file_digest(stream, "sha256").hexdigest())
+    return hashlib.sha256("\n".join(digests).encode()).hexdigest()
+
+
+# Record processor capabilities while ignoring serial, hostname and user data.
+def machine_identity():
+    attributes = [platform.system(), platform.machine(), platform.release(), platform.processor()]
+    attributes.append(str(os.cpu_count()))
+    if hasattr(os, "sched_getaffinity"):
+        attributes.append(str(sorted(os.sched_getaffinity(0))))
+    if platform.system() == "Linux":
+        fields = {"vendor_id", "cpu family", "model", "model name", "stepping", "flags", "Features"}
+        cpu_info = Path("/proc/cpuinfo").read_text(encoding="utf-8")
+        attributes.extend(sorted({
+            line.strip() for line in cpu_info.splitlines() if line.partition(":")[0].strip() in fields
+        }))
+    return hashlib.sha256("\n".join(attributes).encode()).hexdigest()
+
+
+# List the processor and, with the plugin, each OpenVINO device of this machine.
+def candidate_rows(args):
+    rows = [("cpu", "cpu", "native", file_identity((args.runtime,)))]
+    if args.openvino is not None:
+        runtime = file_identity((args.runtime, args.openvino))
+        rows.extend((name, device, driver, runtime) for name, device, driver in openvino_devices())
+    return [dict(zip(("id", "device", "driver", "runtime"), row), threads=CPU_THREADS) for row in rows]
+
+
+# Write the identifiers and one table for each candidate.
+def format_metadata(fields, rows):
+    lines = [f"{key} = {json.dumps(value)}" for key, value in fields.items()]
+    for row in rows:
+        lines.extend(["", "[[candidates]]", *(f"{key} = {json.dumps(value)}" for key, value in row.items())])
+    return "\n".join(lines) + "\n"
+
+
+# Describe the settings that the reader uses for Daniela on each device.
+def production_metadata(args):
+    protocol = f"{file_identity((args.benchmark_executable,))}:{args.repetitions}:{CPU_THREADS}:{DECODER_PROFILE}"
+    fields = {
+        "voice": VOICE_NAME,
+        "model": file_identity(voice_model_files(args.voice_directory)),
+        "machine": machine_identity(),
+        "benchmark": hashlib.sha256(protocol.encode()).hexdigest(),
+    }
+    return format_metadata(fields, candidate_rows(args))

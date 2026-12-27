@@ -1,0 +1,210 @@
+//! Reads the focus's text selection: how many there are, the range of the first, and its text.
+
+use std::error::Error;
+use std::time::Instant;
+
+use domain::{TextFixed, whole_words};
+use infrastructure_atspi::input_event::ReferenceObject;
+use infrastructure_atspi::service::{
+    QuerySelectionText, RequestSelectionText, SelectionDifference, ServiceMirror,
+    StateSelectionText,
+};
+use messages::language::SessionLanguage;
+use messages::selection_text::{CurrentSelection, write_selection_current};
+
+use super::super::{CAPACITY_TEXT, ReaderLoop};
+
+/// the selected text requested from the bus, in three steps, and the cause of the request.
+pub(in super::super) struct SelectionRequest {
+    request: RequestSelectionText,
+    text: TextFixed<1024>,
+    /// Characters of the range that the focus gave.
+    quantity: usize,
+    focus: Option<domain::ObjectId>,
+    cause: Option<u32>,
+}
+
+impl SelectionRequest {
+    pub(in super::super) fn new_item() -> Self {
+        Self {
+            request: RequestSelectionText::new_item(),
+            text: TextFixed::new_item(),
+            quantity: 0,
+            focus: None,
+            cause: None,
+        }
+    }
+
+    // When its reading ends, if it goes through objects.
+    pub(in super::super) fn deadline(&self) -> Option<Instant> {
+        self.request.deadline()
+    }
+
+    // Leave the question without an answer.
+    pub(super) fn cancel(&mut self, service: &mut ServiceMirror) {
+        if self.cause.take().is_some() {
+            service.cancel_selection_text(&mut self.request);
+        }
+    }
+}
+
+impl ReaderLoop {
+    /// requests how many selections the focus text has (f20.006).
+    pub(super) fn say_selection_current(&mut self) -> Result<(), Box<dyn Error>> {
+        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let Some(focus) = self.focus_for_selection() else {
+            return self.say_selection_without_text(cause, CurrentSelection::Nothing);
+        };
+        if !self.ask_selection(QuerySelectionText::Quantity) {
+            return self.say_selection_without_text(cause, CurrentSelection::Unavailable);
+        }
+        self.commands.selection.focus = Some(focus);
+        self.commands.selection.cause = Some(cause);
+        Ok(())
+    }
+
+    /// sends one step of the request to the focused object; `false` if it could not be sent.
+    fn ask_selection(&mut self, search_query: QuerySelectionText) -> bool {
+        let accessible_object = ReferenceObject {
+            sender: self.bus.as_str(),
+            file_path: self.file_path.as_str(),
+        };
+        let request = &mut self.commands.selection.request;
+        self.live
+            .service()
+            .start_selection_text(request, accessible_object, search_query)
+            .is_ok()
+    }
+
+    /// collects each step without blocking and says the selection when it finishes.
+    pub(super) fn advance_selection_current(&mut self) -> Result<(), Box<dyn Error>> {
+        let Some(cause) = self.commands.selection.cause else {
+            return Ok(());
+        };
+        // Drop replies after focus changes.
+        if self.focus_for_selection() != self.commands.selection.focus {
+            self.commands.selection.cancel(self.live.service());
+            return Ok(());
+        }
+        let pending = &mut self.commands.selection;
+        let state = self
+            .live
+            .service()
+            .advance_selection_text(&mut pending.request, &mut pending.text);
+        let step = match state {
+            Ok(StateSelectionText::InProgress) => return Ok(()),
+            Ok(state) => pending.next_step(&state),
+            Err(_) => Step::Say(CurrentSelection::Unavailable),
+        };
+        let search_query = match step {
+            Step::Ask(search_query) => search_query,
+            Step::Say(selection) => {
+                write_what_fits(&mut self.phrase, selection, self.voice.language());
+                self.commands.selection.cause = None;
+                return self.say_response_command(cause);
+            }
+        };
+        if self.ask_selection(search_query) {
+            return Ok(());
+        }
+        self.commands.selection.cause = None;
+        self.say_selection_without_text(cause, CurrentSelection::Unavailable)
+    }
+
+    fn say_selection_without_text(
+        &mut self,
+        cause: u32,
+        selection: CurrentSelection<'_>,
+    ) -> Result<(), Box<dyn Error>> {
+        write_what_fits(&mut self.phrase, selection, self.voice.language());
+        self.say_response_command(cause)
+    }
+}
+
+// Write the selection. Numbers grow as words, so what does not fit is shortened, and says so.
+fn write_what_fits(
+    phrase: &mut TextFixed<CAPACITY_TEXT>,
+    mut selection: CurrentSelection<'_>,
+    language: SessionLanguage,
+) {
+    loop {
+        phrase.clear();
+        // the fixed buffer never returns an error
+        let _ = write_selection_current(phrase, selection, language);
+        let CurrentSelection::Text {
+            content, shortened, ..
+        } = &mut selection
+        else {
+            return;
+        };
+        let half = whole_words(&content[..content.floor_char_boundary(content.len() / 2)]);
+        if !phrase.trimmed() || half.is_empty() {
+            return;
+        }
+        (*content, *shortened) = (half, true);
+    }
+}
+
+/// What to do with an answer: ask for the rest or say what is known.
+enum Step<'a> {
+    Ask(QuerySelectionText),
+    Say(CurrentSelection<'a>),
+}
+
+impl SelectionRequest {
+    // An answer that is missing or incomplete is never told as if nothing was selected.
+    fn next_step(&mut self, state: &StateSelectionText) -> Step<'_> {
+        match *state {
+            StateSelectionText::Quantity(0) => Step::Say(CurrentSelection::Nothing),
+            StateSelectionText::Quantity(1) => Step::Ask(QuerySelectionText::FirstRange),
+            StateSelectionText::Quantity(quantity) => {
+                Step::Say(CurrentSelection::Several(quantity))
+            }
+            StateSelectionText::ValueRange(range) => {
+                self.quantity = range.sequence_length();
+                Step::Ask(QuerySelectionText::Selected {
+                    asked: range,
+                    whole: range,
+                })
+            }
+            StateSelectionText::Content => Step::Say(self.content()),
+            _ => Step::Say(CurrentSelection::Unavailable),
+        }
+    }
+
+    // The text that was read, unless the selection goes through too many objects.
+    fn content(&self) -> CurrentSelection<'_> {
+        let quantity = match self.request.difference() {
+            Some(SelectionDifference::TooLong) => return CurrentSelection::TooLong,
+            Some(SelectionDifference::Characters { added, .. }) => added,
+            None => self.quantity,
+        };
+        CurrentSelection::Text {
+            content: self.text.as_str(),
+            quantity,
+            shortened: self.text.trimmed() || self.request.is_short(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::*;
+
+    // Many numbers do not fit once they are words: the phrase then says that it was shortened.
+    #[test]
+    fn a_selection_that_does_not_fit_says_so() {
+        let mut phrase = TextFixed::new_item();
+        let numbers = "999 ".repeat(200);
+        for (content, fits) in [("999 y 5", true), (numbers.as_str(), false)] {
+            let selection = CurrentSelection::Text {
+                content,
+                quantity: content.len(),
+                shortened: false,
+            };
+            write_what_fits(&mut phrase, selection, SessionLanguage::Spanish);
+            assert!(!phrase.trimmed());
+            assert_eq!(phrase.as_str().ends_with("recortado."), !fits, "{fits}");
+        }
+    }
+}

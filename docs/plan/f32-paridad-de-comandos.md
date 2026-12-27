@@ -1,0 +1,242 @@
+# f32: paridad de comandos
+
+objetivo: cada comando de orca existe en blindtext, con el mismo atajo por defecto.
+
+crates: `aplicacion`, `presentacion`.
+
+depende de: f21, f28, f29, f30.
+
+terminado cuando: cada comando se probó a mano con el usuario y tiene prueba automática.
+
+cantidad de puntos: 228.
+
+## puntos
+
+- f32.001: paridad de acciones, comando `show_actions_list`: mostrar la lista de acciones del objeto.
+- f32.002: paridad de braille, comando `panBrailleLeftHandler`: desplazar la línea braille a la izquierda.
+- f32.003: paridad de braille, comando `panBrailleRightHandler`: desplazar la línea braille a la derecha.
+- f32.004: paridad de braille, comando `contractedBrailleHandler`: alternar braille contraído.
+- f32.005: paridad de braille, comando `toggle_braille_monitor`: alternar el monitor braille.
+- f32.006: paridad de navegación con cursor, comando `toggle_enabled`: alternar la navegación con cursor.
+- f32.007: paridad de navegación con cursor, comando `next_character`: ir al carácter siguiente.
+- f32.008: paridad de navegación con cursor, comando `previous_character`: ir al carácter anterior.
+- f32.009: paridad de navegación con cursor, comando `next_word`: ir a la palabra siguiente.
+- f32.010: paridad de navegación con cursor, comando `previous_word`: ir a la palabra anterior.
+- f32.011: paridad de navegación con cursor, comando `next_line`: ir a la línea siguiente.
+- f32.012: paridad de navegación con cursor, comando `previous_line`: ir a la línea anterior.
+- f32.013: paridad de navegación con cursor, comando `start_of_file`: ir al inicio del documento.
+- f32.014: paridad de navegación con cursor, comando `end_of_file`: ir al final del documento.
+- f32.015: paridad de navegación con cursor, comando `start_of_line`: ir al inicio de la línea.
+- f32.016: paridad de navegación con cursor, comando `end_of_line`: ir al final de la línea.
+- f32.017: paridad de navegación con cursor, comando `toggle_layout_mode`: alternar el modo de diseño.
+- f32.018: paridad de navegación con cursor, comando `select_next_character`: seleccionar el carácter siguiente.
+- f32.019: paridad de navegación con cursor, comando `select_previous_character`: seleccionar el carácter anterior.
+- f32.020: paridad de navegación con cursor, comando `select_next_word`: seleccionar la palabra siguiente.
+- f32.021: paridad de navegación con cursor, comando `select_previous_word`: seleccionar la palabra anterior.
+- f32.022: paridad de navegación con cursor, comando `select_next_line`: seleccionar la línea siguiente.
+- f32.023: paridad de navegación con cursor, comando `select_previous_line`: seleccionar la línea anterior.
+- f32.024: paridad de navegación con cursor, comando `select_start_of_file`: seleccionar hasta el inicio del documento.
+- f32.025: paridad de navegación con cursor, comando `select_end_of_file`: seleccionar hasta el final del documento.
+- f32.026: paridad de navegación con cursor, comando `select_start_of_line`: seleccionar hasta el inicio de la línea.
+- f32.027: paridad de navegación con cursor, comando `select_end_of_line`: seleccionar hasta el final de la línea.
+- f32.028: paridad de chat, comando `chat_toggle_room_name_prefix`: alternar el nombre de sala antes de cada mensaje.
+- f32.029: paridad de chat, comando `chat_toggle_buddy_typing`: alternar el aviso de que alguien escribe.
+- f32.030: paridad de chat, comando `chat_toggle_message_histories`: alternar historiales por sala.
+- f32.031: paridad de chat, comando `chat_previous_message`: leer el mensaje de chat anterior.
+- f32.032: paridad de chat, comando `chat_next_message`: leer el mensaje de chat siguiente.
+- f32.033: paridad de portapapeles, comando `present_clipboard_contents`: leer el contenido del portapapeles.
+- f32.034: paridad de gestor de comandos, comando `toggle_keyboard_layout`: alternar distribución de escritorio y de portátil.
+- f32.035: paridad de depuración, comando `cycleDebugLevelHandler`: cambiar el nivel de depuración.
+- f32.036: paridad de depuración, comando `clear_atspi_app_cache`: vaciar la caché de la aplicación.
+- f32.037: paridad de documentos, comando `toggle_presentation_mode`: alternar modo navegación y modo foco.
+- f32.038: paridad de documentos, comando `enable_sticky_focus_mode`: fijar el modo foco.
+- f32.039: paridad de documentos, comando `enable_sticky_browse_mode`: fijar el modo navegación.
+- f32.040: paridad de búsqueda, comando `findHandler`: abrir la búsqueda.
+- f32.041: paridad de búsqueda, comando `findNextHandler`: buscar siguiente.
+- f32.042: paridad de búsqueda, comando `findPreviousHandler`: buscar anterior.
+- f32.043: paridad de revisión plana, comando `toggleFlatReviewModeHandler`: alternar la revisión plana.
+- f32.044: paridad de revisión plana, comando `reviewHomeHandler`: revisión: ir arriba a la izquierda.
+- f32.045: paridad de revisión plana, comando `reviewEndHandler`: revisión: ir abajo a la derecha.
+- f32.046: paridad de revisión plana, comando `reviewBottomLeftHandler`: revisión: ir abajo a la izquierda.
+- f32.047: paridad de revisión plana, comando `reviewPreviousLineHandler`: revisión: línea anterior.
+- f32.048: paridad de revisión plana, comando `reviewCurrentLineHandler`: revisión: leer línea actual.
+- f32.049: paridad de revisión plana, comando `reviewNextLineHandler`: revisión: línea siguiente.
+- f32.050: paridad de revisión plana, comando `reviewSpellCurrentLineHandler`: revisión: deletrear la línea.
+- f32.051: paridad de revisión plana, comando `reviewPhoneticCurrentLineHandler`: revisión: deletrear la línea con alfabeto fonético.
+- f32.052: paridad de revisión plana, comando `reviewEndOfLineHandler`: revisión: ir al final de la línea.
+- f32.053: paridad de revisión plana, comando `reviewPreviousItemHandler`: revisión: palabra anterior.
+- f32.054: paridad de revisión plana, comando `reviewCurrentItemHandler`: revisión: leer palabra actual.
+- f32.055: paridad de revisión plana, comando `reviewNextItemHandler`: revisión: palabra siguiente.
+- f32.056: paridad de revisión plana, comando `reviewSpellCurrentItemHandler`: revisión: deletrear la palabra.
+- f32.057: paridad de revisión plana, comando `reviewPhoneticCurrentItemHandler`: revisión: deletrear la palabra con alfabeto fonético.
+- f32.058: paridad de revisión plana, comando `reviewPreviousCharacterHandler`: revisión: carácter anterior.
+- f32.059: paridad de revisión plana, comando `reviewCurrentCharacterHandler`: revisión: leer carácter actual.
+- f32.060: paridad de revisión plana, comando `reviewSpellCurrentCharacterHandler`: revisión: leer el carácter con alfabeto fonético.
+- f32.061: paridad de revisión plana, comando `reviewUnicodeCurrentCharacterHandler`: revisión: decir el valor unicode del carácter.
+- f32.062: paridad de revisión plana, comando `reviewNextCharacterHandler`: revisión: carácter siguiente.
+- f32.063: paridad de revisión plana, comando `reviewCurrentAccessibleHandler`: revisión: leer el objeto actual.
+- f32.064: paridad de revisión plana, comando `reviewAboveHandler`: revisión: objeto de arriba.
+- f32.065: paridad de revisión plana, comando `reviewBelowHandler`: revisión: objeto de abajo.
+- f32.066: paridad de revisión plana, comando `showContentsHandler`: revisión: mostrar el contenido completo.
+- f32.067: paridad de revisión plana, comando `flatReviewCopyHandler`: revisión: copiar lo revisado.
+- f32.068: paridad de revisión plana, comando `flatReviewAppendHandler`: revisión: anexar lo revisado al portapapeles.
+- f32.069: paridad de revisión plana, comando `flatReviewSayAllHandler`: revisión: decir todo desde la posición.
+- f32.070: paridad de revisión plana, comando `flatReviewToggleRestrictHandler`: revisión: limitar al objeto actual.
+- f32.071: paridad de revisión plana, comando `move_review_to_focus`: llevar la revisión al foco.
+- f32.072: paridad de revisión plana, comando `move_focus_to_review`: llevar el foco a la revisión.
+- f32.073: paridad de modo aprendizaje, comando `enterLearnModeHandler`: entrar al modo aprendizaje.
+- f32.074: paridad de regiones vivas, comando `toggle_live_region_support`: alternar regiones vivas.
+- f32.075: paridad de regiones vivas, comando `present_previous_live_region_message`: leer el mensaje vivo anterior.
+- f32.076: paridad de regiones vivas, comando `advance_live_politeness`: cambiar la cortesía de la región actual.
+- f32.077: paridad de regiones vivas, comando `toggle_live_region_presentation`: silenciar regiones vivas.
+- f32.078: paridad de regiones vivas, comando `present_next_live_region_message`: leer el mensaje vivo siguiente.
+- f32.079: paridad de matemática, comando `math_enter`: entrar a la navegación matemática.
+- f32.080: paridad de mouse, comando `toggleMouseReviewHandler`: alternar revisión con mouse.
+- f32.081: paridad de mouse, comando `routePointerToItemHandler`: llevar el puntero al objeto actual.
+- f32.082: paridad de mouse, comando `leftClickReviewItemHandler`: clic izquierdo en el objeto actual.
+- f32.083: paridad de mouse, comando `rightClickReviewItemHandler`: clic derecho en el objeto actual.
+- f32.084: paridad de notificaciones, comando `present_last_notification`: leer la última notificación.
+- f32.085: paridad de notificaciones, comando `present_next_notification`: leer la notificación siguiente.
+- f32.086: paridad de notificaciones, comando `present_previous_notification`: leer la notificación anterior.
+- f32.087: paridad de notificaciones, comando `show_notification_list`: mostrar la lista de notificaciones.
+- f32.088: paridad de navegador de objetos, comando `object_navigator_up`: navegador de objetos: subir al padre.
+- f32.089: paridad de navegador de objetos, comando `object_navigator_down`: navegador de objetos: bajar al primer hijo.
+- f32.090: paridad de navegador de objetos, comando `object_navigator_next`: navegador de objetos: hermano siguiente.
+- f32.091: paridad de navegador de objetos, comando `object_navigator_previous`: navegador de objetos: hermano anterior.
+- f32.092: paridad de navegador de objetos, comando `object_navigator_perform_action`: navegador de objetos: activar.
+- f32.093: paridad de navegador de objetos, comando `object_navigator_toggle_simplify`: navegador de objetos: alternar árbol simplificado.
+- f32.094: paridad de perfiles, comando `cycleSettingsProfileHandler`: cambiar de perfil.
+- f32.095: paridad de perfiles, comando `presentCurrentProfileHandler`: decir el perfil actual.
+- f32.096: paridad de decir todo, comando `sayAllHandler`: decir todo.
+- f32.097: paridad de gestión del lector, comando `shutdownHandler`: salir del lector.
+- f32.098: paridad de gestión del lector, comando `preferencesSettingsHandler`: abrir preferencias.
+- f32.099: paridad de gestión del lector, comando `appPreferencesSettingsHandler`: abrir preferencias de la aplicación.
+- f32.100: paridad de voz, comando `cycleCapitalizationStyleHandler`: cambiar el estilo de mayúsculas.
+- f32.101: paridad de voz, comando `cycleSpeakingPunctuationLevelHandler`: cambiar el nivel de puntuación.
+- f32.102: paridad de voz, comando `cycleSynthesizerHandler`: cambiar de motor de voz.
+- f32.103: paridad de voz, comando `cycleVoiceSetHandler`: cambiar de conjunto de voces.
+- f32.104: paridad de voz, comando `toggleSilenceSpeechHandler`: silenciar la voz.
+- f32.105: paridad de voz, comando `decreaseSpeechRateHandler`: bajar la velocidad.
+- f32.106: paridad de voz, comando `increaseSpeechRateHandler`: subir la velocidad.
+- f32.107: paridad de voz, comando `decreaseSpeechPitchHandler`: bajar el tono.
+- f32.108: paridad de voz, comando `increaseSpeechPitchHandler`: subir el tono.
+- f32.109: paridad de voz, comando `decreaseSpeechInflectionHandler`: bajar la inflexión.
+- f32.110: paridad de voz, comando `increaseSpeechInflectionHandler`: subir la inflexión.
+- f32.111: paridad de voz, comando `decreaseSpeechVolumeHandler`: bajar el volumen.
+- f32.112: paridad de voz, comando `increaseSpeechVolumeHandler`: subir el volumen.
+- f32.113: paridad de presentación de voz, comando `changeNumberStyleHandler`: cambiar la lectura de números.
+- f32.114: paridad de presentación de voz, comando `toggleSpeechVerbosityHandler`: alternar verbosidad breve y detallada.
+- f32.115: paridad de presentación de voz, comando `toggleSpeakingIndentationHandler`: alternar lectura de sangría.
+- f32.116: paridad de presentación de voz, comando `toggleTableCellReadModeHandler`: alternar leer celda o fila.
+- f32.117: paridad de presentación de voz, comando `toggle_speech_monitor`: alternar el monitor de voz.
+- f32.118: paridad de presentación de voz, comando `cycle_text_attribute_change_mode`: cambiar cómo se anuncian atributos de texto.
+- f32.119: paridad de navegación estructural, comando `structural_navigator_mode_cycle`: cambiar el modo de navegación estructural.
+- f32.120: paridad de información del sistema, comando `presentTimeHandler`: decir la hora.
+- f32.121: paridad de información del sistema, comando `presentDateHandler`: decir la fecha.
+- f32.122: paridad de información del sistema, comando `present_battery_status`: decir el estado de la batería.
+- f32.123: paridad de información del sistema, comando `present_cpu_and_memory_usage`: decir uso de cpu y memoria.
+- f32.124: paridad de información del sistema, comando `present_modifier_keys_state`: decir el estado de los modificadores.
+- f32.125: paridad de navegación de tablas, comando `table_navigator_toggle_enabled`: alternar la navegación de tablas.
+- f32.126: paridad de navegación de tablas, comando `table_cell_left`: celda de la izquierda.
+- f32.127: paridad de navegación de tablas, comando `table_cell_right`: celda de la derecha.
+- f32.128: paridad de navegación de tablas, comando `table_cell_up`: celda de arriba.
+- f32.129: paridad de navegación de tablas, comando `table_cell_down`: celda de abajo.
+- f32.130: paridad de navegación de tablas, comando `table_cell_first`: primera celda de la tabla.
+- f32.131: paridad de navegación de tablas, comando `table_cell_last`: última celda de la tabla.
+- f32.132: paridad de navegación de tablas, comando `table_cell_beginning_of_row`: inicio de la fila.
+- f32.133: paridad de navegación de tablas, comando `table_cell_end_of_row`: final de la fila.
+- f32.134: paridad de navegación de tablas, comando `table_cell_top_of_column`: arriba de la columna.
+- f32.135: paridad de navegación de tablas, comando `table_cell_bottom_of_column`: abajo de la columna.
+- f32.136: paridad de navegación de tablas, comando `set_dynamic_column_headers_row`: fijar fila de encabezados.
+- f32.137: paridad de navegación de tablas, comando `clear_dynamic_column_headers_row`: quitar fila de encabezados.
+- f32.138: paridad de navegación de tablas, comando `set_dynamic_row_headers_column`: fijar columna de encabezados.
+- f32.139: paridad de navegación de tablas, comando `clear_dynamic_row_headers_column`: quitar columna de encabezados.
+- f32.140: paridad de eco de escritura, comando `cycleKeyEchoHandler`: cambiar el eco de teclas.
+- f32.141: paridad de dónde estoy, comando `readCharAttributesHandler`: leer atributos del carácter.
+- f32.142: paridad de dónde estoy, comando `show_character_attributes`: mostrar atributos del carácter.
+- f32.143: paridad de dónde estoy, comando `presentSizeAndPositionHandler`: decir tamaño y posición.
+- f32.144: paridad de dónde estoy, comando `getTitleHandler`: leer el título.
+- f32.145: paridad de dónde estoy, comando `getStatusBarHandler`: leer la barra de estado.
+- f32.146: paridad de dónde estoy, comando `present_default_button`: leer el botón por defecto.
+- f32.147: paridad de dónde estoy, comando `present_cell_formula`: leer la fórmula de la celda.
+- f32.148: paridad de dónde estoy, comando `whereAmIBasicHandler`: dónde estoy básico.
+- f32.149: paridad de dónde estoy, comando `whereAmIDetailedHandler`: dónde estoy detallado.
+- f32.150: paridad de dónde estoy, comando `whereAmILinkHandler`: leer el enlace actual.
+- f32.151: paridad de dónde estoy, comando `whereAmISelectionHandler`: leer la selección actual.
+- f32.152: paridad de paso directo: alternar el modo paso directo, de `bypass_mode_manager.py`.
+- f32.153: paridad de modo dormido: alternar el modo dormido, de `sleep_mode_manager.py`.
+- f32.154: navegación estructural, `next_blockquote`, tecla `q`: ir a cita siguiente.
+- f32.155: navegación estructural, `previous_blockquote`, mayúscula más `q`: ir a cita anterior.
+- f32.156: navegación estructural, lista de cita, mayúscula más alt más `q`: mostrar la lista hablada.
+- f32.157: navegación estructural, `next_button`, tecla `b`: ir a botón siguiente.
+- f32.158: navegación estructural, `previous_button`, mayúscula más `b`: ir a botón anterior.
+- f32.159: navegación estructural, lista de botón, mayúscula más alt más `b`: mostrar la lista hablada.
+- f32.160: navegación estructural, `next_checkbox`, tecla `x`: ir a casilla de verificación siguiente.
+- f32.161: navegación estructural, `previous_checkbox`, mayúscula más `x`: ir a casilla de verificación anterior.
+- f32.162: navegación estructural, lista de casilla de verificación, mayúscula más alt más `x`: mostrar la lista hablada.
+- f32.163: navegación estructural, `next_combobox`, tecla `c`: ir a cuadro combinado siguiente.
+- f32.164: navegación estructural, `previous_combobox`, mayúscula más `c`: ir a cuadro combinado anterior.
+- f32.165: navegación estructural, lista de cuadro combinado, mayúscula más alt más `c`: mostrar la lista hablada.
+- f32.166: navegación estructural, `next_entry`, tecla `e`: ir a campo de texto siguiente.
+- f32.167: navegación estructural, `previous_entry`, mayúscula más `e`: ir a campo de texto anterior.
+- f32.168: navegación estructural, lista de campo de texto, mayúscula más alt más `e`: mostrar la lista hablada.
+- f32.169: navegación estructural, `next_form_field`, tecla `f`: ir a campo de formulario siguiente.
+- f32.170: navegación estructural, `previous_form_field`, mayúscula más `f`: ir a campo de formulario anterior.
+- f32.171: navegación estructural, lista de campo de formulario, mayúscula más alt más `f`: mostrar la lista hablada.
+- f32.172: navegación estructural, `next_heading`, tecla `h`: ir a título siguiente.
+- f32.173: navegación estructural, `previous_heading`, mayúscula más `h`: ir a título anterior.
+- f32.174: navegación estructural, lista de título, mayúscula más alt más `h`: mostrar la lista hablada.
+- f32.175: navegación estructural, `next_image`, tecla `g`: ir a imagen siguiente.
+- f32.176: navegación estructural, `previous_image`, mayúscula más `g`: ir a imagen anterior.
+- f32.177: navegación estructural, lista de imagen, mayúscula más alt más `g`: mostrar la lista hablada.
+- f32.178: navegación estructural, `next_landmark`, tecla `m`: ir a punto de referencia siguiente.
+- f32.179: navegación estructural, `previous_landmark`, mayúscula más `m`: ir a punto de referencia anterior.
+- f32.180: navegación estructural, lista de punto de referencia, mayúscula más alt más `m`: mostrar la lista hablada.
+- f32.181: navegación estructural, `next_list`, tecla `l`: ir a lista siguiente.
+- f32.182: navegación estructural, `previous_list`, mayúscula más `l`: ir a lista anterior.
+- f32.183: navegación estructural, lista de lista, mayúscula más alt más `l`: mostrar la lista hablada.
+- f32.184: navegación estructural, `next_list_item`, tecla `i`: ir a elemento de lista siguiente.
+- f32.185: navegación estructural, `previous_list_item`, mayúscula más `i`: ir a elemento de lista anterior.
+- f32.186: navegación estructural, lista de elemento de lista, mayúscula más alt más `i`: mostrar la lista hablada.
+- f32.187: navegación estructural, `next_paragraph`, tecla `p`: ir a párrafo siguiente.
+- f32.188: navegación estructural, `previous_paragraph`, mayúscula más `p`: ir a párrafo anterior.
+- f32.189: navegación estructural, lista de párrafo, mayúscula más alt más `p`: mostrar la lista hablada.
+- f32.190: navegación estructural, `next_radio_button`, tecla `r`: ir a botón de opción siguiente.
+- f32.191: navegación estructural, `previous_radio_button`, mayúscula más `r`: ir a botón de opción anterior.
+- f32.192: navegación estructural, lista de botón de opción, mayúscula más alt más `r`: mostrar la lista hablada.
+- f32.193: navegación estructural, `next_table`, tecla `t`: ir a tabla siguiente.
+- f32.194: navegación estructural, `previous_table`, mayúscula más `t`: ir a tabla anterior.
+- f32.195: navegación estructural, lista de tabla, mayúscula más alt más `t`: mostrar la lista hablada.
+- f32.196: navegación estructural, `next_link`, tecla `k`: ir a enlace siguiente.
+- f32.197: navegación estructural, `previous_link`, mayúscula más `k`: ir a enlace anterior.
+- f32.198: navegación estructural, lista de enlace, mayúscula más alt más `k`: mostrar la lista hablada.
+- f32.199: navegación estructural, `next_unvisited_link`, tecla `u`: ir a enlace no visitado siguiente.
+- f32.200: navegación estructural, `previous_unvisited_link`, mayúscula más `u`: ir a enlace no visitado anterior.
+- f32.201: navegación estructural, lista de enlace no visitado, mayúscula más alt más `u`: mostrar la lista hablada.
+- f32.202: navegación estructural, `next_visited_link`, tecla `v`: ir a enlace visitado siguiente.
+- f32.203: navegación estructural, `previous_visited_link`, mayúscula más `v`: ir a enlace visitado anterior.
+- f32.204: navegación estructural, lista de enlace visitado, mayúscula más alt más `v`: mostrar la lista hablada.
+- f32.205: navegación estructural, `next_large_object`, tecla `o`: ir a objeto grande siguiente.
+- f32.206: navegación estructural, `previous_large_object`, mayúscula más `o`: ir a objeto grande anterior.
+- f32.207: navegación estructural, lista de objeto grande, mayúscula más alt más `o`: mostrar la lista hablada.
+- f32.208: navegación estructural, `next_clickable`, tecla `a`: ir a elemento clicable siguiente.
+- f32.209: navegación estructural, `previous_clickable`, mayúscula más `a`: ir a elemento clicable anterior.
+- f32.210: navegación estructural, lista de elemento clicable, mayúscula más alt más `a`: mostrar la lista hablada.
+- f32.211: navegación estructural, `next_iframe`: ir a marco interno siguiente.
+- f32.212: navegación estructural, `previous_iframe`: ir a marco interno anterior.
+- f32.213: navegación estructural, lista de marco interno: mostrar la lista hablada.
+- f32.214: navegación estructural, `next_annotation`: ir a anotación siguiente.
+- f32.215: navegación estructural, `previous_annotation`: ir a anotación anterior.
+- f32.216: navegación estructural, lista de anotación: mostrar la lista hablada.
+- f32.217: navegación estructural, `next_math`: ir a fórmula siguiente.
+- f32.218: navegación estructural, `previous_math`: ir a fórmula anterior.
+- f32.219: navegación estructural, lista de fórmula: mostrar la lista hablada.
+- f32.220: navegación estructural, `previous_separator` y `next_separator`: ir al separador anterior y siguiente.
+- f32.221: navegación estructural, `previous_live_region`, `next_live_region` y `last_live_region`: moverse por regiones vivas.
+- f32.222: navegación estructural, títulos de nivel 1: siguiente, anterior y lista.
+- f32.223: navegación estructural, títulos de nivel 2: siguiente, anterior y lista.
+- f32.224: navegación estructural, títulos de nivel 3: siguiente, anterior y lista.
+- f32.225: navegación estructural, títulos de nivel 4: siguiente, anterior y lista.
+- f32.226: navegación estructural, títulos de nivel 5: siguiente, anterior y lista.
+- f32.227: navegación estructural, títulos de nivel 6: siguiente, anterior y lista.
+- f32.228: cerrar la fase: correr `scripts/verificar.sh`, autorrevisar con `engineering-principles.md`, correr `scripts/limpiar.sh`, y actualizar `CLAUDE.md` y `docs/plan/estado.md`.

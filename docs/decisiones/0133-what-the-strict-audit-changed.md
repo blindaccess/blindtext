@@ -1,0 +1,148 @@
+# 0133. What the strict audit changed
+
+Date: 2026-12-25. The reports have
+the evidence of each point.
+
+## Decision
+
+These rules replace what earlier decisions said:
+
+- Echo: what is typed is said in any editable object with a known role, such as
+  the body of a mail or an address bar. A password and a terminal stay out. With
+  the immediate echo, nothing is said while the window is not active.
+- Locks: Num Lock never changes a key of web navigation, and Caps Lock changes
+  only the letters pressed alone.
+- Held keys: only a movement repeats. Any other command answers once for each
+  press. In Plasma and with the reader's own keyboard, the reader repeats the
+  movements by itself, after half a second.
+- Own keyboard: a keyboard is captured only while the desktop of this user is on
+  the screen, as logind says. In a text console the keys go to the console.
+- Lost events: the focus, the web navigation, the reading of a page and its
+  summary wait for the answer about the focus. None of them closes by itself.
+- Web pages: a page that has changed keeps the line that was being read. After
+  four changes in its objects, its lines are taken as they are.
+- Say all: it has no limit of paragraphs, it starts at the cursor of the
+  application, and it goes on after a line that has no sound.
+- D-Bus: a complete message that cannot be read is left out. Only a broken header
+  ends the connection. The session bus is opened again after its loss.
+- Trust: an application can add or remove only its own objects, only the registry
+  can say that another one has gone, and control characters never reach a voice.
+- Daniela: if her thread ends or stops for 30 seconds, the reader ends and systemd
+  starts it again. Where eSpeak cannot separate clauses, eSpeak speaks instead.
+- Every reader key answers, also when it has nothing to read.
+
+The second round, of the same day, added these:
+
+- Notices: with any voice, a notice waits for the phrase that sounds and takes the
+  place of the ones after it. "Say all" then repeats the line that did not sound.
+- Focus: a control whose announcement was cut by the frame of the desktop or by
+  the window switcher is said again, with its window, when it gets the focus back.
+- What a letter brings, such as the proposal of an address bar, goes after its echo.
+- An answer never undoes a change that the application told after the question.
+- A line or a sentence that does not fit in a phrase is read by parts that end in a
+  whole word.
+- Alerts: the changes that a page makes at once are said in the order of the page.
+  The reader waits 10 ms for the last of them, and uses at most half of the
+  questions that an application answers at once. The rest is for the user's keys.
+- Selection: when only the cursor moves, a known selection is asked again, because
+  the browsers do not always tell that it is gone.
+- Own keyboard: it copies the wheels of the keyboards that it captures. If it
+  cannot capture any in five seconds, the reader says it once.
+
+The third round added these:
+
+- A selection that goes through several objects of an editor or a page, such as
+  paragraphs, lists, quotes or links, is read object by object, in their order.
+  Only what was not selected before is said, up to 64 characters. The rest is
+  counted, and each new line counts as one character. If the application needs
+  more than 0.4 s, only "Selección entre varios objetos" is said.
+- The mirror may not have an object that has just appeared. When a phrase needs
+  it, as with the word of a spelling window, the reader asks the application.
+
+The second reading, by codi and codi2, added these:
+
+- Answers: each question to an application has a number. What an event said after
+  a question is newer than its answer, also if other questions were sent later.
+- Unknown objects: a text is never said while the role of its object is unknown or
+  may have changed. The reader asks for the role first.
+- Uninstalling: the reader is removed last, and only when the previous one already
+  reads. `--forzar` removes it anyway. An update that fails leaves what there was.
+- Login screens: a reader has 3 seconds to end. After them it is killed, because
+  the session of the user cannot wait for it.
+- Going back in "say all" goes to the previous part that sounded, also inside a
+  long sentence. A reading that was left in another window is not resumed.
+- Several alerts: when one has waited 250 ms, it is said with all those that go
+  before it in the page.
+- What cannot be read says that it is not available. The time never falls back to
+  UTC, and two batteries whose units differ weigh the same.
+
+- Files that the user can replace, such as the preferences, a voice, the time zone
+  and the X11 cookies, are opened without waiting and checked once open. A pipe in
+  their place never holds the start.
+- What the session bus says of Orca is a state and not a queue, so no burst can
+  hide that it has left.
+- The role of each object is followed until its text is taken, also in a selection
+  and in the cells of a row.
+- A new key, or another window or control, leaves the old questions without an
+  answer.
+
+The fourth reading added these:
+
+- An object whose path is longer than 256 bytes does not exist for the reader, because the
+  beginning of that path may be another object.
+- After lost events the role of an object is in doubt, also if its answer was on its way.
+- An Orca that was there before the reader keeps the keys and the voice.
+- A reading, a list or a focus that cannot be said gives its reason instead of silence. An
+  application that refuses to describe its focus is asked for one second.
+- An installer replaces files only after everything else has worked, and nobody stops a reader
+  before the next one speaks.
+- A process of the login screens is waited for by naps. A timer apart could end another process.
+- A new question about the selection never leaves the last change unsaid.
+- A page that is not busy any more is not stale either, because Firefox only tells the first.
+
+The fifth reading added these:
+
+- A role belongs to one object. If a cache, a loss of events or an answer of another type takes
+  its place, nothing of that object is said until its role is asked again.
+- A voice without room refuses a phrase before it cuts the one that sounds. What was refused waits
+  its turn, and an alert goes before the rest.
+- A live text waits for its page and for its attributes, and is not said in another window.
+- Each key is read in the mode in which it was typed. A reader key without its release ends by
+  itself.
+- An accessibility bus that has its own address does not need the session bus, and each
+  application has one direct connection.
+- An installer leaves the account with a reader that speaks, or says exactly what is missing. What
+  could not go back stays saved. The switches of GNOME and of Plasma count the same.
+- When both readers of a login screen fail, they start again after 1 second, and each time a bit
+  later, up to 32 seconds.
+- The evidence of the gate is about the sources that were there before its first step.
+- A test or a measurement only touches files, services and processes of its own, and fails if it
+  could not measure.
+
+The sixth reading added these:
+
+- Only what is surely known can silence something. A policy, a role or a page in doubt is asked again
+  before a change is dropped.
+- A phrase that waits belongs to a page or to an application, and is lost when the user leaves it.
+- Any role that the reader does not know is private, also above the object that has the text.
+- A lost notice of the registry is remembered apart from the queue, because nothing else repeats it.
+- An uninstaller deletes without recursion what was a file, and keeps its records until all is gone.
+
+The seventh reading and the first real use in an old laptop added these:
+
+- A letter waits three seconds for the application, because a browser in an old computer takes more
+  than one. The letters that come all together are said in order, and a key cuts them.
+- A letter typed while another field opens belongs to that field. It is kept only if nothing secret
+  could be written where it was typed, and said only if the new field is known to be public.
+- The sound of the web mode is chosen by the user: a tone, a word or nothing.
+- Control silences the voice, and Control again goes on a few words before that place, as VoiceOver
+  does. It goes on when it is released, because it may be the beginning of a shortcut. Any other key
+  or another focus forgets the pause. A notice that comes meanwhile does not take its place.
+- The menu of Cinnamon does not tell a program that was already visited. The installer adds a small
+  extension to Cinnamon, and the uninstaller takes it away.
+
+## Why
+
+Each rule corrects a case in which the reader was silent, said something false or
+took keys that were not its own. Silence is the worst of them, because a blind
+user cannot tell it from a computer that has stopped.

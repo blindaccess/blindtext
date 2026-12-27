@@ -1,0 +1,20 @@
+Voice es_AR-daniela-high (Piper), from rhasspy/piper-voices, revision
+375a0fe641dea077c2a47b4e9a056d6da521eed3.
+
+The model card credits larcanio and identifies the training dataset as OpenSLR SLR61:
+https://huggingface.co/rhasspy/piper-voices/blob/375a0fe641dea077c2a47b4e9a056d6da521eed3/es/es_AR/daniela/high/MODEL_CARD
+
+OpenSLR lists CC BY-SA 4.0 for SLR61:
+https://www.openslr.org/61/
+
+The publisher's README at that revision declares MIT in its repository metadata:
+https://huggingface.co/rhasspy/piper-voices/blob/375a0fe641dea077c2a47b4e9a056d6da521eed3/README.md
+
+The Daniela card identifies Lessac High as the starting model. The Lessac
+training materials have a separate research agreement:
+https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html
+
+The scope of the MIT declaration for the fine-tuned weights still needs
+confirmation from the weight publisher.
+The encoder and decoder in this package were produced from those weights
+with scripts/split-daniela.py.

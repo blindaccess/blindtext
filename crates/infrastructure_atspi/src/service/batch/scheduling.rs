@@ -1,0 +1,151 @@
+//! What to request from each object on the walk up through the parents, in one round of the focus
+//! batch.
+//!
+//! The round is planned over fixed buffers: the current object lives in the batch's texts and the
+//! tasks in an array of the batch, so planning reserves no memory (f11.031).
+
+use std::fmt::Write as _;
+
+use domain::{Role, TextFixed};
+
+use crate::batch::ModeToken;
+use crate::mirror::table::option_flags;
+use crate::mirror::{Mirror, ViewObject};
+
+use super::super::OBJECTS_PER_ROUND;
+use super::processing_round::BatchFocus;
+use super::requests::Task;
+
+/// What the round needs to know to plan: whether the first object is the focus and how its record
+/// is requested.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PlanOfRound {
+    pub with_focus: bool,
+    pub operation_mode: ModeToken,
+}
+
+/// The mirror has the object's minimum data, not just its path.
+pub(super) fn known(mirror: &Mirror, bus: &str, file_path: &str) -> bool {
+    mirror
+        .id_de(bus, file_path)
+        .and_then(|id| mirror.accessible_object(id))
+        .is_some()
+}
+
+// Go back to the object of the batch if an event changed its role while it was asked. Nothing is
+// safe to read without the role, so it is asked once more.
+pub(super) fn repeats_role(mirror: &Mirror, batch: &mut BatchFocus) -> bool {
+    let tasks = batch.tasks.get(..batch.amount_tasks).unwrap_or_default();
+    let first = tasks.first().filter(|_| batch.processing_round == 1);
+    let Some(task) = first.copied() else {
+        return false;
+    };
+    let is_old = view_of(mirror, task.bus(), task.file_path())
+        .is_some_and(|view| view.obsolete(option_flags::OBSOLETE_ROLE));
+    if is_old {
+        batch.continue_from(task.bus(), task.file_path());
+    }
+    is_old
+}
+
+/// Walks from the current object upward collecting what is missing. Fills the tasks from the
+/// beginning and leaves in `actual_bus`/`actual_ruta` the object to continue from, if anything
+/// remains. Returns how many tasks it built and whether another round must go up further.
+pub(super) fn plan_round<const B: usize, const R: usize>(
+    mirror: &Mirror,
+    current_bus: &mut TextFixed<B>,
+    current_path: &mut TextFixed<R>,
+    processing_round: PlanOfRound,
+    tasks: &mut [Task; OBJECTS_PER_ROUND],
+) -> (usize, bool) {
+    let (with_focus, operation_mode) =
+        (processing_round.with_focus, processing_round.operation_mode);
+    let bus = *current_bus;
+    let mut file_path = *current_path;
+    let mut quantity = 0;
+    let mut rises = false;
+    for tier in 0..super::super::HEIGHT_MAXIMUM {
+        let is_focus = with_focus && tier == 0;
+        let plan = mirror.plan_query(bus.as_str(), file_path.as_str(), is_focus);
+        if !plan.blank() {
+            let Some(task) = tasks.get_mut(quantity) else {
+                rises = true;
+                break;
+            };
+            task.load_data(bus.as_str(), file_path.as_str(), plan, operation_mode);
+            quantity += 1;
+        }
+        let Some(view) = view_of(mirror, bus.as_str(), file_path.as_str()) else {
+            // Nothing is known about this object, not even its parent: it is discovered in the next
+            // round.
+            rises = true;
+            break;
+        };
+        if is_role_of_window(view.role) {
+            break;
+        }
+        match mirror.parent_of(bus.as_str(), file_path.as_str()) {
+            // A path that does not fit would be the one of another object.
+            Some((next_bus, next_path)) if next_bus == bus.as_str() && next_path.len() <= R => {
+                file_path.clear();
+                // The fixed buffers never return an error.
+                let _ = file_path.write_str(next_path);
+            }
+            _ => {
+                rises = mirror.parent_is_gone(bus.as_str(), file_path.as_str());
+                break;
+            }
+        }
+    }
+    *current_path = file_path;
+    (quantity, rises)
+}
+
+// What the mirror knows of an object.
+fn view_of<'a>(mirror: &'a Mirror, bus: &str, file_path: &str) -> Option<ViewObject<'a>> {
+    mirror.accessible_object(mirror.id_de(bus, file_path)?)
+}
+
+/// The walk up through the parents ends at the first window, dialog or application.
+const fn is_role_of_window(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Pane | Role::Dialog | Role::WindowOfApplication | Role::ApplicationInstance
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use domain::StateSet;
+
+    use super::*;
+    use crate::mirror::LimitsMirror;
+    use crate::mirror::interfaces::Interfaces;
+
+    const BUS: &str = ":1.7";
+
+    // A parent whose path does not fit is left out: its beginning is the path of another object.
+    #[test]
+    fn a_parent_that_does_not_fit_is_not_asked() {
+        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        mirror.register_application(BUS).unwrap();
+        for (path, parent) in [("/child", "/parent/long"), ("/short", "/par")] {
+            let mut object = mirror.edit(BUS, path).unwrap();
+            object.index_card("", "", 0, Some((BUS, parent)));
+            object.role(Role::Paragraph.input_value());
+            object.states(StateSet::default());
+            object.interfaces(Interfaces::default());
+        }
+        let plan = PlanOfRound {
+            with_focus: true,
+            operation_mode: ModeToken::de_toolkit(None),
+        };
+        for (path, last) in [("/child", "/child"), ("/short", "/par")] {
+            let (mut bus, mut current) = (TextFixed::<8>::new_item(), TextFixed::<8>::new_item());
+            let _ = (bus.write_str(BUS), current.write_str(path));
+            let mut tasks = [Task::new_instance(); OBJECTS_PER_ROUND];
+            let _ = plan_round(&mirror, &mut bus, &mut current, plan, &mut tasks);
+            assert_eq!(current.as_str(), last);
+        }
+    }
+}

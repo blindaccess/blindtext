@@ -1,0 +1,117 @@
+//! The phrase that says the text received for a place of the cursor.
+
+use std::fmt::{self, Write as _};
+
+use domain::StyleUppercase;
+use infrastructure_atspi::service::TextGranularity;
+use messages::indentation::{write_code_line_with_indentation, write_line_with_indentation};
+use messages::language::SessionLanguage;
+use messages::screen_reader::ReaderAnnouncement;
+use messages::{write_capital_word, write_character_in, write_code_text, write_text_profile};
+
+use super::super::ReaderLoop;
+
+// Writes one character, with the word for a capital letter first when the user chose it.
+pub(in super::super) fn write_letter(
+    out: &mut impl fmt::Write,
+    character: char,
+    capitals: StyleUppercase,
+    language: SessionLanguage,
+) -> fmt::Result {
+    if character.is_uppercase() && capitals == StyleUppercase::Word {
+        write_capital_word(out, language)?;
+    }
+    write_character_in(out, character, language)
+}
+
+impl ReaderLoop {
+    /// Arms in the fixed buffer what is to be said about the received text; `false` if there is
+    /// nothing to say.
+    ///
+    /// For the line: if the range returned by the toolkit does not contain the cursor, the cursor's
+    /// line is the empty one between the two: GTK returns the next line when the cursor ended up on
+    /// a blank line.
+    pub(super) fn assemble_phrase_text(
+        &mut self,
+        granularity: TextGranularity,
+        displacement: i32,
+    ) -> bool {
+        self.phrase.clear();
+        let programming = self.programming_text();
+        let spoken_text = self.spoken_text.buffer.as_str();
+        let written = match granularity {
+            TextGranularity::Character => match spoken_text.chars().next() {
+                Some(character) => {
+                    let (capitals, language) = (self.spoken_text.capitals, self.voice.language());
+                    write_letter(&mut self.phrase, character, capitals, language).is_ok()
+                }
+                // The place after the last character: End and the last Right arrow stop there.
+                None => self.write_blank().is_ok(),
+            },
+            TextGranularity::Word | TextGranularity::Sentence if programming => {
+                write_code_text(&mut self.phrase, spoken_text, self.voice.language()).is_ok()
+            }
+            TextGranularity::Word | TextGranularity::Sentence => {
+                let lexical_item = spoken_text.trim();
+                if lexical_item.is_empty() {
+                    self.write_blank().is_ok()
+                } else {
+                    self.phrase.write_str(lexical_item).is_ok()
+                }
+            }
+            TextGranularity::Line => self.write_line(displacement, programming).is_ok(),
+        };
+        written && !self.phrase.is_empty()
+    }
+
+    // Say that there is nothing to read in this place.
+    fn write_blank(&mut self) -> fmt::Result {
+        let blank = ReaderAnnouncement::Blank.text(self.voice.language());
+        self.phrase.write_str(blank)
+    }
+
+    // Plays the capital tone before a capital letter read alone, when the user chose it.
+    pub(in super::super) fn arm_capital_tone(&mut self, letter: Option<char>) {
+        if self.spoken_text.capitals == StyleUppercase::Tone
+            && letter.is_some_and(char::is_uppercase)
+        {
+            self.voice.arm_capital_tone();
+        }
+    }
+
+    // The programming profile applies only to the active code editor.
+    pub(in super::super) fn programming_text(&self) -> bool {
+        self.spoken_text.programming_profile
+            && self.focus_current().is_some_and(|object| {
+                super::super::batch::web_metadata::is_code_editor(
+                    self.live.service_ref().mirror(),
+                    object,
+                )
+            })
+    }
+
+    // Speak a provider line with the selected formatting and indentation.
+    fn write_line(&mut self, displacement: i32, programming: bool) -> fmt::Result {
+        let (startup_state, end_point) = self.spoken_text.request.range_extent();
+        let text_line = self
+            .spoken_text
+            .buffer
+            .as_str()
+            .trim_end_matches(['\n', '\r']);
+        // Blanks have no sound, and only the indentation says how many there are.
+        let blank = if self.spoken_text.indentation {
+            text_line.is_empty()
+        } else {
+            text_line.trim().is_empty()
+        };
+        if blank || !(startup_state..=end_point).contains(&displacement) {
+            return self.write_blank();
+        }
+        let language = self.voice.language();
+        match (programming, self.spoken_text.indentation) {
+            (true, true) => write_code_line_with_indentation(&mut self.phrase, text_line, language),
+            (false, true) => write_line_with_indentation(&mut self.phrase, text_line, language),
+            (_, false) => write_text_profile(&mut self.phrase, text_line, language, programming),
+        }
+    }
+}

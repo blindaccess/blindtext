@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""reinicia sólo pipewire del lanzador privado y prueba recuperación del mismo dueño."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+from pcm_tracking import ErrorCapture, VALUES_PHASE, analyze_pcm
+
+# second pass of the same capture protocol, deadlines and child cleanup.
+file_path = Path(__file__).with_name('pipewire-tracking-tests.py')
+specification = importlib.util.spec_from_file_location('seguimiento', file_path)
+tracking = importlib.util.module_from_spec(specification)
+specification.loader.exec_module(tracking)
+require = tracking.require
+
+
+class TrialRecovery(tracking.Trial):
+    def __init__(self, binary, destination):
+        super().__init__(binary, destination)
+        self.upper_bound = time.monotonic() + 65
+        self.server = None
+        self.administrator = None
+        self.servers = []
+        self.exhaust = os.environ.get('BLINDTEXT_RECUPERACION_MAX_INTENTOS') == '2'
+
+    def server_initial(self):
+        pid = int(os.environ['BLINDTEXT_PIPEWIRE_PID'])
+        current_status = Path(f'/proc/{pid}/status').read_text()
+        require(re.search(rf'^PPid:\s*{os.getpid()}\s*$', current_status, re.MULTILINE),
+               'el servidor inicial no es hijo de este driver')
+        require(Path(os.readlink(f'/proc/{pid}/exe')).name == 'pipewire', 'pid ajeno a pipewire')
+        self.servers.append(pid)
+        return pid
+
+    def stop_server_initial(self, pid):
+        os.kill(pid, signal.SIGTERM)
+        upper_bound = time.monotonic() + self.remaining(3)
+        while time.monotonic() < upper_bound:
+            collected, _ = os.waitpid(pid, os.WNOHANG)
+            if collected == pid:
+                return
+            time.sleep(.02)
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        raise RuntimeError('el servidor inicial requirió kill')
+
+    def start_server(self, phase):
+        self.server = self.fire(['pipewire'], f'pipewire-{phase}.log')
+        self.servers.append(self.server.pid)
+        def ready_state():
+            try:
+                self.reader_command(['pw-cli', 'info', '0'])
+                return True
+            except RuntimeError:
+                return False
+        self.wait_until_ready(ready_state)
+        object_name = f'blindtext.reinicio.{phase}'
+        self.reader_command(['pw-cli', 'create-node', 'adapter', '{ factory.name=support.null-audio-sink '
+                      f'node.name={object_name} media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] }}'])
+        self.administrator = self.fire(['/usr/bin/wireplumber', '-p', 'policy'], f'wireplumber-{phase}.log')
+        node = self.wait_until_ready(lambda: self.node(object_name))
+        self.wait_until_ready(lambda: self.configured_default(object_name))
+        self.reader_command(['wpctl', 'set-volume', str(node['id']), '1.0'])
+        self.serial = None  # transporte nuevo, mismo proceso y productor comprobado por rust.
+        return node
+
+    def sondear(self):
+        text_line = self.order('sondear')
+        m = re.fullmatch(r'sondeo estado (Esperando|Conectando|Disponible|Terminal) error (.+) resets (\d+) callbacks (\d+)', text_line)
+        require(m is not None, 'respuesta de sondeo inválida')
+        return dict(estado=m[1], error=m[2], resets=int(m[3]), callbacks=int(m[4]))
+
+    def wait_available(self, resets):
+        def search_query():
+            polling = self.sondear()
+            require(polling['estado'] != 'Terminal', f'fallo terminal inesperado: {polling}')
+            require(polling['resets'] == resets, 'se reinició dsp más de una vez por pérdida')
+            if polling['estado'] == 'Disponible':
+                return polling
+            time.sleep(self.remaining(.26))
+            return False
+        return self.wait_until_ready(search_query, seconds=12)
+
+    def pcm_new(self, capture, phase):
+        data = self.read_pcm(capture)
+        if not data:
+            return 0
+        # after rebuilding, not even one frame of an old phrase may appear.
+        anticipated = VALUES_PHASE[phase - 1]
+        require(all(couple in ((0.0, 0.0), anticipated) for couple in struct.iter_unpack('<ff', data)),
+               'se reprodujo pcm obsoleto después de la reconexión')
+        try:
+            return analyze_pcm(data, phase, final=True)
+        except ErrorCapture as error:
+            if 'menos de 512' in str(error):
+                return 0
+            raise
+
+    def execute(self):
+        self.stop_server_initial(self.server_initial())
+        log = open(self.destination / 'rust.stderr', 'xb')
+        self.files.append(log)
+        self.child = subprocess.Popen([self.binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+        self.processes.append(self.child)
+        os.set_blocking(self.child.stdout.fileno(), False)
+        self.selector.register(self.child.stdout, tracking.selectors.EVENT_READ)
+        require(self.get_line() == f'preparada pid {self.child.pid}', 'protocolo inicial inválido')
+        first_entry = self.sondear()
+        require(first_entry['estado'] == 'Esperando' and first_entry['error'] != 'ninguno' and first_entry['resets'] == 0,
+               'servidor ausente no conservó el procesador para reintentar')
+        # do not consume additional attempts within the spacing.
+        immediate = self.sondear()
+        require(immediate['estado'] == 'Esperando' and immediate['error'] == 'ninguno', 'reintento ocupado')
+        if self.exhaust:
+            time.sleep(self.remaining(.26))
+            require(self.sondear()['estado'] == 'Esperando', 'segundo intento inválido')
+            terminal = self.sondear()
+            require(terminal['estado'] == 'Terminal' and 'intentos_recuperacion_agotados' in terminal['error'], 'no agotó intentos')
+            for _ in range(3):
+                current_item = self.sondear()
+                require(current_item['estado'] == 'Terminal' and current_item['error'] == 'ninguno', 'reintentó tras agotar')
+            close_out = self.order('cerrar')
+            require('destrucciones 1' in close_out and 'resets 0 callbacks 0' in close_out, 'cierre de sesión agotada inválido')
+            self.child.wait(timeout=self.remaining())
+            require(self.child.returncode == 0, 'fallo de propietario al cancelar agotada')
+            self.processes.remove(self.child)
+            self.destination.joinpath('resultado.json').write_text(json.dumps(dict(agotada=True, protocolo=self.records)))
+            return
+        stages, pictures = [], []
+        for phase in (1, 2, 3):
+            node = self.start_server(phase)
+            self.wait_available(phase - 1)
+            object_name = self.props(node)['node.name']
+            stage = self.wait_until_ready(lambda: self.graph_destination(object_name, f'fase{phase}'))
+            stage['pid_servidor'] = self.server.pid
+            stages.append(stage)
+            capture = self.capture_record(node, f'fase{phase}')
+            def capture_list():
+                data = self.read_pcm(capture)
+                require(all(input_value == 0 for input_value in data), 'señal antes de habilitar la fase')
+                return len(data) >= 512 * 8
+            self.wait_until_ready(capture_list)
+            text_line = self.order(f'fase{phase}')
+            require(text_line == f'fase {phase} muestras 16384 obsoletas {int(phase > 1)} resets {phase - 1}', 'productor o generación sustituidos')
+            self.wait_until_ready(lambda: self.pcm_new(capture, phase) >= 512)
+            self.halt(capture['proceso'])
+            pictures.append(self.pcm_new(capture, phase))
+            if phase < 3:
+                self.halt(self.administrator)
+                self.halt(self.server)
+                # observing loss must recover P, invalidate both queues and not build yet.
+                loss = self.wait_until_ready(lambda: (d if (d := self.sondear())['resets'] == phase else False))
+                require(loss['estado'] == 'Esperando', 'pérdida no estacionó al procesador')
+                time.sleep(self.remaining(.26))
+                absent = self.sondear()
+                require(absent['estado'] == 'Esperando' and absent['error'] != 'ninguno'
+                       and absent['resets'] == phase, 'fallo sin servidor perdió el procesador o repitió corte')
+        close_out = self.order('cerrar')
+        m = re.fullmatch(r'cerrada resets 2 callbacks (\d+) voz (\d+) sonidos (\d+) silencios (\d+) descartadas (\d+) error_dsp 0 destrucciones 1', close_out)
+        require(m is not None and all(int(m[i]) > 0 for i in (1, 2, 3, 5)), 'cierre sin señal, descarte o identidad')
+        self.child.wait(timeout=self.remaining())
+        require(self.child.returncode == 0, 'rust no cerró correctamente')
+        self.processes.remove(self.child)
+        require(len(set(self.servers)) == 4, 'no hubo tres servidores nuevos distintos')
+        self.destination.joinpath('resultado.json').write_text(json.dumps(dict(etapas=stages, cuadros=pictures,
+            servidores=self.servers, protocolo=self.records)))
+        print('recuperación comprobada: ausencia inicial y dos reinicios, mismos productores, sin pcm viejo', flush=True)
+
+
+if __name__ == '__main__':
+    # reuses the isolation validation, exclusive destination, signals and the launcher's cleanup.
+    tracking.Trial = TrialRecovery
+    tracking.main()

@@ -1,0 +1,24 @@
+[package]
+name = "infrastructure_dbus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+ffi_linux = { path = "../ffi_linux", features = ["medicion_asignaciones"] }
+proptest.workspace = true
+# Differential oracle only (decision 0106): the wire format without a runtime.
+zbus = { version = "6.6", default-features = false, features = ["default-rt"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+concurrency = { path = "../concurrency" }
+ffi_linux = { path = "../ffi_linux" }

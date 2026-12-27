@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Install and uninstall a package with the real Orca, in a GNOME session of a new account.
+# Usage, as root in the VM: check-uninstall.sh <unpacked package>
+# The account `tester` is created for this and deleted at the end.
+set -u
+package=$(cd "$1" && pwd) || exit 2
+account=tester
+if id "$account" >/dev/null 2>&1; then echo "the account $account already exists"; exit 2; fi
+useradd -m -s /bin/bash "$account" || exit 1
+number=$(id -u "$account")
+finish() {
+    loginctl disable-linger "$account"
+    loginctl terminate-user "$account" 2>/dev/null
+    sleep 2; pkill -KILL -u "$account"; sleep 1
+    userdel -r "$account" 2>/dev/null
+}
+trap finish EXIT
+loginctl enable-linger "$account"
+for _ in $(seq 50); do [ -S "/run/user/$number/bus" ] && break; sleep 0.1; done
+cp -r "$package" "/home/$account/package"; chown -R "$account:" "/home/$account/package"
+
+# Run a line of shell in the session of the account.
+as() {
+    sudo -u "$account" env -i HOME="/home/$account" USER="$account" LANG=es_AR.UTF-8 \
+        PATH="${1}/usr/local/bin:/usr/bin:/bin" XDG_RUNTIME_DIR="/run/user/$number" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$number/bus" WAYLAND_DISPLAY=wayland-0 \
+        DISPLAY="${bridge:-}" XAUTHORITY="${cookie:-}" \
+        XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland bash -c "cd ~/package && $2" </dev/null 2>&1
+}
+# Tell which readers there are, and who has the keyboard of the session.
+state() {
+    owner=$(as "" 'gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetConnectionUnixProcessID org.gnome.Orca.KeyboardMonitor' | grep -oE '[0-9]+,' | tr -d ,)
+    echo "[$1] orca: $(pgrep -u "$account" -x orca | wc -l), blindtext: $(as "" 'systemctl --user is-active blindtext.service'), program: $([ -e "/home/$account/.local/bin/blindtext" ] && echo installed || echo removed), keyboard: $(ps -o args= -p "${owner:-0}" 2>/dev/null | cut -c1-60)"
+}
+
+as "" 'setsid gnome-shell --headless --wayland --virtual-monitor 1280x720 >~/shell.log 2>&1 &'
+sleep 6
+# Orca asks the X11 bridge of the desktop for the keys.
+bridge=:$(find /tmp/.X11-unix -user "$account" -name 'X*' -printf '%f\n' | sort | head -1 | tr -d X)
+cookie=$(find "/run/user/$number" -maxdepth 1 -name '.mutter-Xwaylandauth.*' | head -1)
+as "" 'dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE; gsettings set org.gnome.desktop.a11y.applications screen-reader-enabled true; setsid orca >~/orca.log 2>&1 &'
+sleep 6
+state "before"
+as "" './instalar.sh' | tail -4
+state "installed"
+# As after a new login, where only the new reader starts.
+pkill -u "$account" -x orca; sleep 1
+as "" 'systemctl --user restart blindtext.service'; sleep 4
+state "only blindtext"
+
+echo "== an Orca that falls at once"
+mkdir "/home/$account/broken"; printf '#!/bin/sh\nexit 1\n' >"/home/$account/broken/orca"; chmod 755 "/home/$account/broken/orca"
+as "/home/$account/broken:" './desinstalar.sh'; echo "exit $?"
+sleep 1; state "after refusing"
+
+echo "== the real Orca"
+start=$(date +%s)
+as "" './desinstalar.sh'; echo "exit $?, $(($(date +%s) - start)) s"
+sleep 1; state "after uninstalling"
+as "" 'ls ~/.config/autostart ~/.config/systemd/user 2>/dev/null; gsettings get org.gnome.desktop.a11y.applications screen-reader-enabled'

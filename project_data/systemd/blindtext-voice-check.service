@@ -1,0 +1,12 @@
+[Unit]
+Description=Measure Daniela again if the machine, a driver or the voice changed
+After=blindtext.service
+# Without the reader there is nothing to measure for.
+ConditionFileIsExecutable=%h/.local/bin/blindtext
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -E -B %h/.local/lib/blindtext/daniela/choose-daniela-device.py --if-changed
+
+[Install]
+WantedBy=graphical-session.target

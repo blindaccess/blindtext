@@ -1,0 +1,75 @@
+BlindText default shortcuts
+
+Reader means the modifier configured for this session. It defaults to
+Insert. Select Caps Lock or both in screen-reader-key.
+
+Reading and focus
+
+- Control silences the voice. Control again goes on from there.
+- Reader+Tab describes the current focus.
+- Reader+Down reads continuously from the current position.
+- Reader+Right advances continuous reading.
+- Reader+Left rewinds continuous reading.
+- Reader+T reads the window title.
+- Reader+C reads the clipboard contents.
+- Reader+B reads the status bar.
+- Reader+E reads the default button.
+- Reader+K reads the current link.
+- Reader+S reads the selection.
+- Reader+P describes size and position.
+- Reader+F reads character attributes.
+- Reader+Q closes the reader.
+
+Browse mode
+
+- Reader+Space toggles browse mode and focus mode.
+- Left and Right move one character. Up and Down move one line.
+- H moves to the next heading.
+- K moves to the next link.
+- F moves to the next form field.
+- T moves to the next table.
+- Hold Shift with H, K, F or T to move to the previous item.
+- O opens the heading list.
+
+Flat review
+
+- Reader+R toggles flat review.
+- Reader+7 and Reader+9 move to the previous and next line.
+- Reader+End reads the current line. Without review it is the line of the cursor.
+- Reader+4 and Reader+6 move to the previous and next word.
+- Reader+5 reads the current word.
+- Reader+1 and Reader+3 move to the previous and next character.
+- Reader+2 reads the current character.
+- Reader+G moves review to the focus.
+- Reader+H moves focus to the review object when the application supports it.
+- Reader+X copies reviewed text. Reader+Y appends it to the clipboard.
+- Reader+Z finds copied text in review. Reader+W and Reader+I move to
+  the next and previous matches.
+
+Objects, actions and tables
+
+- Reader+F1 reads the current object.
+- Reader+F2 moves to its parent. Reader+F3 moves to its first child.
+- Reader+F4 and Reader+F7 move to the previous and next sibling.
+- Reader+F10 activates the object.
+- Reader+O lists object actions.
+- Reader+F5 and Reader+F6 select the previous and next action.
+- Reader+Enter performs the selected action.
+- Reader+F11 toggles table navigation.
+- Reader+F9 toggles reading by cell or row.
+- Reader+Up moves up a cell.
+- Reader+Page Up reads table headers.
+- Reader+Page Down sets the row containing column headers.
+- Reader+Home sets the column containing row headers.
+
+Announcements
+
+- Reader+V reads the last live region announcement.
+- Reader+Comma and Reader+Period move through older and newer live regions.
+- Reader+L lists notifications.
+- Reader+N reads the latest notification.
+- Reader+J and Reader+M read the previous and next notification.
+- Reader+F8 describes keyboard lock states.
+- Reader+F12 announces the time.
+- Reader+A reports battery state.
+- Reader+U reports CPU and memory use.

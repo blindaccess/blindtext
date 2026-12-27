@@ -1,0 +1,110 @@
+//! Reads the status bar of the focus window.
+
+use std::error::Error;
+
+use domain::{ObjectId, Role};
+use infrastructure_atspi::mirror::{Mirror, ViewObject};
+use infrastructure_atspi::navigation_target::HEIGHT_MAXIMUM;
+use messages::command_notice::CommandNotice;
+use messages::language::SessionLanguage;
+use messages::window_title::write_status_bar;
+
+use super::super::ReaderLoop;
+use super::window_title::window_in_mirror;
+
+/// how many parts of the status bar are said at most.
+const MAXIMUM_PARTS: usize = 16;
+
+/// `true` if `ancestor` is among the ancestors of `view`.
+pub(super) fn inside(mirror: &Mirror, view: &ViewObject<'_>, ancestor: ObjectId) -> bool {
+    let mut current = view.as_domain().parent_node;
+    for _ in 0..HEIGHT_MAXIMUM {
+        match current {
+            Some(id) if id == ancestor => return true,
+            Some(id) => {
+                current = mirror
+                    .accessible_object(id)
+                    .and_then(|view| view.as_domain().parent_node);
+            }
+            None => return false,
+        }
+    }
+    false
+}
+
+/// the window's visible status bar, if the mirror knows it.
+pub(super) fn status_bar_of<'a>(
+    mirror: &'a Mirror,
+    window: &ViewObject<'_>,
+) -> Option<ViewObject<'a>> {
+    mirror
+        .objects_of(window.application_layer)
+        .filter(|view| view.as_domain().role == Role::BarOfState && !view.defunct())
+        .find(|view| inside(mirror, view, window.id))
+}
+
+/// the bar's children in screen order.
+fn parts_of(mirror: &Mirror, bar: &ViewObject<'_>) -> ([(u32, ObjectId); MAXIMUM_PARTS], usize) {
+    let mut parts = [(0, bar.id); MAXIMUM_PARTS];
+    let mut length = 0;
+    for child in mirror
+        .objects_of(bar.application_layer)
+        .filter(|view| view.as_domain().parent_node == Some(bar.id) && !view.defunct())
+        .take(MAXIMUM_PARTS)
+    {
+        parts[length] = (child.index_in_parent.unwrap_or(u32::MAX), child.id);
+        length += 1;
+    }
+    parts[..length].sort_unstable();
+    (parts, length)
+}
+
+// Tell whether the bar or one of its parts changed its name without saying the new one.
+fn renamed(mirror: &Mirror, bar: &ViewObject<'_>) -> bool {
+    let (parts, length) = parts_of(mirror, bar);
+    let parts = parts[..length].iter().map(|(_, id)| *id);
+    std::iter::once(bar.id)
+        .chain(parts)
+        .filter_map(|id| mirror.accessible_object(id))
+        .any(|view| view.object_name.is_some() && view.as_domain().object_name.is_none())
+}
+
+/// writes the bar's name or, if it has none, that of its parts.
+pub(super) fn write_bar(
+    destination: &mut impl std::fmt::Write,
+    mirror: &Mirror,
+    bar: &ViewObject<'_>,
+    language: SessionLanguage,
+) -> std::fmt::Result {
+    let own = bar.as_domain().object_name;
+    if own.is_some_and(|name| !name.trim().is_empty()) {
+        return write_status_bar(destination, own.into_iter(), language);
+    }
+    let (parts, length) = parts_of(mirror, bar);
+    let names = parts[..length]
+        .iter()
+        .filter_map(|(_, id)| mirror.accessible_object(*id))
+        .filter_map(|view| view.as_domain().object_name);
+    write_status_bar(destination, names, language)
+}
+
+impl ReaderLoop {
+    /// says the status bar of the focus window: its name or that of its parts (f20.002).
+    pub(super) fn say_status_bar(&mut self) -> Result<(), Box<dyn Error>> {
+        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let mirror = self.live.service_ref().mirror();
+        let bar = window_in_mirror(mirror, self.bus.as_str(), self.file_path.as_str())
+            .and_then(|window| status_bar_of(mirror, &window));
+        if bar.is_some_and(|bar| renamed(mirror, &bar)) {
+            return self.say_command_notice(CommandNotice::Unavailable);
+        }
+        self.phrase.clear();
+        let language = self.voice.language();
+        // the fixed buffer never returns an error
+        let _ = match bar {
+            Some(bar) => write_bar(&mut self.phrase, mirror, &bar, language),
+            None => write_status_bar(&mut self.phrase, std::iter::empty(), language),
+        };
+        self.say_response_command(cause)
+    }
+}

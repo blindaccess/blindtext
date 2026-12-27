@@ -1,0 +1,245 @@
+//! f04.024: the accessibility bus dies and the service reconnects by itself, with the new address.
+//!
+//! requires `dbus-daemon`. there is no at-spi registry on the private bus: the `RegisterEvent`s
+//! fail, and the reconnection counts them as `reregistros_fallidos` without undoing anything. the
+//! discovery of real applications was seen on real GNOME (`docs/plan/estado.md`).
+
+#![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[cfg(target_os = "linux")]
+#[path = "common/mirror_messages.rs"]
+mod armed;
+#[cfg(target_os = "linux")]
+#[path = "common/private_bus.rs"]
+mod bus;
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+#[ignore = "requiere linux y dbus-daemon"]
+fn reconnection_requires_linux() {}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use infrastructure_atspi::access_path::BusEnvironment;
+    use infrastructure_atspi::batch_events::BatchEvents;
+    use infrastructure_atspi::mirror::LimitsMirror;
+    use infrastructure_atspi::service::AtspiServiceConfig;
+    use infrastructure_atspi::service_reconnectable::{
+        BusState, NoticeBus, OptionsReconnectable, PolicyReconnection, ServiceReconnectable,
+    };
+    use infrastructure_atspi::session::SessionBus;
+    use infrastructure_dbus::MessageText;
+
+    use super::armed::{self, EventTest, ValueEvent};
+    use super::bus::BusPrivate;
+
+    type Direction = Arc<Mutex<String>>;
+    type Service = ServiceReconnectable<Box<dyn FnMut() -> BusEnvironment>>;
+
+    const APP: &str = ":1.9999";
+
+    fn open_resource(direction_value: &Direction) -> Service {
+        open_with_session(direction_value, None)
+    }
+
+    fn open_with_session(direction_value: &Direction, session: Option<&'static str>) -> Service {
+        let shared = Arc::clone(direction_value);
+        let provider: Box<dyn FnMut() -> BusEnvironment> = Box::new(move || BusEnvironment {
+            accessibility: Some(shared.lock().unwrap().clone()),
+            session: session.map(str::to_owned),
+        });
+        let mut configuration = AtspiServiceConfig::with_environment(Some("1"));
+        configuration.timeout_request = Duration::from_millis(500);
+        ServiceReconnectable::open_resource(
+            provider,
+            OptionsReconnectable {
+                slots_channel: 64,
+                timeout_connection: Duration::from_secs(5),
+                limits: LimitsMirror {
+                    applications: 4,
+                    objects_per_application: 64,
+                    bytes_arena: 64 * 1024,
+                },
+                configuration,
+                policy: PolicyReconnection {
+                    wait_initial: Duration::from_millis(50),
+                    wait_maximum: Duration::from_millis(200),
+                    timeout_connection: Duration::from_millis(500),
+                },
+                require_record: false,
+            },
+        )
+        .unwrap()
+    }
+
+    /// `children-changed` `add` from the desktop: this is how the service learns that the
+    /// application exists.
+    fn addition_of_desktop() -> Vec<u8> {
+        let mut e = EventTest::accessible_object(
+            "/org/a11y/atspi/accessible/root",
+            "Object",
+            "ChildrenChanged",
+            "add",
+        )
+        .con(
+            0,
+            ValueEvent::Reference(APP, "/org/a11y/atspi/accessible/root"),
+        );
+        e.bus = ":1.1";
+        armed::input_event(&e)
+    }
+
+    /// serves until there is a notice or the deadline expires; gathers the events that arrive.
+    fn until_notice(live: &mut Service, events: &mut usize) -> Option<NoticeBus> {
+        let upper_bound = Instant::now() + Duration::from_secs(10);
+        let mut verification_batch = BatchEvents::new_instance();
+        while Instant::now() < upper_bound {
+            *events += live.populate(&mut verification_batch);
+            if let Some(notice) = live.manage(Instant::now()) {
+                return Some(notice);
+            }
+            live.wait_until_ready(Instant::now() + Duration::from_millis(50));
+        }
+        None
+    }
+
+    /// a connection that arrives and leaves makes the bus emit `NameOwnerChanged`, an event that
+    /// the service listens to.
+    fn cause_event(bus: &BusPrivate) {
+        let session =
+            SessionBus::open_resource(&bus.direction_value, Duration::from_secs(5), |_| {})
+                .unwrap();
+        session.shut().unwrap();
+    }
+
+    fn until_event(live: &mut Service) -> bool {
+        let upper_bound = Instant::now() + Duration::from_secs(5);
+        let mut verification_batch = BatchEvents::new_instance();
+        while Instant::now() < upper_bound {
+            if live.populate(&mut verification_batch) > 0 {
+                return true;
+            }
+            live.manage(Instant::now());
+            live.wait_until_ready(Instant::now() + Duration::from_millis(50));
+        }
+        false
+    }
+
+    fn check_record_deferred(live: &mut Service) {
+        // The reconnection notice arrives before the recovery ends.
+        assert_eq!(
+            live.service_ref().summary_statistics().registrations_failed,
+            0
+        );
+        let upper_bound = Instant::now() + Duration::from_secs(2);
+        while live.service_ref().summary_statistics().registrations_failed == 0
+            && Instant::now() < upper_bound
+        {
+            let currently = Instant::now();
+            live.manage(currently);
+            live.wait_until_ready(currently + Duration::from_millis(10));
+        }
+        // There is no AT-SPI registry on this private bus.
+        assert_eq!(
+            live.service_ref().summary_statistics().registrations_failed,
+            1
+        );
+    }
+
+    fn has_application(service: &Service) -> bool {
+        service
+            .service_ref()
+            .mirror()
+            .application_layer(APP)
+            .is_some()
+    }
+
+    // The address of the session is of one that has ended, and the accessibility bus works.
+    #[test]
+    fn a_dead_session_does_not_hold_the_accessibility_bus() {
+        let mut first_bus = BusPrivate::new_item();
+        let address: Direction = Arc::new(Mutex::new(first_bus.direction_value.clone()));
+        let gone = Some("unix:path=/nonexistent/blindtext-session");
+        let mut live = open_with_session(&address, gone);
+        assert!(live.session_failure.is_some() && live.initial_activation.is_none());
+        cause_event(&first_bus);
+        assert!(until_event(&mut live));
+        first_bus.terminate_process();
+        let mut events = 0;
+        assert_eq!(until_notice(&mut live, &mut events), Some(NoticeBus::Lost));
+        let second_bus = BusPrivate::new_item();
+        *address.lock().unwrap() = second_bus.direction_value.clone();
+        assert_eq!(
+            until_notice(&mut live, &mut events),
+            Some(NoticeBus::Reconnected)
+        );
+        cause_event(&second_bus);
+        assert!(until_event(&mut live));
+    }
+
+    #[test]
+    fn service_reconnects_to_new_address_and_clears_mirror() {
+        let mut first_element = BusPrivate::new_item();
+        let direction_value: Direction =
+            Arc::new(Mutex::new(first_element.direction_value.clone()));
+        let mut live = open_resource(&direction_value);
+        assert_eq!(live.current_status(), BusState::Connected);
+
+        // a known application and an event that arrives over the old bus
+        let addition = addition_of_desktop();
+        live.service()
+            .execute_processing(&MessageText::decode_message(&addition).unwrap());
+        assert!(has_application(&live));
+        cause_event(&first_element);
+        assert!(until_event(&mut live), "el evento llega por el bus viejo");
+
+        // the bus dies: it is announced only once and attempts against the old address fail
+        first_element.terminate_process();
+        let mut events = 0;
+        assert_eq!(until_notice(&mut live, &mut events), Some(NoticeBus::Lost));
+        assert_eq!(live.current_status(), BusState::Lost);
+        let hasta = Instant::now() + Duration::from_millis(600);
+        while Instant::now() < hasta {
+            assert_eq!(live.manage(Instant::now()), None);
+            live.wait_until_ready(Instant::now() + Duration::from_millis(20));
+        }
+        let failed_attempts = live.service_ref().summary_statistics().reconnections_failed;
+        assert!(
+            failed_attempts >= 2,
+            "reintenta con espera, no en bucle: {failed_attempts}"
+        );
+        assert!(
+            failed_attempts <= 20,
+            "la espera crece y no hay bucle ocupado: {failed_attempts}"
+        );
+
+        // the bus returns with another address
+        let second_item = BusPrivate::new_item();
+        assert_ne!(second_item.direction_value, first_element.direction_value);
+        *direction_value.lock().unwrap() = second_item.direction_value.clone();
+        assert_eq!(
+            until_notice(&mut live, &mut events),
+            Some(NoticeBus::Reconnected)
+        );
+        assert_eq!(live.current_status(), BusState::Connected);
+
+        let e = live.service_ref().summary_statistics();
+        assert_eq!(e.lost_buses, 1);
+        assert_eq!(e.reconnected_buses, 1);
+        check_record_deferred(&mut live);
+        // the unique names were from the previous bus
+        assert!(!has_application(&live));
+
+        // events keep arriving over the new connection
+        cause_event(&second_item);
+        assert!(until_event(&mut live), "el evento llega por el bus nuevo");
+        let summary = live
+            .close_unregistering(Duration::from_millis(200))
+            .unwrap();
+        assert!(summary.skipped_items > 0);
+    }
+}

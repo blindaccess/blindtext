@@ -1,0 +1,371 @@
+//! Queries and runs actions of an AT-SPI object without blocking the reader.
+
+use std::fmt::Write as _;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use domain::TextFixed;
+use infrastructure_dbus::{Amount, MessageText};
+
+use crate::batch::{ArgumentsBatch, Query};
+use crate::generated::constants::{
+    INTERFACE_ORG_A11Y_ATSPI_ACTION, METHOD_ORG_A11Y_ATSPI_ACTION_DO_ACTION,
+    METHOD_ORG_A11Y_ATSPI_ACTION_GET_NAME,
+};
+use crate::input_event::ReferenceObject;
+use crate::service::{ErrorService, ServiceMirror};
+
+use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
+use super::related_name::RelatedNameState;
+
+const MAXIMUM_ACTIONS: usize = 32;
+const NAME_CAPACITY: usize = 128;
+
+/// Keeps the original position even if some action has no name.
+#[derive(Clone, Copy)]
+pub struct AvailableAction {
+    index: i32,
+    name: TextFixed<NAME_CAPACITY>,
+    /// The mark of the whole name, which may not fit.
+    mark: u64,
+}
+
+impl AvailableAction {
+    /// The name announced by the provider.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.name.as_str()
+    }
+}
+
+impl PartialEq for AvailableAction {
+    /// The same action keeps its place and its name.
+    fn eq(&self, other: &Self) -> bool {
+        (self.index, self.mark, self.name()) == (other.index, other.mark, other.name())
+    }
+}
+
+/// Bounded list of actions that the object identifies by name.
+pub struct ObjectActions {
+    items: [AvailableAction; MAXIMUM_ACTIONS],
+    length: usize,
+}
+
+impl ObjectActions {
+    /// Reserves space to reuse across successive queries.
+    #[must_use]
+    pub const fn new_item() -> Self {
+        Self {
+            items: [AvailableAction {
+                index: 0,
+                name: TextFixed::new_item(),
+                mark: 0,
+            }; MAXIMUM_ACTIONS],
+            length: 0,
+        }
+    }
+
+    /// Returns the actions in the order the object published them.
+    #[must_use]
+    pub fn entries(&self) -> &[AvailableAction] {
+        &self.items[..self.length]
+    }
+
+    /// Discards the previous list.
+    pub const fn clear(&mut self) {
+        self.length = 0;
+    }
+
+    // Remove entries that still lack a label.
+    fn retain_named(&mut self) {
+        let mut length = 0;
+        for index in 0..self.length {
+            let action = self.items[index];
+            if !action.name.is_empty() {
+                self.items[length] = action;
+                length += 1;
+            }
+        }
+        self.length = length;
+    }
+}
+
+/// Tracks the list and any missing name being resolved.
+pub struct RequestActions {
+    request: RequestIndividual,
+    fallback_index: Option<usize>,
+}
+
+impl RequestActions {
+    /// Creates an empty request.
+    #[must_use]
+    pub fn new_item() -> Self {
+        Self {
+            request: RequestIndividual::new_item(),
+            fallback_index: None,
+        }
+    }
+
+    /// Indicates whether a request is in flight.
+    #[must_use]
+    pub const fn active_state(&self) -> bool {
+        self.request.active_state()
+    }
+}
+
+impl ServiceMirror {
+    /// Requests `Action.GetActions` from the object.
+    ///
+    /// # Errors
+    /// The application is not registered or the bus rejected the request.
+    pub fn start_actions(
+        &mut self,
+        request: &mut RequestActions,
+        source: ReferenceObject<'_>,
+    ) -> Result<(), ErrorService> {
+        request.fallback_index = None;
+        self.start_individual(
+            &mut request.request,
+            source.sender,
+            source.file_path,
+            Query::Actions,
+        )
+    }
+
+    /// Collects the list, keeping the provider's exact indices.
+    ///
+    /// # Errors
+    /// The connection loop was closed.
+    pub fn advance_actions(
+        &mut self,
+        request: &mut RequestActions,
+        source: ReferenceObject<'_>,
+        destination: &mut ObjectActions,
+    ) -> Result<RelatedNameState, ErrorService> {
+        let next = if let Some(index) = request.fallback_index {
+            let reply = self.advance_individual(&mut request.request, |message| {
+                if let Some(Ok(Amount::StringValue(name))) = message.input_values().next()
+                    && let Ok(name) = name.spoken_text()
+                {
+                    copy_action_name(&mut destination.items[index], name);
+                }
+            })?;
+            if matches!(reply, EndIndividual::InProgress) {
+                return Ok(RelatedNameState::InProgress);
+            }
+            index + 1
+        } else {
+            let reply = self.advance_individual(&mut request.request, |message| {
+                copy_actions(message, destination)
+            })?;
+            let status = action_state(&reply);
+            if status != RelatedNameState::Completed {
+                return Ok(status);
+            }
+            0
+        };
+        Ok(self.resolve_action_names(request, source, destination, next))
+    }
+
+    // Query raw names for unnamed entries before filtering them out.
+    fn resolve_action_names(
+        &mut self,
+        request: &mut RequestActions,
+        source: ReferenceObject<'_>,
+        destination: &mut ObjectActions,
+        start: usize,
+    ) -> RelatedNameState {
+        for (index, action) in destination.entries().iter().enumerate().skip(start) {
+            if !action.name.is_empty() {
+                continue;
+            }
+            let result = self.send_individual(
+                &mut request.request,
+                source,
+                MethodIndividual {
+                    interface: INTERFACE_ORG_A11Y_ATSPI_ACTION,
+                    member: METHOD_ORG_A11Y_ATSPI_ACTION_GET_NAME,
+                    call_arguments: ArgumentsBatch::Integer(action.index),
+                },
+            );
+            if result.is_ok() {
+                request.fallback_index = Some(index);
+                return RelatedNameState::InProgress;
+            }
+        }
+        request.fallback_index = None;
+        destination.retain_named();
+        RelatedNameState::Completed
+    }
+
+    /// Sends `Action.DoAction` for an action returned by the object.
+    ///
+    /// # Errors
+    /// The application is not registered or the bus rejected the request.
+    pub fn start_action_execution(
+        &mut self,
+        request: &mut RequestActions,
+        source: ReferenceObject<'_>,
+        action: AvailableAction,
+    ) -> Result<(), ErrorService> {
+        self.send_individual(
+            &mut request.request,
+            source,
+            MethodIndividual {
+                interface: INTERFACE_ORG_A11Y_ATSPI_ACTION,
+                member: METHOD_ORG_A11Y_ATSPI_ACTION_DO_ACTION,
+                call_arguments: ArgumentsBatch::Integer(action.index),
+            },
+        )
+    }
+
+    /// Collects the result of the execution.
+    ///
+    /// # Errors
+    /// The connection loop was closed.
+    pub fn advance_action_execution(
+        &mut self,
+        request: &mut RequestActions,
+    ) -> Result<RelatedNameState, ErrorService> {
+        let reply = self.advance_individual(&mut request.request, |message| {
+            matches!(
+                message.input_values().next(),
+                Some(Ok(Amount::Boolean(true)))
+            )
+        })?;
+        Ok(action_state(&reply))
+    }
+
+    /// Cancels the request and discards its later replies.
+    pub fn cancel_actions(&mut self, request: &mut RequestActions) {
+        self.cancel_individual(&mut request.request);
+        request.fallback_index = None;
+    }
+}
+
+/// Distinguishes an accepted reply from a rejected execution.
+fn action_state(reply: &EndIndividual<bool>) -> RelatedNameState {
+    match reply {
+        EndIndividual::InProgress => RelatedNameState::InProgress,
+        EndIndividual::Response(true) => RelatedNameState::Completed,
+        EndIndividual::Response(false) | EndIndividual::Unsuccessful => {
+            RelatedNameState::Unsuccessful
+        }
+    }
+}
+
+// Read localized labels while retaining every original index.
+fn copy_actions(message: &MessageText<'_>, destination: &mut ObjectActions) -> bool {
+    destination.clear();
+    let Some(Ok(Amount::List(actions))) = message.input_values().next() else {
+        return false;
+    };
+    for (index, entry) in (0..).zip(actions.take(MAXIMUM_ACTIONS)) {
+        let Some(name) = action_name(entry.ok()) else {
+            destination.clear();
+            return false;
+        };
+        let slot = &mut destination.items[destination.length];
+        slot.index = index;
+        copy_action_name(slot, name);
+        destination.length += 1;
+    }
+    true
+}
+
+// Treat an empty key binding in the name field as missing.
+fn copy_action_name(action: &mut AvailableAction, name: &str) {
+    let name = name.trim();
+    let mut hasher = DefaultHasher::new();
+    name.hash(&mut hasher);
+    action.mark = hasher.finish();
+    action.name.clear();
+    if name != ";;" {
+        let _ = action.name.write_str(name);
+    }
+}
+
+/// Extracts the name, which occupies the first field of the `(sss)` tuple.
+fn action_name(entry: Option<Amount<'_>>) -> Option<&str> {
+    let Some(Amount::Structure(mut fields)) = entry else {
+        return None;
+    };
+    let Amount::StringValue(name) = fields.next()?.ok()? else {
+        return None;
+    };
+    name.spoken_text().ok()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use infrastructure_dbus::{
+        DataFields, Flags, MethodSignature, OrderBytes, TypeMessage, TypeUnique, WriterMessage,
+    };
+
+    // Builds a valid reply with the tuples that GetActions returns.
+    fn response(names: &[&str]) -> Vec<u8> {
+        let mut bytes = [0; 1024];
+        let fields = DataFields {
+            serial_response: Some(1),
+            signature: Some(MethodSignature::new_instance(b"a(sss)").unwrap()),
+            ..DataFields::default()
+        };
+        let mut message = WriterMessage::new_item(
+            &mut bytes,
+            OrderBytes::Small,
+            TypeMessage::ReturnMethod,
+            Flags::default(),
+            1,
+            &fields,
+        )
+        .unwrap();
+        let body = message.message_body();
+        let mark = body
+            .open_list(TypeUnique::new_item(b"(sss)").unwrap())
+            .unwrap();
+        for name in names {
+            body.open_structure().unwrap();
+            body.write_string(name).unwrap();
+            body.write_string("").unwrap();
+            body.write_string("").unwrap();
+            body.close_structure();
+        }
+        body.close_list(mark).unwrap();
+        message.complete().unwrap().to_vec()
+    }
+
+    // Resolve a fallback without shifting the remaining action indices.
+    #[test]
+    fn retains_provider_indices_when_an_action_has_no_name() {
+        let bytes = response(&["", ";;", "Close"]);
+        let message = MessageText::decode_message(&bytes).unwrap();
+        let mut choices = ObjectActions::new_item();
+        assert!(copy_actions(&message, &mut choices));
+        copy_action_name(&mut choices.items[1], "click");
+        choices.retain_named();
+        let names: Vec<_> = choices
+            .entries()
+            .iter()
+            .map(|entry| (entry.index, entry.name()))
+            .collect();
+        assert_eq!(names, [(1, "click"), (2, "Close")]);
+    }
+
+    // Two actions may only differ in what does not fit, and one is not carried out for the other.
+    #[test]
+    fn a_long_name_is_not_taken_for_another_one() {
+        let long = "ñ".repeat(NAME_CAPACITY);
+        let (keep, delete) = (format!("{long} keep"), format!("{long} delete"));
+        let action = |name: &str| {
+            let bytes = response(&[name]);
+            let message = MessageText::decode_message(&bytes).unwrap();
+            let mut choices = ObjectActions::new_item();
+            assert!(copy_actions(&message, &mut choices));
+            choices.entries()[0]
+        };
+        assert_eq!(action(&keep).name(), action(&delete).name());
+        assert!(action(&keep) != action(&delete));
+        assert!(action(&keep) == action(&keep) && action("Close") == action("Close"));
+    }
+}

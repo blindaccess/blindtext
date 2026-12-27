@@ -1,0 +1,111 @@
+"""Try in a real Sway session what the audit changed in the reader's own keyboard.
+
+Usage: check-own-keyboard.py LIVE_IMAGE PACKAGES READER_BINARY NEW_OUTPUT_FOLDER
+"""
+
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[4]
+COMPOSITOR = ROOT / "scripts/acceptance/compositors/check-compositor.py"
+check = runpy.run_path(str(COMPOSITOR))
+step, start, install = check["step"], check["start"], check["install"]
+SWAY = "swaymsg -s $(ls $XDG_RUNTIME_DIR/sway-ipc.*)"
+READER = check["READER"]
+
+
+# Start the reader again and keep what it says in a file.
+def launch(seat, name, before=""):
+    seat.command(f"pkill -TERM -x -f blindtext; sleep 2; {before} "
+                 f"{SWAY} exec 'env BLINDTEXT_REGISTRAR_DICHOS=/tmp/{name}.speech blindtext' >/dev/null; "
+                 f"until_check {READER} >/dev/null 2>&1; sleep 2")
+
+
+# End the reader and give what it said.
+def said(seat, name):
+    text = seat.command(f"pkill -TERM -x -f blindtext; until_check test -s /tmp/{name}.speech; "
+                        f"cut -f2 /tmp/{name}.speech")
+    return [line for line in text.splitlines() if not line.startswith("user@")]
+
+
+# The locks are said as the applications see them, although the lights do not follow.
+def locks(seat):
+    launch(seat, "locks")
+    for key in ("insert-f8", "caps_lock", "insert-f8", "caps_lock", "num_lock", "insert-f8", "num_lock"):
+        step(seat, key, key)
+    return said(seat, "locks")
+
+
+# A stop from the terminal does not stop the reader, which would keep the keyboard.
+def terminal_stop(seat):
+    launch(seat, "stop")
+    state = seat.command("pkill -TSTP -x -f blindtext; sleep 1; ps -o stat= -p $(pgrep -x -f blindtext)").splitlines()[-1]
+    typed = step(seat, "typed", "a")
+    said(seat, "stop")
+    return state, typed
+
+
+# A display server of root owns the terminal, and logind still knows whose session it is.
+def terminal_of_root(seat):
+    launch(seat, "root", "tty=/dev/$(cat /sys/class/tty/tty0/active); sudo -n chown root $tty; ")
+    typed = step(seat, "typed", "a")
+    phrases = said(seat, "root")
+    seat.command("sudo -n chown user /dev/$(cat /sys/class/tty/tty0/active)")
+    return typed, phrases
+
+
+# A keyboard with wheels and a volume axis gives its keys to the reader and its turns to the desktop.
+def wheels(seat):
+    launch(seat, "wheels")
+    text = seat.command("sudo -n python3 /mnt/new/fake-keyboard.py wheels")
+    return [line for line in text.splitlines() if line.startswith("got ")], said(seat, "wheels")
+
+
+# No desktop listens to the volume axis, so the reader does not copy it.
+def volume_axis(seat):
+    text = seat.command("sudo -n python3 /mnt/new/fake-keyboard.py libinput")
+    return [line for line in text.splitlines() if line.startswith("libinput after")]
+
+
+# Another program has every keyboard, so the reader tells that it has no keys, once.
+def nothing_captured(seat):
+    seat.command("sudo -n sh -c 'python3 /mnt/new/fake-keyboard.py hold 14 >/tmp/hold.log 2>&1 &'; sleep 1")
+    launch(seat, "held")
+    seat.command("sleep 12; cat /tmp/hold.log")
+    typed = step(seat, "typed", "a")
+    return typed, said(seat, "held")
+
+
+def main():
+    image, packages, binary, output = (Path(argument).resolve() for argument in sys.argv[1:5])
+    output.mkdir(mode=0o700)
+    extra = output / "files.iso"
+    old = COMPOSITOR.parent
+    rule = ROOT / "recursos/udev/90-blindtext-input.rules"
+    subprocess.run(["genisoimage", "-quiet", "-J", "-R", "-o", str(extra), "-graft-points",
+                    f"blindtext={binary}", f"debs={packages}", f"90-blindtext-input.rules={rule}",
+                    f"key-window.py={old / 'key-window.py'}", f"sway.conf={old / 'sway.conf'}",
+                    f"fake-keyboard.py={HERE / 'fake-keyboard.py'}"], check=True)
+    results = {}
+    with (output / "serial.log").open("w", encoding="utf-8") as transcript:
+        seat = check["LiveSeat"](image, output, transcript, "",
+                                 ("-drive", f"file={extra},format=raw,if=virtio,readonly=on"))
+        try:
+            seat.login_serial()
+            install(seat, "sway")
+            start(seat, "insert")
+            for scene in (locks, terminal_stop, terminal_of_root, wheels, volume_axis, nothing_captured):
+                results[scene.__name__] = scene(seat)
+            seat.power_off()
+        finally:
+            seat.guest.close(force=True)
+            print("RESULTS", flush=True)
+            for name, result in results.items():
+                print(f"{name}: {result}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

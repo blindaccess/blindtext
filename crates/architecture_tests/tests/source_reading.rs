@@ -1,0 +1,205 @@
+//! tests of reading source files, with folders set up in cargo's temporary directory.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use architecture_tests::model::NodeCrate;
+use architecture_tests::source_items::read_sources;
+
+/// each test's own folder, cleaned before use.
+fn folder_of_test(object_name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(object_name);
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder)
+        .unwrap_or_else(|error| panic!("no se pudo crear {}: {error}", folder.display()));
+    folder
+}
+
+fn author(file_path: &Path, contents_value: &str) {
+    let Some(folder) = file_path.parent() else {
+        panic!("{} no tiene carpeta", file_path.display());
+    };
+    fs::create_dir_all(folder)
+        .unwrap_or_else(|error| panic!("no se pudo crear {}: {error}", folder.display()));
+    fs::write(file_path, contents_value)
+        .unwrap_or_else(|error| panic!("no se pudo escribir {}: {error}", file_path.display()));
+}
+
+#[test]
+fn reads_src_tests_benches_examples_and_build_rs_in_sorted_relative_path_order() {
+    let base = folder_of_test("fuentes_lee");
+    let crate_a = base.join("crates/a");
+    author(&crate_a.join("src/lib.rs"), "pub fn f() {}");
+    author(&crate_a.join("src/interno/mod.rs"), "// interno");
+    author(&crate_a.join("src/notas.txt"), "no es rust");
+    author(&crate_a.join("tests/uno.rs"), "#[test] fn t() {}");
+    author(&crate_a.join("benches/medida.rs"), "// banco");
+    author(&crate_a.join("examples/uso.rs"), "fn main() {}");
+    author(&crate_a.join("build.rs"), "fn main() {}");
+    author(&crate_a.join("otro/fuera.rs"), "// no se lee");
+    let node = NodeCrate {
+        own: true,
+        directory: Some(crate_a.clone()),
+        roots: vec![crate_a.join("src/lib.rs")],
+        ..NodeCrate::default()
+    };
+
+    let files = read_sources(&base, &node).expect("se puede leer");
+
+    let routes: Vec<_> = files.iter().map(|a| a.file_path.as_str()).collect();
+    assert_eq!(
+        routes,
+        [
+            "crates/a/benches/medida.rs",
+            "crates/a/build.rs",
+            "crates/a/examples/uso.rs",
+            "crates/a/src/interno/mod.rs",
+            "crates/a/src/lib.rs",
+            "crates/a/tests/uno.rs"
+        ]
+    );
+    let roots: Vec<_> = files.iter().map(|a| a.is_root).collect();
+    assert_eq!(roots, [false, false, false, false, true, false]);
+    assert_eq!(files[4].contents_value, "pub fn f() {}");
+}
+
+#[test]
+fn crate_without_tests_or_known_directory_is_not_an_error() {
+    let base = folder_of_test("fuentes_sin_tests");
+    let crate_b = base.join("crates/b");
+    author(&crate_b.join("src/lib.rs"), "");
+    let node = NodeCrate {
+        own: true,
+        directory: Some(crate_b),
+        ..NodeCrate::default()
+    };
+    assert_eq!(read_sources(&base, &node).expect("se puede leer").len(), 1);
+    let without_folder = read_sources(&base, &NodeCrate::default()).expect("se puede leer");
+    assert_eq!(without_folder, []);
+}
+
+#[test]
+fn unreadable_file_error_includes_path() {
+    let base = folder_of_test("fuentes_ilegible");
+    let crate_c = base.join("crates/c");
+    // bytes that are not UTF-8
+    fs::create_dir_all(crate_c.join("src")).expect("se puede crear");
+    fs::write(crate_c.join("src/lib.rs"), [0xff_u8, 0xfe, 0xfd]).expect("se puede escribir");
+    let node = NodeCrate {
+        own: true,
+        directory: Some(crate_c),
+        ..NodeCrate::default()
+    };
+    let error = read_sources(&base, &node).expect_err("no es utf-8");
+    assert!(error.to_string().starts_with("no se pudo leer "));
+    assert!(error.to_string().contains("lib.rs"));
+}
+
+#[test]
+fn missing_build_rs_file_or_named_directory_is_not_read() {
+    let base = folder_of_test("fuentes_sin_build");
+    let crate_d = base.join("crates/d");
+    author(&crate_d.join("src/lib.rs"), "");
+    // a folder with that name is not a build script
+    author(&crate_d.join("build.rs/dentro.txt"), "no es rust");
+    let node = NodeCrate {
+        own: true,
+        directory: Some(crate_d),
+        ..NodeCrate::default()
+    };
+    let routes: Vec<_> = read_sources(&base, &node)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .into_iter()
+        .map(|file_item| file_item.file_path)
+        .collect();
+    assert_eq!(routes, ["crates/d/src/lib.rs"]);
+}
+
+#[test]
+fn reads_declared_targets_outside_standard_directories() {
+    let base = folder_of_test("fuentes_objetivos_personalizados");
+    let directory = base.join("crates/a");
+    author(&directory.join("src/lib.rs"), "#![forbid(unsafe_code)]");
+    author(&directory.join("otro/main.rs"), "fn main() {}");
+    author(&directory.join("otro/modulo.rs"), "// módulo del binario");
+    author(&directory.join("compilacion/inicio.rs"), "fn main() {}");
+    let node = NodeCrate {
+        own: true,
+        directory: Some(directory.clone()),
+        roots: vec![directory.join("src/lib.rs"), directory.join("otro/main.rs")],
+        sources_additional: vec![directory.join("compilacion/inicio.rs")],
+        ..NodeCrate::default()
+    };
+    let files = read_sources(&base, &node).expect("se puede leer");
+    assert!(
+        files
+            .iter()
+            .any(|a| a.file_path == "crates/a/otro/main.rs" && a.is_root)
+    );
+    assert!(
+        files
+            .iter()
+            .any(|a| a.file_path == "crates/a/otro/modulo.rs")
+    );
+    assert!(
+        files
+            .iter()
+            .any(|a| a.file_path == "crates/a/compilacion/inicio.rs" && !a.is_root)
+    );
+}
+
+#[test]
+fn cargo_reports_optional_dependencies_and_custom_targets() {
+    use architecture_tests::model::TypeDependency;
+    use architecture_tests::reading::read_graph;
+    use std::process::Command;
+
+    let base = folder_of_test("metadata_opcionales_y_objetivos");
+    author(
+        &base.join("Cargo.toml"),
+        "[workspace]\nresolver = '2'\nmembers = ['domain', 'presentation']\n",
+    );
+    author(
+        &base.join("domain/Cargo.toml"),
+        "[package]\nname = 'domain'\nversion = '0.1.0'\nedition = '2021'\nbuild = 'compilacion/inicio.rs'\n[dependencies]\npresentation = { path = '../presentation', optional = true }\n[features]\nuno = []\ndos = []\n[[bin]]\nname = 'extra'\npath = 'otro/main.rs'\n",
+    );
+    author(
+        &base.join("domain/src/lib.rs"),
+        "#[cfg(all(feature = \"uno\", feature = \"dos\"))] compile_error!(\"incompatibles\");",
+    );
+    author(&base.join("domain/otro/main.rs"), "fn main() {}");
+    author(&base.join("domain/compilacion/inicio.rs"), "fn main() {}");
+    author(
+        &base.join("presentation/Cargo.toml"),
+        "[package]\nname = 'presentation'\nversion = '0.1.0'\nedition = '2021'\n",
+    );
+    author(&base.join("presentation/src/lib.rs"), "");
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    assert!(
+        Command::new(&cargo)
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&base)
+            .status()
+            .expect("cargo disponible")
+            .success()
+    );
+    let object_graph = read_graph(&cargo, &base)
+        .expect("cargo metadata acepta funciones incompatibles sin compilar");
+    assert!(
+        object_graph
+            .requirements("domain")
+            .any(|d| d.destination == "presentation" && d.value_type == TypeDependency::Normal)
+    );
+    let node = object_graph.node("domain").expect("domain existe");
+    let source_items = read_sources(&base, node).expect("fuentes legibles");
+    assert!(
+        source_items
+            .iter()
+            .any(|a| a.file_path == "domain/otro/main.rs" && a.is_root)
+    );
+    assert!(
+        source_items
+            .iter()
+            .any(|a| a.file_path == "domain/compilacion/inicio.rs" && !a.is_root)
+    );
+}

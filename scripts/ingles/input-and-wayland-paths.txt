@@ -1,0 +1,13 @@
+aviso_salida
+corte_entrada
+corte_pasivo
+deteccion_teclados
+distribucion_xkb
+exploracion
+portapapeles
+presiones
+procesador_atajos
+pruebas_actualizacion
+reinyeccion
+respuesta_actualizacion
+tabla_atajos

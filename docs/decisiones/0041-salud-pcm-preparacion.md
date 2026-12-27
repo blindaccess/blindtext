@@ -1,0 +1,21 @@
+# 0041: salud operacional del PCM durante la preparación
+
+Fecha: 2026-11-15. Escala: corrección de r18 en el arranque de `ffi_espeak`.
+
+Una instalación privada sin `es_dict` permitió preparar el motor, enumerar voces y terminar la síntesis con éxito, pero todo su PCM fue cero. La reproducción de base identifica biblioteca, datos y resultados. En la fuente oficial 1.52.0, `LoadVoice` ignora el retorno de `LoadDictionary`; enumerar metadatos o comprobar archivos presentes no acredita una voz operativa.
+
+`PreparacionEspeak::nueva() -> Result<Self, ErrorEspeak>` conserva su firma y valida automáticamente la señal antes de entregar un objeto adoptable. Después de configurar salida síncrona, voz `es-419`, parámetros y frecuencia, sintetiza completamente `c"a"` y descarta sus muestras. Exige `Terminada`, al menos una muestra y alguna muestra distinta de cero. Encontrar señal no cancela la síntesis. El centinela no publica audio, anuncios, ids, épocas ni eventos de usuario.
+
+El receptor admite como máximo `frecuencia × 5` muestras, con conteo comprobado en `u64`; acepta el límite exacto y rechaza el bloque que lo exceda sin aceptarlo parcialmente. A 22050 Hz son 110250 muestras. Este es un límite de PCM, no un timeout: no interrumpe C bloqueado sin callbacks. La operación queda fuera del camino rápido y puede reservar en C. La comprobación no acredita inteligibilidad, pronunciación correcta ni sonido audible.
+
+La guardia consume `Estado` y crea un `MotorEspeak` temporal mediante el mismo constructor privado que usa la adopción, con ajustes iniciales confirmados. `MotorEspeak` no implementa `Drop`: en éxito se mueve `motor.estado` de vuelta a la preparación sin `Terminate` intermedio. En error no hay preparación adoptable y el estado se destruye una vez; el ciclo sigue reclamado. No se usa un segundo ciclo, `forget` ni `ManuallyDrop`. El catálogo conserva su política independiente de snapshot y no se reenumera por la guardia.
+
+`ErrorEspeak` se extrae a `linux/errores.rs` manteniendo su ruta pública. Agrega `SaludPreparacion(ErrorSaludPcmEspeak)`, con causas tipadas de muestras ausentes, PCM silencioso, límite o síntesis no terminada. Los errores C del centinela también quedan bajo ese contexto: `Sintesis` conserva una fuente `Box<ErrorEspeak>`. Con `thiserror` 2.0.21, la cadena expone primero `ErrorSaludPcmEspeak` y después la caja; su contenido conserva operación, estado y clasificación originales. El error exterior de guardia nunca es de solicitud ni permite restablecimiento: el llamador todavía no recibió un motor.
+
+La síntesis adicional calienta el backend antes de la primera orden. El PCM descartado no pertenece a la latencia orden→primer PCM del anuncio; el costo de preparación y la condición de proceso calentado deben registrarse aparte. Las series históricas no se reinterpretan. Las fixtures de inyección y los testigos deben distinguir preparación de anuncios para no consumir una inyección o atribuir muestras al anuncio equivocado.
+
+En la tanda nativa, la instalación sin `es_dict` ya devuelve `SaludPreparacion(PcmSilencioso)`; el testigo registró una síntesis preparatoria, cero anuncios y una terminación. Sin voces se conserva el error `268437247`, con cero síntesis y una terminación. El control sano y el ciclo transferido también pasaron. Estos resultados mitigan r18 al preparar; no declaran cierre total, revisión cruzada ni integración de la tanda. Cambios posteriores de datos y su recarga durante recuperación siguen fuera de cobertura. No se demostró doble liberación ni se amplía la selección de voz.
+
+Revertir: retirar la llamada a la guardia y sus módulos/pruebas, manteniendo si conviene la separación de errores. Esa reversión reabre el éxito silencioso demostrado. No requiere cambiar servicios, dispositivos ni datos instalados del usuario.
+
+Fuentes oficiales: [LoadVoice 1.52.0](https://github.com/espeak-ng/espeak-ng/blob/1.52.0/src/libespeak-ng/voices.c#L654-L686), [LoadDictionary](https://github.com/espeak-ng/espeak-ng/blob/1.52.0/src/libespeak-ng/dictionary.c#L181-L250) y [terminación](https://github.com/espeak-ng/espeak-ng/blob/1.52.0/src/libespeak-ng/speech.c#L847-L882). Contrato detallado en la [referencia de voz](../referencia/11-voz-y-motores.md#salud-operacional-del-pcm-en-la-preparación).

@@ -1,0 +1,38 @@
+//! Reads the default button of the focus window.
+
+use std::error::Error;
+
+use domain::State;
+use messages::speak_focus::write_focus;
+use messages::window_title::write_no_default_button;
+
+use super::super::ReaderLoop;
+use super::status_bar::inside;
+use super::window_title::window_in_mirror;
+
+impl ReaderLoop {
+    /// says the button that is activated with Enter in the focus window (f20.004).
+    pub(super) fn say_default_button(&mut self) -> Result<(), Box<dyn Error>> {
+        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let mirror = self.live.service_ref().mirror();
+        let button = window_in_mirror(mirror, self.bus.as_str(), self.file_path.as_str()).and_then(
+            |window| {
+                mirror
+                    .objects_of(window.application_layer)
+                    .filter(|view| view.states.includes(State::Defaulted) && !view.defunct())
+                    .find(|view| inside(mirror, view, window.id))
+            },
+        );
+        self.phrase.clear();
+        let language = self.voice.language();
+        // the fixed buffer never returns an error
+        let _ = match button {
+            Some(button) => {
+                let name = button.as_domain().object_name;
+                write_focus(&mut self.phrase, name, button.role, language)
+            }
+            None => write_no_default_button(&mut self.phrase, language),
+        };
+        self.say_response_command(cause)
+    }
+}

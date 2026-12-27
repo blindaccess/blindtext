@@ -1,0 +1,207 @@
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+use std::fs;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct Temporary(PathBuf);
+
+impl Temporary {
+    fn new_item() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence_chain = NEXT.fetch_add(1, Ordering::Relaxed);
+        let object_name = format!(
+            "blindtext-mapeo-ort-{}-{sequence_chain}",
+            std::process::id()
+        );
+        let file_path = std::env::temp_dir().join(object_name);
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&file_path)
+            .unwrap();
+        Self(file_path)
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn borrowed_data_survives_truncation_and_deletion_of_original() {
+    let temporary = Temporary::new_item();
+    let file_path = temporary.0.join("pesos.ort");
+    let initial_items = b"pesos originales del modelo";
+    fs::write(&file_path, initial_items).unwrap();
+    let model = ModelOrtMapped::from_file(&file_path, PolicyMemoryOrt::Normal).unwrap();
+    let first_element = model.bytes();
+    let second_item = model.bytes();
+    assert_eq!(first_element.as_ptr(), second_item.as_ptr());
+    fs::write(&file_path, b"x").unwrap();
+    fs::remove_file(&file_path).unwrap();
+    assert_eq!(first_element, initial_items);
+    assert_eq!(&second_item[6..16], b"originales");
+}
+
+#[test]
+fn requires_regular_file_with_data() {
+    let temporary = Temporary::new_item();
+    let file_path = temporary.0.join("vacio.ort");
+    fs::write(&file_path, []).unwrap();
+    assert!(matches!(
+        ModelOrtMapped::from_file(&file_path, PolicyMemoryOrt::Normal),
+        Err(ErrorMappingOrt::LengthInvalidates)
+    ));
+    assert!(matches!(
+        ModelOrtMapped::from_file(&temporary.0, PolicyMemoryOrt::Normal),
+        Err(ErrorMappingOrt::FileNoRegular)
+    ));
+}
+
+#[test]
+fn rejects_fifo_without_writer() {
+    let temporary = Temporary::new_item();
+    let fifo = temporary.0.join("entrada");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(matches!(
+        ModelOrtMapped::from_file(&fifo, PolicyMemoryOrt::Normal),
+        Err(ErrorMappingOrt::FileNoRegular)
+    ));
+}
+
+#[test]
+fn length_fits_in_rust_slice() {
+    let greatest = isize::MAX as usize;
+    assert_eq!(length_validates(greatest as u64).unwrap(), greatest);
+    assert!(matches!(
+        length_validates(greatest as u64 + 1),
+        Err(ErrorMappingOrt::LengthInvalidates)
+    ));
+}
+
+#[test]
+fn incomplete_read_propagates_eof() {
+    let temporary = Temporary::new_item();
+    let file_path = temporary.0.join("corto.ort");
+    fs::write(&file_path, b"un byte menos").unwrap();
+    let mut file_item = fs::File::open(file_path).unwrap();
+    let mut region = Region::book(14).unwrap();
+    assert!(
+        matches!(region.read_from(&mut file_item), Err(ErrorMappingOrt::FileRecord(e)) if e.kind() == io::ErrorKind::UnexpectedEof)
+    );
+}
+
+#[test]
+#[cfg(not(target_os = "linux"))]
+fn only_linux_accepts_special_policies() {
+    let temporary = Temporary::new_item();
+    let file_path = temporary.0.join("pesos.ort");
+    fs::write(&file_path, b"modelo").unwrap();
+    for policy in [
+        PolicyMemoryOrt::Blocked,
+        PolicyMemoryOrt::PagesLarge,
+        PolicyMemoryOrt::PagesLargeBlocked,
+    ] {
+        assert!(matches!(
+            ModelOrtMapped::from_file(&file_path, policy),
+            Err(ErrorMappingOrt::PolicyNoAvailable)
+        ));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn flags_of_mapping(project_data: &[u8]) -> String {
+    let startup_state = project_data.as_ptr().addr();
+    let end_point = startup_state.checked_add(project_data.len()).unwrap();
+    let smaps = fs::read_to_string("/proc/self/smaps").unwrap();
+    let mut selected = false;
+    for text_line in smaps.lines() {
+        let mut data_fields = text_line.split_ascii_whitespace();
+        let first_element = data_fields.next().unwrap();
+        if let Some((desde, hasta)) = first_element.split_once('-') {
+            let desde = usize::from_str_radix(desde, 16).unwrap();
+            let hasta = usize::from_str_radix(hasta, 16).unwrap();
+            selected = desde <= startup_state && end_point <= hasta;
+            if selected {
+                assert_eq!(data_fields.next(), Some("r--p"));
+            }
+        } else if selected && first_element == "VmFlags:" {
+            return text_line.to_owned();
+        }
+    }
+    panic!("falta la VMA que abarca el modelo");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn kernel_reflects_requested_advice_and_lock() {
+    use PolicyMemoryOrt::{Blocked, Normal, PagesLarge, PagesLargeBlocked};
+    let temporary = Temporary::new_item();
+    let file_path = temporary.0.join("pesos.ort");
+    fs::write(&file_path, b"pesos de prueba").unwrap();
+    for (policy, vast, blocked_item) in [
+        (Normal, false, false),
+        (PagesLarge, true, false),
+        (Blocked, false, true),
+        (PagesLargeBlocked, true, true),
+    ] {
+        check_policy_linux(&file_path, policy, vast, blocked_item);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn check_policy_linux(file_path: &Path, policy: PolicyMemoryOrt, vast: bool, blocked_item: bool) {
+    let model = match ModelOrtMapped::from_file(file_path, policy) {
+        Ok(model) => model,
+        // If the kernel lacks THP or the process cannot pin memory, the contract is to fail with
+        // the corresponding cause and not return a degraded mapping.
+        Err(ErrorMappingOrt::PagesLarge(error))
+            if vast && error.raw_os_error() == Some(libc::EINVAL) =>
+        {
+            return;
+        }
+        Err(ErrorMappingOrt::Lock(error))
+            if blocked_item
+                && matches!(
+                    error.raw_os_error(),
+                    Some(libc::EPERM | libc::ENOMEM | libc::EAGAIN)
+                ) =>
+        {
+            return;
+        }
+        Err(error) => panic!("error inesperado para {policy:?}: {error}"),
+    };
+    let flags = flags_of_mapping(model.bytes());
+    assert_eq!(flags.split_ascii_whitespace().any(|s| s == "hg"), vast);
+    assert_eq!(
+        flags.split_ascii_whitespace().any(|s| s == "lo"),
+        blocked_item
+    );
+}
+
+#[test]
+fn enforces_limit_before_reserving() {
+    let temporary = Temporary::new_item();
+    let file_path = temporary.0.join("audio");
+    fs::write(&file_path, b"1234").unwrap();
+    assert!(matches!(
+        ModelOrtMapped::from_file_with_limit(&file_path, PolicyMemoryOrt::Normal, 3),
+        Err(ErrorMappingOrt::LengthInvalidates)
+    ));
+    assert_eq!(
+        ModelOrtMapped::from_file_with_limit(&file_path, PolicyMemoryOrt::Normal, 4)
+            .unwrap()
+            .bytes(),
+        b"1234"
+    );
+}

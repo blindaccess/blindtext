@@ -1,0 +1,47 @@
+[Unit]
+Description=Blindtext, lector de pantalla
+Documentation=https://github.com/blindaccess/blindtext
+# Stop the reader when the graphical session stops.
+PartOf=graphical-session.target
+# Order after the session without an implicit reverse edge from WantedBy.
+DefaultDependencies=no
+After=basic.target graphical-session.target graphical-session-pre.target dbus.socket pipewire.service wireplumber.service
+Before=shutdown.target
+Conflicts=shutdown.target
+Wants=pipewire.service at-spi-dbus-bus.service
+# Keep retrying when a failed reader leaves the session without speech.
+StartLimitIntervalSec=0
+
+[Service]
+# Keep local desktop sockets and deny network socket creation.
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=~io_uring_setup
+SystemCallErrorNumber=EPERM
+# Prevent privilege gains and restrict newly created files.
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+# Wait for the reader to finish starting or reloading.
+Type=notify-reload
+NotifyAccess=main
+WatchdogSec=10s
+# Keep the browser compatibility argument and read the user's preferences.
+ExecStart=%h/.local/bin/blindtext --compatibilidad orca
+# Restart after failure and respect the user's quit shortcut.
+Restart=always
+RestartSec=0.1
+RestartPreventExitStatus=0
+# Preserve a private failure marker across automatic restarts.
+RuntimeDirectory=%N-reader
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+ExecStopPost=/bin/sh -c 'if [ "$$SERVICE_RESULT" != success ]; then mkdir -p -- "$$RUNTIME_DIRECTORY/recover-focus"; fi'
+# Keep user content out of persistent failure logs.
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+
+[Install]
+WantedBy=graphical-session.target

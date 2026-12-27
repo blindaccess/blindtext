@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<title>Banco de modos web</title>
+<button id="start" autofocus>Entrar al banco</button>
+<p><a id="first" href="#result">Enlace de la orilla</a></p>
+<p>La corriente baja despacio.</p>
+<p id="editor" contenteditable="true" role="textbox" aria-label="Editor de contenido" tabindex="0">abc</p>
+<p><a id="second" href="#result">Enlace de la plaza</a></p>
+<p><a id="third" href="#result">Enlace del puente</a></p>
+<button id="result">Resultado</button>
+<script>
+  const targets = ["first", "editor", "second", "third"].map(id => document.getElementById(id));
+  const editor = document.getElementById("editor");
+  const result = document.getElementById("result");
+  const arrows = new Map();
+  let nextTarget = 0;
+
+  // Cambia el foco real para recorrer enlaces y edición con una sola tecla.
+  function moveFocus() {
+    const target = targets[nextTarget++];
+    if (!target) return;
+    target.focus();
+    if (target === editor) window.getSelection().collapse(editor.firstChild, editor.textContent.length);
+  }
+
+  // Publica lo que escribió y las flechas que llegaron al navegador.
+  function report() {
+    const counts = targets.map(target => arrows.get(target) || 0);
+    result.textContent = "Texto " + editor.textContent + ". Flechas de la página " + counts.join(", ") + ".";
+    result.focus();
+  }
+
+  // Deja pasar la flecha izquierda para comprobar el movimiento del cursor de edición.
+  document.addEventListener("keydown", event => {
+    if (event.key === "F8" || event.key === "F9") {
+      event.preventDefault();
+      (event.key === "F8" ? moveFocus : report)();
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      arrows.set(event.target, (arrows.get(event.target) || 0) + 1);
+    }
+  });
+</script>
+</html>

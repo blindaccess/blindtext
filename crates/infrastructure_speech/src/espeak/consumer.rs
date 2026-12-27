@@ -1,0 +1,134 @@
+//! The consumer thread that the eSpeak worker notifies when it publishes something new.
+//!
+//! Whoever reads the PCM with `sintetizar` can sleep at a single waiting point (`park`) without
+//! polling: it registers its thread with [`Espeak::registrar_consumidor`], and the worker wakes it
+//! with `unpark` each time it leaves a PCM block or an end in the ring, when it finishes processing
+//! an order, and when synthesis fails. Waking is only a notice: it does not change the
+//! backpressure, deadlines or cuts of the worker, and `unpark` neither blocks nor reserves.
+//!
+//! Registration is done once, from the thread that later calls `sintetizar`. A notice that arrives
+//! before the consumer falls asleep is not lost: the `unpark` leaves a token that makes the next
+//! `park` return immediately.
+
+use std::sync::OnceLock;
+use std::thread::Thread;
+
+use super::Espeak;
+
+/// The consumer thread's registration, shared between the front end and the worker. It is written
+/// once and afterwards only read, without locks.
+#[derive(Default)]
+pub(super) struct ConsumerWakeable(OnceLock<Thread>);
+
+impl ConsumerWakeable {
+    fn register_entry(&self, threadlet: Thread) -> Result<(), ErrorConsumerSpeech> {
+        self.0
+            .set(threadlet)
+            .map_err(|_| ErrorConsumerSpeech::AlreadyRegistered)
+    }
+
+    /// Wakes the registered consumer. Without a registration, it does nothing.
+    pub(super) fn wake(&self) {
+        if let Some(threadlet) = self.0.get() {
+            threadlet.unpark();
+        }
+    }
+}
+
+/// Failed to register the consumer thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ErrorConsumerSpeech {
+    /// A consumer is already registered: registration is done only once.
+    #[error("voz.consumidor_ya_registrado")]
+    AlreadyRegistered,
+}
+
+impl Espeak {
+    /// Registers the thread that reads the PCM, so the worker wakes it when publishing. Call it
+    /// from that same thread (`thread::current()`) before starting to synthesize.
+    ///
+    /// # Errors
+    /// A consumer had already been registered.
+    pub fn register_consumer(&self, threadlet: Thread) -> Result<(), ErrorConsumerSpeech> {
+        self.shared_value.consumer.register_entry(threadlet)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use concurrency::create_ring;
+
+    use super::super::output_synthesis::OutputSynthesis;
+    use super::super::{ModeSynthesis, OrderText, SIZE_BLOCK, Shared};
+    use super::*;
+
+    /// short wait to check that there is no second `unpark` token.
+    const WITHOUT_NOTICE: Duration = Duration::from_millis(60);
+
+    /// `true` if the current thread returns from `park_timeout` without waiting for the deadline.
+    fn woke_without_wait() -> bool {
+        let startup_state = Instant::now();
+        thread::park_timeout(WITHOUT_NOTICE);
+        startup_state.elapsed() < WITHOUT_NOTICE / 2
+    }
+
+    #[test]
+    fn registration_happens_once() {
+        let registration = ConsumerWakeable::default();
+        assert_eq!(registration.register_entry(thread::current()), Ok(()));
+        assert_eq!(
+            registration.register_entry(thread::current()),
+            Err(ErrorConsumerSpeech::AlreadyRegistered)
+        );
+    }
+
+    #[test]
+    fn wake_does_nothing_without_registration() {
+        ConsumerWakeable::default().wake();
+        assert!(!woke_without_wait());
+    }
+
+    #[test]
+    fn publishing_pcm_and_end_wakes_consumer() {
+        let shared_value = Shared::capacity_limited(8).unwrap();
+        shared_value
+            .consumer
+            .register_entry(thread::current())
+            .unwrap();
+        let order = OrderText::new_instance(
+            1,
+            "a",
+            shared_value.epoch.current_item(),
+            ModeSynthesis::TextContent,
+        )
+        .unwrap();
+        let (mut transmit_message, _receive) = create_ring(8).unwrap();
+        let mut output_result = OutputSynthesis::new_instance(
+            &order,
+            &mut transmit_message,
+            &shared_value,
+            WITHOUT_NOTICE,
+            None,
+        );
+        assert!(output_result.receive(&[0; SIZE_BLOCK]));
+        assert!(woke_without_wait());
+        assert!(!woke_without_wait());
+        output_result.finalize();
+        assert!(woke_without_wait());
+    }
+
+    #[test]
+    fn synthesis_failure_wakes_consumer() {
+        let shared_value = Shared::capacity_limited(8).unwrap();
+        shared_value
+            .consumer
+            .register_entry(thread::current())
+            .unwrap();
+        shared_value.fail_operation(ffi_espeak::ErrorEspeak::CycleClaimed);
+        assert!(woke_without_wait());
+    }
+}

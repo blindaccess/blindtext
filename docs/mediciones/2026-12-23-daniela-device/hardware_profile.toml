@@ -1,0 +1,32 @@
+version = 1
+voice = "es_AR-daniela-high"
+model = "24710d3cfbeadf8cff121b421cb091901c9278ee3b7b49968b78845d0e1647e4"
+machine = "34b1674c85879120fbc201f5d67576b8336c88000f1ff3be3253d1ac2889e3b7"
+benchmark = "3c89d2e2e8864cb9f8f41faf9e185dfdc00ff661ebdb1a91af1377a35214cb43"
+idle_seconds = 10
+max_rtf_ppm = 800000
+winner = "cpu"
+
+[[candidates]]
+id = "cpu"
+device = "cpu"
+driver = "native"
+runtime = "0eb4dbf156c4ff2000a1a5b4425c035478f44739fc513b00921a2d8f0ec96339"
+threads = 2
+samples_per_state = 12
+warm_p99_us = 108048
+idle_p99_us = 106261
+combined_p99_us = 108048
+rtf_ppm = 362178
+
+[[candidates]]
+id = "openvino-cpu"
+device = "cpu"
+driver = "openvino-cpu"
+runtime = "b81062f6415eec06e1b60c18ad19f1c8a6c2f6b704f6b6cdf5cadd3a837c43fc"
+threads = 2
+samples_per_state = 12
+warm_p99_us = 116735
+idle_p99_us = 113872
+combined_p99_us = 116735
+rtf_ppm = 372091

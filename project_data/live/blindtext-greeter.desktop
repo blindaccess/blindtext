@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=BlindText
+Exec=/usr/local/bin/blindtext-greeter-start
+NoDisplay=true
+AutostartCondition=GSettings org.gnome.desktop.a11y.applications screen-reader-enabled
+X-GNOME-AutoRestart=true

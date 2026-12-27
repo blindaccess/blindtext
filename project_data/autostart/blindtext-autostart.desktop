@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=BlindText
+OnlyShowIn=GNOME;Cinnamon;X-Cinnamon;
+TryExec=systemctl
+# Keep the conditional application alive so the desktop can stop the reader.
+Exec=sh -c "trap 'systemctl --user stop blindtext.service' TERM; systemctl --user start --wait blindtext.service & wait \\$!"
+AutostartCondition=GSettings org.gnome.desktop.a11y.applications screen-reader-enabled

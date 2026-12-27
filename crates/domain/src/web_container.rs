@@ -1,0 +1,75 @@
+//! Containers announced when entering and leaving them on the web.
+
+use crate::Role;
+
+/// Landmark types published by the `xml-roles` attribute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Landmark {
+    Banner,
+    Complementary,
+    ContentInfo,
+    Main,
+    Navigation,
+    Region,
+    Search,
+    Generic,
+}
+
+impl Landmark {
+    // Recognizes the first landmark token declared by the provider.
+    fn from_xml_roles(value: &str) -> Self {
+        value
+            .split_ascii_whitespace()
+            .find_map(|token| match token {
+                "banner" => Some(Self::Banner),
+                "complementary" => Some(Self::Complementary),
+                "contentinfo" => Some(Self::ContentInfo),
+                "main" => Some(Self::Main),
+                "navigation" => Some(Self::Navigation),
+                "region" => Some(Self::Region),
+                "search" => Some(Self::Search),
+                _ => None,
+            })
+            .unwrap_or(Self::Generic)
+    }
+}
+
+/// Document region whose boundary changes the reading context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebContainer {
+    List,
+    Table,
+    Quote,
+    Form,
+    Frame,
+    Landmark(Landmark),
+}
+
+impl WebContainer {
+    /// Looks up a container from its accessible role and its web semantics.
+    #[must_use]
+    pub fn from_role(role: Role, xml_roles: Option<&str>) -> Option<Self> {
+        Some(match role {
+            Role::List | Role::ListOfDescriptions => Self::List,
+            Role::Grid | Role::TableInTree => Self::Table,
+            Role::Quote => Self::Quote,
+            Role::InputForm => Self::Form,
+            Role::DocumentWeb => Self::Frame,
+            Role::PointOfReference | Role::Section | Role::Panel => {
+                let xml_roles = xml_roles.unwrap_or_default();
+                if xml_roles
+                    .split_ascii_whitespace()
+                    .any(|role| role == "form")
+                {
+                    return Some(Self::Form);
+                }
+                let landmark = Landmark::from_xml_roles(xml_roles);
+                if landmark == Landmark::Generic && role != Role::PointOfReference {
+                    return None;
+                }
+                Self::Landmark(landmark)
+            }
+            _ => return None,
+        })
+    }
+}

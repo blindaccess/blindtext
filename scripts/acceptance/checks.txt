@@ -1,0 +1,58 @@
+address-bar-firefox|reader/check-address-bar.sh|firefox insert
+mail-plain|mail/test-mail.sh|insert @READER@ /usr/bin/thunderbird plain
+mail-html|mail/test-mail.sh|insert @READER@ /usr/bin/thunderbird html
+mail-spelling|mail/test-mail.sh|insert @READER@ /usr/bin/thunderbird spelling
+web-lines-firefox|web-lines/test-web-document-lines.sh|insert firefox lines
+web-lines-chromium|web-lines/test-web-document-lines.sh|insert chromium lines
+active-descendant-firefox|active-descendant/test-web-active-descendant.sh|insert firefox
+active-descendant-chromium|active-descendant/test-web-active-descendant.sh|insert chromium
+live-regions-firefox|live-regions/test-live-regions-browser.sh|insert firefox
+live-regions-chromium|live-regions/test-live-regions-browser.sh|insert chromium
+writer-table|writer-tables/test-writer-merged.sh|insert
+web-edit|web-attributes/test-web-edit-semantics.sh|insert firefox
+web-metadata|web-attributes/test-web-metadata.sh|insert firefox
+web-context-firefox|web-context/test-web-context.sh|insert firefox
+web-context-chromium|web-context/test-web-context.sh|insert chromium
+fragment-links|fragment-links/test-fragment-links.sh|insert firefox
+modal|modal-review/test-modal-review.sh|insert firefox
+web-modes|web-modes/test-web-mode-policy.sh|insert firefox
+web-categories-firefox|web-categories/test-structural-categories.sh|insert firefox
+web-categories-chromium|web-categories/test-structural-categories.sh|insert chromium
+web-frame|web-frame/test-frame-review.sh|insert firefox
+chromium-burst|chromium-burst/test-burst.sh|insert
+pass-through|pass-through/test-pass-through.sh|insert firefox
+password-web|web-password/capture.sh|insert firefox
+notification|notification/run-gtk3-notification.sh|banner
+objects-gtk3|flat-review/test-objects-tables-gtk3.sh|insert objects
+tables-gtk3|flat-review/test-objects-tables-gtk3.sh|insert tables
+review-focus|flat-review/test-review-focus-gtk3.sh|insert
+review-navigation|flat-review/test-review-navigation.sh|insert navigation
+app-switcher|app-switcher/test-app-switcher.sh|insert
+states-gtk3|gtk-states/test-states-gtk3.sh|insert
+minimized-window|minimized-window/test-minimized-window.sh|insert
+selection-changed|selection/test-selection-changed.sh|insert
+ancestor-focus|gtk-focus/test-ancestor-focus.sh|insert
+information-bar|information-bar/test-information-bar.sh|insert
+popup|gtk-popup/test-popup.sh|insert
+password-cell|cell-password/capture.sh|insert
+password|password/capture.sh|insert
+address-bar-chromium|reader/check-address-bar.sh|chromium insert
+page-reading-firefox|reader/check-page-reading.sh|firefox
+page-reading-chromium|reader/check-page-reading.sh|chromium
+late-cursor|reader/check-late-cursor.sh|insert
+empty-panel|reader/check-empty-panel.sh|
+windows-switch|reader/check-window-switch.sh|insert switch
+windows-single|reader/check-window-switch.sh|insert single
+windows-open|reader/check-window-switch.sh|caps open
+mail-window|mail/test-mail.sh|insert @READER@ /usr/bin/thunderbird window
+long-sentence|reader/check-long-sentence.sh|
+notice-in-reading|reader/check-notice-in-reading.sh|espeak
+lost-bus|reader/check-lost-parts.sh|bus
+orca-leaves|reader/check-lost-parts.sh|orca
+orca-first|reader/check-lost-parts.sh|first
+capital-tone|capitals/capture-capitals.sh|tono @READER@
+growing-text-firefox|reader/check-growing-text.sh|firefox insert
+growing-text-chromium|reader/check-growing-text.sh|chromium insert
+alerts-firefox|alerts/check-alerts.sh|insert firefox
+alerts-chromium|alerts/check-alerts.sh|caps chromium
+pause-note|reader/check-pause.sh|chromium insert "" ff50 ff63+ff54 = ffe3 = = ffe3 = = = = = = = = = =

@@ -1,0 +1,6 @@
+archivos
+carpeta
+decodificadores
+descripciones
+metodos
+regeneracion

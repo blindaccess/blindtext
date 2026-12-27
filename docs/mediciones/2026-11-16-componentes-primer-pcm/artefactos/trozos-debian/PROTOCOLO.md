@@ -1,0 +1,14 @@
+# Protocolo f10.020 — eSpeak NG 1.52.0
+
+La fixture sonda.c llama directamente a la API NG síncrona. Cada invocación del runner crea un proceso separado, hace una sola inicialización y una terminación, configura ventana solicitada (10, 20, 60 o 120 ms), callback, voz es-419, velocidad 175, tono 50 y volumen 100. Usa exactamente Synthesize(texto, strlen+1, 0, 1, 0, espeakCHARS_UTF8, NULL, NULL), como ffi_espeak.
+
+Cada proceso prueba primero "a" como guardia de PCM no cero y luego hace 25 síntesis de "prueba de voz del lector de pantalla": una inicial, cuatro warm-up y veinte medidas. La fixture registra relojes monotónico y de CPU del hilo inmediatamente antes y después de cada llamada; el callback solo actualiza contadores estáticos. Incluye callbacks positivos, callbacks de cero muestras separados, primer bloque positivo, ordinal y delta CLOCK_MONOTONIC desde el inicio de Synthesize al primer callback positivo y a la primera muestra no cero, muestras totales, índice global por síntesis de la primera señal y estado de retorno. Un error de reloj invalida la fila. No sintetiza ni añade un marcador de fin.
+
+Orden: cuatro ciclos ABBA rotados (10,20,20,10), (20,60,60,20), (60,120,120,60), (120,10,10,120). Así hay cuatro procesos nuevos por valor y 16 casos, cada uno con 26 filas (guardia + 25 anuncios). El runner impone timeout de 35 s por proceso y conserva stdout, stderr, estado de proceso, hashes SHA-256, entorno permitido, metadatos y CSV agregado en un directorio absoluto nuevo. No usa LD_PRELOAD.
+
+Compilación (la ejecuta el orquestador, no forma parte de esta sonda): compilar sonda.c contra cabeceras NG 1.52.0 y la biblioteca de la plataforma; mantener el binario fuera del checkout. Ejecución:
+python3 /private/tmp/espeak-f10.020/runner.py --exe /ruta/absoluta/sonda --dest /ruta/absoluta/nueva-evidencia
+
+El validador ejecuta fixtures positivas y negativas, y exige secuencias de fases e índices exactas, 16 casos completos, 416 filas, todos los estados de inicialización/configuración/síntesis/terminación en cero, guardia con señal, identidad de voz, versión runtime 1.52.0, frecuencia válida y PCM con señal en cada fila. El tiempo medido es la duración observada de la llamada síncrona; la ventana de salida determina el tamaño de buffer de eSpeak y no se interpreta como espera de reloj por buffer. Con el clamp mínimo de 60 ms indicado en speech.c, la capacidad esperada del primer buffer es 1324 muestras a 22050 Hz; 120 ms da 2647. Son tamaños de buffer, no latencias esperadas.
+
+Fuente ABI primaria: cabecera espeak_ng.h de eSpeak NG 1.52.0 (https://github.com/espeak-ng/espeak-ng/blob/1.52.0/src/include/espeak-ng/espeak_ng.h) y cabecera speak_lib.h 1.52.0 (https://github.com/espeak-ng/espeak-ng/blob/1.52.0/src/include/espeak-ng/speak_lib.h). La ruta productiva se cotejó en crates/ffi_espeak/src/linux/preparacion.rs, linux.rs, linux/api.rs y linux/parametros.rs del checkout indicado.

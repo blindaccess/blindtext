@@ -1,0 +1,28 @@
+# contexto	entrada	salida esperada
+texto	dr. gómez llega el 02/11/2026 a las 21:31.	doctor gómez llega el dos de noviembre de dos mil veintiséis a las veintiuna horas, treinta y un minutos.
+texto	valor: 21.	valor: veintiuno.
+texto	vm 201 y blindtext 1.00.83	vm doscientos uno y blindtext 1.00.83
+texto	elemento 3º.	elemento tercero.
+texto	fecha inválida 31/02/2026	fecha inválida 31/02/2026
+texto	decimal 3,14 y texto á🦀	decimal 3,14 y texto á cangrejo
+ruta	/home/usuario/a.txt	barra home barra usuario barra a punto txt
+correo	soporte@example.org	soporte arroba example punto org
+url	https://example.org/a-b	https dos puntos barra barra example punto org barra a guion b
+identificador	obtenerNombre_usuario2	obtener Nombre _ usuario 2
+texto	29/02/2000	veintinueve de febrero de dos mil
+texto	23:59:59	veintitrés horas, cincuenta y nueve minutos, cincuenta y nueve segundos
+texto	1.ª llegó antes que 3.º.	primera llegó antes que tercero.
+texto	1000ª en la lista	milésima en la lista
+texto	21.er piso	vigésimo primer piso
+texto	1 permiso, 21 dispositivos y 21 actualizaciones	un permiso, veintiún dispositivos y veintiuna actualizaciones
+texto	1 DESCARGA y 21.ª ACTUALIZACIÓN	una DESCARGA y vigésima primera ACTUALIZACIÓN
+texto	1000001ª	millonésima primera
+texto	1 °C y 21 °C	un grado Celsius y veintiún grados Celsius
+texto	1cm² y 2mm³	un centímetro cuadrado y dos milímetros cúbicos
+texto	1 h, 21 h y 2 t	una hora, veintiuna horas y dos toneladas
+texto	Audio a 48 kHz y un lapso de 250ms	Audio a cuarenta y ocho kilohercios y un lapso de doscientos cincuenta milisegundos
+texto	1L, 5 ml y 2µg	un litro, cinco mililitros y dos microgramos
+texto	Tensión de 230 V y resistencia de 1 kΩ	Tensión de doscientos treinta voltios y resistencia de un kilohmio
+texto	Consumo de 2,5kW y energía de 3 kJ	Consumo de dos coma cinco kilovatios y energía de tres kilojulios
+texto	21USD y ARS1.234,50	veintiún dólares estadounidenses y mil doscientos treinta y cuatro pesos argentinos con cincuenta centavos
+matematicas	≤	menor o igual que

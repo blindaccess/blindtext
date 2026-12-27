@@ -1,0 +1,9 @@
+aciertos
+atribucion
+cobertura
+efectos
+espejo_sin_reservas
+evento_sin_reservas
+informe_audio
+resumen
+textos
