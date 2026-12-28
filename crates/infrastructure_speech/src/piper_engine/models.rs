@@ -18,8 +18,11 @@ pub fn can_shorten_daniela() -> bool {
 pub enum PartsModel {
     /// Already split, as the package of Daniela brings them.
     Split { encoder: PathBuf, decoder: PathBuf },
-    /// The file as Piper publishes it, with the speaker that is wanted of it.
-    Whole { model: PathBuf, speaker: i64 },
+    /// The file as Piper publishes it, with the speaker that is wanted if it has several.
+    Whole {
+        model: PathBuf,
+        speaker: Option<i64>,
+    },
 }
 
 /// Daniela's paths and the inference threads.

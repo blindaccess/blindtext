@@ -35,7 +35,7 @@ pub(super) struct Seat {
     objects: Objects,
     next_id: u32,
     layout: Option<Vec<u8>>,
-    /// The layout that was read is the one of the keyboard in use.
+    /// The layout in force is the one of the keyboard in use.
     is_current: bool,
     /// Time before a held key repeats, which is also the time for a second tap.
     pub(super) delay: Duration,
@@ -84,6 +84,12 @@ impl Seat {
     /// Whether the compositor has a keyboard for its applications now, with its layout known.
     pub(super) fn has_keyboard(&self) -> bool {
         self.objects.keyboard.is_some() && self.is_current
+    }
+
+    /// Notes that the last layout is in force. One that is refused does not count: the keys of a new
+    /// keyboard would be read with the layout of the old one.
+    pub(super) const fn accept_layout(&mut self) {
+        self.is_current = true;
     }
 
     /// The newest layout, if it changed since the last call.
@@ -247,7 +253,6 @@ impl Seat {
         let end = text.iter().position(|byte| *byte == 0);
         text.truncate(end.unwrap_or(length));
         self.layout = Some(text);
-        self.is_current = true;
         Ok(())
     }
 
@@ -278,4 +283,59 @@ fn socket_path() -> io::Result<PathBuf> {
     }
     let folder = env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
     Ok(PathBuf::from(folder).join(display))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use std::io::Write as _;
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+
+    // Give the seat a layout, as the compositor does, and take it out as the monitor does.
+    fn bring_layout(seat: &mut Seat, folder: &std::path::Path) {
+        let path = folder.join("layout");
+        File::create(&path).unwrap().write_all(b"text\0").unwrap();
+        let layout = OwnedFd::from(File::open(path).unwrap());
+        seat.descriptors.push_back(layout);
+        seat.apply(Event::Layout {
+            format: XKB_V1,
+            size: 5,
+        })
+        .unwrap();
+        assert_eq!(seat.take_layout().as_deref(), Some(b"text".as_slice()));
+    }
+
+    // A layout that is read but refused leaves the new keyboard unknown, and the old one as it was.
+    #[test]
+    fn only_a_layout_in_force_makes_a_new_keyboard_known() {
+        let folder = std::env::temp_dir().join(format!("blindtext-seat-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("socket");
+        let _compositor = UnixListener::bind(&path).unwrap();
+        let limit = Instant::now() + Duration::from_secs(5);
+        let mut seat = Seat::new(SocketUnix::establish_connection(&path, limit).unwrap());
+        seat.complete_connection(limit).unwrap();
+        for name in [1, 2] {
+            seat.apply(Event::SeatOffered { name, version: 4 }).unwrap();
+        }
+        seat.apply(Event::Capabilities(KEYBOARD_CAPABILITY))
+            .unwrap();
+        bring_layout(&mut seat, &folder);
+        assert!(!seat.has_keyboard());
+        seat.accept_layout();
+        assert!(seat.has_keyboard());
+        // another layout of the same keyboard may be refused, and the one of before goes on
+        bring_layout(&mut seat, &folder);
+        assert!(seat.has_keyboard());
+        seat.apply(Event::Removed { name: 1 }).unwrap();
+        seat.apply(Event::Capabilities(KEYBOARD_CAPABILITY))
+            .unwrap();
+        bring_layout(&mut seat, &folder);
+        assert!(!seat.has_keyboard());
+        seat.accept_layout();
+        assert!(seat.has_keyboard());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

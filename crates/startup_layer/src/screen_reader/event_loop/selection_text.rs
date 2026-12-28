@@ -229,6 +229,7 @@ impl ReaderLoop {
         .then_some(navigation_target)
     }
 
+    // Send a question. Tells whether its answer will come, also when it has to wait for room.
     fn request_selection(&mut self, search_query: QuerySelectionText, pending: Pending) -> bool {
         let mut path_document = TextFixed::<CAPACITY_REFERENCE>::new_item();
         let file_path = if let Some(document_value) = pending.document_value {
@@ -250,14 +251,12 @@ impl ReaderLoop {
         };
         let selection = &mut self.announcement.selection;
         selection.recall_unsaid();
-        let delivered_message = self
-            .live
-            .service()
-            .start_selection_text(&mut selection.request, accessible_object, search_query)
-            .is_ok();
-        selection.pending = delivered_message.then_some(pending);
-        selection.again = None;
-        delivered_message
+        let sent = self.live.service().start_selection_text(
+            &mut selection.request,
+            accessible_object,
+            search_query,
+        );
+        selection.follow_question(pending, sent.as_ref().err())
     }
 
     pub(super) fn advance_selection(&mut self) -> Result<(), Box<dyn Error>> {
@@ -287,7 +286,7 @@ impl ReaderLoop {
                 self.resolve_selection(Disambiguation::NoSelection, pending)
             }
             StateSelectionText::Quantity(1) => {
-                self.request_first_range(pending);
+                self.request_selection(QuerySelectionText::FirstRange, pending);
                 Ok(())
             }
             StateSelectionText::Quantity(quantity) => {

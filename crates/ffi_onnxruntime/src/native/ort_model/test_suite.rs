@@ -217,3 +217,17 @@ fn enforces_limit_before_reserving() {
         b"1234"
     );
 }
+
+// A model made in memory has the same policy as one of a file.
+#[test]
+fn a_model_in_memory_takes_the_policy() {
+    let model = ModelOrtMapped::from_bytes(b"pesos", PolicyMemoryOrt::Normal).unwrap();
+    assert_eq!(model.bytes(), b"pesos");
+    let empty = ModelOrtMapped::from_bytes(&[], PolicyMemoryOrt::Normal);
+    assert!(matches!(empty, Err(ErrorMappingOrt::LengthInvalidates)));
+    let blocked = ModelOrtMapped::from_bytes(b"pesos", PolicyMemoryOrt::Blocked);
+    #[cfg(target_os = "linux")]
+    assert_eq!(blocked.unwrap().bytes(), b"pesos");
+    #[cfg(not(target_os = "linux"))]
+    assert!(matches!(blocked, Err(ErrorMappingOrt::PolicyNoAvailable)));
+}

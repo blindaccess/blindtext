@@ -101,6 +101,7 @@ impl ReaderLoop {
             self.commands.selection.deadline(),
             self.value_copy.selection.deadline(),
             self.commands.lock_keys.deadline(),
+            self.announcement.hyperlink.deadline(),
             terminal
                 .filter(|deadline| *deadline > currently || self.voice.accepts_terminal_output()),
         ];

@@ -80,11 +80,15 @@ def nothing_captured(seat):
     return typed, said(seat, "held")
 
 
-# The key and the turns of both wheels come out as they went in, and the volume axis does not.
+# The key and the turns of both wheels come out once and in order, and the volume axis does not. The
+# wheels also tell each turn in smaller parts, with other codes.
 def turns_kept(got: list[str]) -> bool:
     sent = ((1, 37, 1), (1, 37, 0), (2, 8, 1), (2, 6, -1))
-    expected = {f"got type={kind} code={code} value={value}" for kind, code, value in sent}
-    return expected <= set(got) and not any(line.startswith("got type=3 ") for line in got)
+    expected = [f"got type={kind} code={code} value={value}" for kind, code, value in sent]
+    small = ("got type=2 code=11 ", "got type=2 code=12 ")
+    followed = ("got type=1 ", "got type=2 ", "got type=3 ")
+    kept = [line for line in got if line.startswith(followed) and not line.startswith(small)]
+    return kept == expected
 
 
 # The desktop learns nothing of the volume axis, and does get the key (300) and the wheel (404).

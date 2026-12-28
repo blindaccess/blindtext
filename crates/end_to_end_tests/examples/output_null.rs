@@ -322,17 +322,6 @@ mod linux {
         sample == 0.0 || sample.to_bits() == 0.0625_f32.to_bits()
     }
 
-    #[cfg(test)]
-    mod test_suite {
-        use super::is_as_sent;
-
-        #[test]
-        fn another_amplitude_or_sign_is_not_what_was_sent() {
-            assert!(is_as_sent(0.0) && is_as_sent(0.0625));
-            assert!(!is_as_sent(0.01) && !is_as_sent(-0.0625));
-        }
-    }
-
     // Without a cut every sample sounds, with its own value.
     fn check_sound(test_cutoff: bool, no_zero: u64, greatest: f32) {
         if test_cutoff {
@@ -445,6 +434,42 @@ mod linux {
         );
         std::io::stdout().flush()?;
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod test_suite {
+        use super::*;
+
+        // Send these samples through the receiver, and tell whether it takes them as good.
+        fn accepts(samples: &[f32]) -> bool {
+            let (control, mut producer, processor) = create_stream_audio::<64>(32).unwrap();
+            let mark = control.current_item().unwrap();
+            producer.prepare_generation(&mark).unwrap();
+            assert_eq!(producer.author(samples).unwrap(), samples.len());
+            let counters = Arc::new(Counters::default());
+            let mut receiver = ReceiverMeasured {
+                processor,
+                counters: Arc::clone(&counters),
+                protocol_cutoff: None,
+                thread_control: thread::current().id(),
+                measurement: MeasurementCallback::default(),
+                cycle: 2,
+            };
+            // half of the block has nothing to say
+            let mut output = [f32::NAN; 128];
+            ProcessAudio::execute_processing(&mut receiver, &mut output);
+            assert_eq!(output[..64], *samples);
+            !counters.unacceptable.load(Ordering::Relaxed)
+        }
+
+        #[test]
+        fn another_amplitude_or_sign_is_not_what_was_sent() {
+            assert!(accepts(&[0.0625; 64]));
+            let mut quiet = [0.01; 64];
+            quiet[0] = 0.0625;
+            assert!(!accepts(&quiet));
+            assert!(!accepts(&[-0.0625; 64]));
+        }
     }
 }
 

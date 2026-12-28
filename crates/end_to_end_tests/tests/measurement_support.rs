@@ -17,7 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cutoff_trials::{Clock, Waits, distance, report, series, trial};
-use retry_until::retry_until;
+use retry_until::{ROOM, empty_in_time};
 use ring_capacity::ring_capacity;
 
 const WAITS: Waits = Waits {
@@ -115,18 +115,41 @@ fn the_ring_has_a_finite_capacity() {
     }
 }
 
-// A device that always says that it is ready, and never takes anything, does not hold the trial.
+// A device that always says that it is ready, and never takes anything, does not hold the trial. This
+// one gives up by itself much later, so that a limit that is lost fails instead of hanging.
 #[test]
 fn a_device_that_takes_nothing_ends_in_its_time() {
     let start = Instant::now();
-    let limit = start + Duration::from_millis(50);
-    let ended = retry_until(limit, || Ok::<_, io::Error>(false));
-    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
-    assert!(start.elapsed() < Duration::from_secs(2));
     let mut attempts = 0;
-    let ended = retry_until(Instant::now() + Duration::from_secs(5), || {
-        attempts += 1;
-        Ok::<_, io::Error>(attempts == 3)
-    });
-    assert!(ended.is_ok() && attempts == 3);
+    let ended = empty_in_time(
+        &mut attempts,
+        Duration::from_millis(50),
+        |attempts| {
+            *attempts += 1;
+            if start.elapsed() > Duration::from_secs(2) {
+                return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+            }
+            Ok(false)
+        },
+        |_, _| Ok(()),
+    );
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert!(attempts > 1 && start.elapsed() >= Duration::from_millis(50));
+    // it rests until the limit of the whole sending, and ends as soon as it has room
+    let (mut attempts, mut rests) = (0, 0);
+    let ended = empty_in_time(
+        &mut attempts,
+        ROOM,
+        |attempts| {
+            *attempts += 1;
+            Ok::<_, io::Error>(*attempts == 3)
+        },
+        |_, limit| {
+            rests += 1;
+            assert!(limit > Instant::now());
+            Ok(())
+        },
+    );
+    assert!(ended.is_ok());
+    assert_eq!((attempts, rests), (3, 2));
 }

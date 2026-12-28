@@ -99,8 +99,46 @@ pub(crate) use journal::Log;
 #[cfg(target_os = "linux")]
 pub(crate) use speech_output::SpeechOutput;
 
-/// Tells the new process that it starts because the user chose another voice.
-pub const VOICE_CHOSEN: &str = "BLINDTEXT_VOICE_CHOSEN";
+/// Whether the user has chosen the voice with the key while this reader was running. The choice is
+/// in the preferences, and it is newer than the options of the first start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceKey {
+    /// The voice has not been changed.
+    Unused,
+    /// The reader starts again because of it, so the new voice says its name.
+    Now,
+    /// It was used in an earlier start of this reader.
+    Before,
+}
+
+impl VoiceKey {
+    const VARIABLE: &str = "BLINDTEXT_VOICE_CHOSEN";
+    const NOW: &str = "now";
+
+    /// What the earlier start of this reader left for this one.
+    #[must_use]
+    pub fn of_environment() -> Self {
+        Self::of_value(std::env::var_os(Self::VARIABLE).as_deref())
+    }
+
+    fn of_value(value: Option<&std::ffi::OsStr>) -> Self {
+        match value {
+            None => Self::Unused,
+            Some(value) if value == Self::NOW => Self::Now,
+            Some(_) => Self::Before,
+        }
+    }
+
+    // What the next start has to know.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn for_next(self, is_choice: bool) -> Option<&'static str> {
+        match self {
+            _ if is_choice => Some(Self::NOW),
+            Self::Unused => None,
+            Self::Now | Self::Before => Some("before"),
+        }
+    }
+}
 
 /// The first thing the real reader says on startup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +147,8 @@ pub enum Greeting {
     Normal,
     /// The name of the voice that the user has just chosen, said by it.
     VoiceChosen(domain::ReaderVoice),
+    /// The same, when at the speed of the reader eSpeak speaks in the place of that voice.
+    VoiceTooSlow(domain::ReaderVoice),
     /// "Lector activo" and that the preferences file has something that could not be used.
     WithNoticeOfConfiguration,
 }
@@ -148,5 +188,26 @@ pub fn execute(
         // Outside Linux the configuration is not used: the reader still needs Linux.
         let _ = (preferences(), language, replace);
         Err(crate::diagnostics::texts::ONLY_LINUX.into())
+    }
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::VoiceKey;
+
+    // After the key, no later start goes back to the voice of the options.
+    #[test]
+    fn the_choice_of_the_key_outlives_a_reload() {
+        assert_eq!(VoiceKey::of_value(None), VoiceKey::Unused);
+        assert_eq!(VoiceKey::Unused.for_next(false), None);
+        let next = |key: VoiceKey, is_choice| {
+            VoiceKey::of_value(key.for_next(is_choice).map(std::ffi::OsStr::new))
+        };
+        for key in [VoiceKey::Unused, VoiceKey::Now, VoiceKey::Before] {
+            assert_eq!(next(key, true), VoiceKey::Now);
+        }
+        for key in [VoiceKey::Now, VoiceKey::Before] {
+            assert_eq!(next(key, false), VoiceKey::Before);
+        }
     }
 }

@@ -58,6 +58,18 @@ It works on Debian 13, Ubuntu 26.04, Linux Mint 27, Fedora 45 and Arch Linux. Th
 downloads yet: the package is built on a computer with Linux and Rust.
 
 ```bash
+sh scripts/package-linux.sh --sin-voces
+```
+
+That package speaks with eSpeak. For it to bring also what the voices of RHVoice and Piper need, first
+[prepare ONNX Runtime](docs/entorno/instalar-onnx-runtime.md) (in Spanish) in `~/ort-1.31.1` and build the
+libraries, which takes about five minutes:
+
+```bash
+sh scripts/prepare-voice-libraries.sh ~/voice-libraries
+```
+
+```bash
 sh scripts/package-linux.sh
 ```
 

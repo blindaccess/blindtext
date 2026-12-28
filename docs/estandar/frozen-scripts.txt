@@ -104,7 +104,7 @@ ANN001 | scripts/split-daniela-tests.py | 3 | from before this check
 ANN001 | scripts/stereo-driver-tests.py | 15 | from before this check
 ANN001 | scripts/summarize-piper-benchmark-tests.py | 8 | from before this check
 ANN001 | scripts/summarize-piper-benchmark.py | 11 | from before this check
-ANN001 | scripts/system-installers-tests.py | 27 | from before this check
+ANN001 | scripts/system-installers-tests.py | 25 | from before this check
 ANN001 | scripts/test-application-gtk.py | 24 | from before this check
 ANN001 | scripts/test-application-value-gtk.py | 6 | from before this check
 ANN001 | scripts/udev-rule-tests.py | 25 | from before this check
@@ -238,7 +238,7 @@ ANN201 | scripts/split-daniela-tests.py | 10 | from before this check
 ANN201 | scripts/stereo-driver-tests.py | 25 | from before this check
 ANN201 | scripts/summarize-piper-benchmark-tests.py | 8 | from before this check
 ANN201 | scripts/summarize-piper-benchmark.py | 7 | from before this check
-ANN201 | scripts/system-installers-tests.py | 94 | from before this check
+ANN201 | scripts/system-installers-tests.py | 93 | from before this check
 ANN201 | scripts/test-application-gtk.py | 18 | from before this check
 ANN201 | scripts/test-application-value-gtk.py | 5 | from before this check
 ANN201 | scripts/udev-rule-tests.py | 12 | from before this check

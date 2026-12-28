@@ -31,7 +31,9 @@ if [ -x "$blindtext" ]; then
   "$blindtext" config set voice espeak >/dev/null || leave_pending "No se pudo volver la preferencia a eSpeak."
   "$blindtext" config set daniela-device cpu >/dev/null || leave_pending "No se pudo volver el dispositivo de Daniela al procesador."
 fi
-remove "$HOME/.local/lib/blindtext/libonnxruntime.so"
+# The package of the reader notes this library when it brings it for the other voices of Piper.
+runtime="$HOME/.local/lib/blindtext/libonnxruntime.so"
+grep -qsF -- "  $runtime" "$HOME/.config/blindtext/voice-files" || remove "$runtime"
 # Remove the check that repeats the measurement and its tools.
 systemctl --user disable --quiet blindtext-voice-check.service 2>/dev/null
 remove "$HOME/.config/systemd/user/blindtext-voice-check.service"

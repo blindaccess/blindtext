@@ -6,6 +6,9 @@ use ffi_xkbcommon::{CodeXkb, ErrorXkb, MapXkb, MasksLockXkb, StateModifiersXkb, 
 const CAPS_LOCK: u32 = 0x2;
 const NUM_LOCK: u32 = 0x10;
 const REAL_MODIFIERS: u32 = 0xFF;
+/// The symbols of the keys that lock.
+const CAPS_LOCK_KEY: u32 = 0xFFE5;
+const NUM_LOCK_KEY: u32 = 0xFF7F;
 
 /// Locks that are on before the first key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,12 +25,19 @@ pub(super) struct Translated {
     pub(super) state: u32,
 }
 
+/// A key that is down, and the locks that there were before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pressed {
+    code: u16,
+    before: InitialLocks,
+}
+
 /// The layout in force and the keys that moved it.
 pub(super) struct Layout {
     text: Vec<u8>,
     state: StateXkb,
     masks: MasksLockXkb,
-    pressed: Vec<u16>,
+    pressed: Vec<Pressed>,
     /// A group that this layout does not have. It may be of the next one, which comes later.
     awaited_group: Option<u32>,
 }
@@ -65,14 +75,15 @@ impl Layout {
         if text == self.text {
             return Ok(());
         }
+        let locks = self.locks_before_held();
         // the new layout may have fewer groups
         let group = self.state.effective_group();
         let next = self
             .awaited_group
             .into_iter()
             .chain([group])
-            .find_map(|group| Self::with_group(text.clone(), self.locks(), group).ok());
-        let next = next.map_or_else(|| Self::new(text, self.locks()), Ok)?;
+            .find_map(|group| Self::with_group(text.clone(), locks, group).ok());
+        let next = next.map_or_else(|| Self::new(text, locks), Ok)?;
         self.go_on_with(next);
         Ok(())
     }
@@ -81,7 +92,7 @@ impl Layout {
     pub(super) fn follow_group(&mut self, group: u32) -> Result<(), ErrorXkb> {
         self.awaited_group = Some(group);
         if group != self.state.effective_group() {
-            let next = Self::with_group(self.text.clone(), self.locks(), group)?;
+            let next = Self::with_group(self.text.clone(), self.locks_before_held(), group)?;
             self.go_on_with(next);
         }
         self.awaited_group = None;
@@ -90,10 +101,23 @@ impl Layout {
 
     // Take another state with the keys that are down.
     fn go_on_with(&mut self, mut next: Self) {
-        for code in &self.pressed {
-            next.apply(*code, true);
+        for held in &self.pressed {
+            next.apply(held.code, true);
         }
         *self = next;
+    }
+
+    // The locks without the lock keys that are down, because another state presses them again.
+    fn locks_before_held(&self) -> InitialLocks {
+        let mut locks = self.locks();
+        for held in &self.pressed {
+            match self.translate(held.code).symbol {
+                CAPS_LOCK_KEY => locks.caps_lock = held.before.caps_lock,
+                NUM_LOCK_KEY => locks.num_lock = held.before.num_lock,
+                _ => {}
+            }
+        }
+        locks
     }
 
     /// Reads a key without moving the state; an undefined key has no symbol.
@@ -115,11 +139,14 @@ impl Layout {
 
     /// Moves the state with one balanced press or release.
     pub(super) fn apply(&mut self, code: u16, pressed: bool) {
-        let position = self.pressed.iter().position(|held| *held == code);
+        let position = self.pressed.iter().position(|held| held.code == code);
         match (position, pressed) {
-            (None, true) => self.pressed.push(code),
+            (None, true) => {
+                let before = self.locks();
+                self.pressed.push(Pressed { code, before });
+            }
             (Some(index), false) => {
-                self.pressed.swap_remove(index);
+                self.pressed.remove(index);
             }
             _ => return,
         }
@@ -238,6 +265,23 @@ mod test_suite {
         layout.apply(LETTER_A, true);
         layout.apply(LETTER_A, true);
         layout.apply(LETTER_A, false);
-        assert_eq!(layout.pressed, [] as [u16; 0]);
+        assert_eq!(layout.pressed, []);
+    }
+
+    // A lock key that is down while the layout changes locks once, and unlocks once.
+    #[test]
+    fn a_held_lock_key_is_not_pressed_twice() {
+        const NUM_LOCK_CODE: u16 = 69;
+        let other = String::from_utf8(LAYOUT.to_vec()).unwrap();
+        let other = other.replace("Primera", "Otra").into_bytes();
+        let mut layout = Layout::new(LAYOUT.to_vec(), InitialLocks::default()).unwrap();
+        let layouts = [other.clone(), LAYOUT.to_vec(), other, LAYOUT.to_vec()];
+        for (text, is_on) in layouts.into_iter().zip([true, false, true, false]) {
+            layout.apply(NUM_LOCK_CODE, true);
+            layout.replace(text).unwrap();
+            layout.apply(NUM_LOCK_CODE, false);
+            assert_eq!(layout.locks().num_lock, is_on);
+            assert_eq!(layout.pressed, []);
+        }
     }
 }

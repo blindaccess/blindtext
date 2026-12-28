@@ -3,7 +3,7 @@
 #![allow(unsafe_code, clippy::unwrap_used)]
 
 use ffi_espeak::{
-    EngineEspeak, InitialVoice, PreparationEspeak, ResultSynthesis, query_parameters,
+    EngineEspeak, InitialVoice, LabelEspeak, PreparationEspeak, ResultSynthesis, query_parameters,
 };
 use libloading::Library;
 use std::ffi::{CStr, c_char};
@@ -16,6 +16,18 @@ struct SpeechC {
     identifier: *const c_char,
 }
 
+// A language that eSpeak does not have is told, and the one of before goes on.
+fn check_languages(preparation: &mut PreparationEspeak) {
+    assert_eq!(identity_current().0, "English (America)");
+    let nowhere = LabelEspeak::new("xx-nowhere").unwrap();
+    assert!(!preparation.speak_in(InitialVoice::Of(nowhere)));
+    assert_eq!(identity_current().0, "English (America)");
+    assert!(preparation.speak_in(InitialVoice::Spanish));
+    assert_ne!(identity_current().0, "English (America)");
+    assert!(preparation.speak_in(InitialVoice::English));
+    assert_eq!(identity_current().0, "English (America)");
+}
+
 #[test]
 fn selection_and_recovery_preserve_identity_and_parameters() {
     let mut preparation = PreparationEspeak::with_initial_voice(
@@ -23,7 +35,7 @@ fn selection_and_recovery_preserve_identity_and_parameters() {
         InitialVoice::English,
     )
     .unwrap();
-    assert_eq!(identity_current().0, "English (America)");
+    check_languages(&mut preparation);
     let snapshot = preparation.catalog_voices().unwrap();
     let castilian_language = snapshot.per_language("es-419").next().unwrap();
     let preparation = preparation

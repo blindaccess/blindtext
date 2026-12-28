@@ -32,6 +32,17 @@ pub(super) struct LockKeys {
     caps_before: KeyboardLockState,
 }
 
+// The lock that a symbol changes, and its bit.
+const fn lock_of(symbol: u32) -> Option<(LockKey, u32)> {
+    if symbol == CAPS_LOCK.0 {
+        Some((LockKey::Caps, CAPS_LOCK.1))
+    } else if symbol == NUM_LOCK.0 {
+        Some((LockKey::Num, NUM_LOCK.1))
+    } else {
+        None
+    }
+}
+
 impl LockKeys {
     pub(super) fn starting(reader_key: ReaderKey, now: KeyboardLocks) -> Self {
         Self {
@@ -43,11 +54,7 @@ impl LockKeys {
 
     /// Follows a key, and tells which lock it changes and whether it is on from now.
     fn follow(&mut self, key: EventKeyboard, now: Instant) -> Option<(LockKey, bool)> {
-        let (lock, bit) = match key.symbol {
-            symbol if symbol == CAPS_LOCK.0 => (LockKey::Caps, CAPS_LOCK.1),
-            symbol if symbol == NUM_LOCK.0 => (LockKey::Num, NUM_LOCK.1),
-            _ => return None,
-        };
+        let (lock, bit) = lock_of(key.symbol)?;
         let held = &mut self.held[usize::from(lock == LockKey::Num)];
         if key.released_resource {
             *held = None;
@@ -59,7 +66,24 @@ impl LockKeys {
         let last = held.replace(now);
         let repeated = last.is_some_and(|last| now.duration_since(last) < REPETITION);
         let of_reader = self.caps_is_reader && lock == LockKey::Caps;
+        if of_reader && !repeated {
+            self.meet_caps(key.current_status & bit != 0);
+        }
         (!repeated && !of_reader).then_some((lock, key.current_status & bit == 0))
+    }
+
+    // A state that nobody knew is not a change when it becomes known, so the key tells it first.
+    const fn meet_caps(&mut self, is_on: bool) {
+        if matches!(
+            self.caps_before,
+            KeyboardLockState::Unknown | KeyboardLockState::Conflicting
+        ) {
+            self.caps_before = if is_on {
+                KeyboardLockState::On
+            } else {
+                KeyboardLockState::Off
+            };
+        }
     }
 
     /// Whether Caps Lock is on, if the lights say something else than before.
@@ -188,5 +212,27 @@ mod test_suite {
         assert_eq!(keys.compare(KeyboardLockState::Off), Some(false));
         let num = keys.follow(key(NUM_LOCK, false, 0), now);
         assert_eq!(num, Some((LockKey::Num, true)));
+    }
+
+    // Lights that were not known at startup are not a change after the first shortcut.
+    #[test]
+    fn a_state_that_becomes_known_is_not_a_change() {
+        for before in [KeyboardLockState::Unknown, KeyboardLockState::Conflicting] {
+            for (state, same, other) in [
+                (0, KeyboardLockState::Off, KeyboardLockState::On),
+                (CAPS_LOCK.1, KeyboardLockState::On, KeyboardLockState::Off),
+            ] {
+                let locks = KeyboardLocks {
+                    caps_lock: before,
+                    ..KeyboardLocks::default()
+                };
+                let mut keys = LockKeys::starting(ReaderKey::BothFeminine, locks);
+                let now = Instant::now();
+                assert_eq!(keys.follow(key(CAPS_LOCK, false, state), now), None);
+                assert_eq!(keys.follow(key(CAPS_LOCK, true, state), now), None);
+                assert_eq!(keys.compare(same), None);
+                assert_eq!(keys.compare(other), Some(other == KeyboardLockState::On));
+            }
+        }
     }
 }

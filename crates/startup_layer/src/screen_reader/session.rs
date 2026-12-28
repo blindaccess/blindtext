@@ -7,6 +7,7 @@ use std::process::Command;
 use ffi_linux::{SignalTermination, SignalsTermination, name_a_thread};
 use infrastructure_system::SystemdNotify;
 
+use super::VoiceKey;
 use super::startup_trace::StartupTrace;
 
 // Preserve the core thread name used by the diagnostics.
@@ -104,10 +105,9 @@ impl ReaderSession {
         if let Some(program) = arguments.next() {
             command.arg0(program);
         }
-        if end == SessionEnd::VoiceChosen {
-            command.env(super::VOICE_CHOSEN, "1");
-        } else {
-            command.env_remove(super::VOICE_CHOSEN);
+        let is_choice = end == SessionEnd::VoiceChosen;
+        if let Some(value) = VoiceKey::of_environment().for_next(is_choice) {
+            command.env(VoiceKey::VARIABLE, value);
         }
         let error = command.args(arguments).exec();
         drop(self);

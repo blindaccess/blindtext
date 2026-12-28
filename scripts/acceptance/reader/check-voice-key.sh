@@ -44,15 +44,18 @@ KEY_0 = 0x30
 
 
 # Press the key and wait for the voice, keeping what each reader has said when it leaves its place.
-def steps(fifo, _steps_file, _interval_ms):
+def steps(fifo, steps_file, _interval_ms):
     copies = Path(os.environ["VOICE_COPIES"])
     said = Path(os.environ["BLINDTEXT_REGISTRAR_DICHOS"])
     driver.wait_until_ready(2500)
     for press in range(int(os.environ["VOICE_PRESSES"])):
+        driver.note(steps_file, f"press-{press}")
         driver.with_reader(fifo, KEY_0)
         driver.wait_until_ready(4500)
         if said.exists():
+            shutil.move(f"{said}.times", copies / f"{press:02}.speech.times")
             shutil.move(said, copies / f"{press:02}.speech")
+    driver.note(steps_file, "close")
     driver.with_reader(fifo, driver.KEY_Q)
     driver.wait_until_ready(1400)
 
@@ -65,5 +68,10 @@ timeout -k 10s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector insert --
 rm -rf -- "$home/BlindText"
 cat "$output"/*.speech | cut -f2- | tee "$output/said.txt"
 cat "$home/.config/blindtext/config.toml" 2>/dev/null || true
-# Without real voices, the one that is not whole is told, and eSpeak is still the voice.
-[ -n "${3:-}" ] || [ "$(grep -cxE 'A la voz Half le falta el idioma Nowhere de RHVoice\.|Voz eSpeak\.' "$output/said.txt")" -eq 3 ]
+# A reader that fails while it closes has said the same.
+grep -Fxq 0 "$lab/live.estado"
+# Each reader left its own record, and the names of the files follow the order of the presses.
+cat "$output"/*.speech.times >"$output/said.times"
+check=voice-key
+[ -n "${3:-}" ] || check=voice-key-alone
+python3 -I "$code/scripts/acceptance/lib/judge.py" "$check" "$output/said" "$lab/live"

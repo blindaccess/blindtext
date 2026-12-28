@@ -4,7 +4,7 @@ use std::error::Error;
 use std::time::{Duration, Instant};
 
 use domain::{ChangeSelectionText, ObjectId};
-use infrastructure_atspi::service::QuerySelectionText;
+use infrastructure_atspi::service::{QuerySelectionText, SelectionStartError};
 
 use super::super::ReaderLoop;
 use super::SelectionText;
@@ -88,10 +88,19 @@ impl SelectionText {
         }
     }
 
-    // Ask later a question that had no room. The application has not refused it.
-    pub(super) fn ask_when_room(&mut self, pending: Pending) {
-        let next = Pending::in_focus(pending.hour, pending.attempts);
-        self.again = Some((Instant::now() + PAUSE_WITHOUT_ROOM, next));
+    // Keep the question that was sent. One that had no room is asked later, because the application
+    // has not refused it and no other event would ask it again. Tells whether an answer will come.
+    pub(super) fn follow_question(
+        &mut self,
+        pending: Pending,
+        refusal: Option<&SelectionStartError>,
+    ) -> bool {
+        self.pending = refusal.is_none().then_some(pending);
+        // the text of a change is not asked again: the change is said without it
+        let waits =
+            pending.change_event.is_none() && refusal.is_some_and(SelectionStartError::lacks_room);
+        self.again = waits.then(|| (Instant::now() + PAUSE_WITHOUT_ROOM, pending));
+        self.pending.is_some() || waits
     }
 
     // When the reader has to wake up to ask again. The answer on its way wakes it up before.
@@ -118,13 +127,6 @@ impl ReaderLoop {
         self.say_selection_read(pending)
     }
 
-    // Ask for the range of the only selection, now or when there is room.
-    pub(super) fn request_first_range(&mut self, pending: Pending) {
-        if !self.request_selection(QuerySelectionText::FirstRange, pending) {
-            self.announcement.selection.ask_when_room(pending);
-        }
-    }
-
     // Ask again when it is time, if the focus is still the same.
     pub(super) fn repeat_selection_question(&mut self, now: Instant) {
         let due = self
@@ -134,15 +136,23 @@ impl ReaderLoop {
             .take_if(|(when, _)| *when <= now);
         if let Some((_, pending)) = due
             && self.selection_continues_current(pending)
-            && !self.request_selection(QuerySelectionText::Quantity, pending)
         {
-            self.announcement.selection.ask_when_room(pending);
+            let query = if pending.document_value.is_some() {
+                QuerySelectionText::DocumentText
+            } else {
+                QuerySelectionText::Quantity
+            };
+            self.request_selection(query, pending);
         }
     }
 }
 
 #[cfg(test)]
 mod test_suite {
+    use infrastructure_atspi::service::ErrorService;
+    use infrastructure_atspi::session::ErrorSession;
+    use infrastructure_dbus::EndRequest;
+
     use super::super::Disambiguation;
     use super::*;
 
@@ -182,6 +192,34 @@ mod test_suite {
         assert!(selection.deadline().is_none());
         selection.pending = None;
         assert_eq!(selection.deadline(), Some(now));
+    }
+
+    // The first question has no other event to bring it back if it does not fit.
+    #[test]
+    fn a_question_without_room_is_asked_once_there_is() {
+        let room = ErrorSession::WithoutResponse(EndRequest::Denied);
+        let room = SelectionStartError::Service(ErrorService::Session(room));
+        let now = Instant::now();
+        let first = Pending::in_focus(now, 0);
+        let in_document = Pending {
+            document_value: ObjectId::new_item(7),
+            ..first
+        };
+        for question in [first, in_document] {
+            let mut selection = SelectionText::new_instance();
+            assert!(selection.follow_question(question, Some(&room)));
+            assert!(selection.deadline().is_some_and(|when| when > now));
+            let (_, next) = selection.again.unwrap();
+            assert_eq!(next.document_value, question.document_value);
+            assert!(selection.follow_question(next, None));
+            assert!(selection.pending.is_some() && selection.deadline().is_none());
+        }
+        // an application that refuses, or the text of a change, has no second time
+        let mut selection = SelectionText::new_instance();
+        assert!(!selection.follow_question(first, Some(&ErrorService::Omitted.into())));
+        let change = first.with_change(ChangeSelectionText::default());
+        assert!(!selection.follow_question(change, Some(&room)));
+        assert!(selection.deadline().is_none());
     }
 
     // An empty range is asked again a few times, and a failed text never is.

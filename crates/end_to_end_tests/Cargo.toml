@@ -36,3 +36,8 @@ harness = true
 [[example]]
 name = "piper_output_null"
 test = true
+
+[[example]]
+name = "output_null"
+test = true
+harness = true

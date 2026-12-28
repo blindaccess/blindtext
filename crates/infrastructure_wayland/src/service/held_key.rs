@@ -17,6 +17,11 @@ const RENEWAL: Duration = Duration::from_secs(2);
 // Give the keyboard back if the release never arrives, for example after unplugging it.
 const LIMIT_WITHOUT_EVENTS: Duration = Duration::from_secs(60);
 
+/// A press that comes later than this is not a repetition of the last one, whose release was lost.
+const SAME_PRESS: Duration = Duration::from_secs(2);
+/// Ordinary keys that are followed at once, more than anybody holds.
+const ORDINARY_KEYS: usize = 16;
+
 /// How the compositor grabs a reader key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum KindGrab {
@@ -35,34 +40,71 @@ struct Hold {
 
 /// The reader keys that are down, followed by key code because locks can change their symbols.
 #[derive(Debug, Default)]
-pub(super) struct HeldKey([Option<Hold>; 4]);
+pub(super) struct HeldKey {
+    reader: [Option<Hold>; 4],
+    /// The other keys that are down, with their last event. One of them does not become a key of
+    /// the reader while it repeats, even if a lock changes its symbol.
+    ordinary: [Option<(u16, Instant)>; ORDINARY_KEYS],
+}
 
 impl HeldKey {
     // A keystroke captures at once; a modifier only needs it from its first repetition.
     pub(super) fn observe(&mut self, event: EventKeyboard, kind: Option<KindGrab>, now: Instant) {
         let is_same = |hold: &Hold| hold.press.source_code == event.source_code;
         let place = self
-            .0
+            .reader
             .iter_mut()
             .find(|hold| hold.as_ref().is_some_and(is_same));
-        match (place, event.pressed_key()) {
-            (Some(place), false) => *place = None,
-            (Some(place), true) => {
-                // Another key says nothing of this one, whose release may be lost.
-                if let Some(hold) = place {
-                    hold.last_event = now;
-                    hold.captures = true;
-                }
+        let is_down = event.pressed_key();
+        if let Some(place) = place {
+            // Another key says nothing of this one, whose release may be lost.
+            place.take_if(|_| !is_down);
+            if let Some(hold) = place {
+                hold.last_event = now;
+                hold.captures = true;
             }
-            (None, true) => self.add(event, kind, now),
-            (None, false) => {}
+        } else if !is_down {
+            self.release_ordinary(event.source_code);
+        } else if !self.repeats_ordinary(event.source_code, now) {
+            match kind {
+                Some(kind) => self.add(event, kind, now),
+                None => self.add_ordinary(event.source_code, now),
+            }
+        }
+    }
+
+    // Tell whether an ordinary key that is down says that it goes on.
+    fn repeats_ordinary(&mut self, code: u16, now: Instant) -> bool {
+        let mut down = self.ordinary.iter_mut().flatten();
+        let Some((_, last)) = down.find(|(held, _)| *held == code) else {
+            return false;
+        };
+        let repeats = now.saturating_duration_since(*last) < SAME_PRESS;
+        *last = now;
+        if !repeats {
+            self.release_ordinary(code);
+        }
+        repeats
+    }
+
+    // Follow one more ordinary key, in a free place or in the one that has been silent the longest.
+    fn add_ordinary(&mut self, code: u16, now: Instant) {
+        let oldest = |slot: &&mut Option<(u16, Instant)>| slot.map(|(_, last)| last);
+        if let Some(slot) = self.ordinary.iter_mut().min_by_key(oldest) {
+            *slot = Some((code, now));
+        }
+    }
+
+    fn release_ordinary(&mut self, code: u16) {
+        for slot in &mut self.ordinary {
+            slot.take_if(|(held, _)| *held == code);
         }
     }
 
     // Follow one more reader key.
-    fn add(&mut self, press: EventKeyboard, kind: Option<KindGrab>, now: Instant) {
-        let free = self.0.iter_mut().find(|hold| hold.is_none());
-        if let Some((kind, free)) = kind.zip(free) {
+    fn add(&mut self, press: EventKeyboard, kind: KindGrab, now: Instant) {
+        let free = self.reader.iter_mut().find(|hold| hold.is_none());
+        if let Some(free) = free {
             *free = Some(Hold {
                 press,
                 kind,
@@ -74,7 +116,7 @@ impl HeldKey {
     }
 
     fn holds(&self) -> impl Iterator<Item = &Hold> {
-        self.0.iter().flatten()
+        self.reader.iter().flatten()
     }
 
     pub(super) fn is_down(&self) -> bool {
@@ -105,7 +147,12 @@ impl HeldKey {
     // Tell whether the capture needs a renewal.
     fn advance(&mut self, now: Instant) -> bool {
         let mut is_due = false;
-        for hold in self.0.iter_mut().flatten().filter(|hold| hold.captures) {
+        for hold in self
+            .reader
+            .iter_mut()
+            .flatten()
+            .filter(|hold| hold.captures)
+        {
             if now.saturating_duration_since(hold.renewed) >= RENEWAL {
                 hold.renewed = now;
                 is_due = true;
@@ -233,6 +280,32 @@ mod test_suite {
         assert!(release.released_resource && release.source_code == 90);
         held.observe(release, Some(KindGrab::Keystroke), late);
         assert!(!held.captures() && held.overdue(late).is_none());
+    }
+
+    // Num Lock turns a held zero of the keypad into Insert, which is not a press of the reader key.
+    #[test]
+    fn an_ordinary_key_that_repeats_with_another_symbol_never_captures() {
+        let keystroke = Some(KindGrab::Keystroke);
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let mut held = HeldKey::default();
+        held.observe(event(90, false), None, start);
+        // more keys than the ones that are followed come and go meanwhile
+        for turn in 0..40 {
+            held.observe(event(38, false), None, after(turn * 30));
+            held.observe(event(38, true), None, after(turn * 30 + 10));
+            held.observe(event(90, false), None, after(turn * 30 + 20));
+        }
+        held.observe(event(90, false), keystroke, after(1_300));
+        assert!(!held.is_down() && !held.captures());
+        held.observe(event(90, true), keystroke, after(1_400));
+        held.observe(event(90, false), keystroke, after(1_500));
+        assert!(held.captures());
+        // a release that was lost does not disable the key for ever
+        let mut held = HeldKey::default();
+        held.observe(event(90, false), None, start);
+        held.observe(event(90, false), keystroke, start + SAME_PRESS);
+        assert!(held.captures());
     }
 
     // Each reader key has its own release, also when both are down at once.

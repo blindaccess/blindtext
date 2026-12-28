@@ -25,11 +25,14 @@ NUM_LOCK = 0xFF7F
 
 
 # Change each lock and leave it as it was.
-def steps(fifo, _steps_file, _interval_ms):
+def steps(fifo, steps_file, _interval_ms):
     driver.wait_until_ready(2500)
-    for key in (driver.LOCK_UPPERCASE, driver.LOCK_UPPERCASE, NUM_LOCK, NUM_LOCK):
+    caps, num = driver.LOCK_UPPERCASE, NUM_LOCK
+    for name, key in (("caps-on", caps), ("caps-off", caps), ("num-on", num), ("num-off", num)):
+        driver.note(steps_file, name)
         driver.transmit_message(fifo, f"tecla {key:X}")
         driver.wait_until_ready(1800)
+    driver.note(steps_file, "close")
     driver.with_reader(fifo, driver.KEY_Q)
     driver.wait_until_ready(1400)
 
@@ -40,9 +43,7 @@ PY
 timeout -k 10s 100s "$lab/measure-text.sh" --modo pasos --tecla-lector insert \
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$lab/live" >"$lab/live.log" 2>&1 ||
     { tail -5 "$lab/live.log"; exit 1; }
-heard=$(cut -f2- "$BLINDTEXT_REGISTRAR_DICHOS" | grep '^Bloq')
-echo "$heard"
-[ "$heard" = "Bloq Mayús activado.
-Bloq Mayús desactivado.
-Bloq Num activado.
-Bloq Num desactivado." ]
+cut -f2- "$BLINDTEXT_REGISTRAR_DICHOS"
+# A reader that fails while it closes has said the same.
+grep -Fxq 0 "$lab/live.estado"
+python3 -I "$code/scripts/acceptance/lib/judge.py" lock-keys "$BLINDTEXT_REGISTRAR_DICHOS" "$lab/live"

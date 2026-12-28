@@ -30,6 +30,16 @@ impl ModelLoaded {
             .map_err(ErrorPiperEngine::Mapping)
     }
 
+    // The same for a part that was made here instead of being in a file.
+    fn keep(bytes: Vec<u8>, policy: PolicyMemoryOrt) -> Result<Self, ErrorPiperEngine> {
+        if policy == PolicyMemoryOrt::Normal {
+            return Ok(Self::Normal(bytes));
+        }
+        ModelOrtMapped::from_bytes(&bytes, policy)
+            .map(Self::Mapped)
+            .map_err(ErrorPiperEngine::Mapping)
+    }
+
     pub(super) fn bytes(&self) -> &[u8] {
         match self {
             Self::Normal(bytes) => bytes,
@@ -68,8 +78,8 @@ fn open_parts(
                 .map_err(|_| ErrorPiperEngine::Model)?;
             let parts = split_voice(&file, *speaker).map_err(ErrorPiperEngine::Graph)?;
             Ok((
-                ModelLoaded::Normal(parts.encoder),
-                ModelLoaded::Normal(parts.decoder),
+                ModelLoaded::keep(parts.encoder, policy)?,
+                ModelLoaded::keep(parts.decoder, policy)?,
             ))
         }
     }

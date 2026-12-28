@@ -71,7 +71,9 @@ Announcements
 - Reader+N reads the latest notification.
 - Reader+J and Reader+M read the previous and next notification.
 - Reader+F8 describes keyboard lock states.
-- Caps Lock and Num Lock say whether they are on or off when pressed.
+- Caps Lock and Num Lock say whether they are on or off when pressed. When
+  Caps Lock is the reader key, press it twice quickly to change it: a single
+  press changes nothing and says nothing.
 - Reader+F12 announces the time.
 - Reader+A reports battery state.
 - Reader+U reports CPU and memory use.

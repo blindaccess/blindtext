@@ -15,7 +15,7 @@ use application_layer::{
     BackupSettings, ResultRestoration, SettingsAccessibility, SettingsSession,
 };
 use domain::{KeySetting, ReasonOmission, RequestSettings};
-use infrastructure_system::{AutostartOrcaXdg, ExecutorProcess, SettingsGsettings};
+use infrastructure_system::{AutostartOrcaXdg, ExecutorOrder, ExecutorProcess, SettingsGsettings};
 use messages::settings as texts;
 
 use crate::diagnostics::text_line::{Data, Format, assemble};
@@ -28,11 +28,11 @@ const KEYS: [KeySetting; 2] = [
     KeySetting::ScreenReaderEnabled,
 ];
 
-type Case<'a> = SettingsAccessibility<'a, SettingsGsettings<ExecutorProcess>, AutostartOrcaXdg>;
+type Case<'a, E> = SettingsAccessibility<'a, SettingsGsettings<E>, AutostartOrcaXdg>;
 
 /// what is needed to work with gsettings and the orca autostart entry.
-pub struct Adapters {
-    settings: SettingsGsettings<ExecutorProcess>,
+pub struct Adapters<E: ExecutorOrder = ExecutorProcess> {
+    settings: SettingsGsettings<E>,
     orca: AutostartOrcaXdg,
 }
 
@@ -44,8 +44,10 @@ impl Adapters {
             orca: AutostartOrcaXdg::of_environment(),
         }
     }
+}
 
-    fn use_case(&self) -> Case<'_> {
+impl<E: ExecutorOrder> Adapters<E> {
+    fn use_case(&self) -> Case<'_, E> {
         SettingsAccessibility::new_item(&self.settings, &self.orca)
     }
 }
@@ -66,7 +68,11 @@ fn print_output(
 
 /// one line per key with its current value and the stage at which it is read. tells whether every
 /// one could be read.
-fn print_values(adapters: &Adapters, value_format: Format, stage: &str) -> io::Result<bool> {
+fn print_values(
+    adapters: &Adapters<impl ExecutorOrder>,
+    value_format: Format,
+    stage: &str,
+) -> io::Result<bool> {
     let mut is_whole = true;
     for keycode in KEYS {
         let read = adapters.settings.read_from(keycode);
@@ -93,7 +99,7 @@ fn print_values(adapters: &Adapters, value_format: Format, stage: &str) -> io::R
 /// # Errors
 /// The first of a write that was refused, the work and the way back.
 pub fn with_settings(
-    adapters: &Adapters,
+    adapters: &Adapters<impl ExecutorOrder>,
     (command_request, preserves): (RequestSettings, bool),
     value_format: Format,
     work: impl FnOnce(&BackupSettings) -> Outcome,
@@ -196,13 +202,20 @@ fn print_restored(
 /// # Errors
 /// a requested write failed.
 pub fn execute(options: &AccessibilitySettingsOptions) -> Outcome {
+    execute_with(&Adapters::of_environment(), options)
+}
+
+// Read, write what was asked, and read again. A step that could not be read is not a success.
+fn execute_with(
+    adapters: &Adapters<impl ExecutorOrder>,
+    options: &AccessibilitySettingsOptions,
+) -> Outcome {
     let value_format = if options.json {
         Format::Json
     } else {
         Format::TextContent
     };
-    let adapters = Adapters::of_environment();
-    let mut is_whole = print_values(&adapters, value_format, "antes")?;
+    let mut is_whole = print_values(adapters, value_format, "antes")?;
     let command_request = RequestSettings {
         toolkit: options.toolkit,
         screen_reader: options.screen_reader,
@@ -210,17 +223,17 @@ pub fn execute(options: &AccessibilitySettingsOptions) -> Outcome {
     };
     let request = (command_request, options.preserve_state);
     let mut has_changes = false;
-    with_settings(&adapters, request, value_format, |reserve| {
+    with_settings(adapters, request, value_format, |reserve| {
         has_changes = !reserve.changes.is_empty();
         is_whole &= could_read(reserve);
         if has_changes {
-            is_whole &= print_values(&adapters, value_format, "durante")?;
+            is_whole &= print_values(adapters, value_format, "durante")?;
             thread::sleep(Duration::from_secs(options.seconds));
         }
         Ok(())
     })?;
     if has_changes && !options.preserve_state {
-        is_whole &= print_values(&adapters, value_format, "despues")?;
+        is_whole &= print_values(adapters, value_format, "despues")?;
     }
     is_whole
         .then_some(())
@@ -229,9 +242,59 @@ pub fn execute(options: &AccessibilitySettingsOptions) -> Outcome {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
+    use application_layer::ErrorSettings;
     use domain::ChangeSetting;
+    use infrastructure_system::OutputOrder;
 
     use super::*;
+
+    // The programs of a session whose first setting is only read this many times.
+    struct Session {
+        value: &'static str,
+        readable: Cell<u32>,
+    }
+
+    impl ExecutorOrder for Session {
+        fn execute(&self, _: &str, arguments: &[&str]) -> Result<OutputOrder, ErrorSettings> {
+            if arguments.contains(&KEYS[0].keycode()) {
+                let left = self.readable.get().checked_sub(1);
+                self.readable.set(left.ok_or(ErrorSettings::Failure)?);
+            }
+            Ok(OutputOrder {
+                win: true,
+                output_result: self.value.to_owned(),
+            })
+        }
+    }
+
+    // Both settings are read well at first, and the one that was asked for cannot be read again.
+    #[test]
+    fn a_setting_that_was_left_out_is_not_a_success() {
+        let options = AccessibilitySettingsOptions {
+            toolkit: true,
+            screen_reader: false,
+            even_with_orca: false,
+            preserve_state: true,
+            seconds: 0,
+            json: false,
+        };
+        for (value, readable, is_right) in [("false", 1, false), ("true", 9, true)] {
+            let session = Session {
+                value,
+                readable: Cell::new(readable),
+            };
+            let adapters = Adapters {
+                settings: SettingsGsettings::with_executor(session),
+                orca: AutostartOrcaXdg::of_environment(),
+            };
+            let outcome = execute_with(&adapters, &options);
+            let error = outcome.err().map(|error| error.to_string());
+            let expected = (!is_right).then(|| texts::UNREADABLE_SETTINGS.to_owned());
+            assert_eq!(error, expected, "{value}");
+        }
+    }
 
     // An output whose reader has left.
     struct Closed;

@@ -106,14 +106,18 @@ impl PreparationEspeak {
             catalog: catalog::StateCatalog::Pending,
         })
     }
-    /// Changes to another built-in voice before the first phrase, if eSpeak has it.
-    pub fn speak_in(&mut self, voice: InitialVoice) {
+    /// Changes to another voice before the first phrase. Tells whether eSpeak has it; without it,
+    /// the one of before goes on.
+    #[must_use]
+    pub fn speak_in(&mut self, voice: InitialVoice) -> bool {
         let state = &mut self.current_status;
         // SAFETY: this preparation owns the cycle, and the name is a text that ends in zero.
         let outcome = unsafe { (state.api.voice)(voice.name().as_ptr()) };
-        if inspect_state("voz inicial", outcome).is_ok() {
+        let is_there = inspect_state("voz inicial", outcome).is_ok();
+        if is_there {
             state.voice = SpeechRestore::Initial(voice);
         }
+        is_there
     }
 
     #[must_use]

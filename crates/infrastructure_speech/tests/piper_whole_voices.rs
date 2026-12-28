@@ -35,8 +35,9 @@ fn whole_voices_speak() {
             .unwrap()
             .speakers()
             .len();
-        for speaker in 0..speakers.max(1) {
-            speak(&library, &model, i64::try_from(speaker).unwrap());
+        let each = (0..speakers).map(|speaker| Some(i64::try_from(speaker).unwrap()));
+        for speaker in each.chain((speakers == 0).then_some(None)) {
+            speak(&library, &model, speaker);
             voices += 1;
         }
     }
@@ -44,7 +45,7 @@ fn whole_voices_speak() {
 }
 
 // Load a voice, say the phrase and check how long and how loud it is.
-fn speak(library: &Path, model: &Path, speaker: i64) {
+fn speak(library: &Path, model: &Path, speaker: Option<i64>) {
     let models = ModelsDaniela {
         library: library.to_owned(),
         json: model.with_added_extension("json"),
@@ -84,7 +85,7 @@ fn speak(library: &Path, model: &Path, speaker: i64) {
         .iter()
         .fold(0.0_f32, |most, sample| most.max(sample.abs()));
     eprintln!(
-        "{} {speaker}: carga {loaded:?}, primer sonido {first:?}, {seconds:.2} s, pico {loudest:.2}",
+        "{} {speaker:?}: carga {loaded:?}, primer sonido {first:?}, {seconds:.2} s, pico {loudest:.2}",
         model.display()
     );
     assert!((1.5..6.0).contains(&seconds) && loudest > 0.05);

@@ -44,13 +44,14 @@ architecture=$(uname -m)
 . /etc/os-release 2>/dev/null || true
 . "$root/project_data/debian/package-platform.sh" || exit 2
 . "$root/scripts/lib/publish_package.sh" || exit 2
+. "$root/scripts/lib/voice_files.sh" || exit 2
 release=$(package_release) || {
   echo "error: packaging supports Debian 13, Ubuntu 26.04, Fedora 45 and Arch Linux." >&2
   exit 2
 }
 
-if [ -n "$voice_support" ] && [ ! -f "$voice_support/libRHVoice.so.5" ]; then
-  echo "error: falta $voice_support; armala con scripts/prepare-voice-libraries.sh o usá --sin-voces" >&2
+if [ -n "$voice_support" ] && ! check_voice_files "$voice_support"; then
+  echo "error: $voice_support falta o no está completa; armala con scripts/prepare-voice-libraries.sh o usá --sin-voces" >&2
   exit 2
 fi
 
@@ -136,7 +137,7 @@ install -m 755 "$root/project_data/debian/vscode-accessibility.py" "$destination
 install -m 644 "$root/project_data/debian/voices.sh" "$destination/voices.sh" || exit 1
 install -m 644 "$root/project_data/debian/login-voice.sh" "$destination/login-voice.sh" || exit 1
 if [ -n "$voice_support" ]; then
-  cp -R -- "$voice_support" "$destination/voices" || exit 1
+  copy_voice_files "$voice_support" "$destination/voices" || exit 1
   install -m 644 "$root/project_data/debian/voces-LEEME.txt" "$destination/voices/LEEME.txt" || exit 1
 fi
 # Include the optional system greeter installation for Debian GDM.

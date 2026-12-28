@@ -14,6 +14,8 @@ use infrastructure_atspi::service::{RelatedNameState, ServiceMirror};
 
 use super::super::{ReaderLoop, overview::name_application};
 
+use super::unsaid::Scope;
+
 mod choice;
 use choice::{Choice, ChoiceStep, SelectionScope};
 
@@ -148,6 +150,7 @@ impl ReaderLoop {
         if choice.is_found() && !was_found {
             let selection = &mut self.announcement.selection_change;
             selection.supersede(service, choice.order);
+            self.announcement.unsaid.leave_choices();
         }
         if let ChoiceStep::Name { request, chromium } = &mut choice.step {
             let mut name = TextFixed::<NAME_BYTES>::new_item();
@@ -159,7 +162,10 @@ impl ReaderLoop {
                     }
                     let title = selection_title(name.as_str(), *chromium);
                     let class_kind = self.class_of_choice();
-                    self.speak_announcement(title, class_kind)?;
+                    // it is not said if the user leaves this focus before there is room
+                    let application = Scope::of_application(self.bus.as_str());
+                    let scope = self.focus_current().map_or(application, Scope::Choice);
+                    self.speak_in(scope, title, class_kind)?;
                     return Ok(None);
                 }
                 _ => return Ok(None),

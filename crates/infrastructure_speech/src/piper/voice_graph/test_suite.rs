@@ -2,8 +2,8 @@
 
 use super::numbers::{
     GRAPH_INPUT, GRAPH_NODE, GRAPH_OUTPUT, GRAPH_TENSOR, MODEL_GRAPH, MODEL_IR, NODE_INPUT,
-    NODE_NAME, NODE_OPERATION, NODE_OUTPUT, TENSOR_DIMENSION, TENSOR_NAME, TENSOR_PLACE,
-    VALUE_NAME,
+    NODE_NAME, NODE_OPERATION, NODE_OUTPUT, TENSOR_DIMENSION, TENSOR_EXTERNAL, TENSOR_NAME,
+    TENSOR_PLACE, VALUE_NAME,
 };
 use super::wire::{put_bytes, put_integer};
 use super::{ErrorVoiceGraph, Graph, split_voice};
@@ -28,6 +28,26 @@ const NODES: [NodeText<'static>; 7] = [
 
 // Write a voice with these operations and this width of the latent.
 fn voice(nodes: &[NodeText<'_>], channels: u64, version: u64) -> Vec<u8> {
+    voice_with(nodes, channels, version, &[])
+}
+
+// The same, with other fields in the tensors that the voice uses.
+fn voice_with(nodes: &[NodeText<'_>], channels: u64, version: u64, more: &[u8]) -> Vec<u8> {
+    let inputs = ["input", "input_lengths", "scales", "sid"];
+    write_voice(nodes, &inputs, (channels, version), more)
+}
+
+// A voice whose model has no input for the speaker.
+fn voice_without_speakers(nodes: &[NodeText<'_>]) -> Vec<u8> {
+    write_voice(nodes, &["input", "input_lengths", "scales"], (192, 8), &[])
+}
+
+fn write_voice(
+    nodes: &[NodeText<'_>],
+    inputs: &[&str],
+    (channels, version): (u64, u64),
+    more: &[u8],
+) -> Vec<u8> {
     let mut graph = Vec::new();
     for (name, operation, inputs, output) in nodes {
         let mut node = Vec::new();
@@ -45,10 +65,11 @@ fn voice(nodes: &[NodeText<'_>], channels: u64, version: u64) -> Vec<u8> {
             put_integer(&mut tensor, TENSOR_DIMENSION, size);
         }
         put_bytes(&mut tensor, TENSOR_NAME, name.as_bytes());
+        tensor.extend(more);
         put_bytes(&mut graph, GRAPH_TENSOR, &tensor);
     }
-    let ends = ["input", "input_lengths", "scales", "sid"].map(|name| (GRAPH_INPUT, name));
-    for (field, name) in ends.into_iter().chain([(GRAPH_OUTPUT, "output")]) {
+    let ends = inputs.iter().map(|name| (GRAPH_INPUT, *name));
+    for (field, name) in ends.chain([(GRAPH_OUTPUT, "output")]) {
         let mut value = Vec::new();
         put_bytes(&mut value, VALUE_NAME, name.as_bytes());
         put_bytes(&mut graph, field, &value);
@@ -73,7 +94,8 @@ fn contents(file: &[u8]) -> [Vec<&str>; 4] {
 // Each part has only what it uses, and the speaker is inside both.
 #[test]
 fn a_voice_is_split_at_the_latent() {
-    let parts = split_voice(&voice(&NODES, 192, 8), 1).unwrap_or_else(|error| panic!("{error}"));
+    let parts =
+        split_voice(&voice(&NODES, 192, 8), Some(1)).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
         contents(&parts.encoder),
         [
@@ -109,27 +131,44 @@ fn other_graphs_are_refused() {
         voice(&taken, 192, 8),
     ] {
         assert_eq!(
-            split_voice(&file, 0).err(),
+            split_voice(&file, None).err(),
             Some(ErrorVoiceGraph::Unsupported)
         );
     }
 }
 
-// A file cut at any byte, or whose numbers are in another file, is refused without a panic.
+// A model of only one speaker cannot give the second one that its card names.
+#[test]
+fn a_speaker_that_the_model_cannot_choose_is_refused() {
+    let mut alone = NODES;
+    alone[1].2 = &["emb.weight"];
+    let whole = voice(&NODES, 192, 8);
+    let alone = voice_without_speakers(&alone);
+    for speaker in [None, Some(0), Some(1)] {
+        assert!(split_voice(&whole, speaker).is_ok());
+        assert_eq!(split_voice(&alone, speaker).is_ok(), speaker.is_none());
+    }
+}
+
+// A file cut at any byte is refused without a panic.
 #[test]
 fn a_cut_file_is_refused() {
     let whole = voice(&NODES, 192, 8);
     for length in 0..whole.len() {
-        assert!(split_voice(&whole[..length], 0).is_err(), "{length}");
+        assert!(split_voice(&whole[..length], None).is_err(), "{length}");
     }
-    let mut tensor = Vec::new();
-    put_bytes(&mut tensor, TENSOR_NAME, b"far");
-    put_integer(&mut tensor, TENSOR_PLACE, 1);
-    let (mut graph, mut file) = (Vec::new(), Vec::new());
-    put_bytes(&mut graph, GRAPH_TENSOR, &tensor);
-    put_bytes(&mut file, MODEL_GRAPH, &graph);
-    assert_eq!(
-        split_voice(&file, 0).err(),
-        Some(ErrorVoiceGraph::Unsupported)
-    );
+}
+
+// The numbers of the voice have to be in its own file, whichever way it says that they are not.
+#[test]
+fn numbers_in_another_file_are_refused() {
+    let (mut here, mut elsewhere, mut place) = (Vec::new(), Vec::new(), Vec::new());
+    put_integer(&mut here, TENSOR_PLACE, 0);
+    put_integer(&mut elsewhere, TENSOR_PLACE, 1);
+    put_bytes(&mut place, TENSOR_EXTERNAL, b"weights.bin");
+    let split = |more: &[u8]| split_voice(&voice_with(&NODES, 192, 8, more), None);
+    assert!(split(&here).is_ok());
+    for more in [elsewhere, place] {
+        assert_eq!(split(&more).err(), Some(ErrorVoiceGraph::Unsupported));
+    }
 }

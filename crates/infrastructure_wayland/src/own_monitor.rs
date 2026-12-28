@@ -9,6 +9,7 @@ mod grabs;
 mod layout;
 mod refresh;
 mod seat;
+mod unread;
 mod wire;
 mod x11;
 
@@ -25,6 +26,7 @@ use display::Display;
 use grabs::{Key, KeyGrabs};
 pub use layout::InitialLocks;
 use layout::Layout;
+use unread::UnreadKeys;
 
 /// Why the monitor could not start or continue.
 #[derive(Debug, Error)]
@@ -80,6 +82,7 @@ pub struct OwnMonitor<'a> {
     display: Display,
     layout: Layout,
     grabs: KeyGrabs,
+    unread: UnreadKeys,
 }
 
 impl<'a> OwnMonitor<'a> {
@@ -98,6 +101,7 @@ impl<'a> OwnMonitor<'a> {
     ) -> Result<Self, ErrorOwnMonitor> {
         let mut display = Display::open(limit)?;
         let mut layout = Layout::new(display.take_layout().unwrap_or_default(), locks)?;
+        display.accept_layout();
         if let Some(group) = display.take_group() {
             let _ = layout.follow_group(group);
         }
@@ -106,6 +110,7 @@ impl<'a> OwnMonitor<'a> {
             display,
             layout,
             grabs: KeyGrabs::new(),
+            unread: UnreadKeys::new(),
         };
         while !monitor.bus.is_named() {
             // A request that did not fit has to be sent before its answer can come.
@@ -157,8 +162,10 @@ impl<'a> OwnMonitor<'a> {
             Source::Seat => self.display.attend()?,
             Source::Layout => self.display.attend_layout(),
         }
-        if let Some(text) = self.display.take_layout() {
-            let _ = self.layout.replace(text);
+        if let Some(text) = self.display.take_layout()
+            && self.layout.replace(text).is_ok()
+        {
+            self.display.accept_layout();
         }
         if let Some(group) = self.display.take_group() {
             let _ = self.layout.follow_group(group);
@@ -203,11 +210,14 @@ impl<'a> OwnMonitor<'a> {
 
     // Let a new key pass unread: until the layout of a new keyboard comes nobody knows its meaning.
     fn lets_pass(&mut self, physical: PhysicalKey) -> bool {
-        let is_unknown = physical.pressed && !self.display.has_keyboard();
-        if is_unknown {
-            self.layout.apply(physical.code, true);
+        let is_known = self.display.has_keyboard();
+        let passes = self
+            .unread
+            .passes(physical.code, physical.pressed, is_known);
+        if passes {
+            self.layout.apply(physical.code, physical.pressed);
         }
-        is_unknown
+        passes
     }
 
     /// The locks that the applications see.

@@ -263,7 +263,8 @@ def slow_menu(session: Session) -> None:
 
 # Each turn says its selection and then how much leaves it: with the letter d and without it.
 def mail_selection(session: Session) -> None:
-    pattern = re.compile(r"(Seleccionado, abcd?|[34] caracteres fuera de la selección)$")
+    # any other text or count is a wrong turn too
+    pattern = re.compile(r"(Seleccionado, \S+|[\d.,]+ caracteres fuera de la selección)$")
     said = [found[1] for text in session.texts() if (found := pattern.search(text))]
     turns = [
         "Seleccionado, abcd",
@@ -298,12 +299,51 @@ def value_slider(session: Session) -> None:
     require(not heard, f"the value of a control without focus was said: {heard}")
 
 
+# Each press says its lock and nothing says one before the first press.
+def lock_keys(session: Session) -> None:
+    before = [phrase.text for phrase in session.phrases if phrase.at < session.steps[0].at]
+    require(not any(text.startswith("Bloq") for text in before), f"before the keys: {before}")
+    for step, state in (
+        ("caps-on", "Bloq Mayús activado."),
+        ("caps-off", "Bloq Mayús desactivado."),
+        ("num-on", "Bloq Num activado."),
+        ("num-off", "Bloq Num desactivado."),
+    ):
+        said = [text for text in session.answers(step) if text.startswith("Bloq")]
+        require(said == [state], f"{step}: {said}")
+    require(session.during("close")[-1:] == [CLOSED], "the reader did not say that it closed")
+
+
+# Each press says another voice, or what one lacks, and the last one goes round to the first.
+def voice_key(session: Session) -> None:
+    presses = [step.text for step in session.steps if step.text.startswith("press-")]
+    require(presses, "no key was pressed")
+    about = re.compile(r"(Voz .+\.|A la voz .+ le falta .+\.)$")
+    answers = []
+    for press in presses:
+        said = [text for text in session.answers(press) if about.match(text)]
+        require(len(said) == 1, f"{press}: {session.answers(press)}")
+        answers += said
+    require(len(set(answers)) >= len(answers) - 1, f"the voices do not go round: {answers}")
+    require("Voz eSpeak." in answers, f"eSpeak did not come back: {answers}")
+    require(session.during("close")[-1:] == [CLOSED], "the reader did not say that it closed")
+
+
+# The only voice of the folder lacks its language, and eSpeak goes on speaking.
+def voice_key_alone(session: Session) -> None:
+    lack = "A la voz Half le falta el idioma Nowhere de RHVoice."
+    for press, answer in (("press-0", lack), ("press-1", "Voz eSpeak."), ("press-2", lack)):
+        expect(session, press, answer)
+    voice_key(session)
+
+
 CHECKS = {
     "writer-paragraphs": writer_paragraphs,
     "address-bar": address_bar,
     "ancestor-focus": ancestor_focus,
     "app-switcher": app_switcher,
     "information-bar": information_bar,
+    "lock-keys": lock_keys,
     "lost-bus": lost_bus,
     "mail-selection": mail_selection,
     "notification": notification,
@@ -313,6 +353,8 @@ CHECKS = {
     "slow-menu": slow_menu,
     "states": states,
     "value-slider": value_slider,
+    "voice-key": voice_key,
+    "voice-key-alone": voice_key_alone,
     "windows-open": windows,
     "windows-single": windows,
     "windows-switch": windows_switch,

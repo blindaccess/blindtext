@@ -109,6 +109,14 @@ impl CacheDeferred {
         std::thread::current().unpark();
     }
 
+    // Leave for a bit later a question that had no room. The application has not refused it.
+    fn postpone(&mut self, reload: Reload) {
+        self.pending_items.push_front(Reload {
+            due: Instant::now() + FIRST_RETRY,
+            ..reload
+        });
+    }
+
     // When to ask again, while no answer is on its way.
     fn retry_at(&self) -> Option<Instant> {
         let waiting = self.pending_items.iter().map(|reload| reload.due);
@@ -234,7 +242,7 @@ impl ServiceMirror {
             Err(ErrorSession::ReaderLoop(
                 ErrorLoop::RequestsInFlight | ErrorLoop::CommandsFull,
             )) => {
-                self.deferred_cache.pending_items.push_front(reload);
+                self.deferred_cache.postpone(reload);
             }
             Err(error) => {
                 self.register_reload_cache(&reload.bus, Err(error));
@@ -382,5 +390,21 @@ mod tests {
         // the application tells that it is ready before that
         deferred.schedule(Reload::now(":1.8"));
         assert!(deferred.retry_at().unwrap() < due && deferred.next_due().is_some());
+    }
+
+    // Without room the reader sleeps until its next try, which does not count as a refusal.
+    #[test]
+    fn a_cache_without_room_lets_the_reader_sleep() {
+        let mut deferred = CacheDeferred::new_item(4);
+        deferred.schedule(Reload::now(":1.8"));
+        for _ in 0..10 {
+            let start = Instant::now();
+            let reload = deferred.pending_items.pop_front().unwrap();
+            deferred.postpone(reload);
+            assert!(deferred.next_due().is_none());
+            assert!(deferred.retry_at().unwrap() >= start + FIRST_RETRY);
+        }
+        assert_eq!(deferred.pending_items.len(), 1);
+        assert_eq!(deferred.pending_items[0].refusals, 0);
     }
 }

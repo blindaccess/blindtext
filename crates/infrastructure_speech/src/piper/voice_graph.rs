@@ -67,9 +67,14 @@ struct Tensor<'file> {
 ///
 /// # Errors
 ///
-/// Rejects a damaged file, and a graph without the parts of a Piper voice.
-pub fn split_voice(file: &[u8], speaker: i64) -> Result<PartsVoice, ErrorVoiceGraph> {
+/// Rejects a damaged file, a graph without the parts of a Piper voice, and one that cannot choose
+/// among the speakers that its card names.
+pub fn split_voice(file: &[u8], speaker: Option<i64>) -> Result<PartsVoice, ErrorVoiceGraph> {
     let graph = Graph::read(file)?;
+    let chooses = graph.has_input(SPEAKER);
+    if speaker.is_some() && !chooses {
+        return Err(ErrorVoiceGraph::Unsupported);
+    }
     let latent = graph.latent()?;
     let samples = graph.outputs.first().ok_or(ErrorVoiceGraph::Unsupported)?;
     if samples.0 != SAMPLES {
@@ -77,7 +82,7 @@ pub fn split_voice(file: &[u8], speaker: i64) -> Result<PartsVoice, ErrorVoiceGr
     }
     let encoder = graph.part(latent, None)?;
     let decoder = graph.part(SAMPLES, Some(latent))?;
-    let fixed = graph.has_input(SPEAKER).then_some(speaker);
+    let fixed = chooses.then(|| speaker.unwrap_or_default());
     // the decoder starts from the latent, and only the speaker can come from outside
     let outside = |name: &&str| *name != SPEAKER && *name != latent && graph.has_input(name);
     if decoder.values.iter().any(outside) {

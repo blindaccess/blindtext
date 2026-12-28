@@ -22,6 +22,8 @@ use std::process::ExitCode;
 use crate::order::{
     CliCommand, DiagnosticCommand, ReaderOptions, parse_localized, session_language,
 };
+use crate::screen_reader::VoiceKey;
+use crate::screen_reader::configuration::ReaderConfig;
 
 fn main() -> ExitCode {
     let language = session_language();
@@ -60,13 +62,27 @@ fn main() -> ExitCode {
     }
 }
 
+// The chosen voice says its name, or eSpeak tells that it speaks in its place.
+fn greeting_of_choice(configuration: &ReaderConfig) -> screen_reader::Greeting {
+    let chosen = configuration.voice;
+    if configuration.speech_effective() == chosen {
+        screen_reader::Greeting::VoiceChosen(chosen)
+    } else {
+        screen_reader::Greeting::VoiceTooSlow(chosen)
+    }
+}
+
 // Read preferences at startup and on service reload, with CLI overrides.
 fn run_reader(options: &ReaderOptions, language: SessionLanguage) -> screen_reader::Outcome {
     screen_reader::execute(language, options.replace, || {
         let read_items = config::read_for_reader(language);
-        let configuration = options.configuration(read_items.preferences());
-        let greeting_state = if std::env::var_os(screen_reader::VOICE_CHOSEN).is_some() {
-            screen_reader::Greeting::VoiceChosen(configuration.voice)
+        let key = VoiceKey::of_environment();
+        let mut configuration = options.configuration(read_items.preferences());
+        if key != VoiceKey::Unused {
+            configuration.voice = read_items.preferences().voice;
+        }
+        let greeting_state = if key == VoiceKey::Now {
+            greeting_of_choice(&configuration)
         } else if read_items.alerts().is_empty() {
             screen_reader::Greeting::Normal
         } else {

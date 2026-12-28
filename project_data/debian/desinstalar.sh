@@ -124,7 +124,7 @@ for installed in "$destination_unit" "$destination_binary" "$destination_autosta
 done
 remove_plasma_switch || leave_pending "No pude devolver el interruptor de Plasma."
 remove_menu_extension || leave_pending "No pude quitar la extensión del menú de Cinnamon."
-remove_voice_support "$directory/voices" || leave_pending "No pude borrar las bibliotecas de las voces."
+remove_voice_support || leave_pending "No pude borrar las bibliotecas de las voces."
 remove_login_voice "$directory" || leave_pending "No pude quitar la voz de la pantalla de ingreso."
 remove_own_keyboard || leave_pending "No pude quitar el permiso del teclado."
 administrator daemon-reload 2>/dev/null || true

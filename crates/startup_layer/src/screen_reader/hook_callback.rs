@@ -96,8 +96,8 @@ pub trait Hook {
 /// there is one) and prints nothing.
 pub struct HookReader {
     pub greeting_state: super::Greeting,
-    /// What was said about the voice at startup, for the record of the tests.
-    pub about_voice: Option<String>,
+    /// What was said about the voice at startup and when, for the record of the tests.
+    pub about_voice: Option<(Instant, String)>,
 }
 
 impl Hook for HookReader {
@@ -125,13 +125,16 @@ impl Hook for HookReader {
             (false, None, super::Greeting::VoiceChosen(chosen)) => {
                 messages::voices::chosen(&chosen, language).into()
             }
+            (false, None, super::Greeting::VoiceTooSlow(chosen)) => {
+                messages::voices::too_slow(&chosen, language).into()
+            }
             (false, None, super::Greeting::WithNoticeOfConfiguration) => {
                 usual(ReaderAnnouncement::InvalidConfiguration)
             }
         };
         voice.say(&phrase)?;
         if let Cow::Owned(phrase) = phrase {
-            self.about_voice = Some(phrase);
+            self.about_voice = Some((Instant::now(), phrase));
         }
         // f08.002: with the keyboard in another reader's hands, blindtext stays quiet: if it spoke,
         // the user would hear the same thing twice. The voice has already said the notice and
@@ -150,19 +153,27 @@ impl Hook for HookReader {
             use std::io::Write as _;
             let mut sayings = Vec::new();
             let mut times = Vec::new();
-            if let Some(phrase) = &self.about_voice {
-                writeln!(sayings, "0\t{phrase}")?;
-            }
             let (now, now_ns) = (Instant::now(), ffi_linux::monotonic_micros() * 1_000);
+            let ns_of = |at: Instant| {
+                let before = now.saturating_duration_since(at).as_nanos();
+                now_ns - i128::try_from(before).unwrap_or(0)
+            };
+            if let Some((at, phrase)) = &self.about_voice {
+                writeln!(sayings, "0\t{phrase}")?;
+                writeln!(times, "{}\t{phrase}", ns_of(*at))?;
+            }
             for declared_value in project_data.journal.sayings() {
                 writeln!(
                     sayings,
                     "{}\t{}",
                     declared_value.cause, declared_value.phrase
                 )?;
-                let before = now.saturating_duration_since(declared_value.at).as_nanos();
-                let at_ns = now_ns - i128::try_from(before).unwrap_or(0);
-                writeln!(times, "{at_ns}\t{}", declared_value.phrase)?;
+                writeln!(
+                    times,
+                    "{}\t{}",
+                    ns_of(declared_value.at),
+                    declared_value.phrase
+                )?;
             }
             // Whatever is in its place, the end of the reader never waits for it.
             ffi_linux::replace_private(std::path::Path::new(&file_path), &sayings)?;

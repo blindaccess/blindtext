@@ -62,6 +62,13 @@ impl Display {
         }
     }
 
+    /// Notes that the layout that was taken is in force.
+    pub(super) const fn accept_layout(&mut self) {
+        if let Self::Wayland(seat) = self {
+            seat.accept_layout();
+        }
+    }
+
     /// The group that the server uses, if it told another one since the last call. A Wayland
     /// compositor only tells it to the window that has the keyboard.
     pub(super) fn take_group(&mut self) -> Option<u32> {

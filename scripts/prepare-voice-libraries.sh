@@ -8,12 +8,17 @@
 # ~/ort-1.31.1, which scripts/extract-onnx-runtime.py makes. It needs git, a C++ compiler, pkg-config and
 # scons, and takes about five minutes.
 set -eu
+. "$(dirname -- "$0")/lib/voice_files.sh"
 version=1.18.5
 revision=6929324d2f0486dc889aebe4e0a630d9ea30b143
 runtime=libonnxruntime.so.1.31.1
 
 [ "$#" -ge 1 ] || { sed -n '2,10p' "$0"; exit 2; }
-destination=$1
+# the sources are built from their own folder, where a relative path would be another one
+case "$1" in
+  /*) destination=$1 ;;
+  *) destination=$PWD/$1 ;;
+esac
 onnx=${2:-$HOME/ort-1.31.1}
 [ ! -e "$destination" ] || { echo "error: $destination is already there" >&2; exit 2; }
 for needed in "$onnx/$runtime" "$onnx/LICENSE" "$onnx/ThirdPartyNotices.txt"; do
@@ -53,5 +58,6 @@ RHVoice $version, without changes: https://github.com/RHVoice/RHVoice, revision 
 Spanish of RHVoice, without changes: the submodule data/languages/Spanish of that revision.
 ONNX Runtime 1.31.1, without changes: https://github.com/microsoft/onnxruntime
 SOURCES
+list_voice_files "$ready"
 mv -T -- "$ready" "$destination"
 echo "ready: $destination"

@@ -1,5 +1,28 @@
 # Cambios
 
+## 1.08.13
+
+- Al cambiar de voz con Insert+0 el teclado sigue andando mientras se descomprimen las voces nuevas.
+- La voz elegida se conserva aunque se agregue o se quite otra calidad de la misma, y una copia incompleta no tapa a la completa.
+- Una voz de Piper no habla si eSpeak no tiene su idioma: antes podía decir otras palabras.
+- Si la voz elegida no carga, el aviso se dice en el idioma de la sesión.
+- Insert+0 funciona también si el lector arrancó con `--voice`. En un diagnóstico no cambia la voz ni las preferencias.
+- Si por la velocidad habla eSpeak en lugar de Daniela, el lector lo dice.
+- La selección, la pestaña y el enlace se dicen aunque el programa esté muy ocupado, y nunca sobre otro control.
+- El lector no avisa un cambio de Bloq Mayús que no hubo, y encuentra las luces aunque no pueda leer los teclados.
+- Al cambiar de teclado, Bloq Mayús y Bloq Num no se activan dos veces.
+- El instalador no reemplaza ni borra archivos del usuario, y quitar Daniela no deja sin biblioteca a las otras voces.
+- La voz de la pantalla de ingreso sigue mientras otra cuenta la necesite. Si una actualización falla, siempre se puede entrar.
+- El paquete lleva solo los archivos previstos de las voces.
+- Corregidos 43 hallazgos de la lectura de la 1.08.12.
+
+## 1.08.12
+
+- Voces en una carpeta: se deja la descarga de Piper o de RHVoice en `BlindText` y el lector la toma. Insert+0 pasa de una a otra.
+- Bloq Mayús y Bloq Num dicen si quedaron activados o desactivados.
+- La pantalla de ingreso de Linux Mint habla.
+- Corregidos 48 hallazgos de la lectura de la 1.08.11.
+
 ## 1.08.11
 
 - En LibreOffice Writer se lee el renglón al pasar de un párrafo a otro, y la celda con Tab. Antes decía «párrafo».

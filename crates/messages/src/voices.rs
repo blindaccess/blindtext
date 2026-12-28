@@ -26,6 +26,16 @@ pub fn chosen(voice: &ReaderVoice, language: SessionLanguage) -> String {
     format!("{} {name}.", language.text("Voz", "Voice"))
 }
 
+/// Said by eSpeak when it speaks in the place of the chosen voice, because of the speed.
+#[must_use]
+pub fn too_slow(voice: &ReaderVoice, language: SessionLanguage) -> String {
+    let instead = language.text(
+        "A esta velocidad habla eSpeak en su lugar.",
+        "At this speed eSpeak speaks instead.",
+    );
+    format!("{} {instead}", chosen(voice, language))
+}
+
 /// Said at startup when the chosen voice could not be loaded.
 #[must_use]
 pub fn unavailable(name: &VoiceName, language: SessionLanguage) -> String {
@@ -77,6 +87,24 @@ pub const fn no_other(language: SessionLanguage) -> &'static str {
     language.text(
         "No hay otra voz. Para agregar una, dejá su archivo en la carpeta BlindText de tu carpeta personal.",
         "There is no other voice. To add one, leave its file in the BlindText folder of your home folder.",
+    )
+}
+
+/// Said when the key is pressed again while the folder is still being read.
+#[must_use]
+pub const fn still_looking(language: SessionLanguage) -> &'static str {
+    language.text(
+        "Todavía estoy buscando las voces.",
+        "Still looking for the voices.",
+    )
+}
+
+/// Said when the reader is measuring something, and its voice has to stay.
+#[must_use]
+pub const fn not_in_a_diagnostic(language: SessionLanguage) -> &'static str {
+    language.text(
+        "En un diagnóstico no se puede cambiar la voz.",
+        "The voice cannot be changed in a diagnostic.",
     )
 }
 

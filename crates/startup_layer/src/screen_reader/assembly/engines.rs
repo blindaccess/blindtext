@@ -8,15 +8,13 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use domain::{DanielaDuration, DanielaSpeed, ReaderVoice, SpeechRate, VoiceName};
-use ffi_espeak::{InitialVoice, LabelEspeak, PreparationEspeak, SettingEspeak};
+use domain::{DanielaDuration, DanielaSpeed, ReaderVoice, SpeechRate};
+use ffi_espeak::{InitialVoice, PreparationEspeak, SettingEspeak};
 use infrastructure_speech::engine_reader::combine_engines;
-use infrastructure_speech::piper::{ConfigurationPiper, MAX_BYTES_JSON};
 use infrastructure_speech::piper_engine::PolicyMemoryOrt;
-use infrastructure_speech::voice_folder::{VoiceShelf, VoiceSource};
 use infrastructure_speech::{
-    ConfigurationEspeak, EngineReader, Espeak, ModelsDaniela, PartsModel, Piper, Rhvoice,
-    RhvoiceVoice, can_shorten_daniela,
+    ConfigurationEspeak, EngineReader, Espeak, ModelsDaniela, PartsModel, Piper,
+    can_shorten_daniela,
 };
 
 use messages::language::SessionLanguage;
@@ -26,6 +24,9 @@ use super::super::configuration::ReaderConfig;
 use super::ErrorSpeakFocus;
 use super::accelerator::accelerator;
 use crate::voices;
+use installed::{models_installed, mount_installed, mount_rhvoice};
+
+mod installed;
 
 /// the engine the configuration requested (decision 0072). eSpeak claims its global cycle and
 /// starts its thread; Daniela loads ONNX and its voice, and if it cannot, the reader falls back to
@@ -43,71 +44,9 @@ pub(super) fn mount_engine(
         )),
         ReaderVoice::Daniela => mount_daniela(preparation, config, language),
         ReaderVoice::Mixed => mount_mixed(preparation, config, language),
-        ReaderVoice::Rhvoice => mount_rhvoice(preparation, config, None),
+        ReaderVoice::Rhvoice => mount_rhvoice(preparation, config, language, None),
         ReaderVoice::Installed(name) => mount_installed(preparation, config, language, name),
     }
-}
-
-/// A voice that the user added. Without it eSpeak speaks, and the greeting says so.
-fn mount_installed(
-    mut preparation: PreparationEspeak,
-    config: &ReaderConfig,
-    language: SessionLanguage,
-    name: VoiceName,
-) -> Result<(EngineReader, Option<MissingVoice>), Box<dyn Error>> {
-    let shelf = voices::shelf();
-    let source = shelf
-        .voice(name.as_text())
-        .and_then(|voice| voice.source.as_ref().ok());
-    let models = match source {
-        Some(VoiceSource::Rhvoice) => {
-            return mount_rhvoice(preparation, config, Some((&shelf, name)));
-        }
-        Some(source) => models_installed(config, source),
-        None => None,
-    };
-    let backup = match models {
-        Some((models, spoken)) => {
-            preparation.speak_in(spoken);
-            match Piper::create_with_policy_and_package(preparation, models, None, policy(config)) {
-                Ok(engine) => return Ok((EngineReader::Daniela(engine), None)),
-                Err((_, backup)) => *backup,
-            }
-        }
-        None => preparation,
-    };
-    let (engine, _) = mount_without_daniela(backup, config, language)?;
-    Ok((engine, Some(MissingVoice::Installed(name))))
-}
-
-/// The files of a voice of Piper and the language of eSpeak that gives its phonemes.
-fn models_installed(
-    config: &ReaderConfig,
-    source: &VoiceSource,
-) -> Option<(ModelsDaniela, InitialVoice)> {
-    let (json, parts) = match source.clone() {
-        VoiceSource::Piper {
-            json,
-            model,
-            speaker,
-        } => (json, PartsModel::Whole { model, speaker }),
-        VoiceSource::PiperSplit {
-            json,
-            encoder,
-            decoder,
-        } => (json, PartsModel::Split { encoder, decoder }),
-        VoiceSource::Rhvoice => return None,
-    };
-    let bytes = ffi_linux::read_regular(&json, MAX_BYTES_JSON as u64).ok()?;
-    let voice = ConfigurationPiper::desde_json(&bytes).ok()?;
-    let spoken = LabelEspeak::new(voice.speech_espeak())?;
-    let models = ModelsDaniela {
-        json,
-        parts,
-        accelerator: None,
-        ..models_daniela(config)
-    };
-    Some((models, InitialVoice::Of(spoken)))
 }
 
 fn mount_espeak_configured(
@@ -122,42 +61,17 @@ fn mount_espeak_configured(
     Ok(engine)
 }
 
-/// The voice of this name, or the usual one of `RHVoice` without a name.
-fn mount_rhvoice(
-    preparation: PreparationEspeak,
-    config: &ReaderConfig,
-    chosen: Option<(&VoiceShelf, VoiceName)>,
-) -> Result<(EngineReader, Option<MissingVoice>), Box<dyn Error>> {
-    let resources = match chosen {
-        Some((shelf, _)) => shelf.rhvoice().resources.clone(),
-        None => voices::shelf().rhvoice().resources.clone(),
-    };
-    let voice = RhvoiceVoice {
-        libraries: Some(voices::home_path(".local/lib/blindtext")),
-        data: voices::rhvoice_data(),
-        resources,
-        name: chosen.map(|(_, name)| name.as_text().to_owned()),
-    };
-    match Rhvoice::make(voice, config.speech_rate, configuration_blocks(config)) {
-        Ok(engine) => Ok((EngineReader::Rhvoice(engine), None)),
-        Err(_) => Ok((
-            EngineReader::Espeak(mount_espeak(preparation, config)?),
-            Some(chosen.map_or(MissingVoice::Rhvoice, |(_, name)| {
-                MissingVoice::Installed(name)
-            })),
-        )),
-    }
-}
-
-// Without Daniela nobody needs Spanish phonemes, so eSpeak speaks the language of the session.
-fn mount_without_daniela(
+// Without the chosen voice nobody needs its phonemes, so eSpeak speaks the language of the session.
+fn mount_backup(
     mut preparation: PreparationEspeak,
     config: &ReaderConfig,
     language: SessionLanguage,
+    missing: MissingVoice,
 ) -> Result<(EngineReader, Option<MissingVoice>), Box<dyn Error>> {
-    preparation.speak_in(initial_voice(ReaderVoice::Espeak, language));
+    // without that language, the one that it already has is better than silence
+    let _ = preparation.speak_in(initial_voice(ReaderVoice::Espeak, language));
     let espeak = mount_espeak(preparation, config)?;
-    Ok((EngineReader::Espeak(espeak), Some(MissingVoice::Daniela)))
+    Ok((EngineReader::Espeak(espeak), Some(missing)))
 }
 
 fn mount_mixed(
@@ -167,7 +81,7 @@ fn mount_mixed(
 ) -> Result<(EngineReader, Option<MissingVoice>), Box<dyn Error>> {
     let models = find_daniela(config);
     let Ok(piper) = Piper::create_for_ipa_with_policy(models, policy(config)) else {
-        return mount_without_daniela(preparation, config, language);
+        return mount_backup(preparation, config, language, MissingVoice::Daniela);
     };
     let espeak = mount_espeak(preparation, config)?;
     let frequency = piper.frequency();
@@ -210,7 +124,7 @@ fn mount_daniela(
     let models = find_daniela(config);
     match Piper::create_with_policy_and_package(preparation, models, bundle, policy(config)) {
         Ok(engine) => Ok((EngineReader::Daniela(engine), None)),
-        Err((_, backup)) => mount_without_daniela(*backup, config, language),
+        Err((_, backup)) => mount_backup(*backup, config, language, MissingVoice::Daniela),
     }
 }
 

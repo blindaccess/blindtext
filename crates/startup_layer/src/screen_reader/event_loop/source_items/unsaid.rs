@@ -36,6 +36,8 @@ pub(in super::super) enum Scope {
     Application(u64),
     /// The object that has the focus.
     Object(ObjectId),
+    /// What was chosen last while this object has the focus, such as a page tab.
+    Choice(ObjectId),
     /// A window without a focus, until something takes it.
     Window(ObjectId),
     /// The switcher of the desktop, while it is open.
@@ -164,7 +166,7 @@ impl UnsaidAnnouncements {
                 | Scope::Keyboard,
                 _,
             ) => true,
-            (Scope::Object(object), _) => here.focus == Some(object),
+            (Scope::Object(object) | Scope::Choice(object), _) => here.focus == Some(object),
             (Scope::Page(_), WebPlace::Unknown) => {
                 now.saturating_duration_since(since) < LONGEST_HOLD
             }
@@ -179,6 +181,12 @@ impl UnsaidAnnouncements {
     /// Leaves what waited in a place that is over.
     pub(in super::super) fn leave(&mut self, scope: Scope) {
         self.waiting.retain(|unsaid| unsaid.scope != scope);
+    }
+
+    /// Leaves the choice that waited, because there is another one.
+    pub(in super::super) fn leave_choices(&mut self) {
+        self.waiting
+            .retain(|unsaid| !matches!(unsaid.scope, Scope::Choice(_)));
     }
 
     /// Leaves the windows that waited, or only the ones that are not in front any more.
@@ -400,6 +408,34 @@ mod test_suite {
         let next = unsaid.take_next(Some(3), WebPlace::Outside).unwrap();
         assert_eq!(next.phrase.as_str(), "No real time.");
         assert!(!unsaid.is_waiting());
+    }
+
+    // The title of a page tab is of no use in another control, or after another tab.
+    #[test]
+    fn a_choice_waits_only_for_its_focus() {
+        let mut unsaid = UnsaidAnnouncements::default();
+        let class_kind = ClassAnnouncement::Focus;
+        let focus = ObjectId::new_item(1).unwrap();
+        let here = |focus| Here {
+            place: WebPlace::Outside,
+            application: Scope::of_application(":1.7"),
+            focus,
+        };
+        let title = |unsaid: &mut UnsaidAnnouncements, text| {
+            unsaid.leave_choices();
+            assert!(unsaid.keep(text, class_kind, (Some(1), Scope::Choice(focus))));
+        };
+        title(&mut unsaid, "News");
+        title(&mut unsaid, "Mail");
+        unsaid.stay_in(here(Some(focus)), Instant::now());
+        let next = unsaid.take_next(Some(1), WebPlace::Outside).unwrap();
+        assert_eq!(next.phrase.as_str(), "Mail");
+        assert!(!unsaid.is_waiting());
+        for other in [None, ObjectId::new_item(2)] {
+            title(&mut unsaid, "Mail");
+            unsaid.stay_in(here(other), Instant::now());
+            assert!(!unsaid.is_waiting());
+        }
     }
 
     // With a full voice the urgent one waits too, before the others, and the next one follows it.

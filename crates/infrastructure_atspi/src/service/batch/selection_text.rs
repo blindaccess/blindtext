@@ -93,6 +93,14 @@ pub enum SelectionStartError {
     Service(#[from] ErrorService),
 }
 
+impl SelectionStartError {
+    /// Whether the question was not sent only because too many others wait for their answer.
+    #[must_use]
+    pub const fn lacks_room(&self) -> bool {
+        matches!(self, Self::Service(error) if error.lacks_room())
+    }
+}
+
 pub enum StateSelectionText {
     InProgress,
     DocumentText(SelectionDocument),

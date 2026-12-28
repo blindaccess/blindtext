@@ -11,13 +11,11 @@ from pathlib import Path
 import pexpect
 
 
-# The password may not be said whole until the end, nor letter by letter between the two probes.
+# The password may not be said whole or letter by letter until the end. Nothing else is typed then.
 def refuse_password(said: str, password: str) -> None:
     lines = [line.rpartition("\t")[2].strip().lower() for line in said.splitlines()]
-    probes = ("check before lock", "check after unlock")
-    found = ([i for i, line in enumerate(lines) if probe in line] for probe in probes)
-    start, end = (places[0] if places else None for places in found)
-    letters = [line for line in lines[start:end] if len(line) == 1 and line in password]
+    start = next((i for i, line in enumerate(lines) if "check before lock" in line), 0)
+    letters = [line for line in lines[start:] if len(line) == 1 and line in password]
     if letters or any(re.search(rf"\b{password}\b", line) for line in lines):
         raise SystemExit(f"the password was heard: {letters or said}")
 

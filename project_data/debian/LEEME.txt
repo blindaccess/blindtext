@@ -84,6 +84,10 @@ ambas.
 - Insert y 0: pasar a la voz siguiente.
 - Insert y Q: cerrar el lector.
 - Bloq Mayús y Bloq Num: el lector dice si quedaron activados o desactivados.
+- Tecla del lector y F8: cómo están Bloq Mayús y Bloq Num.
+
+Si Bloq Mayús es la tecla del lector, para activarlo o desactivarlo hay que
+apretarlo dos veces seguidas. Una sola vez no lo cambia, y el lector no dice nada.
 
 SHORTCUTS.txt tiene la lista por modo. Usá Tab y Mayús+Tab para recorrer los
 controles. En una página web, tecla del lector+Espacio alterna entre

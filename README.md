@@ -59,6 +59,18 @@ Funciona en Debian 13, Ubuntu 26.04, Linux Mint 27, Fedora 45 y Arch Linux. Toda
 publicadas: el paquete se arma en una máquina con Linux y Rust.
 
 ```bash
+sh scripts/package-linux.sh --sin-voces
+```
+
+Así el paquete habla con eSpeak. Para que también traiga lo que necesitan las voces de RHVoice y de Piper, antes
+hay que [preparar ONNX Runtime](docs/entorno/instalar-onnx-runtime.md) en `~/ort-1.31.1` y armar las bibliotecas,
+que tarda unos cinco minutos:
+
+```bash
+sh scripts/prepare-voice-libraries.sh ~/voice-libraries
+```
+
+```bash
 sh scripts/package-linux.sh
 ```
 

@@ -92,13 +92,16 @@ fn order(shelf: &VoiceShelf) -> Vec<(ReaderVoice, Option<&ShelfVoice>)> {
     all
 }
 
-// `rhvoice` is Mateo, or the first one of RHVoice if he is not there.
-fn same_voice(one: &ReaderVoice, other: &ReaderVoice, shelf: &VoiceShelf) -> bool {
-    let name = |voice: &ReaderVoice| match voice {
-        ReaderVoice::Installed(name) => Some(name.as_text().to_lowercase()),
-        ReaderVoice::Rhvoice => shelf.usual_rhvoice().map(|voice| voice.name.to_lowercase()),
+/// Tells whether two voices are the same one of the folder, whatever each one calls it.
+///
+/// `rhvoice` is Mateo, or the first one of `RHVoice` if he is not there.
+pub fn same_voice(one: &ReaderVoice, other: &ReaderVoice, shelf: &VoiceShelf) -> bool {
+    let found = |voice: &ReaderVoice| match voice {
+        ReaderVoice::Installed(name) => shelf.voice(name.as_text()),
+        ReaderVoice::Rhvoice => shelf.usual_rhvoice(),
         _ => None,
     };
+    let name = |voice| found(voice).map(|voice| &voice.name);
     one == other || name(one).is_some_and(|one| Some(one) == name(other))
 }
 

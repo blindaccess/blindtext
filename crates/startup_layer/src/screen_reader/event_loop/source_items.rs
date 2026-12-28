@@ -110,6 +110,7 @@ impl ReaderLoop {
     fn handle_input_and_terminal(&mut self) -> Result<(), Box<dyn Error>> {
         self.handle_input()?;
         self.check_lock_lights()?;
+        self.advance_voice_choice()?;
         self.receive_terminal_output()
     }
 

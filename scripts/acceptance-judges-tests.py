@@ -245,8 +245,44 @@ class JudgeTests(unittest.TestCase):
         grouped = without * 40
         # one phrase is missing and another one is said twice
         swapped = [*right[:4], *right[5:], right[-1]]
-        for said in (grouped, swapped):
+        longer = [*right[:1], "14 caracteres fuera de la selección", *right[2:]]
+        other = [*right[:4], "Seleccionado, abcde", *right[4:]]
+        for said in (grouped, swapped, longer, other):
             self.fails("mail-selection", ("all", said))
+
+    # Each lock answers to its own key, and the reader ends well.
+    def test_each_lock_answers_to_its_key(self) -> None:
+        said = {
+            "caps-on": "Bloq Mayús activado.",
+            "caps-off": "Bloq Mayús desactivado.",
+            "num-on": "Bloq Num activado.",
+            "num-off": "Bloq Num desactivado.",
+        }
+        right = [(step, [text]) for step, text in said.items()]
+        self.passes("lock-keys", *right, ("close", [CLOSED]))
+        self.fails("lock-keys", *right, ("close", []))
+        together = [("caps-on", list(said.values())), *((step, []) for step in list(said)[1:])]
+        self.fails("lock-keys", *together, ("close", [CLOSED]))
+        silent = [(step, []) for step in said]
+        self.fails("lock-keys", *silent, ("close", [*said.values(), CLOSED]))
+
+    # Each press of the key of the voices has its own answer.
+    def test_the_key_goes_round_the_voices(self) -> None:
+        lack = "A la voz Half le falta el idioma Nowhere de RHVoice."
+
+        def presses(*said: str) -> list[tuple[str, list[str]]]:
+            steps = [(f"press-{place}", [text]) for place, text in enumerate(said)]
+            return [*steps, ("close", [CLOSED])]
+
+        self.passes("voice-key-alone", *presses(lack, "Voz eSpeak.", lack))
+        self.fails("voice-key-alone", *presses(*["Voz eSpeak."] * 3))
+        at_once = [("press-0", [lack, "Voz eSpeak.", lack]), ("press-1", []), ("press-2", [])]
+        self.fails("voice-key-alone", *at_once, ("close", [CLOSED]))
+        real = ("Voz Daniela.", lack, "Voz Mateo.", "Voz eSpeak.", "Voz Daniela.")
+        self.passes("voice-key", *presses(*real))
+        self.fails("voice-key", *presses(*real)[:-1], ("close", []))
+        self.fails("voice-key", *presses("Lector activo.", *real[1:]))
+        self.fails("voice-key", *presses("Voz eSpeak.", "Voz eSpeak.", "Voz eSpeak."))
 
     # A value is said in its own step, and the number of a cause or the next value do not count.
     def test_each_value_of_the_slider(self) -> None:
@@ -516,7 +552,9 @@ class ProgramTests(unittest.TestCase):
         profile(trace)
         letters = trace.replace("0\tpassword", "1\tl\n2\ti\n0\tpassword")
         word = trace.replace("0\tpassword", "1\tLive\n0\tpassword")
-        for said in (letters, word, f"{trace}9\tlive\n"):
+        late = [f"{trace}{letters}" for letters in ("9\tl\n9\ti\n9\tv\n9\te\n", "9\te\n")]
+        crossed = trace.replace("0\tCheck after", "1\tl\n1\ti\n0\tCheck after")
+        for said in (letters, word, f"{trace}9\tlive\n", *late, crossed):
             with self.subTest(said=said), self.assertRaises(SystemExit):
                 profile(said)
 
@@ -533,7 +571,12 @@ class SetupTests(unittest.TestCase):
         axis = [f"{after} volume: []", f"{after} key: [300]", f"{after} wheel: [404, 403]"]
         self.assertTrue(check["turns_kept"](got))
         self.assertTrue(check["volume_ignored"](axis))
-        for wrong in (got[:2], got[:3], [*got, "got type=3 code=32 value=50"]):
+        small = ["got type=2 code=11 value=120", "got type=2 code=12 value=-120"]
+        self.assertTrue(check["turns_kept"]([*got[:3], small[0], got[3], small[1]]))
+        stuck, twice = [*got, got[0]], [*got, got[2]]
+        backwards = [got[1], got[0], *got[2:]]
+        volume = [*got, "got type=3 code=32 value=50"]
+        for wrong in (got[:2], got[:3], volume, stuck, twice, backwards):
             self.assertFalse(check["turns_kept"](wrong))
         empty = [f"{after} {name}: []" for name in ("volume", "key", "wheel")]
         for wrong in (empty, [f"{after} volume: [300]", *axis[1:]]):

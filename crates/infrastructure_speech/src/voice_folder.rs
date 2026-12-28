@@ -141,6 +141,7 @@ impl Found {
             candidates.push(Candidate {
                 name: info.name.clone(),
                 full_name: info.name.clone(),
+                file: info.name.clone(),
                 source: if known {
                     Ok(VoiceSource::Rhvoice)
                 } else {
@@ -176,6 +177,7 @@ fn piper_candidates(base: &Path, files: &FilesPiper, candidates: &mut Vec<Candid
         candidates.push(Candidate {
             name: format!("{name}{speaker}"),
             full_name: format!("{full_name}{speaker}"),
+            file: full_name.to_string(),
             source,
         });
     };
@@ -221,7 +223,7 @@ fn piper_source(
         return Err(Lack::File(format!("{full_name}.onnx")));
     }
     let speakers = speakers_of(&json)?;
-    let (model, speaker) = (with(".onnx"), 0);
+    let (model, speaker) = (with(".onnx"), None);
     Ok((
         VoiceSource::Piper {
             json,

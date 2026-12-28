@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use domain::KeyboardLocks;
+use domain::{KeyboardLockState, KeyboardLocks};
 use ffi_linux::read_keyboard_leds;
 
 use super::contracts::CauseErrorMonitorKeyboards;
@@ -11,12 +11,42 @@ use super::{exploration, inventory::StatePolling};
 /// Where the system shows the lights of every keyboard.
 const LIGHTS: &str = "/sys/class/leds";
 
-/// Reads the locks with the descriptors of a read-only scan.
+/// Reads the locks of the keyboards, and the lights of the system for what they do not tell.
 ///
 /// # Errors
-/// The keyboard inventory could not be traversed. Individual reads that fail are left as unknown if
-/// no other keyboard reports that LED.
+/// The keyboard inventory could not be traversed, and no light tells anything either. Individual
+/// reads that fail are left as unknown if no other keyboard reports that LED.
 pub fn read_keyboard_locks() -> Result<KeyboardLocks, CauseErrorMonitorKeyboards> {
+    complete(read_keyboards(), || read_lights(Path::new(LIGHTS)))
+}
+
+// Fill in each lock that the keyboards did not tell. What they told stays, also a disagreement.
+fn complete<E>(
+    observed: Result<KeyboardLocks, E>,
+    lights: impl FnOnce() -> KeyboardLocks,
+) -> Result<KeyboardLocks, E> {
+    let known = observed.as_ref().copied().unwrap_or_default();
+    let states = [known.caps_lock, known.num_lock, known.scroll_lock];
+    if !states.contains(&KeyboardLockState::Unknown) {
+        return observed;
+    }
+    let lights = lights();
+    if lights == KeyboardLocks::default() {
+        return observed;
+    }
+    let or = |state, light| match state {
+        KeyboardLockState::Unknown => light,
+        _ => state,
+    };
+    Ok(KeyboardLocks {
+        caps_lock: or(known.caps_lock, lights.caps_lock),
+        num_lock: or(known.num_lock, lights.num_lock),
+        scroll_lock: or(known.scroll_lock, lights.scroll_lock),
+    })
+}
+
+// The locks with the descriptors of a read-only scan.
+fn read_keyboards() -> Result<KeyboardLocks, CauseErrorMonitorKeyboards> {
     let mut locks = KeyboardLocks::default();
     for result in exploration::explore()? {
         let StatePolling::Keyboard { descriptor, .. } = result.current_status else {
@@ -28,9 +58,6 @@ pub fn read_keyboard_locks() -> Result<KeyboardLocks, CauseErrorMonitorKeyboards
         locks.caps_lock = locks.caps_lock.with_observation(leds.caps_lock);
         locks.num_lock = locks.num_lock.with_observation(leds.num_lock);
         locks.scroll_lock = locks.scroll_lock.with_observation(leds.scroll_lock);
-    }
-    if locks == KeyboardLocks::default() {
-        locks = read_lights(Path::new(LIGHTS));
     }
     Ok(locks)
 }
@@ -62,6 +89,23 @@ mod test_suite {
     use domain::KeyboardLockState::{Conflicting, Off, On, Unknown};
 
     use super::*;
+
+    // A scan that fails, or that only finds one light, leaves the rest to the system.
+    #[test]
+    fn the_lights_complete_what_the_keyboards_do_not_tell() {
+        let locks = |caps_lock, num_lock| KeyboardLocks {
+            caps_lock,
+            num_lock,
+            scroll_lock: Unknown,
+        };
+        let told = |observed: Result<KeyboardLocks, ()>, lights| complete(observed, || lights);
+        assert_eq!(told(Err(()), locks(On, Off)), Ok(locks(On, Off)));
+        assert_eq!(told(Err(()), locks(Unknown, Unknown)), Err(()));
+        let only_num = Ok(locks(Unknown, On));
+        assert_eq!(told(only_num, locks(On, Off)), Ok(locks(On, On)));
+        let differ = Ok(locks(Conflicting, Unknown));
+        assert_eq!(told(differ, locks(On, Off)), Ok(locks(Conflicting, Off)));
+    }
 
     // Each light counts, and a computer without them has no known state.
     #[test]

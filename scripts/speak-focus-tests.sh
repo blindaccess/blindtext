@@ -209,11 +209,12 @@ fi
 INTERVALO_MS=$interval_ms
 export INTERVALO_MS
 seconds=${seconds_app:-$(( (events * interval_ms + 999) / 1000 + 8 ))}
-if [ -n "$application_command" ]; then
-  setsid timeout -v -k 2 "$seconds" sh -c "$application_command" >"$XDG_RUNTIME_DIR/gtk4.log" 2>&1 &
-else
-  setsid timeout -v -k 2 "$seconds" python3 "$directory_script/test-application-gtk.py" 4 "$seconds" >"$XDG_RUNTIME_DIR/gtk4.log" 2>&1 &
-fi
+running_command=$application_command
+[ -n "$running_command" ] ||
+  running_command="exec python3 \"$directory_script/test-application-gtk.py\" 4 $seconds"
+# what timeout tells goes to its own file, because the application may run another timeout inside
+setsid timeout -v -k 2 "$seconds" sh -c 'exec >"$1" 2>&1; eval "$2"' sh "$XDG_RUNTIME_DIR/gtk4.log" \
+  "$running_command" 2>"$XDG_RUNTIME_DIR/timeout.log" &
 application_layer=$!
 start_series=$(date +%s.%N)
 ticks_start=$(ticks_process "$screen_reader" 2>/dev/null)
@@ -288,7 +289,7 @@ fi
 wait "$sampler"
 # An application without an end of its own finishes at the end of its time, which timeout tells. It may
 # also end with that same number by itself.
-[ "$status_app" -ne 124 ] || ! grep -q '^timeout: .*TERM' "$XDG_RUNTIME_DIR/gtk4.log" || status_app=0
+[ "$status_app" -ne 124 ] || ! grep -q '^timeout: .*TERM' "$XDG_RUNTIME_DIR/timeout.log" || status_app=0
 case "$status_app" in
   0) ;;
   *) echo "error: la aplicación terminó con estado $status_app" >&2; [ "$current_status" -ne 0 ] || current_status=1 ;;

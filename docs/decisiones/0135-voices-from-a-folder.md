@@ -11,7 +11,14 @@ Date: 2026-12-28.
   engines have state of the whole process. The new voice says its own name.
 - A voice that is not whole is told with what it lacks, and the one that speaks stays.
 - The package brings the libraries of RHVoice and ONNX Runtime and the Spanish of RHVoice, so that a voice is one
-  download. `scripts/prepare-voice-libraries.sh` builds them from pinned sources.
+  download. `scripts/prepare-voice-libraries.sh` builds them from pinned sources and lists them with their sums, and
+  only what is in that list is published.
+- The folder is read on another thread, because unpacking may take seconds, and the keys do not wait for it.
+- What the key chose is newer than the options of the command line, so it wins until the reader is closed.
+- A voice keeps the name with which it was saved, also when another quality of it comes or goes. Of several copies,
+  one that is whole wins.
+- The installer notes each file that it leaves, with its sum. What the user added or changed is never replaced or
+  removed. Daniela and the other voices of Piper share one library, which goes away with the last one.
 
 ## The voices of Piper
 
@@ -19,6 +26,8 @@ Date: 2026-12-28.
   in memory when it loads, at the input of `dec.conv_pre`, as `split_voice_for_streaming.py` of Piper does. No file is
   written, so there is nothing to keep up to date.
 - The number of the speaker stays fixed inside both parts, so a voice of several speakers needs no other change.
+- A card with several speakers needs a graph that can choose among them. Without it, every name would be one voice.
+- If eSpeak does not have the language of a voice, that voice is not used: it would say other words.
 - A graph with another width of the latent, as the `x_low` ones have, is refused.
 - `vowel_clusters` of the configuration joins two vowels in one sound, the longest first, as `libpiper` does.
 
@@ -36,4 +45,8 @@ Date: 2026-12-28.
 ## The login screen of Linux Mint
 
 - LightDM runs the greeter through `greeter-wrapper`, so the reader goes with it, on its same bus, and ends with it.
+- That screen belongs to the whole computer. The installer notes which accounts asked for its voice, and it stays
+  until the last one leaves it.
+- If an update of it fails and what was there cannot come back either, the screen is left without the reader, which
+  lets everybody in, and the installer says where the copy is.
 - The greeter says nothing when the password is wrong, but it gives the focus to the field again, and the reader says it.

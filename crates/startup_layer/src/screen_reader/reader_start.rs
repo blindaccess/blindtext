@@ -51,7 +51,10 @@ pub(super) fn with_coexistence(
     };
     let (link, has_name) = (initial.link, initial.has_name);
     let coexistence = Coexistence::new_instance(link, has_name, keyboard, current_status, priority);
-    event_loop.with_coexistence(coexistence)
+    // only a diagnostic has no name in the bus
+    event_loop
+        .with_coexistence(coexistence)
+        .with_fixed_voice(!has_name)
 }
 
 // Acquire ownership or fail before mounting resources during a handoff.

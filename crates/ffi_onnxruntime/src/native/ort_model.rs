@@ -66,11 +66,29 @@ impl ModelOrtMapped {
         policy: PolicyMemoryOrt,
         upper_bound: u64,
     ) -> Result<Self, ErrorMappingOrt> {
+        let (file_item, sequence_length) = open_model(file_path, upper_bound)?;
+        Self::from_reader(file_item, sequence_length, policy)
+    }
+
+    /// Copies a model that is already in memory, to give it the chosen policy.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an empty model and failures of the chosen policy.
+    pub fn from_bytes(model: &[u8], policy: PolicyMemoryOrt) -> Result<Self, ErrorMappingOrt> {
+        Self::from_reader(model, model.len() as u64, policy)
+    }
+
+    // Fill a region of this length and apply the policy to it.
+    fn from_reader(
+        mut source: impl Read,
+        sequence_length: u64,
+        policy: PolicyMemoryOrt,
+    ) -> Result<Self, ErrorMappingOrt> {
         #[cfg(not(target_os = "linux"))]
         if policy != PolicyMemoryOrt::Normal {
             return Err(ErrorMappingOrt::PolicyNoAvailable);
         }
-        let (mut file_item, sequence_length) = open_model(file_path, upper_bound)?;
         let mut region = Region::book(sequence_length)?;
         #[cfg(target_os = "linux")]
         if matches!(
@@ -79,7 +97,7 @@ impl ModelOrtMapped {
         ) {
             region.advise_pages_large()?;
         }
-        region.read_from(&mut file_item)?;
+        region.read_from(&mut source)?;
         region.protect()?;
         #[cfg(target_os = "linux")]
         if matches!(
@@ -165,12 +183,12 @@ impl Region {
         Ok(region)
     }
 
-    fn read_from(&mut self, file_item: &mut File) -> Result<(), ErrorMappingOrt> {
+    fn read_from(&mut self, source: &mut impl Read) -> Result<(), ErrorMappingOrt> {
         // SAFETY: anonymous mmap delivered zeroed, non-null bytes, with exclusive writable
         // ownership.
         let destination =
             unsafe { slice::from_raw_parts_mut(self.startup_state, self.sequence_length) };
-        file_item.read_exact(destination)?;
+        source.read_exact(destination)?;
         Ok(())
     }
 

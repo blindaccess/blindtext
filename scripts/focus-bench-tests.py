@@ -119,6 +119,10 @@ esac""",
     def test_a_failure_is_not_the_end_of_the_time(self) -> None:
         output = self.bench("--segundos", 20, "--aplicacion", "exit 124", status=1)
         self.assertIn("estado 124", output)
+        # nor is the end of a time that the application gave to something else
+        inner = f"timeout -v 1 {SLEEP} 60"
+        output = self.bench("--segundos", 20, "--aplicacion", inner, status=1)
+        self.assertIn("estado 124", output)
 
     # No output of the bench is the program that it measures.
     def test_the_program_is_never_an_output(self) -> None:

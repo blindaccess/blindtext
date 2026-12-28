@@ -27,6 +27,9 @@ Hold Insert as the reader modifier. To use Caps Lock, run:
   blindtext config set screen-reader-key bloqueo-mayusculas
   systemctl --user reload blindtext
 
+Caps Lock then needs two quick presses to turn on or off. Reader+F8 tells
+how it is.
+
 Use the value ambas to accept both modifiers. On an inactive service,
 run systemctl --user start blindtext after saving your preference.
 

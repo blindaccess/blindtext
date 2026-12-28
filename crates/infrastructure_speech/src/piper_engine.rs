@@ -369,7 +369,7 @@ mod test_suite {
                 json: "/no/existe/voz.json".into(),
                 parts: PartsModel::Whole {
                     model: "/no/existe/voz.onnx".into(),
-                    speaker: 0,
+                    speaker: None,
                 },
                 threads: 0,
                 tone: domain::DanielaPitch::default(),

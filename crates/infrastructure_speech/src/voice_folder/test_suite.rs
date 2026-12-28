@@ -104,7 +104,14 @@ fn piper_voices_are_taken_as_downloaded() {
     let source = |name: &str| shelf.voice(name).unwrap().source.clone().unwrap();
     assert!(matches!(
         source("SHARVARD f"),
-        VoiceSource::Piper { speaker: 1, .. }
+        VoiceSource::Piper {
+            speaker: Some(1),
+            ..
+        }
+    ));
+    assert!(matches!(
+        source("davefx"),
+        VoiceSource::Piper { speaker: None, .. }
     ));
     assert!(matches!(source("daniela"), VoiceSource::PiperSplit { .. }));
 }
@@ -191,6 +198,57 @@ fn two_qualities_of_a_voice_have_different_names() {
         told(&shelf),
         [("es_MX-ald-low", None), ("es_MX-ald-medium", None)]
     );
+}
+
+// The voice that was saved is the same one after another quality of it comes or goes.
+#[test]
+fn a_saved_name_outlives_the_other_qualities() {
+    let folder = tempfile::tempdir().unwrap();
+    let add = |name: &str| {
+        write(folder.path(), &format!("{name}.onnx"), "x");
+        write(folder.path(), &format!("{name}.onnx.json"), card(&[]));
+    };
+    let model_of = |name: &str| {
+        let shelf = look_for_voices(&[folder.path().to_owned()], None);
+        match shelf.voice(name)?.source.clone() {
+            Ok(VoiceSource::Piper { model, .. }) => Some(model),
+            _ => None,
+        }
+    };
+    add("es_MX-ald-medium");
+    let medium = Some(folder.path().join("es_MX-ald-medium.onnx"));
+    assert_eq!(model_of("ald"), medium);
+    add("es_MX-ald-low");
+    assert!(model_of("ald").is_some());
+    assert_eq!(model_of("es_mx-ald-medium"), medium);
+    fs::remove_file(folder.path().join("es_MX-ald-low.onnx")).unwrap();
+    // what is left of the other one does not take the short name from the whole one
+    assert_eq!(model_of("ald"), medium);
+    fs::remove_file(folder.path().join("es_MX-ald-low.onnx.json")).unwrap();
+    assert_eq!(model_of("es_MX-ald-medium"), medium);
+    assert_eq!(model_of("es_MX-ald-low"), None);
+}
+
+// A card that somebody left alone does not hide the whole voice, whichever folder comes first.
+#[test]
+fn a_whole_copy_of_a_voice_wins() {
+    const NAME: &str = "es_AR-daniela-high";
+    let (one, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for (whole, alone) in [("a", "z"), ("z", "a")] {
+        let folders = [one.path().join(whole), other.path().join(alone)];
+        for folder in &folders {
+            write(folder, &format!("{NAME}.onnx.json"), card(&["M", "F"]));
+        }
+        write(&folders[0], &format!("{NAME}.onnx"), "x");
+        for folders in [folders.clone(), [folders[1].clone(), folders[0].clone()]] {
+            let shelf = look_for_voices(&folders, None);
+            assert_eq!(told(&shelf), [("daniela F", None), ("daniela M", None)]);
+        }
+        // two whole copies are the same voice, with its short name
+        write(&folders[1], &format!("{NAME}.onnx"), "x");
+        let shelf = look_for_voices(&folders, None);
+        assert_eq!(told(&shelf), [("daniela F", None), ("daniela M", None)]);
+    }
 }
 
 // A zip never writes outside its folder, and one that is cut or changed leaves nothing behind.

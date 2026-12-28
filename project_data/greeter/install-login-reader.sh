@@ -1,7 +1,10 @@
 #!/bin/sh
 # Enable or disable BlindText on the login screens of LightDM, greetd and SDDM.
 #
-# Usage: install-login-reader.sh enable [READER_BINARY] | disable
+# Usage: install-login-reader.sh enable [READER_BINARY [ACCOUNT]] | disable [ACCOUNT]
+#
+# ACCOUNT is the number of a user whose package asks for it. What several accounts asked for stays until the
+# last one leaves it, and what was enabled without an account stays until it is disabled in the same way.
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo "Run this script with sudo." >&2; exit 2; }
 directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -13,13 +16,16 @@ wanted=/etc/systemd/user/default.target.wants/blindtext-login.service
 theme=/usr/share/sddm/themes/blindtext
 settings=/etc/sddm.conf.d/90-blindtext.conf
 lightdm_settings=/etc/lightdm/lightdm.conf.d/90-blindtext.conf
-# Every file that this installer may create, the settings that use the others first.
+# What makes a login screen use the other files.
+entries="$settings $wanted $lightdm_settings"
+# Every file that this installer may create, the entries first.
 sddm_files="$settings $wanted $unit $theme/Main.qml $theme/metadata.desktop $theme/theme.conf"
 lightdm_files="$lightdm_settings $runtime/lightdm-greeter.sh"
 reader_files="$runtime/login-reader.sh $runtime/blindtext"
 files="$sddm_files $lightdm_files $reader_files"
-# The list of the ones that it did create.
+# The list of the ones that it did create, and who asked for them.
 list=$runtime/installed-files
+accounts=$runtime/accounts
 
 # Serialize changes to the login screen.
 exec 9>"$root/run/lock/blindtext-login.lock"
@@ -53,8 +59,32 @@ disable_reader() {
   for file in $files; do
     ! is_listed "$file" "$installed" || rm -f -- "$root$file"
   done
-  rm -f -- "$root$list"
+  rm -f -- "$root$accounts" "$root$list"
   remove_folders
+}
+
+# Forget an account, and disable the reader if nobody else asked for it.
+leave_account() { # ACCOUNT
+  asked=$(cat -- "$root$accounts" 2>/dev/null) || asked=
+  is_listed "$1" "$asked" || return 0
+  others=$(printf '%s\n' "$asked" | grep -vxF -- "$1") || others=
+  if [ -z "$others" ]; then
+    disable_reader
+    return 0
+  fi
+  printf '%s\n' "$others" >"$root$accounts.new"
+  mv -f -- "$root$accounts.new" "$root$accounts"
+  echo "The login screen goes on speaking for the others who asked for it."
+}
+
+# Print who asks for the reader now. An installation without a note was made by hand.
+asking_accounts() { # ACCOUNT
+  if [ -f "$root$accounts" ]; then
+    cat -- "$root$accounts"
+  elif [ -n "$(installed_files)" ]; then
+    echo computer
+  fi
+  printf '%s\n' "$1"
 }
 
 # Remove the folders of this installer that have nothing else.
@@ -69,7 +99,7 @@ remove_folders() {
 # Keep a copy of the installation that is there, which may be the one in use.
 save_previous() {
   previous=$(mktemp -d)
-  for file in $planned $list; do
+  for file in $planned $accounts $list; do
     if is_there "$root$file"; then
       mkdir -p -- "$previous$(dirname -- "$file")"
       cp -P -p -- "$root$file" "$previous$file"
@@ -77,18 +107,47 @@ save_previous() {
   done
 }
 
+# Leave a file as it was before, in one step.
+put_back() { # FILE
+  rm -f -- "$root$1.new"
+  if ! is_there "$previous$1"; then
+    rm -f -- "$root$1"
+    return
+  fi
+  mkdir -p -- "$root$(dirname -- "$1")" && cp -P -p -- "$previous$1" "$root$1.new" &&
+    mv -fT -- "$root$1.new" "$root$1"
+}
+
+# Put back everything. A login screen whose program is missing would let nobody in, so the entries go
+# away first and only come back when the rest is whole.
+restore_previous() {
+  for file in $entries; do
+    ! is_listed "$file" "$planned_lines" || rm -f -- "$root$file" || return 1
+  done
+  for file in $planned $accounts $list; do
+    is_listed "$file" "$entry_lines" || put_back "$file" || return 1
+  done
+  for file in $entries; do
+    ! is_listed "$file" "$planned_lines" || put_back "$file" || return 1
+  done
+}
+
 # Undo a partial installation and put back the one that was there.
 rollback() {
   status=$?
-  trap - EXIT HUP INT TERM
+  trap - EXIT
+  trap '' HUP INT TERM
+  set +e
   if [ "$status" -ne 0 ]; then
-    for file in $planned $list; do
-      rm -f -- "$root$file" || true
-      if is_there "$previous$file"; then
-        mkdir -p -- "$root$(dirname -- "$file")"
-        cp -P -p -- "$previous$file" "$root$file"
-      fi
-    done
+    # shellcheck disable=SC2086 # one line for each file
+    planned_lines=$(printf '%s\n' $planned)
+    # shellcheck disable=SC2086 # one line for each file
+    entry_lines=$(printf '%s\n' $entries)
+    if ! restore_previous; then
+      echo "The installation of before could not come back. The login screen works without speech." >&2
+      echo "Its files are in $previous" >&2
+      exit "$status"
+    fi
     remove_folders 2>/dev/null
     echo "Nothing was changed." >&2
   fi
@@ -96,8 +155,34 @@ rollback() {
   exit "$status"
 }
 
-# Install the reader, then point SDDM at the accessible form and LightDM at the reader, if they are there.
-enable_reader() {
+# Give a file its place in one step, because a login screen may start at any moment.
+place() { # MODE SOURCE DESTINATION
+  install -m "$1" "$2" "$root$3.new"
+  mv -fT -- "$root$3.new" "$root$3"
+}
+
+# Point SDDM at the accessible form.
+enable_sddm() {
+  install -d -m 755 "$root$theme" "$root/etc/sddm.conf.d" "$root$(dirname -- "$wanted")"
+  for file in Main.qml metadata.desktop theme.conf; do
+    place 644 "$directory/sddm-theme/$file" "$theme/$file"
+  done
+  place 644 "$directory/blindtext-login.service" "$unit"
+  ln -sfn "$unit" "$root$wanted"
+  place 644 "$directory/sddm.conf" "$settings"
+  echo "SDDM will speak on its next login screen."
+}
+
+# Point LightDM at the reader.
+enable_lightdm() {
+  place 755 "$directory/lightdm-greeter.sh" "$runtime/lightdm-greeter.sh"
+  install -d -m 755 "$root$(dirname -- "$lightdm_settings")"
+  place 644 "$directory/lightdm.conf" "$lightdm_settings"
+  echo "LightDM will speak on its next login screen."
+}
+
+# Install the reader, and then what each login screen that is there needs.
+enable_reader() { # [READER_BINARY [ACCOUNT]]
   binary=${1:-$directory/../blindtext-generico}
   for source in "$binary" "$directory/login-reader.sh" "$directory/blindtext-login.service" \
     "$directory/sddm.conf" "$directory/sddm-theme/Main.qml" \
@@ -115,38 +200,41 @@ enable_reader() {
       return 1
     fi
   done
+  asking=$(asking_accounts "${2:-computer}")
   save_previous
   trap rollback EXIT
   trap 'exit 143' HUP INT TERM
   install -d -m 755 "$root$runtime"
-  install -m 755 "$binary" "$root$runtime/blindtext"
-  install -m 755 "$directory/login-reader.sh" "$root$runtime/login-reader.sh"
-  if [ -d "$root/usr/share/sddm" ]; then
-    install -d -m 755 "$root$theme" "$root/etc/sddm.conf.d" "$root$(dirname -- "$wanted")"
-    install -m 644 "$directory/sddm-theme/Main.qml" "$directory/sddm-theme/metadata.desktop" \
-      "$directory/sddm-theme/theme.conf" "$root$theme/"
-    install -m 644 "$directory/blindtext-login.service" "$root$unit"
-    ln -sfn "$unit" "$root$wanted"
-    install -m 644 "$directory/sddm.conf" "$root$settings"
-    echo "SDDM will speak on its next login screen."
-  fi
-  if [ -d "$root/etc/lightdm" ]; then
-    install -m 755 "$directory/lightdm-greeter.sh" "$root$runtime/lightdm-greeter.sh"
-    install -d -m 755 "$root$(dirname -- "$lightdm_settings")"
-    install -m 644 "$directory/lightdm.conf" "$root$lightdm_settings"
-    echo "LightDM will speak on its next login screen."
-  fi
+  place 755 "$binary" "$runtime/blindtext"
+  place 755 "$directory/login-reader.sh" "$runtime/login-reader.sh"
+  [ ! -d "$root/usr/share/sddm" ] || enable_sddm
+  [ ! -d "$root/etc/lightdm" ] || enable_lightdm
   # what a previous version installed is still of this installer
   # shellcheck disable=SC2086 # one line for each file
   printf '%s\n' $planned $installed | sort -u >"$root$list"
+  printf '%s\n' "$asking" | sort -u >"$root$accounts"
+  # each account looks here for its own number
+  chmod 644 "$root$accounts"
   if [ -f "$root/etc/greetd/config.toml" ]; then
     echo "For greetd, put this before the greeter command in /etc/greetd/config.toml:"
     echo "  $runtime/login-reader.sh"
   fi
 }
 
+usage() {
+  echo "Usage: $0 enable [READER_BINARY [ACCOUNT]] | disable [ACCOUNT]" >&2
+  exit 2
+}
+
 case "${1:-}" in
-  enable) shift; enable_reader "$@" ;;
-  disable) disable_reader ;;
-  *) echo "Usage: $0 enable [READER_BINARY] | disable" >&2; exit 2 ;;
+  enable)
+    case "${3:-0}" in *[!0-9]*) usage ;; esac
+    shift
+    enable_reader "$@"
+    ;;
+  disable)
+    case "${2:-0}" in *[!0-9]*) usage ;; esac
+    if [ -n "${2:-}" ]; then leave_account "$2"; else disable_reader; fi
+    ;;
+  *) usage ;;
 esac

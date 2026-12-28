@@ -49,11 +49,11 @@ administrator() {
 # installer of the package uses the same places.
 installed_files="${XDG_STATE_HOME:-$HOME/.local/state}/blindtext/service-files"
 
-# Tell whether the record is of both files, and both are as it says.
+# Tell whether the record is of both files, and both are as it says. A sum that cannot be read is not one.
 are_ours() {
-  recorded=$(sed 's/^[^ ]* [ *]//' "$installed_files" 2>/dev/null) || return 1
+  recorded=$(sed 's/^[0-9a-f]\{64\} [ *]//' "$installed_files" 2>/dev/null) || return 1
   [ "$recorded" = "$destination_binary
-$destination_unit" ] && sha256sum --check --status -- "$installed_files" 2>/dev/null
+$destination_unit" ] && sha256sum --check --strict --status -- "$installed_files" 2>/dev/null
 }
 
 if [ "$uninstall" -eq 1 ]; then
@@ -92,6 +92,7 @@ mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user" "${installed_files%/*}"
 # Both copies are ready before any file changes, and the ones from before stay until the end.
 suffix=$$
 is_updating=0
+is_loaded=0
 is_kept=0
 
 # Leave each file as it was before, or without it. A copy that cannot go back to its place stays.
@@ -105,8 +106,10 @@ restore_files() {
       echo "error: no se pudo devolver $file_item; el de antes quedó en $file_item.old.$suffix" >&2
     fi
   done
-  administrator daemon-reload 2>/dev/null
-  if [ "$is_kept" -eq 0 ]; then
+  if ! administrator daemon-reload 2>/dev/null && [ "$is_loaded" -eq 1 ]; then
+    echo "error: $1; el gestor de la sesión no se recargó y sigue con la unidad nueva" >&2
+    echo "antes de arrancar el lector, corré: systemctl --user daemon-reload" >&2
+  elif [ "$is_kept" -eq 0 ]; then
     echo "error: $1; quedó lo que había antes" >&2
   else
     echo "error: $1; la vuelta atrás quedó a medias" >&2
@@ -121,7 +124,9 @@ clean_up() {
   [ "$is_kept" -eq 1 ] || rm -f -- "$destination_binary.old.$suffix" "$destination_unit.old.$suffix"
 }
 
+# Go back at once. A signal in the middle would take the copies for already used.
 give_up() {
+  trap '' HUP INT TERM
   restore_files "$1"
   exit 1
 }
@@ -137,6 +142,7 @@ is_updating=1
 mv -f -- "$destination_binary.new.$suffix" "$destination_binary" || give_up "no se pudo copiar el lector"
 mv -f -- "$destination_unit.new.$suffix" "$destination_unit" || give_up "no se pudo copiar la unidad"
 administrator daemon-reload || give_up "no hay gestor de sesión de systemd para el usuario"
+is_loaded=1
 administrator enable --now blindtext.service || give_up "el servicio no se pudo habilitar"
 is_updating=0
 # The record of one file alone would let the uninstaller remove both.

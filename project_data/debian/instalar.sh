@@ -328,7 +328,7 @@ if needs_login_voice; then
   say "Preparo la voz para la pantalla donde se pone la clave al prender la computadora."
   say "Puede pedirte tu contraseña."
   install_login_voice "$directory" "$binary" ||
-    say "No pude preparar esa pantalla. Sigue como estaba, sin voz."
+    say "No pude preparar esa pantalla. Sigue como estaba."
 fi
 say "Listo. blindtext quedó instalado."
 if orca_active; then
@@ -338,7 +338,7 @@ fi
 if needs_own_keyboard; then
   say "Para terminar, reiniciá la computadora. Al entrar te va a hablar blindtext."
 fi
-if [ -f "$voice_note" ]; then
+if [ -d "$voice_folder" ]; then
   say "Para agregar otra voz, dejá su archivo en la carpeta BlindText de tu carpeta personal."
   say "Para pasar de una voz a otra: Insert+0."
 fi
