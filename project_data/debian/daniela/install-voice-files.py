@@ -2,6 +2,7 @@
 
 import argparse
 import fcntl
+import hashlib
 import os
 import shutil
 import stat
@@ -13,11 +14,20 @@ from pathlib import Path
 from tempfile import mkdtemp
 from typing import NamedTuple
 
-from piper_profile_metadata import CPU_THREADS, VOICE_NAME, file_identity, machine_identity
+from piper_profile_metadata import (
+    CPU_THREADS,
+    VOICE_NAME,
+    file_identity,
+    machine_identity,
+    measurement_turn,
+)
 
 VOICE_CHECK = "blindtext-voice-check.service"
-# The mark of a folder whose copy could not go back.
-KEPT = "kept"
+# The sums of what was installed, which the uninstaller reads. The package of the reader reads it
+# too, because it shares a library.
+RECORD = Path(".config/blindtext/daniela-files")
+# The profile changes with each measurement, so it has no sum.
+MEASURED = ("hardware_profile.toml", "measured.toml")
 
 
 # Keep a local copy of the old directory entry until activation succeeds.
@@ -28,10 +38,12 @@ class StagedFile(NamedTuple):
 
 
 # Prepare each replacement next to its destination for an atomic rename.
-def stage_file(cleanup, source, destination, file_mode):
+def stage_file(
+    cleanup: ExitStack, kept: set[Path], source: Path, destination: Path, file_mode: int
+) -> StagedFile:
     destination.parent.mkdir(parents=True, exist_ok=True)
     directory = Path(mkdtemp(prefix=".daniela-stage-", dir=destination.parent))
-    cleanup.callback(discard_stage, directory)
+    cleanup.callback(discard_stage, directory, kept)
     replacement = directory / "new"
     shutil.copyfile(source, replacement)
     replacement.chmod(file_mode)
@@ -47,14 +59,15 @@ def stage_file(cleanup, source, destination, file_mode):
 
 
 # Remove the copies of a file, unless one of them is the only one that is left of it.
-def discard_stage(directory: Path) -> None:
-    if not (directory / KEPT).exists():
+def discard_stage(directory: Path, kept: set[Path]) -> None:
+    if directory not in kept:
         shutil.rmtree(directory, ignore_errors=True)
 
 
 # Restore the original directory entry or remove a newly installed file. One that cannot go back
-# does not stop the others, and its copy stays.
-def restore_file(staged):
+# does not stop the others, and its copy stays. A full disk could not write a mark of that, so it is
+# only remembered.
+def restore_file(staged: StagedFile, kept: set[Path]) -> None:
     try:
         if staged.backup is None:
             staged.destination.unlink()
@@ -64,7 +77,7 @@ def restore_file(staged):
         if staged.backup is None:
             sys.stderr.write(f"No pude quitar {staged.destination}: {error}\n")
         else:
-            (staged.backup.parent / KEPT).touch()
+            kept.add(staged.backup.parent)
             sys.stderr.write(f"No pude devolver {staged.destination}: {error}\n"
                              f"El archivo de antes quedó en {staged.backup}\n")
 
@@ -107,16 +120,36 @@ def verify_qualified_files(staged_files):
         raise ValueError("La voz o ONNX Runtime cambiaron después de medir.")
 
 
-# Serialize installers and roll back published files if activation fails.
-def activate_voice(args):
+# Note the files before they have their place, so that an installation that is cut is known. What
+# was noted before stays, because a file that this version no longer has may still be there.
+def note_files(staged_files: list[StagedFile]) -> None:
+    record = Path.home() / RECORD
+    record.parent.mkdir(parents=True, exist_ok=True)
+    lines = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
+    for staged in staged_files:
+        if staged.destination.name not in MEASURED:
+            with staged.replacement.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            lines.append(f"{digest}  {staged.destination}")
+    copy = record.with_name(f"{record.name}.new")
+    copy.write_text("".join(f"{line}\n" for line in dict.fromkeys(lines)), encoding="utf-8")
+    copy.replace(record)
+
+
+# Serialize installers and roll back published files if activation fails. The check of the session
+# does not measure meanwhile, because it would leave its mark beside this profile.
+def activate_voice(args: argparse.Namespace) -> None:
+    kept: set[Path] = set()
     with (args.library / ".daniela-install.lock").open("a") as installation_lock:
         fcntl.flock(installation_lock, fcntl.LOCK_EX)
-        with ExitStack() as cleanup, ExitStack() as rollback:
-            staged_files = [stage_file(cleanup, *files) for files in installation_files(args)]
+        turn = measurement_turn(args.state_directory)
+        with turn, ExitStack() as cleanup, ExitStack() as rollback:
+            staged_files = [stage_file(cleanup, kept, *files) for files in installation_files(args)]
             verify_qualified_files(staged_files)
+            note_files(staged_files)
             for staged in staged_files:
                 staged.replacement.replace(staged.destination)
-                rollback.callback(restore_file, staged)
+                rollback.callback(restore_file, staged, kept)
             subprocess.run([args.blindtext, "config", "poner", "voz", "daniela"],
                            stdout=subprocess.DEVNULL, check=True)
             rollback.pop_all()

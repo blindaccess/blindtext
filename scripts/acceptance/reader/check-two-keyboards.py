@@ -180,6 +180,7 @@ def take_other_terminal(output: Path) -> Path:
                     "-p", "TTYReset=yes",
                     "/bin/sh", "-c", 'stty raw -echo; : >"$1"; exec cat >>"$1"',
                     "sh", str(typed)], check=True)
+    CREATED.append(OTHER_UNIT)
 
     def is_ours() -> bool:
         command = ["fuser", f"/dev/tty{OTHER_TERMINAL}"]
@@ -218,11 +219,14 @@ exec dbus-run-session -- sway --config {config} >{output}/sway.log 2>&1
                     "-p", f"TTYPath={terminal}", "-p", "StandardInput=tty", "-p", "TTYReset=yes",
                     "-E", "XDG_SEAT=seat0", "-E", f"XDG_VTNR={HOME_TERMINAL}",
                     "-E", "XDG_SESSION_TYPE=wayland", "-E", "XDG_SESSION_CLASS=user", str(session)], check=True)
+    CREATED.append(UNIT)
     remember_session()
     show_terminal(HOME_TERMINAL)
 
 
 OPENED, MASKED, SESSIONS = [], [], []
+# The units that systemd created for this run. One with the same name may be of somebody else.
+CREATED = []
 
 
 # Keep the login prompts away from the terminal, and remember the ones that were not masked before.
@@ -262,7 +266,8 @@ def do_all(steps: list) -> None:
 
 # Only the session of our unit ends, because somebody else may be on that terminal by now.
 def stop_session() -> None:
-    subprocess.run(["systemctl", "stop", UNIT, OTHER_UNIT], check=False, stderr=subprocess.DEVNULL)
+    if CREATED:
+        subprocess.run(["systemctl", "stop", *CREATED], check=False, stderr=subprocess.DEVNULL)
     for session in SESSIONS:
         subprocess.run(["systemctl", "kill", "-s", "KILL", f"session-{session}.scope"], check=False,
                        stderr=subprocess.DEVNULL)

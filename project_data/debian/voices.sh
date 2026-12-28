@@ -13,6 +13,24 @@ voice_folder="$HOME/BlindText"
 voice_files="libRHVoice.so.5 libRHVoice_core.so.10 libonnxruntime.so"
 # What was installed. The uninstaller of Daniela reads it too, because she shares a library.
 voice_record="$HOME/.config/blindtext/voice-files"
+# What Daniela installed.
+daniela_record="$HOME/.config/blindtext/daniela-files"
+
+# Tell whether Daniela is there. The installations from before left no record.
+has_daniela() {
+  [ -e "$daniela_record" ] || [ -e "$voice_libraries/daniela/piper_benchmark" ]
+}
+
+# Note that the voices of this package also use the library that Daniela left, so that it stays without her.
+share_library() {
+  shared_library="$voice_libraries/libonnxruntime.so"
+  has_daniela && [ -f "$shared_library" ] || return 0
+  if [ -e "$daniela_record" ]; then
+    is_recorded "$daniela_record" "$shared_library"
+    case $? in 0) ;; 1) return 0 ;; *) return 1 ;; esac
+  fi
+  record_line "$shared_library" "$shared_library" >>"$voice_record"
+}
 
 # Put the Spanish of RHVoice file by file, because the user may have a dictionary among them.
 place_language() { # FOLDER_OF_THE_PACKAGE
@@ -30,8 +48,18 @@ install_voice_support() { # FOLDER_OF_THE_PACKAGE
   [ -d "$1" ] || return 0
   mkdir -p -- "$voice_libraries" "$voice_data" "$voice_folder" "${voice_record%/*}" || return 1
   recorded_new=$voice_record.new
-  : >"$recorded_new" || return 1
+  : >"$recorded_new" && share_library || return 1
   for library in $voice_files; do
+    # Daniela was measured with her own library, so it is not replaced
+    if [ "$library" = libonnxruntime.so ] && has_daniela && [ -e "$voice_libraries/$library" ]; then
+      is_recorded "$voice_record" "$voice_libraries/$library"
+      case $? in
+        0) record_line "$voice_libraries/$library" "$voice_libraries/$library" >>"$recorded_new" || return 1 ;;
+        1) ;;
+        *) return 1 ;;
+      esac
+      continue
+    fi
     offer_file "$voice_record" 644 "$1/$library" "$voice_libraries/$library" || return 1
   done
   place_language "$1/${voice_language##*/}" || return 1
@@ -44,7 +72,7 @@ install_voice_support() { # FOLDER_OF_THE_PACKAGE
 remove_voice_support() {
   [ -e "$voice_record" ] || return 0
   voice_kept=
-  if [ -d "$voice_libraries/daniela" ]; then
+  if has_daniela; then
     voice_kept=$voice_record.kept
     printf -- '-  %s\n' "$voice_libraries/libonnxruntime.so" >"$voice_kept" || return 1
   fi

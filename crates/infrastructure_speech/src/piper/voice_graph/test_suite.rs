@@ -143,8 +143,15 @@ fn a_speaker_that_the_model_cannot_choose_is_refused() {
     let mut alone = NODES;
     alone[1].2 = &["emb.weight"];
     let whole = voice(&NODES, 192, 8);
+    // the speaker is a constant of the model, and nothing from outside chooses it
+    let mut constant = NODES.to_vec();
+    constant.push(("/sid", "Constant", &[], "sid"));
     // without the input, and with one that nothing uses
-    let alone = [voice_without_speakers(&alone), voice(&alone, 192, 8)];
+    let alone = [
+        voice_without_speakers(&alone),
+        voice(&alone, 192, 8),
+        voice_without_speakers(&constant),
+    ];
     for speaker in [None, Some(0), Some(1)] {
         assert!(split_voice(&whole, speaker).is_ok());
         for alone in &alone {

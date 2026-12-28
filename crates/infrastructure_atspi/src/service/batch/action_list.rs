@@ -36,6 +36,12 @@ impl AvailableAction {
         self.name.as_str()
     }
 
+    /// Whether the name is longer than what was kept of it.
+    #[must_use]
+    pub const fn is_cut(&self) -> bool {
+        self.name.trimmed()
+    }
+
     /// The name, or nothing when it is too long to be whole. Only a whole one says what it does.
     #[must_use]
     pub fn whole_name(&self) -> &str {

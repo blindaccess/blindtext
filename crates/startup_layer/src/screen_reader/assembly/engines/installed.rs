@@ -57,21 +57,25 @@ pub(super) fn models_installed(
     config: &ReaderConfig,
     source: &VoiceSource,
 ) -> Option<(ModelsDaniela, InitialVoice)> {
-    let (json, parts) = match source.clone() {
-        VoiceSource::Piper {
-            json,
-            model,
-            speaker,
-        } => (json, PartsModel::Whole { model, speaker }),
+    let (VoiceSource::Piper { json, .. } | VoiceSource::PiperSplit { json, .. }) = source else {
+        return None;
+    };
+    let bytes = ffi_linux::read_regular(json, MAX_BYTES_JSON as u64).ok()?;
+    let voice = ConfigurationPiper::desde_json(&bytes).ok()?;
+    let parts = match source.clone() {
+        VoiceSource::Piper { model, speaker, .. } => {
+            // the card may be another one since the voices were listed
+            let speaker = match speaker {
+                Some(speaker) => Some(number_of(&voice, &speaker.name)?),
+                None => None,
+            };
+            PartsModel::Whole { model, speaker }
+        }
         VoiceSource::PiperSplit {
-            json,
-            encoder,
-            decoder,
-        } => (json, PartsModel::Split { encoder, decoder }),
+            encoder, decoder, ..
+        } => PartsModel::Split { encoder, decoder },
         VoiceSource::Rhvoice => return None,
     };
-    let bytes = ffi_linux::read_regular(&json, MAX_BYTES_JSON as u64).ok()?;
-    let voice = ConfigurationPiper::desde_json(&bytes).ok()?;
     let spoken = LabelEspeak::new(voice.speech_espeak())?;
     let models = ModelsDaniela {
         // the same card gives the language and the numbers, also if somebody replaces it now
@@ -81,6 +85,12 @@ pub(super) fn models_installed(
         ..models_daniela(config)
     };
     Some((models, InitialVoice::Of(spoken)))
+}
+
+// The number that a card gives now to one of its speakers.
+fn number_of(voice: &ConfigurationPiper, speaker: &str) -> Option<i64> {
+    let place = voice.speakers().iter().position(|name| name == speaker)?;
+    i64::try_from(place).ok()
 }
 
 /// The voice of this name, or the usual one of `RHVoice` without a name.
@@ -116,6 +126,33 @@ mod test_suite {
     use infrastructure_speech::voice_folder::look_for_voices;
 
     use super::*;
+
+    // A card that somebody replaces after the voices were listed gives another number to each name.
+    #[test]
+    fn a_speaker_is_found_by_its_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let base = folder.path().join("es_ES-duo-medium");
+        let card = |ana: u8, luis: u8| {
+            let text = format!(
+                r#"{{"audio":{{"sample_rate":22050}},"espeak":{{"voice":"es"}},"num_symbols":256,
+                "num_speakers":2,"speaker_id_map":{{"Ana":{ana},"Luis":{luis}}},
+                "phoneme_id_map":{{"_":[0],"^":[1],"$":[2]}}}}"#
+            );
+            std::fs::write(base.with_extension("onnx.json"), text).unwrap();
+        };
+        card(0, 1);
+        std::fs::write(base.with_extension("onnx"), "x").unwrap();
+        let shelf = look_for_voices(&[folder.path().to_owned()], None);
+        let source = shelf.voice("duo Ana").unwrap().source.clone().unwrap();
+        for (ana, luis) in [(0, 1), (1, 0)] {
+            card(ana, luis);
+            let (models, _) = models_installed(&ReaderConfig::default(), &source).unwrap();
+            let PartsModel::Whole { speaker, .. } = models.parts else {
+                panic!("a voice of one file");
+            };
+            assert_eq!(speaker, Some(i64::from(ana)));
+        }
+    }
 
     // The preferences file may have the name with any capitals.
     #[test]

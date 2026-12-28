@@ -1,11 +1,10 @@
 //! Keeps the offsets while joining the text and its embedded objects.
 
-use domain::{ObjectId, ReviewFragment, ReviewPoint};
+use domain::{ObjectId, ReviewFragment, ReviewPoint, RunMeasure};
 
 use super::super::OBJECT_REPLACEMENT;
-use super::super::selection_text::walk::width;
 use super::embedded::EmbeddedTarget;
-use super::{RequestWindowReview, WindowReviewSource, measured_fragments};
+use super::{RequestWindowReview, WindowReviewSource, source_fragments};
 use crate::navigation_target::HEIGHT_MAXIMUM;
 
 impl RequestWindowReview {
@@ -20,7 +19,7 @@ impl RequestWindowReview {
         };
         for source in &self.sources {
             if !targets.iter().any(|target| target.object == source.id) {
-                for fragment in measured_fragments(source) {
+                for fragment in source_fragments(source) {
                     fragments.append(fragment, HEIGHT_MAXIMUM);
                 }
             }
@@ -38,7 +37,7 @@ struct DocumentFragments<'a> {
 
 impl<'a> DocumentFragments<'a> {
     // Splits the text at the markers and keeps the provider's offsets.
-    fn append(&mut self, (mut fragment, is_wide): (ReviewFragment<'a>, bool), depth: usize) {
+    fn append(&mut self, mut fragment: ReviewFragment<'a>, depth: usize) {
         if !fragment.text.contains(OBJECT_REPLACEMENT) {
             self.output.push(fragment);
             return;
@@ -51,8 +50,9 @@ impl<'a> DocumentFragments<'a> {
                     window_position: fragment.window_position,
                     source: fragment.source,
                     continues_line: fragment.continues_line,
+                    measure: fragment.measure,
                 });
-                fragment.source.offset += text.chars().map(|it| width(it, is_wide)).sum::<usize>();
+                fragment.source.offset += fragment.measure.places(text);
                 fragment.continues_line = true;
             }
             if segments.peek().is_some() {
@@ -75,6 +75,7 @@ impl<'a> DocumentFragments<'a> {
                 window_position: fragment.window_position,
                 source: fragment.source,
                 continues_line: true,
+                measure: fragment.measure,
             });
         }
     }
@@ -96,10 +97,10 @@ impl<'a> DocumentFragments<'a> {
             parent.continues_line = false;
         }
         if let Some(source) = self.text_source(target.object) {
-            for (mut child, is_wide) in measured_fragments(source) {
+            for mut child in source_fragments(source) {
                 child.window_position = parent.window_position;
                 child.continues_line = parent.continues_line || self.output.len() > previous;
-                self.append((child, is_wide), depth - 1);
+                self.append(child, depth - 1);
             }
         }
         if self.output.len() == previous && !target.name.is_empty() {
@@ -111,6 +112,7 @@ impl<'a> DocumentFragments<'a> {
                     offset: 0,
                 },
                 continues_line: parent.continues_line,
+                measure: RunMeasure::default(),
             });
         }
         parent.continues_line =

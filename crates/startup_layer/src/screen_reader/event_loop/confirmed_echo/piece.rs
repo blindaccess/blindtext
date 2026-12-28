@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::time::{Duration, Instant};
 
 use domain::{EchoMode, ObjectId, TextFixed};
 use infrastructure_atspi::service::{RequestText, StateText, TextGranularity};
@@ -8,6 +9,9 @@ use super::{Destination, EchoVerified};
 use crate::screen_reader::event_loop::{
     CAPACITY_TEXT, ReaderLoop, batch::object_of_mirror, reverberation::allows_echo,
 };
+
+/// How long a question waits for a place among those in flight.
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy)]
 enum Unit {
@@ -53,6 +57,8 @@ struct Query {
     /// The place after the last separator that came behind the piece.
     end: i32,
     unit: Unit,
+    /// Until when the question can still be sent, if it has not been sent yet.
+    unsent: Option<Instant>,
 }
 
 impl Query {
@@ -106,23 +112,38 @@ impl ReaderLoop {
             return;
         }
         self.cancel_echo_of_fragment();
-        let piece = &mut self.confirmed_echo.piece;
-        let initialized = self.live.service().start_text(
-            &mut piece.request,
-            source.bus.as_str(),
-            source.file_path.as_str(),
+        self.confirmed_echo.piece.search_query = Some(Query {
+            navigation_target,
+            source,
+            cause: reverberation.cause,
             displacement,
-            unit.granularity(),
+            end,
+            unit,
+            unsent: Some(Instant::now() + LONGEST_WAIT),
+        });
+        self.send_echo_of_fragment();
+    }
+
+    // Ask for the text of the piece. Without room for the question it waits, because no other event
+    // would ask it.
+    fn send_echo_of_fragment(&mut self) {
+        let piece = &mut self.confirmed_echo.piece;
+        let Some(query) = &mut piece.search_query else {
+            return;
+        };
+        let sent = self.live.service().start_text(
+            &mut piece.request,
+            query.source.bus.as_str(),
+            query.source.file_path.as_str(),
+            query.displacement,
+            query.unit.granularity(),
         );
-        if initialized.is_ok() {
-            piece.search_query = Some(Query {
-                navigation_target,
-                source,
-                cause: reverberation.cause,
-                displacement,
-                end,
-                unit,
-            });
+        match sent {
+            Ok(()) => query.unsent = None,
+            Err(error)
+                if error.lacks_room()
+                    && query.unsent.is_some_and(|until| Instant::now() < until) => {}
+            Err(_) => piece.search_query = None,
         }
     }
 
@@ -135,6 +156,10 @@ impl ReaderLoop {
         let focus = self.focus_for_echo_of_fragment(&search_query.source);
         if focus != Some(search_query.navigation_target) {
             self.cancel_echo_of_fragment();
+            return Ok(());
+        }
+        if search_query.unsent.is_some() {
+            self.send_echo_of_fragment();
             return Ok(());
         }
         let piece = &mut self.confirmed_echo.piece;
@@ -229,6 +254,7 @@ mod test_suite {
             displacement: 3,
             end: 5,
             unit: Unit::Word,
+            unsent: None,
         };
         assert!(query.goes_on(&Destination::new_item(), 5));
         assert!(!query.goes_on(&Destination::new_item(), 9));

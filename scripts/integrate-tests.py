@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -153,6 +154,31 @@ verify.write_text(
 git(agent, 'commit', '-qam', 'la verificación deja un cambio')
 late_edit('la verificación', lambda: integrate_packages('1.1.36'))
 late.unlink()
+# The version that is written after the packages were read is not the one of the tag.
+start = git(agent, 'rev-parse', 'HEAD')
+outcome = integrate_packages('1.1.36', '[ "$1" != metadata ] || echo 1.01.37 >VERSION\n')
+assert outcome.returncode == 1 and 'no se etiquetó' in outcome.stdout, outcome
+assert git(main, 'rev-parse', 'HEAD') == base and not git(agent, 'tag', '--list', 'v1.01.36')
+git(agent, 'reset', '-q', '--hard', start)
+print('versión cambiada después de comprobarla aprobado')
+# A commit that arrives just before the tag is neither tagged nor integrated.
+real_git = shutil.which('git')
+meddler = binaries / 'git'
+meddler.write_text(f"""#!/bin/sh
+case "$1 $2" in "tag -a") {real_git} commit -q --allow-empty -m tarde ;; esac
+exec {real_git} "$@"
+""")
+meddler.chmod(0o755)
+outcome = integrate_packages('1.1.36')
+meddler.unlink()
+assert outcome.returncode == 0, outcome
+assert git(agent, 'log', '-1', '--format=%s') == 'tarde'
+assert git(agent, 'rev-parse', 'v1.01.36^{commit}') == git(agent, 'rev-parse', 'HEAD^')
+assert git(main, 'rev-parse', 'HEAD') == git(agent, 'rev-parse', 'HEAD^')
+print('commit de otro antes del tag aprobado')
+git(agent, 'tag', '-d', 'v1.01.36')
+git(main, 'reset', '-q', '--hard', base)
+git(agent, 'reset', '-q', '--hard', start)
 # What comes after the verification stays in the index, out of the version.
 cargo_edit = 'printf "tarde\\n" >código.rs; git add código.rs\n'
 outcome = integrate_packages('1.1.36', cargo_edit)
@@ -162,7 +188,5 @@ assert not git(main, 'status', '--porcelain')
 assert git(agent, 'diff', '--cached', '--name-only', '-z').strip('\0') == 'código.rs'
 assert 'código.rs' not in git(agent, 'ls-tree', '-r', '-z', '--name-only', 'v1.01.36')
 print('camino normal aprobado')
-import shutil
-
 shutil.rmtree(ROOT)
-print('13 escenarios aprobados; repositorios aislados eliminados')
+print('15 escenarios aprobados; repositorios aislados eliminados')

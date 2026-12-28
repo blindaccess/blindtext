@@ -51,8 +51,26 @@ write_keyboard_note() { # NOTE
     mv -f -- "$state_keyboard.new" "$state_keyboard"
 }
 
+# Wait for the turn of this account: another one may be leaving the group and removing the rule. The folder can
+# be read by everybody, and nothing is written for the lock.
+take_keyboard_turn() {
+  [ -d "${keyboard_rule%/*}" ] || return 0
+  exec 8<"${keyboard_rule%/*}" && flock -x -w 60 8
+}
+
+leave_keyboard_turn() {
+  exec 8<&-
+}
+
 # Let this user read the keyboards. RULE is the file of the package, and one that was there stays.
 prepare_own_keyboard() { # RULE
+  take_keyboard_turn && add_own_keyboard "$1"
+  status_keyboard=$?
+  leave_keyboard_turn
+  return "$status_keyboard"
+}
+
+add_own_keyboard() { # RULE
   has_own_keyboard && return 0
   note_keyboard_access || return 1
   if sudo groupadd --system --force blindtext &&
@@ -61,19 +79,30 @@ prepare_own_keyboard() { # RULE
     sudo udevadm control --reload-rules; then
     return 0
   fi
-  undo_own_keyboard || true
+  take_back_run || true
   return 1
 }
 
 # Take back only what this run did, for an installation that does not end.
 undo_own_keyboard() {
+  take_keyboard_turn && take_back_run
+  status_keyboard=$?
+  leave_keyboard_turn
+  return "$status_keyboard"
+}
+
+take_back_run() {
   take_back_keyboard "$changes_keyboard" && write_keyboard_note "$note_before"
 }
 
 # Take back everything that was done here.
 remove_own_keyboard() {
   [ -f "$state_keyboard" ] || return 0
-  changed=$(cat "$state_keyboard") && take_back_keyboard "$changed" && write_keyboard_note ""
+  take_keyboard_turn && changed=$(cat "$state_keyboard") && take_back_keyboard "$changed" &&
+    write_keyboard_note ""
+  status_keyboard=$?
+  leave_keyboard_turn
+  return "$status_keyboard"
 }
 
 # Leave for all the accounts that the rule was installed, and how.

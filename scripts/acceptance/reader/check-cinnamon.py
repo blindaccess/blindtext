@@ -73,6 +73,7 @@ def open_session(reader, output):
                     "-p", f"TTYPath=/dev/tty{base.HOME_TERMINAL}", "-p", "StandardInput=tty", "-p", "TTYReset=yes",
                     "-E", "XDG_SEAT=seat0", "-E", f"XDG_VTNR={base.HOME_TERMINAL}", "-E", "XDG_SESSION_TYPE=x11",
                     "-E", "XDG_SESSION_CLASS=user", str(start)], check=True)
+    base.CREATED.append(base.UNIT)
     base.remember_session()
     base.show_terminal(base.HOME_TERMINAL)
 

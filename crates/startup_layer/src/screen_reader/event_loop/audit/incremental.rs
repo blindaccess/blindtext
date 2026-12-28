@@ -311,6 +311,7 @@ mod tests {
                 offset: 0,
             },
             continues_line: false,
+            measure: domain::RunMeasure::default(),
         }))
     }
 

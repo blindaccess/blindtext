@@ -1,11 +1,12 @@
 mod heard_line;
 mod keys;
+mod words;
 
 use std::error::Error;
 use std::fmt::{self, Write as _};
 use std::time::{Duration, Instant};
 
-use domain::{ClassAnnouncement, EchoMode, ObjectId, Preferences, Role, TextFixed};
+use domain::{ClassAnnouncement, EchoMode, ObjectId, Preferences, Role, TextFixed, whole_words};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_speech::ErrorEngineSpeech;
@@ -19,14 +20,12 @@ use super::text_cursor::MASK_CONTROL;
 
 use heard_line::HeardLine;
 use keys::TerminalKeys;
+use words::{CUT_NOTICE_ROOM, Missing, append_words, keep_end, start_of};
 
 const PAUSE_BETWEEN_FRAGMENTS: Duration = Duration::from_millis(45);
 const MINIMUM_PAUSE: Duration = Duration::from_millis(20);
 const MAXIMUM_PAUSE: Duration = Duration::from_millis(85);
 const BURST_LIMIT: Duration = Duration::from_millis(120);
-/// Room that a cut word leaves for the notice that there is more.
-const CUT_NOTICE_ROOM: usize = 32;
-
 type TerminalPhrase = TextFixed<CAPACITY_PHRASE_FOCUS>;
 
 pub(super) struct OutputPending {
@@ -63,8 +62,7 @@ struct Burst {
     limit: Instant,
     phrase: TerminalPhrase,
     full: bool,
-    /// The phrase is only the start of a word that does not fit.
-    cut: bool,
+    missing: Missing,
 }
 
 impl OutputPending {
@@ -111,23 +109,31 @@ impl OutputPending {
             limit: currently + BURST_LIMIT,
             phrase: TerminalPhrase::new_item(),
             full: false,
-            cut: false,
+            missing: Missing::Nothing,
         });
         burst.lengthen(currently, adaptive);
         if !burst.full {
-            burst.full = !append_words(&mut burst.phrase, &mut burst.cut, words, adaptive)?;
+            burst.full = !append_words(&mut burst.phrase, &mut burst.missing, words, adaptive)?;
         }
         Ok(())
     }
 }
 
 impl Burst {
-    // Tell that there is more after a word that was cut.
-    fn mark_cut(&mut self, language: SessionLanguage) -> fmt::Result {
-        if std::mem::take(&mut self.cut) {
-            write!(self.phrase, ". {}", text_cut(language))?;
+    // Tell that there is more than what is said, because a word was cut or left out.
+    fn mark_cut(&mut self, language: SessionLanguage, adaptive: bool) -> fmt::Result {
+        if std::mem::take(&mut self.missing) == Missing::Nothing {
+            return Ok(());
         }
-        Ok(())
+        let room = CAPACITY_PHRASE_FOCUS - CUT_NOTICE_ROOM;
+        if self.phrase.len() > room && adaptive {
+            keep_end(&mut self.phrase, room)?;
+        } else if self.phrase.len() > room {
+            let kept = whole_words(start_of(self.phrase.as_str())).to_owned();
+            self.phrase.clear();
+            self.phrase.write_str(&kept)?;
+        }
+        write!(self.phrase, ". {}", text_cut(language))
     }
 
     fn lengthen(&mut self, currently: Instant, adaptive: bool) {
@@ -262,7 +268,8 @@ impl ReaderLoop {
             return Ok(());
         };
         if !burst.phrase.is_empty() && self.focused_terminal() == Some(burst.accessible_object) {
-            burst.mark_cut(self.voice.language())?;
+            let adaptive = self.announcement.terminal.adaptive;
+            burst.mark_cut(self.voice.language(), adaptive)?;
             self.say_output_terminal(burst.phrase.as_str())?;
         }
         Ok(())
@@ -305,78 +312,6 @@ fn is_terminal(mirror: &Mirror, object: ObjectId) -> bool {
         .is_some_and(|view| view.as_domain().role == Role::Terminal)
 }
 
-// Add the words in order, and tell whether all of them were taken.
-fn append_words<'a>(
-    phrase: &mut TerminalPhrase,
-    cut: &mut bool,
-    words: impl Iterator<Item = &'a str>,
-    adaptive: bool,
-) -> Result<bool, fmt::Error> {
-    for lexical_item in words {
-        if lexical_item.len() > CAPACITY_PHRASE_FOCUS {
-            keep_start(phrase, cut, lexical_item)?;
-        } else if !add_word(phrase, cut, lexical_item, adaptive)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-// Without any other word, keep the start of one that does not fit.
-fn keep_start(phrase: &mut TerminalPhrase, cut: &mut bool, word: &str) -> fmt::Result {
-    if phrase.is_empty() {
-        phrase.write_str(start_of(word))?;
-        *cut = true;
-    }
-    Ok(())
-}
-
-// Add a word that fits, which takes the place of a cut one; a fixed output stops when full.
-fn add_word(
-    phrase: &mut TerminalPhrase,
-    cut: &mut bool,
-    word: &str,
-    adaptive: bool,
-) -> Result<bool, fmt::Error> {
-    if std::mem::take(cut) {
-        phrase.clear();
-    }
-    let space = CAPACITY_PHRASE_FOCUS - word.len();
-    if !phrase.is_empty() && space <= phrase.len() {
-        if !adaptive {
-            return Ok(false);
-        }
-        keep_end(phrase, space.saturating_sub(1))?;
-    }
-    if !phrase.is_empty() {
-        phrase.write_char(' ')?;
-    }
-    phrase.write_str(word)?;
-    Ok(true)
-}
-
-// The start of a long word, up to a whole character.
-fn start_of(word: &str) -> &str {
-    let mut end = word.len().min(CAPACITY_PHRASE_FOCUS - CUT_NOTICE_ROOM);
-    while !word.is_char_boundary(end) {
-        end -= 1;
-    }
-    &word[..end]
-}
-
-fn keep_end(phrase: &mut TerminalPhrase, space: usize) -> fmt::Result {
-    let mut pending_queue = phrase.as_str();
-    while pending_queue.len() > space {
-        pending_queue = pending_queue
-            .split_once(' ')
-            .map_or("", |(_, remainder)| remainder);
-    }
-    let mut new_instance = TerminalPhrase::new_item();
-    new_instance.write_str(pending_queue)?;
-    *phrase = new_instance;
-    Ok(())
-}
-
 #[cfg(test)]
 mod test_suite {
     use super::super::test_events::{declare_old, mirror_with};
@@ -417,7 +352,7 @@ mod test_suite {
         let mut phrase = TerminalPhrase::new_item();
         append_words(
             &mut phrase,
-            &mut false,
+            &mut Missing::Nothing,
             [previous.as_str(), "última", "palabra completa"].into_iter(),
             true,
         )
@@ -435,10 +370,35 @@ mod test_suite {
             let texts = [path.as_str()].into_iter();
             OutputPending::receive(&mut burst, adaptive, object, texts, Instant::now()).unwrap();
             let mut burst = burst.unwrap();
-            burst.mark_cut(SessionLanguage::English).unwrap();
+            burst.mark_cut(SessionLanguage::English, adaptive).unwrap();
             let phrase = burst.phrase.as_str();
             assert!(phrase.starts_with("/ñ/ñ"), "{adaptive}");
             assert!(phrase.ends_with(". There is more text."), "{adaptive}");
+        }
+    }
+
+    // A path that is left out beside other words is told, wherever it is.
+    #[test]
+    fn a_word_left_out_beside_others_is_told() {
+        let path = "/ñ".repeat(CAPACITY_PHRASE_FOCUS);
+        let long = "uno ".repeat(CAPACITY_PHRASE_FOCUS / 4);
+        for adaptive in [true, false] {
+            for (texts, start) in [
+                (["Error", path.as_str()], "Error. Hay más texto."),
+                ([path.as_str(), "error"], "error. Hay más texto."),
+                ([long.as_str(), path.as_str()], "uno uno"),
+            ] {
+                let mut burst = None;
+                let object = ObjectId::new_item(1).unwrap();
+                let words = texts.into_iter();
+                OutputPending::receive(&mut burst, adaptive, object, words, Instant::now())
+                    .unwrap();
+                let mut burst = burst.unwrap();
+                burst.mark_cut(SessionLanguage::Spanish, adaptive).unwrap();
+                let phrase = burst.phrase.as_str();
+                assert!(phrase.starts_with(start), "{adaptive} {phrase}");
+                assert!(phrase.ends_with(". Hay más texto."), "{adaptive} {phrase}");
+            }
         }
     }
 

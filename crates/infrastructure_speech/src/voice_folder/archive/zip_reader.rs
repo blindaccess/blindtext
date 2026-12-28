@@ -55,7 +55,8 @@ impl<'zip> ZipReader<'zip> {
         };
         let (packed, end) = zip.split_at(place);
         let (start, size) = (long(end, 16)?, long(end, 12)?);
-        let list = packed.get(start..).and_then(|list| list.get(..size));
+        // between the list and its end there could be files that neither of them counts
+        let list = packed.get(start..).filter(|list| list.len() == size);
         if short(end, 8)? != short(end, 10)? {
             return Err(damaged());
         }

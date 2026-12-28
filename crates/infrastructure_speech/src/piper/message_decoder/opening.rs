@@ -9,16 +9,20 @@ const SILENCE: f32 = 0.003;
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Opening {
     heard: bool,
+    /// Some sample was not a nought, however soft it was.
+    has_signal: bool,
 }
 
 impl Opening {
-    // What the listener has to hear. A phrase that is all silence keeps its last frame.
+    // What the listener has to hear. A phrase that is all silence keeps its last frame, but one of
+    // only noughts keeps nothing: no voice gives them, so its device has failed.
     pub(super) fn skip<'pcm>(&mut self, pcm: &'pcm [f32], is_last: bool) -> &'pcm [f32] {
         if self.heard {
             return pcm;
         }
         let frames = pcm.chunks(SAMPLES_PER_FRAME);
-        let kept_frame = if is_last {
+        self.has_signal |= pcm.iter().any(|sample| *sample != 0.0);
+        let kept_frame = if is_last && self.has_signal {
             frames.len().saturating_sub(1)
         } else {
             frames.len()
@@ -58,5 +62,19 @@ mod test_suite {
         let kept = Opening::default().skip(&pcm, true).len();
         assert_eq!(kept, SAMPLES_PER_FRAME);
         assert_eq!(Opening::default().skip(&[], true), [0.0_f32; 0]);
+        // the signal may be in the part before the last one
+        let noughts = frames(&[0.0, 0.0]);
+        let mut opening = Opening::default();
+        assert_eq!(opening.skip(&frames(&[0.001]), false), [0.0_f32; 0]);
+        assert_eq!(opening.skip(&noughts, true).len(), SAMPLES_PER_FRAME);
+    }
+
+    // A device that gives only noughts has said nothing, and the phrase is not taken as said.
+    #[test]
+    fn a_phrase_of_noughts_has_no_audio() {
+        let mut opening = Opening::default();
+        for is_last in [false, true] {
+            assert_eq!(opening.skip(&frames(&[0.0, 0.0]), is_last), [0.0_f32; 0]);
+        }
     }
 }

@@ -115,18 +115,19 @@ struct Part<'file> {
 }
 
 impl<'file> Graph<'file> {
-    // The speaker that stays inside, if the voice has them. An input that no operation uses would
-    // give the same voice for every name.
+    // The speaker that stays inside, if the voice has them. Without an input that chooses it, or with
+    // one that no operation uses, every name would give the same voice.
     fn fixed_speaker(
         &self,
         speaker: Option<i64>,
         parts: &[&Part<'_>],
     ) -> Result<Option<i64>, ErrorVoiceGraph> {
         let is_used = parts.iter().any(|part| part.values.contains(SPEAKER));
-        if speaker.is_some() && !is_used {
+        let is_input = self.has_input(SPEAKER);
+        if speaker.is_some() && !(is_used && is_input) {
             return Err(ErrorVoiceGraph::Unsupported);
         }
-        Ok(self.has_input(SPEAKER).then(|| speaker.unwrap_or_default()))
+        Ok(is_input.then(|| speaker.unwrap_or_default()))
     }
 
     // Read the fields that matter and keep the rest of the header as it is.

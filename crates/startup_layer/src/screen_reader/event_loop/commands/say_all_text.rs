@@ -155,7 +155,7 @@ impl ReaderLoop {
         self.phrase.clear();
         let part = write_part(&mut self.phrase, whole, style)?;
         if is_cut || part.len() < text_line.len() {
-            let length = i32::try_from(part.chars().count())?;
+            let length = i32::try_from(self.spoken_text.request.places_of(part))?;
             say.advance(start.saturating_add(length), Some(end_point));
         } else {
             let following = place_after(end_point, spoken_text, granularity);

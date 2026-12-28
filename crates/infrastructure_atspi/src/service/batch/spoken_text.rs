@@ -9,17 +9,16 @@
 use std::time::Instant;
 
 use domain::{ObjectId, TextFixed};
-use infrastructure_dbus::{EndRequest, MessageText};
+use infrastructure_dbus::EndRequest;
 
-use crate::generated::responses::{
-    read_response_org_a11y_atspi_text_get_string_at_offset,
-    read_response_org_a11y_atspi_text_get_text,
-};
 use crate::session::{BatchInFlight, RequestBatch, SessionBus};
 
+mod copying;
 mod query;
 
+use self::copying::copy_text;
 use self::query::QueryText;
+use super::selection_text::walk::width;
 use super::{PATIENT_TIMEOUT, character_attributes::read_position, requests::session_for};
 use crate::service::{ErrorService, ServiceMirror, connections::DirectConnectionId};
 
@@ -74,6 +73,8 @@ pub struct RequestText {
     startup_state: i32,
     /// desplazamiento donde termina.
     end_point: i32,
+    /// The application counts the characters outside the basic plane, such as an emoji, as two.
+    is_wide: bool,
 }
 
 impl RequestText {
@@ -96,7 +97,14 @@ impl RequestText {
             search_query: QueryText::Fragment(0, TextGranularity::Character),
             startup_state: 0,
             end_point: 0,
+            is_wide: false,
         }
+    }
+
+    /// The places that a part of the received text takes in the application.
+    #[must_use]
+    pub fn places_of(&self, text: &str) -> usize {
+        text.chars().map(|it| width(it, self.is_wide)).sum()
     }
 
     /// `true` if the request is still in flight.
@@ -230,6 +238,8 @@ impl ServiceMirror {
         if self.mirror.application_layer(bus).is_none() {
             return Err(crate::mirror::ErrorMirror::ApplicationUnknown.into());
         }
+        // the question before may still hold its place in the connection
+        self.cancel_text(request);
         let straight = self.id_direct(bus);
         let session = session_for(&mut self.bus, &mut self.direct_routes, straight).ok_or(
             crate::session::ErrorSession::WithoutResponse(EndRequest::ClosedState),
@@ -278,7 +288,9 @@ impl ServiceMirror {
                 received.fragment =
                     read_position(message).map(|offset| QueryText::Fragment(offset, granularity));
             } else {
-                received.range_extent = copy_text(message, request.search_query, destination);
+                let copied = copy_text(message, request.search_query, destination);
+                received.range_extent = copied.map(|(range_extent, _)| range_extent);
+                request.is_wide = copied.is_some_and(|(_, is_wide)| is_wide);
             }
         });
         received.expired = matches!(&progress, Ok(progress) if progress.expired_items > 0);
@@ -365,35 +377,4 @@ fn send(
     request.active_state = true;
     request.unanswered = false;
     Ok(())
-}
-
-/// Copies the reply's text into the fixed buffer and returns the range it occupies; `None` if the
-/// reply does not carry a valid text.
-fn copy_text<const N: usize>(
-    correspondence: &MessageText<'_>,
-    search_query: QueryText,
-    destination: &mut TextFixed<N>,
-) -> Option<(i32, i32)> {
-    let mut reader = correspondence.message_body();
-    let (spoken_text, startup_state, end_point) = match search_query {
-        QueryText::AtCaret(_) => return None,
-        QueryText::Fragment(_, _) => {
-            read_response_org_a11y_atspi_text_get_string_at_offset(&mut reader).ok()?
-        }
-        QueryText::CharacterLiteral(offset) => {
-            let (spoken_text,) = read_response_org_a11y_atspi_text_get_text(&mut reader).ok()?;
-            let end_point = offset.saturating_add(i32::from(!spoken_text.is_empty()));
-            (spoken_text, offset, end_point)
-        }
-        QueryText::Whole | QueryText::Between(..) => {
-            let (spoken_text,) = read_response_org_a11y_atspi_text_get_text(&mut reader).ok()?;
-            let start = search_query.start();
-            let length = i32::try_from(spoken_text.chars().count()).ok()?;
-            (spoken_text, start, start.checked_add(length)?)
-        }
-    };
-    destination.clear();
-    // The fixed buffer truncates at a character boundary and marks the truncation.
-    let _ = std::fmt::Write::write_str(destination, spoken_text);
-    Some((startup_state, end_point))
 }

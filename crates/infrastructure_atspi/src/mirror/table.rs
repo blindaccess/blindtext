@@ -5,8 +5,10 @@
 //! bit, and the clock clears bits as it passes and evicts the first slot that was already cleared.
 
 use super::arena::{Arena, MAXIMUM_PATH, TextContent};
+use super::departures::Departures;
 use super::error::ErrorMirror;
 use super::indices::{IndexGlobal, IndexSlots, hash_bytes};
+use super::late_changes::private_until;
 
 pub mod option_flags;
 mod slot_index;
@@ -29,11 +31,12 @@ pub enum Field {
     Relations,
 }
 
-/// What all tables share: the identifier counter and the global index.
+/// What all tables share: the identifier counter, the global index and who went away.
 #[derive(Debug)]
 pub struct Shared {
     pub next_id: u32,
     pub global: IndexGlobal,
+    pub departures: Departures,
 }
 
 /// Counters of a table.
@@ -299,6 +302,7 @@ impl TableApplication {
     /// Removes an object from the table and the indexes. Returns its identifier.
     pub fn remove_from(&mut self, slot_index: u32, shared_value: &mut Shared) -> Option<u32> {
         let id = self.slot_index(slot_index)?.id;
+        self.note_departure(slot_index, shared_value);
         let hash = hash_of_slot(&self.slots, &self.arena, slot_index);
         let Self {
             per_path,
@@ -315,10 +319,21 @@ impl TableApplication {
         Some(id)
     }
 
+    // Remember an object that may be private, because what it said may not have been spoken yet.
+    fn note_departure(&self, slot_index: u32, shared_value: &mut Shared) {
+        if let Some(slot) = self.slot_index(slot_index)
+            && let Some(until) = private_until(slot, &shared_value.departures)
+            && let Some(file_path) = self.arena.bytes(slot.file_path)
+        {
+            shared_value.departures.note(&self.bus, file_path, until);
+        }
+    }
+
     /// Removes all objects from the global index: the application is going away.
     pub fn remove_of_global(&self, shared_value: &mut Shared) {
-        for r in self.slots.iter().filter(|r| r.occupied()) {
-            shared_value.global.remove_from(r.id);
+        for (position, slot) in (0_u32..).zip(&self.slots).filter(|(_, r)| r.occupied()) {
+            self.note_departure(position, shared_value);
+            shared_value.global.remove_from(slot.id);
         }
     }
 
@@ -357,6 +372,7 @@ mod test_suite {
         Shared {
             next_id: 1,
             global: IndexGlobal::new_item(entries).unwrap(),
+            departures: Departures::default(),
         }
     }
 

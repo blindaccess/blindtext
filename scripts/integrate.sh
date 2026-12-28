@@ -45,13 +45,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-# Tell whether the last commit follows this one and only changes versions.
-only_the_version() { # COMMIT
+# Tell whether a commit follows the verified one, only changes versions and says this one.
+only_the_version() { # VERIFIED COMMIT VERSION
   local changed
-  [ "$(git rev-parse HEAD^)" = "$1" ] || return 1
-  changed=$(git diff --name-only "$1" HEAD -- . ':!VERSION' ':!Cargo.toml' ':!Cargo.lock') || return 1
+  [ "$(git rev-parse "$2^")" = "$1" ] || return 1
+  printf '%s\n' "$3" > "$latch/version" && git show "$2:VERSION" > "$latch/version-tag" || return 1
+  cmp -s "$latch/version" "$latch/version-tag" || return 1
+  changed=$(git diff --name-only "$1" "$2" -- . ':!VERSION' ':!Cargo.toml' ':!Cargo.lock') || return 1
   [ -z "$changed" ] || return 1
-  changed=$(git diff -U0 "$1" HEAD -- Cargo.toml Cargo.lock) || return 1
+  changed=$(git diff -U0 "$1" "$2" -- Cargo.toml Cargo.lock) || return 1
   changed=$(sed -E '/^[+-]/!d; /^(---|\+\+\+) /d; /^[+-][[:space:]]*version = "[0-9.]+"/d' <<<"$changed")
   [ -z "$changed" ]
 }
@@ -143,11 +145,13 @@ print(" ".join(sorted({package["version"] for package in json.load(sys.stdin)["p
   coauthor=$(git log -1 --format='%(trailers:key=Co-Authored-By,valueonly)' "$branch" | sed -n 1p)
   if [ -n "$coauthor" ]; then message_body=$'\n\n'"Co-Authored-By: $coauthor"; fi
   git commit -q -m "$version: $details$message_body" -- VERSION Cargo.toml Cargo.lock || exit 1
-  only_the_version "$verified" || {
+  # Somebody may commit at any moment, so from here on the commit has its own name.
+  released=$(git rev-parse HEAD) || exit 1
+  only_the_version "$verified" "$released" "$version" || {
     echo "error: el commit de versión trae otros cambios; no se etiquetó. para deshacerlo: git reset --soft $verified"
     exit 1
   }
-  git tag -a "v$version" -m "build $version" || exit 1
+  git tag -a "v$version" -m "build $version" "$released" || exit 1
   destination=$(git rev-parse "refs/tags/v$version^{commit}") || exit 1
 fi
 advance_main "$destination"

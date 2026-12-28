@@ -3,12 +3,12 @@
 use domain::{ObjectId, StateSet};
 
 use super::attributes::{Attributes, Relations};
+use super::departures::Departures;
 #[cfg(target_os = "linux")]
 use super::document_collection::DocumentCollection;
 use super::error::ErrorMirror;
 use super::indices::IndexGlobal;
 use super::interfaces::Interfaces;
-use super::late_changes::LeftPrivate;
 use super::table::{Field, Shared, StatisticsTable, TableApplication, UNKNOWN, option_flags};
 use super::view::{ApplicationId, ViewObject};
 use super::web_role;
@@ -45,12 +45,8 @@ pub struct Mirror {
     #[cfg(target_os = "linux")]
     pub(super) document_collection: DocumentCollection,
     limits: LimitsMirror,
-    shared_value: Shared,
+    pub(super) shared_value: Shared,
     tables: Vec<Option<TableApplication>>,
-    /// How many questions have been numbered.
-    pub(super) questions: u32,
-    /// The last private objects that went away, by a mark of their place.
-    pub(super) left_private: LeftPrivate,
 }
 
 impl Mirror {
@@ -82,10 +78,9 @@ impl Mirror {
             shared_value: Shared {
                 next_id: 1,
                 global: IndexGlobal::new_item(limits.objects_per_application)?,
+                departures: Departures::default(),
             },
             tables,
-            questions: 0,
-            left_private: LeftPrivate::default(),
         })
     }
 

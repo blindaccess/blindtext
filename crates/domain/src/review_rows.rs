@@ -1,9 +1,11 @@
 //! Orders the visible fragments and keeps the lines that can be traversed.
 
 mod cursor;
+mod measure;
 mod search;
 
 pub use self::cursor::{ReviewBookmark, ReviewCursor, ReviewUnit};
+pub use self::measure::RunMeasure;
 pub use self::search::ReviewSearch;
 
 use std::ops::Range;
@@ -31,6 +33,7 @@ pub struct ReviewFragment<'a> {
     pub window_position: Option<ReviewCoordinates>,
     pub source: ReviewPoint,
     pub continues_line: bool,
+    pub measure: RunMeasure,
 }
 
 #[derive(Default)]
@@ -101,9 +104,9 @@ impl ReviewRows {
         let ends_before = |row: &ReviewRow| {
             let span = row.source.last()?;
             let text = row.text.get(span.bytes.clone())?;
-            let end = span.point.offset.checked_add(text.chars().count())?;
-            // a break is one character or two
-            (span.point.object == caret.object)
+            let end = span.point.offset.checked_add(span.measure.places(text))?;
+            // a break is one character or two, and what follows a cut text is not one
+            (span.point.object == caret.object && !span.measure.is_cut)
                 .then(|| caret.offset.checked_sub(end))
                 .flatten()
                 .filter(|breaks| (1..=2).contains(breaks))
@@ -118,6 +121,7 @@ impl ReviewRows {
             let source = vec![SourceSpan {
                 bytes: 0..0,
                 point: caret,
+                measure: RunMeasure::default(),
             }];
             self.0.insert(index + 1, ReviewRow::new("", source));
         }
@@ -139,6 +143,7 @@ fn line_y(fragment: &ReviewFragment<'_>) -> Option<i32> {
 struct SourceSpan {
     bytes: Range<usize>,
     point: ReviewPoint,
+    measure: RunMeasure,
 }
 
 impl SourceSpan {
@@ -149,13 +154,14 @@ impl SourceSpan {
         if start > end || (start == end && !line.is_empty()) {
             return None;
         }
-        let skipped = text.get(self.bytes.start..start)?.chars().count();
+        let skipped = self.measure.places(text.get(self.bytes.start..start)?);
         Some(Self {
             bytes: start - line.start..end - line.start,
             point: ReviewPoint {
                 object: self.point.object,
                 offset: self.point.offset.checked_add(skipped)?,
             },
+            measure: self.measure,
         })
     }
 }
@@ -197,6 +203,7 @@ fn join_band(band: &[ReviewFragment<'_>]) -> (String, Vec<SourceSpan>) {
         spans.push(SourceSpan {
             bytes: start..text.len(),
             point: fragment.source,
+            measure: fragment.measure,
         });
     }
     (text, spans)
@@ -206,7 +213,7 @@ fn join_band(band: &[ReviewFragment<'_>]) -> (String, Vec<SourceSpan>) {
 mod tests {
     use super::{
         ObjectId, ReviewCoordinates, ReviewCursor, ReviewFragment, ReviewPoint, ReviewRows,
-        ReviewUnit,
+        ReviewUnit, RunMeasure,
     };
 
     // Creates a provider position for the review tests.
@@ -228,6 +235,7 @@ mod tests {
             window_position: position.map(|(x, y)| ReviewCoordinates { x, y }),
             source,
             continues_line: false,
+            measure: RunMeasure::default(),
         }
     }
 
@@ -265,6 +273,36 @@ mod tests {
             if opens {
                 assert_eq!(cursor.read(&rows, ReviewUnit::Line), Some(""));
                 assert_eq!(cursor.source_position(&rows), Some(point(1, offset)));
+            }
+        }
+    }
+
+    // What follows a line that was read in part is more text, and not an empty line.
+    #[test]
+    fn a_cut_line_does_not_open_another_one() {
+        for (is_cut, opens) in [(true, false), (false, true)] {
+            for caret in [5, 6] {
+                let mut line = fragment("hola", None, point(1, 0));
+                line.measure.is_cut = is_cut;
+                let mut rows = ReviewRows::from_fragments([line]);
+                rows.open_line_at(point(1, caret));
+                assert_eq!(rows.get(1).is_some(), opens, "{caret}");
+            }
+        }
+    }
+
+    // The caret of the application and the one of the review are on the same letter after an emoji.
+    #[test]
+    fn a_caret_after_an_emoji_is_on_its_letter() {
+        for (is_wide, places) in [(false, [1, 2]), (true, [2, 3])] {
+            let mut line = fragment("🦀ab", None, point(1, 0));
+            line.measure.is_wide = is_wide;
+            let rows = ReviewRows::from_fragments([line]);
+            let mut cursor = ReviewCursor::default();
+            for (place, letter) in places.into_iter().zip(["a", "b"]) {
+                assert!(cursor.locate_source(&rows, point(1, place)));
+                assert_eq!(cursor.read(&rows, ReviewUnit::Character), Some(letter));
+                assert_eq!(cursor.source_position(&rows), Some(point(1, place)));
             }
         }
     }

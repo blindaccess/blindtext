@@ -40,6 +40,8 @@ pub(in super::super) enum Scope {
     Choice(ObjectId),
     /// A window without a focus, until something takes it.
     Window(ObjectId),
+    /// That nobody knows what has the focus, until something takes it.
+    UnknownFocus,
     /// The switcher of the desktop, while it is open.
     Switcher,
     /// A notice of the reader about itself, which is said only once. No key silences it.
@@ -161,6 +163,7 @@ impl UnsaidAnnouncements {
             (
                 Scope::Anywhere
                 | Scope::Window(_)
+                | Scope::UnknownFocus
                 | Scope::Switcher
                 | Scope::Reader
                 | Scope::Keyboard,
@@ -193,6 +196,11 @@ impl UnsaidAnnouncements {
     pub(in super::super) fn leave_windows(&mut self, is_in_front: impl Fn(ObjectId) -> bool) {
         self.waiting
             .retain(|unsaid| !matches!(unsaid.scope, Scope::Window(id) if !is_in_front(id)));
+    }
+
+    // Tell whether something waits in a place, so that what comes later goes after it.
+    pub(in super::super) fn waits_in(&self, scope: Scope) -> bool {
+        self.waiting.iter().any(|unsaid| unsaid.scope == scope)
     }
 
     pub(in super::super) fn leave_all(&mut self) {

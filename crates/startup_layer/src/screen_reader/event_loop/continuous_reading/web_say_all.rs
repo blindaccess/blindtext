@@ -329,6 +329,7 @@ mod tests {
                 offset: 0,
             },
             continues_line: false,
+            measure: domain::RunMeasure::default(),
         });
         WebReadingRows {
             rows: ReviewRows::from_document_fragments(fragments),

@@ -7,7 +7,7 @@ use domain::{ChangeSelectionText, ObjectId};
 use infrastructure_atspi::service::{QuerySelectionText, SelectionStartError};
 
 use super::super::ReaderLoop;
-use super::SelectionText;
+use super::{Notice, SelectionText};
 
 /// The wait before asking again for a range that came empty, doubled each time.
 const FIRST_RETRY: Duration = Duration::from_millis(3);
@@ -22,6 +22,8 @@ pub(super) struct Pending {
     pub document_value: Option<ObjectId>,
     /// Times that the application answered without the change that it had told.
     pub attempts: u8,
+    /// The application said that something is selected, although its range has not come.
+    pub is_selected: bool,
 }
 
 impl Pending {
@@ -32,6 +34,15 @@ impl Pending {
             change_event: None,
             document_value: None,
             attempts,
+            is_selected: false,
+        }
+    }
+
+    // The question about the range of a selection that is known to be there.
+    pub(super) const fn of_range(self) -> Self {
+        Self {
+            is_selected: true,
+            ..self
         }
     }
 
@@ -76,9 +87,17 @@ impl SelectionText {
     // Thunderbird tells a new selection and answers `0 0` for its range during a millisecond.
     pub(super) fn ask_again(&mut self, failed: Pending, now: Instant) {
         if failed.change_event.is_none() && failed.attempts < MAXIMUM_ATTEMPTS {
-            let next = Pending::in_focus(failed.hour, failed.attempts + 1);
+            let next = Pending {
+                is_selected: failed.is_selected,
+                ..Pending::in_focus(failed.hour, failed.attempts + 1)
+            };
             self.again = Some((now + FIRST_RETRY * (1 << failed.attempts), next));
         }
+    }
+
+    // Tell whether a selection that the user made will not be read, because nothing asks it again.
+    fn is_left_unread(&self, failed: Pending) -> bool {
+        self.is_told && failed.is_selected && failed.change_event.is_none() && self.again.is_none()
     }
 
     // The answer is the same as before. If a change was told, the application is not ready yet:
@@ -125,6 +144,9 @@ impl ReaderLoop {
             self.request_selection_in_focus(pending.hour);
         } else {
             selection.ask_again(pending, Instant::now());
+            if selection.is_left_unread(pending) {
+                return self.say_selection(pending.hour, Notice::Unread);
+            }
         }
         self.say_selection_read(pending)
     }
@@ -247,6 +269,26 @@ mod test_suite {
             .with_change(domain::ChangeSelectionText::entre(None, Some(range)));
         selection.ask_again(pending, now);
         assert!(selection.deadline().is_none());
+    }
+
+    // A selection that is there and whose range never comes is told once, and not left in silence.
+    #[test]
+    fn a_selection_without_a_range_is_told_in_the_end() {
+        let now = Instant::now();
+        for (is_told, is_selected) in [(true, true), (true, false), (false, true)] {
+            let mut selection = SelectionText::new_instance();
+            selection.is_told = is_told;
+            let mut pending = Pending::in_focus(now, 0);
+            pending.is_selected = is_selected;
+            for _ in 0..MAXIMUM_ATTEMPTS {
+                selection.ask_again(pending, now);
+                assert!(!selection.is_left_unread(pending));
+                pending = selection.again.take().unwrap().1;
+            }
+            selection.ask_again(pending, now);
+            let is_left = is_told && is_selected;
+            assert_eq!(selection.is_left_unread(pending), is_left);
+        }
     }
 
     // The question is repeated only after a change that was told, and not for ever.

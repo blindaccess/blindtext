@@ -52,6 +52,9 @@ impl MessagePcm {
     }
 }
 
+/// Failures in a row that can wait while a notice looks for the audio behind them.
+const MAXIMUM_FAILURES: usize = 8;
+
 #[derive(Default)]
 struct ConsumptionPcm {
     samples: AtomicU64,
@@ -137,6 +140,8 @@ pub(super) struct ReaderPcm {
     /// The order of the messages that are arriving.
     order: u64,
     current_item: Option<MessagePcm>,
+    /// Failures that came before the next audio, which are still to be told.
+    failures: Vec<MessagePcm>,
     desde: usize,
     startup_state: Option<u64>,
     separate: bool,
@@ -147,7 +152,7 @@ pub(super) struct ReaderPcm {
 impl ReaderPcm {
     /// Includes the frame removed halfway and, until drained, the frames of an old generation.
     pub(super) fn has_pending_items(&self) -> bool {
-        self.current_item.is_some() || self.ring.there_is_pending()
+        self.current_item.is_some() || !self.failures.is_empty() || self.ring.there_is_pending()
     }
 
     pub(super) fn writer_wait(&self) -> bool {
@@ -163,10 +168,32 @@ impl ReaderPcm {
         self.search_current(current_state);
     }
 
-    /// The order whose audio comes next, if there is any.
+    /// The order whose audio comes next, if there is any. A failure before it has no sound, so it does
+    /// not take its place.
     pub(super) fn front_order(&mut self, current_state: MarkGeneration) -> Option<u64> {
         self.search_current(current_state);
+        while self.failures.len() < MAXIMUM_FAILURES
+            && let Some(failure) = self
+                .current_item
+                .take_if(|message| matches!(message, MessagePcm::Failure { .. }))
+        {
+            self.failures.push(failure);
+            self.search_current(current_state);
+        }
         self.current_item.is_some().then_some(self.order)
+    }
+
+    // The first failure that waited, if nothing has cut it.
+    fn take_failure(&mut self, current_state: MarkGeneration) -> Option<ErrorPiperEngine> {
+        self.failures
+            .retain(|failure| failure.mark() == current_state);
+        if self.failures.is_empty() {
+            return None;
+        }
+        match self.failures.remove(0) {
+            MessagePcm::Failure { error, .. } => Some(error),
+            MessagePcm::ProcessingBlock(_) => None,
+        }
     }
 
     pub(super) fn separate_commands(&mut self, separate: bool) {
@@ -178,6 +205,9 @@ impl ReaderPcm {
         destination: &mut [f32],
         current_state: MarkGeneration,
     ) -> Result<usize, ErrorPiperEngine> {
+        if let Some(error) = self.take_failure(current_state) {
+            return Err(error);
+        }
         let mut copied_items = 0;
         while copied_items < destination.len() {
             self.search_current(current_state);
@@ -292,6 +322,7 @@ pub(super) fn create_pcm() -> Result<(WriterPcm, ReaderPcm), ErrorCreationRing> 
             replaced: Arc::default(),
             order: 0,
             current_item: None,
+            failures: Vec::with_capacity(MAXIMUM_FAILURES),
             desde: 0,
             startup_state: None,
             separate: false,

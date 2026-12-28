@@ -38,6 +38,7 @@ Si a una voz le falta algo, el lector te lo dice y sigue con la que tenías.
 Desinstalación
 
 En esta misma carpeta, escribí: ./desinstalar.sh
+Un archivo del programa que hayas cambiado queda donde está, y el desinstalador lo dice.
 
 Devuelve Orca como estaba y, cuando Orca ya habla, frena blindtext y borra el programa y el servicio.
 Si Orca no puede volver, no desinstala nada, para que no te quedes sin voz. Para desinstalar igual: ./desinstalar.sh --forzar

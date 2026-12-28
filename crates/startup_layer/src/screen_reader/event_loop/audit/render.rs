@@ -20,7 +20,7 @@ use super::{AuditResponse, ReaderLoop, ReviewAction, ReviewFlat, action};
 const CAPACITY_CONTEXT: usize = CAPACITY_TEXT / 2;
 
 /// The end of the reviewed unit that is still to be said.
-pub(super) struct RestOfUnit {
+pub(in super::super) struct RestOfUnit {
     unit: ReviewUnit,
     bytes: usize,
     cause: u32,
@@ -96,7 +96,7 @@ impl ReaderLoop {
         self.voice.cut_off()?;
         self.arm_capital_tone(letter);
         self.say_after_cut(response.cause())?;
-        self.say_rest_of_unit(RestOfUnit {
+        self.say_rest_after_answer(RestOfUnit {
             unit: action.unit,
             bytes: left_out,
             cause: response.cause(),
@@ -150,6 +150,18 @@ impl ReaderLoop {
             left_out = line.len() - write_part(&mut self.phrase, line, (language, false))?.len();
         }
         Ok((action::single_character(text, unit), left_out))
+    }
+
+    // Say the end of a unit, or leave it with its start if the voice had no room for that one.
+    pub(in super::super) fn say_rest_after_answer(
+        &mut self,
+        rest: RestOfUnit,
+    ) -> Result<(), Box<dyn Error>> {
+        if let Some(start) = &mut self.announcement.refused {
+            start.rest = Some(rest);
+            return Ok(());
+        }
+        self.say_rest_of_unit(rest)
     }
 
     // Queue the end of the unit that did not fit in the phrases before. What the voice has no room

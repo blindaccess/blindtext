@@ -172,12 +172,17 @@ impl ServiceMirror {
         request.answers += u32::from(request.place() != before);
         let is_finished = matches!(request.stage, Stage::End);
         if is_finished {
-            let bus = request.bus;
-            request.join_cells(|question, path| {
-                self.mirror.took_private_role(question, bus.as_str(), path)
-            });
+            self.join_public_cells(request);
         }
         is_finished
+    }
+
+    /// Leaves in the text of a row that was read only the cells that are still public.
+    pub fn join_public_cells(&self, request: &mut RequestTableRow) {
+        let bus = request.bus;
+        request.join_cells(|question, path| {
+            self.mirror.took_private_role(question, bus.as_str(), path)
+        });
     }
 
     // Bounds the row and requests the first cell.

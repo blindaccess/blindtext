@@ -70,12 +70,12 @@ pub fn incomplete(name: &str, lack: VoiceLack<'_>, language: SessionLanguage) ->
         }
         (SessionLanguage::Spanish, VoiceLack::Name) => {
             format!(
-                "El nombre del archivo de la voz {name} no sirve. Ponele uno de hasta 63 letras."
+                "El nombre de la voz {name} es muy largo, o es el de un motor. Si es de Piper, ponele a sus archivos uno más corto."
             )
         }
         (SessionLanguage::English, VoiceLack::Name) => {
             format!(
-                "The file name of the voice {name} cannot be used. Give it one of up to 63 letters."
+                "The name of the voice {name} is too long, or is the one of an engine. If it is of Piper, give its files a shorter one."
             )
         }
         (SessionLanguage::English, VoiceLack::File(file)) => {
@@ -91,6 +91,15 @@ pub fn incomplete(name: &str, lack: VoiceLack<'_>, language: SessionLanguage) ->
             format!("The voice {name} is of a kind that the reader does not know.")
         }
     }
+}
+
+/// Said when eSpeak did not take a setting and goes on with the one that it had.
+#[must_use]
+pub const fn setting_lost(language: SessionLanguage) -> &'static str {
+    language.text(
+        "No se pudo aplicar la velocidad elegida.",
+        "The chosen speed could not be applied.",
+    )
 }
 
 /// Said when there is nothing to change to.

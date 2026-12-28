@@ -183,6 +183,15 @@ The last readings added these:
 - After lost events of a keyboard, a key whose release is still in the queue is down until then.
 - The desktop that the reader serves has to be known. Without an answer, a text console is not taken.
 - A check of the machine keeps its log and its evidence in the folder of its own run.
+- What was private when its text was asked is not told later, although the object is public again or is gone.
+- A notice that was confirmed is told, with general words if its text never comes.
+- Offsets are counted as each toolkit counts them, also after an emoji.
+- A text that was cut says so, wherever it was cut.
+- A line without sound ends as any other one, so that nothing waits for it.
+- An installer notes a file before it puts it in its place, and a file of the user in that place is copied first.
+- A library that two packages use is noted by both, and it goes away with the last one.
+- A question that failed is not the answer «there is nothing».
+- A tag names the commit that was checked, and not the last one of the branch.
 
 ## Why
 

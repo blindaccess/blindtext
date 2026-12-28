@@ -3,11 +3,21 @@
 use std::error::Error;
 use std::time::Instant;
 
-use super::{Disambiguation, MAXIMUM_CHARACTERS, Notice, Pending, disambiguation::typed_through};
+use super::{Disambiguation, MAXIMUM_CHARACTERS, Pending, disambiguation::typed_through};
 use domain::{ChangeSelectionText, ObjectId};
 use infrastructure_atspi::service::{QuerySelectionText, SelectionDifference};
 
 use super::super::ReaderLoop;
+
+/// What is said of a change of the selection.
+#[derive(Clone, Copy)]
+pub(super) enum Notice {
+    Change(ChangeSelectionText),
+    Fragments(u32),
+    DocumentText(u32),
+    /// Something was selected, and the application does not give what.
+    Unread,
+}
 
 impl ReaderLoop {
     // The selection of a deleted text is gone, also when the new one comes in a later batch.

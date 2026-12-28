@@ -101,13 +101,18 @@ is_updating=0
 is_loaded=0
 is_kept=0
 
+# Tell whether something has a name, also a link that leads nowhere.
+is_there() {
+  [ -e "$1" ] || [ -L "$1" ]
+}
+
 # Leave each file as it was before, or without it. A copy that cannot go back to its place stays.
 restore_files() {
   is_updating=0
-  for file_item in "$destination_binary" "$destination_unit"; do
-    if [ ! -e "$file_item.old.$suffix" ]; then
+  for file_item in "$destination_binary" "$destination_unit" "$installed_files"; do
+    if ! is_there "$file_item.old.$suffix"; then
       rm -f -- "$file_item" || is_kept=1
-    elif ! mv -f -- "$file_item.old.$suffix" "$file_item"; then
+    elif ! mv -fT -- "$file_item.old.$suffix" "$file_item"; then
       is_kept=1
       echo "error: no se pudo devolver $file_item; el de antes quedó en $file_item.old.$suffix" >&2
     fi
@@ -127,7 +132,8 @@ clean_up() {
   trap '' HUP INT TERM
   [ "$is_updating" -eq 0 ] || restore_files "la actualización no terminó"
   rm -f -- "$destination_binary.new.$suffix" "$destination_unit.new.$suffix" "$installed_files.new.$suffix"
-  [ "$is_kept" -eq 1 ] || rm -f -- "$destination_binary.old.$suffix" "$destination_unit.old.$suffix"
+  [ "$is_kept" -eq 1 ] ||
+    rm -f -- "$destination_binary.old.$suffix" "$destination_unit.old.$suffix" "$installed_files.old.$suffix"
 }
 
 # Go back at once. A signal in the middle would take the copies for already used.
@@ -140,20 +146,23 @@ trap clean_up EXIT
 trap 'exit 143' HUP INT TERM
 install -m 755 "$binary" "$destination_binary.new.$suffix" || exit 1
 install -m 644 "$unit" "$destination_unit.new.$suffix" || exit 1
+# Without its record the uninstaller would not know the files, so it is ready before them.
+: >"$installed_files.new.$suffix" || exit 1
 for file_item in "$destination_binary" "$destination_unit"; do
-  [ ! -e "$file_item" ] || cp -p -- "$file_item" "$file_item.old.$suffix" || exit 1
+  sum=$(sha256sum <"$file_item.new.$suffix") || exit 1
+  printf '%s  %s\n' "${sum%% *}" "$file_item" >>"$installed_files.new.$suffix" || exit 1
+done
+for file_item in "$destination_binary" "$destination_unit" "$installed_files"; do
+  ! is_there "$file_item" || cp -P -p -- "$file_item" "$file_item.old.$suffix" || exit 1
 done
 
 is_updating=1
-mv -f -- "$destination_binary.new.$suffix" "$destination_binary" || give_up "no se pudo copiar el lector"
-mv -f -- "$destination_unit.new.$suffix" "$destination_unit" || give_up "no se pudo copiar la unidad"
+mv -fT -- "$destination_binary.new.$suffix" "$destination_binary" || give_up "no se pudo copiar el lector"
+mv -fT -- "$destination_unit.new.$suffix" "$destination_unit" || give_up "no se pudo copiar la unidad"
+mv -fT -- "$installed_files.new.$suffix" "$installed_files" || give_up "no se pudo anotar qué archivos se instalaron"
 administrator daemon-reload || give_up "no hay gestor de sesión de systemd para el usuario"
 is_loaded=1
 administrator enable --now blindtext.service || give_up "el servicio no se pudo habilitar"
 is_updating=0
-# The record of one file alone would let the uninstaller remove both.
-sha256sum -- "$destination_binary" "$destination_unit" >"$installed_files.new.$suffix" &&
-  mv -f -- "$installed_files.new.$suffix" "$installed_files" ||
-  echo "aviso: no se pudo anotar qué archivos son de este instalador" >&2
 echo "listo: blindtext.service habilitado y andando; el binario quedó en $destination_binary"
 echo "para desinstalarlo: scripts/install-service.sh --desinstalar"

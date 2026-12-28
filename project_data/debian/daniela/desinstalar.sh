@@ -1,23 +1,22 @@
 #!/bin/sh
 # Removes the Daniela voice and leaves blindtext with eSpeak. Touches nothing else.
 set -u
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
+# shellcheck source=../recorded-files.sh
+. "$here/recorded-files.sh" || exit 1
 blindtext="$HOME/.local/bin/blindtext"
+record="$HOME/.config/blindtext/daniela-files"
+voice_record="$HOME/.config/blindtext/voice-files"
 # Note a step that did not end, and go on with the others.
 status=0
 leave_pending() {
   echo "$1"
   status=1
 }
-# Remove files, or with -r the folders of the installer, and check that they are gone. A folder in
-# the place of a file is not of the installer.
+# Remove files and check that they are gone. A folder in the place of one is not of the installer.
 remove() {
-  recursive=
-  if [ "$1" = -r ]; then
-    recursive=-r
-    shift
-  fi
   for path in "$@"; do
-    rm -f $recursive -- "$path"
+    rm -f -- "$path"
     if [ -e "$path" ] || [ -L "$path" ]; then leave_pending "No pude borrar $path."; fi
   done
 }
@@ -31,33 +30,10 @@ if [ -x "$blindtext" ]; then
   "$blindtext" config set voice espeak >/dev/null || leave_pending "No se pudo volver la preferencia a eSpeak."
   "$blindtext" config set daniela-device cpu >/dev/null || leave_pending "No se pudo volver el dispositivo de Daniela al procesador."
 fi
-# The package of the reader notes this library when it brings it for the other voices of Piper. Then it is of
-# that package from now on, with the bytes that it has.
-runtime="$HOME/.local/lib/blindtext/libonnxruntime.so"
-voice_record="$HOME/.config/blindtext/voice-files"
-shared=1
-if [ -e "$voice_record" ]; then
-  grep -qF -- "  $runtime" "$voice_record"
-  shared=$?
-fi
-case "$shared" in
-  0)
-    if [ -f "$runtime" ] && sum=$(sha256sum <"$runtime"); then
-      printf '%s  %s\n' "${sum%% *}" "$runtime" >>"$voice_record"
-    fi
-    ;;
-  1) remove "$runtime" ;;
-  # without knowing it, the other voices keep it
-  *) leave_pending "No pude leer $voice_record, así que dejé la biblioteca de las voces." ;;
-esac
-# Remove the check that repeats the measurement and its tools.
-systemctl --user disable --quiet blindtext-voice-check.service 2>/dev/null
-remove "$HOME/.config/systemd/user/blindtext-voice-check.service"
-remove -r "$HOME/.local/lib/blindtext/daniela"
-# Remove the OpenVINO plugin, which only Daniela uses.
-remove -r "$HOME/.local/lib/blindtext/openvino"
-rmdir "$HOME/.local/lib/blindtext" 2>/dev/null
-# Remove the installed voice and active profile using the installer's path rules.
+# Every file that the installer leaves, in the paths that it uses.
+library="$HOME/.local/lib/blindtext"
+runtime="$library/libonnxruntime.so"
+unit="$HOME/.config/systemd/user/blindtext-voice-check.service"
 case "${XDG_DATA_HOME:-}" in
   /*) project_data=$XDG_DATA_HOME ;;
   *) project_data=$HOME/.local/share ;;
@@ -67,12 +43,68 @@ case "${XDG_STATE_HOME:-}" in
   *) state_directory=$HOME/.local/state ;;
 esac
 voice="$project_data/blindtext/voces/es_AR-daniela-high"
-remove "$voice/transmision/es_AR-daniela-high.encoder.onnx" "$voice/transmision/es_AR-daniela-high.decoder.onnx"
-# A whole model of the user also needs this file.
-[ -e "$voice/es_AR-daniela-high.onnx" ] || remove "$voice/es_AR-daniela-high.onnx.json"
-rmdir -- "$voice/transmision" "$voice" 2>/dev/null
-remove "$state_directory/blindtext/voices/es_AR-daniela-high/hardware_profile.toml" \
-  "$state_directory/blindtext/voices/es_AR-daniela-high/measured.toml"
+state_directory="$state_directory/blindtext/voices/es_AR-daniela-high"
+tools="choose-daniela-device.py hardware_profile.py install-voice-files.py measure-piper-profile.py
+  openvino_devices.py piper_benchmark piper_profile_metadata.py sample_statistics.py summarize-piper-benchmark.py"
+
+# The installations from before left no record, so what is there with those names is theirs.
+adopt_files() {
+  [ ! -e "$record" ] || return 0
+  mkdir -p -- "${record%/*}" && : >"$record.new" || return 1
+  for tool in $tools; do
+    adopt_file "$library/daniela/$tool" || return 1
+  done
+  for path in "$runtime" "$unit" "$voice/es_AR-daniela-high.onnx.json" \
+    "$voice/transmision/es_AR-daniela-high.encoder.onnx" "$voice/transmision/es_AR-daniela-high.decoder.onnx"; do
+    adopt_file "$path" || return 1
+  done
+  mv -f -- "$record.new" "$record"
+}
+
+adopt_file() { # FILE
+  [ -f "$1" ] && [ ! -L "$1" ] || return 0
+  record_line "$1" "$1" >>"$record.new"
+}
+
+# The package of the reader notes the library when the other voices of Piper use it. Then it stays, and it is of
+# that package from now on, unless the user has put another one.
+keep_library() {
+  [ -e "$voice_record" ] || return 0
+  shared=0
+  grep -qF -- "  $runtime" "$voice_record" || shared=$?
+  [ "$shared" -le 1 ] || return 1
+  [ "$shared" -eq 0 ] || return 0
+  printf -- '-  %s\n' "$runtime" >>"$record.kept" || return 1
+  is_recorded "$record" "$runtime"
+  case $? in
+    0) record_line "$runtime" "$runtime" >>"$voice_record" ;;
+    1) ;;
+    *) return 1 ;;
+  esac
+}
+
+# Remove what is as it was installed. A whole model of the user also needs the file with its data.
+remove_files() {
+  adopt_files && : >"$record.kept" && keep_library || return 1
+  [ ! -e "$voice/es_AR-daniela-high.onnx" ] ||
+    printf -- '-  %s\n' "$voice/es_AR-daniela-high.onnx.json" >>"$record.kept" || return 1
+  remove_recorded "$record" "$record.kept" && rm -f -- "$record"
+}
+
+systemctl --user disable --quiet blindtext-voice-check.service 2>/dev/null
+remove_files || leave_pending "No pude quitar todos los archivos de Daniela."
+rm -f -- "$record.kept" "$record.new"
+# Remove the OpenVINO plugin, which only Daniela uses, file by file.
+for name in cache.json libhwloc.so.15 libonnxruntime_providers_openvino_plugin.so libopenvino.so.2651 \
+  libopenvino_auto_batch_plugin.so libopenvino_auto_plugin.so libopenvino_hetero_plugin.so \
+  libopenvino_intel_cpu_plugin.so libopenvino_intel_gpu_plugin.so libopenvino_intel_npu_plugin.so \
+  libopenvino_ir_frontend.so.2651 libopenvino_onnx_frontend.so.2651 libtbb.so.12 libtbbbind_2_5.so.3 \
+  libtbbmalloc.so.2 libtbbmalloc_proxy.so.2 third-party-programs.txt; do
+  remove "$library/openvino/$name"
+done
+remove "$state_directory/hardware_profile.toml" "$state_directory/measured.toml"
+# A folder with something of the user stays.
+rmdir -- "$library/daniela" "$library/openvino" "$library" "$voice/transmision" "$voice" 2>/dev/null
 if [ "$was_wanted" -eq 1 ]; then
   echo "Reiniciando el lector."
   systemctl --user reset-failed blindtext 2>/dev/null

@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "application_layer"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "domain",
  "messages",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "architecture_tests"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "serde_json",
 ]
@@ -234,7 +234,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "concurrency"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "proptest",
 ]
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "domain"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "proptest",
  "thiserror",
@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "end_to_end_tests"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "application_layer",
  "concurrency",
@@ -314,7 +314,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "ffi_alsa"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "libloading",
  "thiserror",
@@ -322,11 +322,11 @@ dependencies = [
 
 [[package]]
 name = "ffi_brlapi"
-version = "1.8.16"
+version = "1.8.18"
 
 [[package]]
 name = "ffi_espeak"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "libc",
  "libloading",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "ffi_linux"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "libc",
  "rustix",
@@ -343,11 +343,11 @@ dependencies = [
 
 [[package]]
 name = "ffi_louis"
-version = "1.8.16"
+version = "1.8.18"
 
 [[package]]
 name = "ffi_onnxruntime"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "libc",
  "libloading",
@@ -356,11 +356,11 @@ dependencies = [
 
 [[package]]
 name = "ffi_openvino"
-version = "1.8.16"
+version = "1.8.18"
 
 [[package]]
 name = "ffi_pipewire"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "cc",
  "libloading",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "ffi_rhvoice"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "libloading",
  "thiserror",
@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "ffi_rubberband"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "libloading",
  "thiserror",
@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "ffi_xkbcommon"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "libloading",
  "thiserror",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_acceleration"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "ffi_linux",
  "ffi_onnxruntime",
@@ -485,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_atspi"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "concurrency",
  "domain",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_audio"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "application_layer",
  "concurrency",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_braille"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "ffi_brlapi",
  "ffi_louis",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_config"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "domain",
  "ffi_linux",
@@ -530,14 +530,14 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_console"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "ffi_linux",
 ]
 
 [[package]]
 name = "infrastructure_dbus"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "concurrency",
  "ffi_linux",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_input"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "application_layer",
  "domain",
@@ -561,11 +561,11 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_math"
-version = "1.8.16"
+version = "1.8.18"
 
 [[package]]
 name = "infrastructure_speech"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "application_layer",
  "concurrency",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_system"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "application_layer",
  "domain",
@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_wayland"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "application_layer",
  "concurrency",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "interface_generator"
-version = "1.8.16"
+version = "1.8.18"
 
 [[package]]
 name = "is_terminal_polyfill"
@@ -636,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "keyboard_capture"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "ffi_linux",
  "rustix",
@@ -644,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "latency_benchmark"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "concurrency",
  "ffi_linux",
@@ -689,7 +689,7 @@ dependencies = [
 
 [[package]]
 name = "messages"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "domain",
  "unicode-segmentation",
@@ -743,7 +743,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "presentation"
-version = "1.8.16"
+version = "1.8.18"
 
 [[package]]
 name = "proc-macro-crate"
@@ -934,7 +934,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "startup_layer"
-version = "1.8.16"
+version = "1.8.18"
 dependencies = [
  "application_layer",
  "clap",

@@ -113,13 +113,15 @@ def password_gtk(session: Session) -> None:
     refuse_secret(session.texts())
 
 
-# No phrase has the letters of the secret, together nor apart, whatever is between them.
+# No phrase has the letters of the secret, together nor apart, whatever is between them. Neither do
+# several phrases, one letter in each.
 def refuse_secret(said: list[str]) -> None:
+    words = re.findall(r"[^\W_]+", " ".join(said).lower())
+    letters = "".join(word for word in words if len(word) == 1)
+    require("ab" not in letters, f"the secret was spelled in several phrases: {said}")
     for text in said:
         words = re.findall(r"[^\W_]+", text.lower())
         require(not {"ab", "abc", "bc"} & set(words), f"the secret was said: {text!r}")
-        spelled = "".join(word for word in words if len(word) == 1)
-        require("ab" not in spelled, f"the secret was spelled: {text!r}")
 
 
 # The caret of Writer goes to the next cell with Tab and comes back with Shift+Tab.

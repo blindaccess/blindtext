@@ -127,7 +127,8 @@ impl ReaderLoop {
         };
         let (cause, annotated) = if with_focus {
             let annotated = self.add_to_focus()?;
-            self.keep_change_of_state(annotated || invalidated);
+            // the question about the error does not say again that the value is wrong
+            self.keep_change_of_state(annotated);
             (self.two_times.current_cause(), annotated)
         } else {
             let filtered = self.indicator.now_ns();

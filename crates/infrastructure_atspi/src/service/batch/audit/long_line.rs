@@ -4,11 +4,13 @@
 //! ends in a whole word and is a line of its own, so nothing of it is lost.
 
 use std::fmt::Write as _;
+use std::time::Instant;
 
 use domain::{RangeText, TextFixed, whole_words};
 
+use super::super::selection_text::walk::{counts_in_utf16, width};
 use super::protocol::Container;
-use super::{FragmentReview, MAXIMUM_DOCUMENT_FRAGMENTS, RequestReview, StateText, Step};
+use super::{FragmentReview, MAXIMUM_DOCUMENT_FRAGMENTS, RequestReview, StateText, Step, TIMEOUT};
 use crate::input_event::ReferenceObject;
 use crate::review_content::BYTES_FRAGMENT;
 use crate::service::{ErrorService, ServiceMirror};
@@ -19,10 +21,13 @@ const PART_BYTES: usize = 400;
 impl RequestReview {
     // Keep what came of the rest of a line, and go on after it.
     pub(super) fn save_part(&mut self, view: Container, rest: RangeText, text: &str) {
+        let asked = rest.sequence_length().min(PART_BYTES);
+        let is_wide = counts_in_utf16(text, asked);
+        let places = |text: &str| text.chars().map(|it| width(it, is_wide)).sum::<usize>();
         let text = &text[..text.floor_char_boundary(PART_BYTES)];
-        let is_whole = text.chars().count() >= rest.sequence_length();
+        let is_whole = places(text) >= rest.sequence_length();
         let kept = if is_whole { text } else { whole_words(text) };
-        let end = rest.startup_state() + kept.chars().count();
+        let end = rest.startup_state() + places(kept);
         let (Ok(range_extent), Ok(remaining)) = (
             RangeText::new_item(rest.startup_state(), end, rest.end_point()),
             RangeText::new_item(end, rest.end_point(), rest.end_point()),
@@ -71,7 +76,11 @@ impl ServiceMirror {
         let mut text = TextFixed::<BYTES_FRAGMENT>::new_item();
         match self.advance_text(&mut request.text_line, &mut text)? {
             StateText::InProgress => {}
-            StateText::Completed => request.save_part(view, rest, text.as_str()),
+            StateText::Completed => {
+                request.save_part(view, rest, text.as_str());
+                // a long line has as long as it needs while its parts go on coming
+                request.upper_bound = Instant::now() + TIMEOUT;
+            }
             StateText::Unsuccessful => request.incomplete(),
         }
         Ok(())
@@ -141,6 +150,23 @@ mod test_suite {
             let place = line.chars().skip(part.range_extent.startup_state());
             let expected: String = place.take(part.range_extent.sequence_length()).collect();
             assert_eq!(part.spoken_text.as_str(), expected);
+        }
+    }
+
+    // An emoji takes two places in some applications and one in others, and no letter is repeated.
+    #[test]
+    fn a_line_with_an_emoji_goes_on_after_what_was_kept() {
+        for (is_wide, emoji) in [(true, 2), (false, 1)] {
+            let mut request = request(1_000);
+            // the application gives as many places as were asked
+            let part = format!("🦀{}", "a".repeat(PART_BYTES - emoji));
+            request.save_part(VIEW, range(0, 1_000), &part);
+            // four bytes of the emoji and 396 letters fit
+            let end = 396 + emoji;
+            assert!(
+                request.step == Step::Part(VIEW, range(end, 1_000)),
+                "{is_wide}"
+            );
         }
     }
 

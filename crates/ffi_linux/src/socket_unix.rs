@@ -72,6 +72,10 @@ impl SocketUnix {
         )?;
 
         let mut wait_period = WAIT_INITIAL;
+        // a connection made once the time is over would take a place that nobody waits for
+        if Instant::now() >= upper_bound {
+            return Err(Errno::TIMEDOUT);
+        }
         let connection_in_progress = loop {
             match connect(&descriptor, direction_value) {
                 Ok(()) => break false,
@@ -262,6 +266,24 @@ mod test_suite {
         });
         assert!(matches!(late, Err(rustix::io::Errno::TIMEDOUT)));
         assert!(matches!(accepted, Some(Ok(()))));
+        std::fs::remove_file(file_path)?;
+        Ok(())
+    }
+
+    // With the time already over, a free server does not get a connection that nobody waits for.
+    #[test]
+    fn nothing_is_connected_once_the_time_is_over() -> Result<(), Box<dyn Error>> {
+        let file_path = std::env::temp_dir().join(format!(
+            "blindtext-socket-late-{}-{}.sock",
+            std::process::id(),
+            COUNTER_PATHS.fetch_add(1, Ordering::Relaxed)
+        ));
+        let server = UnixListener::bind(&file_path)?;
+        server.set_nonblocking(true)?;
+        let late = SocketUnix::establish_connection(&file_path, Instant::now());
+        assert!(matches!(late, Err(rustix::io::Errno::TIMEDOUT)));
+        let waiting = server.accept().map_err(|error| error.kind());
+        assert!(matches!(waiting, Err(std::io::ErrorKind::WouldBlock)));
         std::fs::remove_file(file_path)?;
         Ok(())
     }

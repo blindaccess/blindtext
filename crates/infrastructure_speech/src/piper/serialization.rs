@@ -80,7 +80,7 @@ impl ConfigurationPiper {
     }
 
     // The bytes of the first symbol: the longest cluster that starts here, or one scalar.
-    fn length_of_symbol(&self, phonemes: &str) -> Option<usize> {
+    pub(crate) fn length_of_symbol(&self, phonemes: &str) -> Option<usize> {
         let cluster = self
             .clusters
             .iter()

@@ -30,9 +30,10 @@ impl RequestTableRow {
         }
     }
 
-    // Join the cells that are still public.
+    // Join the cells that are still public. They are kept, because one may change before it is said.
     pub(super) fn join_cells(&mut self, is_private: impl Fn(Question, &str) -> bool) {
-        for read in self.read.drain(..) {
+        self.text.clear();
+        for read in &self.read {
             let mut places = std::iter::once(&read.cell).chain(&read.paragraph);
             if places.any(|(question, path)| is_private(*question, path.as_str())) {
                 continue;
@@ -73,5 +74,7 @@ mod test_suite {
         }
         row.join_cells(|_, path| path == "/secret");
         assert_eq!(row.text(), "uno, dos");
+        row.join_cells(|_, path| path != "/c" && path != "/d");
+        assert_eq!(row.text(), "dos");
     }
 }

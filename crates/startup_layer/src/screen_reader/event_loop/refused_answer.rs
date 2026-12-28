@@ -10,6 +10,7 @@ use std::time::Instant;
 use infrastructure_atspi::service::TextGranularity;
 use infrastructure_audio::MarkAudio;
 
+use super::audit::RestOfUnit;
 use super::{ReaderLoop, relations::Destination};
 
 /// An answer that had no room, and what was true at that time.
@@ -20,6 +21,8 @@ pub(super) struct RefusedAnswer {
     text: Option<(TextGranularity, i32)>,
     /// It goes after what was said of the way to it, without cutting it.
     is_after_context: bool,
+    /// The end of a reviewed unit, which only makes sense after its start.
+    pub(super) rest: Option<RestOfUnit>,
     mark: MarkAudio,
     focus: Option<Destination>,
     /// The last thing that the voice took.
@@ -39,6 +42,7 @@ impl ReaderLoop {
             cause,
             text,
             is_after_context: false,
+            rest: None,
             mark,
             focus: self.focus_destination(),
             last_order: self.last_order,
@@ -52,18 +56,21 @@ impl ReaderLoop {
         }
     }
 
+    // Tell whether nothing was said, asked or cut since the answer was refused, in the same focus.
+    fn is_answer_current(&self, answer: &RefusedAnswer) -> bool {
+        self.retry.pending().is_none()
+            && self.last_order == answer.last_order
+            && (answer.text.is_none() || self.spoken_text.in_progress.is_none())
+            && self.voice.voice_uncut(&answer.mark)
+            && self.focus_destination() == answer.focus
+    }
+
     // Give the answer again if it is still the last thing that the user asked.
     pub(super) fn offer_refused_answer(&mut self) -> Result<(), Box<dyn Error>> {
         let Some(answer) = self.announcement.refused.take() else {
             return Ok(());
         };
-        let has_newer = self.retry.pending().is_some()
-            || self.last_order != answer.last_order
-            || (answer.text.is_some() && self.spoken_text.in_progress.is_some());
-        if has_newer
-            || !self.voice.voice_uncut(&answer.mark)
-            || self.focus_destination() != answer.focus
-        {
+        if !self.is_answer_current(&answer) {
             return Ok(());
         }
         self.phrase.clear();
@@ -78,6 +85,9 @@ impl ReaderLoop {
             None => self.say_after_cut(answer.cause),
         };
         self.voice.silence.sleeping = sleeping;
-        outcome
+        outcome?;
+        answer
+            .rest
+            .map_or(Ok(()), |rest| self.say_rest_after_answer(rest))
     }
 }

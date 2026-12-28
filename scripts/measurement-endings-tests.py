@@ -170,17 +170,36 @@ class OutputTests(ScriptTests):
     def test_an_accessibility_report_is_never_the_program(self) -> None:
         self.copy("atspi-event-tests.sh", "atspi-tree-tests.sh", "lib/session-isolated.sh")
         self.program("dbus-run-session", ': >"$HOME/started"')
-        before = self.binary.read_bytes()
         for script in ("atspi-event-tests.sh", "atspi-tree-tests.sh"):
-            for name in ("report", "report.notas"):
+            library = self.scripts / "lib/session-isolated.sh"
+            for source, name in (
+                (self.binary, "report"),
+                (self.binary, "report.notas"),
+                (library, "report.notas"),
+            ):
                 link = self.folder / name
-                os.link(self.binary, link)
-                with self.subTest(script=script, name=name):
+                kept = source.read_bytes()
+                os.link(source, link)
+                with self.subTest(script=script, source=source.name, name=name):
                     places = ("--binario", self.binary, "--salida", self.folder / "report")
                     self.assertIn("no puede apuntar", self.run_script(script, *places, status=2))
-                    self.assertEqual(self.binary.read_bytes(), before)
+                    self.assertEqual(source.read_bytes(), kept)
                     self.assertFalse((self.home / "started").exists())
                 link.unlink()
+
+    # The session of the check never looks for the applications of the real desktop.
+    def test_the_address_of_the_desktop_is_not_inherited(self) -> None:
+        self.copy("atspi-event-tests.sh", "atspi-tree-tests.sh", "lib/session-isolated.sh")
+        note = 'echo "${AT_SPI_BUS_ADDRESS-none}" >>"$HOME/address"'
+        self.program("dbus-run-session", f"{note}; exit 1")
+        self.program("timeout", 'shift; exec "$@"')
+        for script in ("atspi-event-tests.sh", "atspi-tree-tests.sh"):
+            places = ("--binario", self.binary, "--salida", self.folder / "report")
+            address = {"AT_SPI_BUS_ADDRESS": "unix:path=/desktop"}
+            with self.subTest(script=script):
+                self.run_script(script, *places, status=1, **address)
+                said = (self.home / "address").read_text().split()
+                self.assertEqual(set(said), {"none"})
 
     # The figures of an earlier launch are not the ones of a launch that failed.
     def test_a_summary_only_has_this_launch(self) -> None:

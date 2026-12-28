@@ -12,7 +12,7 @@ pub use summary::RequestPageSummary;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use domain::{ObjectId, ReviewCoordinates, ReviewFragment, ReviewPoint};
+use domain::{ObjectId, ReviewCoordinates, ReviewFragment, ReviewPoint, RunMeasure};
 
 use self::discovery::{DiscoveryScope, DocumentDiscovery};
 use self::embedded::DocumentLinks;
@@ -133,17 +133,11 @@ impl RequestWindowReview {
 
 // Associates the span with the object and the offset that the provider reported.
 fn source_fragments(source: &WindowReviewSource) -> impl Iterator<Item = ReviewFragment<'_>> {
-    measured_fragments(source).map(|(fragment, _)| fragment)
-}
-
-// The same spans, with whether the provider counts some of their characters as two.
-fn measured_fragments(
-    source: &WindowReviewSource,
-) -> impl Iterator<Item = (ReviewFragment<'_>, bool)> {
     source.content.iter().flat_map(move |content| {
         content.fragments.iter().map(|fragment| {
-            let span = ReviewFragment {
-                text: fragment.spoken_text.as_str(),
+            let text = fragment.spoken_text.as_str();
+            ReviewFragment {
+                text,
                 window_position: content
                     .x
                     .zip(fragment.strip_off)
@@ -153,9 +147,11 @@ fn measured_fragments(
                     offset: fragment.range_extent.startup_state(),
                 },
                 continues_line: false,
-            };
-            let is_wide = counts_in_utf16(span.text, fragment.range_extent.sequence_length());
-            (span, is_wide)
+                measure: RunMeasure {
+                    is_wide: counts_in_utf16(text, fragment.range_extent.sequence_length()),
+                    is_cut: fragment.spoken_text.trimmed(),
+                },
+            }
         })
     })
 }

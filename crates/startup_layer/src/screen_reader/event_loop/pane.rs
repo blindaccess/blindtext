@@ -283,6 +283,8 @@ impl ReaderLoop {
                     || self.announcement.couple.is_some_and(|(pane, _)| pane == id)
             });
         if already_said {
+            // another window that was about to be said is not in front any more
+            self.pane = None;
             return;
         }
         let deadline = Instant::now() + TIMEOUT_WINDOW;

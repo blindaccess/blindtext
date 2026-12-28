@@ -49,16 +49,31 @@ installed_files() {
   fi
 }
 
-# Tell whether a file is in a list.
+# Tell whether a file is in a list. A search that fails ends the script: it would look like a file that is not
+# in it, and its login screen would call a program that is gone.
 is_listed() { # FILE LIST
-  printf '%s\n' "$2" | grep -qxF -- "$1"
+  found=0
+  printf '%s\n' "$2" | grep -qxF -- "$1" || found=$?
+  [ "$found" -le 1 ] || { echo "The list of the installed files could not be searched." >&2; exit 1; }
+  return "$found"
 }
 
-# Remove the files that were installed here, and their list after them.
+# Remove the files that were installed here, and their list after them. Everything is known before anything is
+# removed, and what calls the programs goes away before them.
 disable_reader() {
   installed=$(installed_files)
+  removed=
   for file in $files; do
-    ! is_listed "$file" "$installed" || rm -f -- "$root$file"
+    ! is_listed "$file" "$installed" || removed="$removed $file"
+  done
+  for file in $removed; do
+    rm -f -- "$root$file"
+  done
+  for file in $entries; do
+    if is_listed "$file" "$installed" && is_there "$root$file"; then
+      echo "This entry could not be removed, so its programs stay: $file" >&2
+      return 1
+    fi
   done
   rm -f -- "$root$accounts" "$root$list"
   remove_folders

@@ -1,10 +1,13 @@
 """Identify the production CPU configuration without recording private machine data."""
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
 import platform
 import stat
+from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -56,6 +59,21 @@ def machine_identity():
             line.strip() for line in cpu_info.splitlines() if line.partition(":")[0].strip() in fields
         }))
     return hashlib.sha256("\n".join(attributes).encode()).hexdigest()
+
+
+# Only one process at a time checks, measures and publishes: the installer and the start of a
+# session may come together, and each one would leave its mark beside the profile of the other.
+@contextlib.contextmanager
+def measurement_turn(state: Path) -> Iterator[None]:
+    state.mkdir(parents=True, exist_ok=True)
+    flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW
+    with os.fdopen(os.open(state / "measurement.lock", flags, 0o600), "wb") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Hay otra medición de Daniela en marcha. Espero a que termine.", flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 # List the processor and, with the plugin, each OpenVINO device of this machine.

@@ -20,6 +20,8 @@ const MAXIMUM_TIME: Duration = Duration::from_millis(400);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Rest,
+    /// The next question had no room, so it is asked again.
+    Unsent,
     Text,
     Object,
     Role,
@@ -63,6 +65,15 @@ impl ObjectsOfSelection {
 
     pub(super) fn is_active(&self) -> bool {
         self.step != Step::Rest
+    }
+
+    // Keep which answer comes now, or that the question waits for room. Tells whether it was sent.
+    fn note_sent(&mut self, step: Step, refusal: Option<&ErrorService>) -> bool {
+        self.step = match refusal {
+            Some(refusal) if refusal.lacks_room() => Step::Unsent,
+            _ => step,
+        };
+        refusal.is_none()
     }
 
     // Give what was read, whole or not.
@@ -152,7 +163,7 @@ impl ServiceMirror {
         out: &mut TextFixed<N>,
     ) -> Result<Turn, ErrorService> {
         match request.objects.step {
-            Step::Rest => Ok(Turn::GoOn),
+            Step::Rest | Step::Unsent => Ok(Turn::GoOn),
             Step::Text => self.take_text(request, out),
             Step::Object => self.take_object(request, out),
             Step::Role => self.take_role(request, out),
@@ -173,7 +184,7 @@ impl ServiceMirror {
             Need::Text(range) => self.ask_text(request, range),
             Need::Object(place) => self.ask_object(request, place),
         };
-        if is_asked {
+        if is_asked || request.objects.step == Step::Unsent {
             return StateSelectionText::InProgress;
         }
         request.objects.walk.give_up();
@@ -185,13 +196,11 @@ impl ServiceMirror {
             sender: request.bus.as_str(),
             file_path: request.objects.walk.path(),
         };
-        request.objects.step = Step::Text;
-        QuerySelectionText::Content(range)
-            .method()
-            .is_ok_and(|method| {
-                self.send_individual(&mut request.individual, source, method)
-                    .is_ok()
-            })
+        let Ok(method) = QuerySelectionText::Content(range).method() else {
+            return false;
+        };
+        let sent = self.send_individual(&mut request.individual, source, method);
+        request.objects.note_sent(Step::Text, sent.as_ref().err())
     }
 
     // Ask for the object of a mark by its number, or by its place if it is the first one.
@@ -201,16 +210,17 @@ impl ServiceMirror {
             sender: request.bus.as_str(),
             file_path: objects.walk.path(),
         };
-        objects.step = Step::Object;
         if let Some(index) = objects.walk.link() {
-            return self
-                .start_link_object(&mut objects.link, source, index)
-                .is_ok();
+            let sent = self.start_link_object(&mut objects.link, source, index);
+            return objects.note_sent(Step::Object, sent.as_ref().err());
         }
-        PositionCursor::new_instance(place, place).is_ok_and(|offset| {
-            self.start_link_object_at_offset(&mut objects.link, source, offset)
-                .unwrap_or(false)
-        })
+        let Ok(offset) = PositionCursor::new_instance(place, place) else {
+            return false;
+        };
+        match self.start_link_object_at_offset(&mut objects.link, source, offset) {
+            Ok(false) => false,
+            sent => objects.note_sent(Step::Object, sent.as_ref().err()),
+        }
     }
 
     fn take_text<const N: usize>(

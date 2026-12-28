@@ -179,7 +179,7 @@ impl ServiceMirror {
             sender: request.bus.as_str(),
             file_path: request.file_path.as_str(),
         };
-        !self.became_private(&request.individual, source)
+        self.stayed_public(&request.individual, source)
     }
 
     // Go on to the name once the object is known to be public.

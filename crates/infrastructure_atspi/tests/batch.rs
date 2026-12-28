@@ -94,6 +94,20 @@ fn card(parent: Option<&str>) -> Vec<u8> {
     })
 }
 
+// A card where a property that has to be a text is a number.
+fn number_as(property: &str) -> Vec<u8> {
+    return_code("a{sv}", |e| {
+        let listing = e.open_list(value_type("(sv)")).unwrap();
+        e.open_structure().unwrap();
+        e.write_string(property).unwrap();
+        e.open_variant(value_type("i")).unwrap();
+        e.write_i32(4).unwrap();
+        e.close_variant();
+        e.close_structure();
+        e.close_list(listing).unwrap();
+    })
+}
+
 // Answer the role, the states and the interfaces of a focused button.
 fn say_what_it_is(mirror: &mut Mirror) {
     let role = return_code("u", |e| e.write_u32(43).unwrap());
@@ -274,6 +288,8 @@ fn an_empty_answer_of_another_type_is_not_taken() {
     for (query, answer) in [
         (Query::States, list("as", "s")),
         (Query::EntryRecord, list("a{ss}", "(ss)")),
+        (Query::EntryRecord, number_as("Name")),
+        (Query::EntryRecord, number_as("Description")),
         (Query::Attributes, list("a{sv}", "(sv)")),
     ] {
         let taken = apply(&mut mirror, query, &answer);

@@ -17,10 +17,12 @@ use super::individual_query::{EndIndividual, RequestIndividual};
 use super::object_child::{children_method, copy_children, names_object};
 
 mod answers;
+mod steps;
 pub(super) use answers::append_name;
 #[cfg(test)]
 use answers::keep_names;
 use answers::{can_read, has_popup_target};
+use steps::next_step;
 
 // GNOME Shell places the notice body under several layers of panels.
 const MAXIMUM_CHILDREN: usize = 128;
@@ -148,6 +150,18 @@ impl RequestNotification {
         self.is_cut
     }
 
+    // Tell whether the time is over. A notice that is one for sure then has words that were not read.
+    fn has_run_out(&mut self, now: Instant) -> bool {
+        let is_over = now >= self.deadline;
+        self.is_cut |= is_over && self.is_confirmed();
+        is_over
+    }
+
+    // Tell whether the root has already answered that it is a notice.
+    fn is_confirmed(&self) -> bool {
+        self.next > 0 || self.step != Step::Role
+    }
+
     /// Keeps one complete reference per object.
     fn add_path(&mut self, file_path: &str, parent: usize) {
         if self.length == MAXIMUM_NODES {
@@ -241,7 +255,7 @@ impl ServiceMirror {
         pending: &mut RequestNotification,
     ) -> Result<bool, ErrorService> {
         self.send_notification_step(pending, pending.step)?;
-        Ok(pending.is_postponed && Instant::now() >= pending.deadline)
+        Ok(pending.is_postponed && pending.has_run_out(Instant::now()))
     }
 
     // Take the answer of a step and send the next one. Tells whether the text is complete.
@@ -254,9 +268,12 @@ impl ServiceMirror {
         let reply = self.collect_notification_step(pending, text, step)?;
         let now = Instant::now();
         let valid = match reply {
-            EndIndividual::InProgress => return Ok(now >= pending.deadline),
+            EndIndividual::InProgress => return Ok(pending.has_run_out(now)),
             EndIndividual::Response(valid) => valid,
-            EndIndividual::Unsuccessful => false,
+            EndIndividual::Unsuccessful => {
+                pending.is_cut |= pending.is_confirmed();
+                false
+            }
         };
         // each answer gives time for the next one, and less once there is something to say
         let patience = if text.is_empty() {
@@ -265,8 +282,7 @@ impl ServiceMirror {
             MAXIMUM_DURATION
         };
         pending.deadline = pending.limit.min(now + patience);
-        if now >= pending.deadline {
-            pending.is_cut = true;
+        if pending.has_run_out(now) {
             return Ok(true);
         }
         if let Some(next) = next_step(pending, step, valid) {
@@ -369,35 +385,11 @@ impl ServiceMirror {
     }
 }
 
-/// Advances through the nodes in the order the provider exposes.
-fn next_step(pending: &mut RequestNotification, step: Step, valid: bool) -> Option<Step> {
-    let is_root = pending.next == 0;
-    match step {
-        Step::Role if valid && is_root => Some(after_root(pending.notice)),
-        Step::Role | Step::Relations if valid => Some(Step::Name),
-        Step::Role | Step::Relations if is_root => None,
-        Step::Name => Some(Step::Children),
-        // A part that cannot be read is left out with all that it has inside.
-        Step::Role | Step::Relations | Step::Children => {
-            pending.next += 1;
-            (pending.next < pending.length).then_some(Step::Role)
-        }
-    }
-}
-
-// What the root of each kind of notice is asked once its role is the expected one.
-const fn after_root(notice: AccessibleNotice) -> Step {
-    match notice {
-        AccessibleNotice::Popup => Step::Relations,
-        AccessibleNotice::LegacyNotification => Step::Children,
-        _ => Step::Name,
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
     use super::super::individual_query::test_suite::response_relations;
+    use super::super::related_name::test_suite::response_name;
     use domain::Relation;
     use infrastructure_dbus::MessageText;
 
@@ -433,6 +425,24 @@ mod test_suite {
         // a root with another role ends the notice
         pending.next = 0;
         assert!(next_step(&mut pending, Step::Role, false).is_none());
+    }
+
+    // Only a notice that is one for sure is told when its words do not come in time.
+    #[test]
+    fn a_late_notice_is_told_once_it_is_confirmed() {
+        for (next, step, is_told) in [
+            (0, Step::Role, false),
+            (0, Step::Name, true),
+            (1, Step::Role, true),
+        ] {
+            let mut pending = RequestNotification::new_item();
+            (pending.next, pending.step) = (next, step);
+            let now = pending.deadline;
+            assert!(!pending.has_run_out(now.checked_sub(Duration::from_millis(1)).unwrap()));
+            assert!(!pending.is_cut());
+            assert!(pending.has_run_out(now));
+            assert_eq!(pending.is_cut(), is_told, "{next} {step:?}");
+        }
     }
 
     // What a panel had inside goes with it, and what is next to it stays.
@@ -473,6 +483,20 @@ mod test_suite {
             keep_names(&mut text, kept.iter().map(|&index: &usize| &names[index]));
             assert_eq!(text.as_str(), expected);
         }
+    }
+
+    // What was cut from a name is known after the private names have been taken out.
+    #[test]
+    fn a_long_name_is_known_to_be_cut() {
+        let long = format!("Total {} 987654", "abcde ".repeat(9));
+        let answer = response_name(&long);
+        let message = MessageText::decode_message(&answer).unwrap();
+        let mut text = TextFixed::<64>::new_item();
+        append_name(&message, &mut text);
+        assert!(text.trimmed() && text.as_str().ends_with("abcde"));
+        keep_names(&mut text, std::iter::once(&(0..5)));
+        assert!(text.trimmed());
+        assert_eq!(text.as_str(), "Total");
     }
 
     // A popup must name a distinct accessible in its own application.

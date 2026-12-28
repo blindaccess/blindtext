@@ -57,8 +57,10 @@ if [ "$internal" -eq 0 ]; then
   binary_folder=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd) || exit 2
   binary_absolute="$binary_folder/$(basename -- "$binary")"
   for written in "$output_absolute" "$output_absolute.notas"; do
-    session_output_apart "$written" "$binary_absolute" "$0" "$directory_script/test-application-gtk.py"
+    session_output_apart "$written" "$binary_absolute" "$0" "$directory_script/test-application-gtk.py" \
+      "$directory_script/lib/session-isolated.sh"
   done
+  session_output_apart "$output_absolute.notas" "$output_absolute"
   # The notes are only the ones of this run.
   : >"$output_absolute.notas" || exit 2
   if [ -n "$name_prefix" ]; then
@@ -67,7 +69,7 @@ if [ "$internal" -eq 0 ]; then
   fi
   # dconf-service is activated by the bus and inherits this environment: without XDG_CONFIG_HOME
   # here, gsettings would write to the user's real dconf (fixed 2026-11-06).
-  env -u DISPLAY XDG_RUNTIME_DIR="$base/runtime" XDG_CONFIG_HOME="$base/runtime/config" \
+  env -u DISPLAY -u AT_SPI_BUS_ADDRESS XDG_RUNTIME_DIR="$base/runtime" XDG_CONFIG_HOME="$base/runtime/config" \
     XDG_CACHE_HOME="$base/runtime/cache" GSETTINGS_BACKEND=dconf \
     timeout $((seconds + 60)) dbus-run-session -- "$0" --interno --segundos "$seconds" \
     --salida "$output_absolute" --binario "$binary_absolute" $([ "$preactivate" -eq 1 ] && echo --preactivar) $([ "$option_toolkit" -eq 1 ] && echo --opcion-toolkit) $([ -n "$reregister" ] && echo --reregistrar "$reregister")

@@ -1,5 +1,6 @@
 """Test the profile acquisition command with a synthetic executable."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -9,6 +10,8 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+
+from piper_profile_metadata import measurement_turn
 
 SCRIPT = Path(__file__).with_name("measure-piper-profile.py")
 METADATA = '''\
@@ -250,15 +253,31 @@ class ProfileMeasurementTests(unittest.TestCase):
         )]
         self.assertIn("piper_benchmark", {path.name for path in installed_files})
         original_files = {path: path.read_bytes() for path in installed_files}
+        # each file is noted with its sum, except the profile, which changes with each measurement
+        record = (account / ".config/blindtext/daniela-files").read_text().splitlines()
+        noted = {Path(line[66:]): line[:64] for line in record}
+        self.assertEqual(set(noted), set(installed_files) - {installed_profile, measured})
+        for path, digest in noted.items():
+            self.assertEqual(hashlib.sha256(original_files[path]).hexdigest(), digest)
 
-        # An input that changed after measurement must never reach the installed paths.
-        binary.write_text('#!/bin/sh\nexit 1\n', encoding="utf-8")
         activation_command = [
             sys.executable, "-Es", "-B", str(package / "benchmark/install-voice-files.py"),
             str(package), str(installed_runtime.parent), str(installed_voice),
             str(installed_profile.parent), str(installed_profile),
             str(account / ".config/systemd/user"), str(binary),
         ]
+        # The installer waits while the check of the session measures.
+        with measurement_turn(installed_profile.parent):
+            waiting = subprocess.Popen(
+                activation_command, env=environment, stdout=subprocess.PIPE, text=True)
+            self.assertIn("Espero a que termine", waiting.stdout.readline())
+            self.assertIsNone(waiting.poll())
+        waiting.communicate(timeout=30)
+        self.assertEqual(waiting.returncode, 0)
+        configuration.write_text(INSTALLED)
+
+        # An input that changed after measurement must never reach the installed paths.
+        binary.write_text('#!/bin/sh\nexit 1\n', encoding="utf-8")
         package_runtime = package / "onnxruntime/libonnxruntime.so.1.31.1"
         for path in (package / "voz/es_AR-daniela-high.onnx.json", package_runtime):
             previous_bytes = path.read_bytes()

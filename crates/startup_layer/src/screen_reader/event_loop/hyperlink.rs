@@ -222,6 +222,12 @@ impl ReaderLoop {
         self.enqueue_link(selection)
     }
 
+    // Tell whether nothing private would be said. A link that never answered has no name to say.
+    fn can_say_link(&self) -> bool {
+        let link = &self.announcement.hyperlink;
+        link.object_name.is_empty() || self.live.service_ref().is_link_public(&link.request)
+    }
+
     fn enqueue_link(&mut self, selection: Disambiguation) -> Result<(), Box<dyn Error>> {
         if self.batch.is_some() || self.voice.active() || self.retry.pending().is_some() {
             return Ok(());
@@ -233,7 +239,7 @@ impl ReaderLoop {
             self.announcement.hyperlink.notice = None;
             return Ok(());
         }
-        if !self.live.service_ref().is_link_public(&hyperlink.request) {
+        if !self.can_say_link() {
             // it became private while the voice was busy
             self.announcement.hyperlink.notice = None;
             return Ok(());

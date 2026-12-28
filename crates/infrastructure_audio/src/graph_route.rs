@@ -110,11 +110,31 @@ fn playback_sinks(objects: &[Value]) -> HashMap<u32, OutputRoute> {
     sinks
 }
 
-// Visit each reachable node once, including paths through audio filters.
+// Tell whether the sound goes through a link now. One without a state is taken as active.
+fn is_flowing(object: &Value) -> bool {
+    object["info"]["state"]
+        .as_str()
+        .is_none_or(|state| state == "active")
+}
+
+// The links that carry sound tell the route. Without any, the ones that rest or that are starting do.
 fn reachable_route(objects: &[Value], source: u32) -> OutputRoute {
     let sinks = playback_sinks(objects);
+    let flowing = objects.iter().filter(|object| is_flowing(object));
+    match route_through(flowing, &sinks, source) {
+        OutputRoute::Unknown => route_through(objects.iter(), &sinks, source),
+        route => route,
+    }
+}
+
+// Visit each reachable node once, including paths through audio filters.
+fn route_through<'a>(
+    objects: impl Iterator<Item = &'a Value>,
+    sinks: &HashMap<u32, OutputRoute>,
+    source: u32,
+) -> OutputRoute {
     let mut links = HashMap::<u32, Vec<u32>>::new();
-    for (output, input) in objects.iter().filter_map(link_nodes) {
+    for (output, input) in objects.filter_map(link_nodes) {
         links.entry(output).or_default().push(input);
     }
     let mut seen = HashSet::from([source]);
@@ -213,6 +233,25 @@ mod test_suite {
             }}}),
         );
         assert_eq!(classify(objects, 123), OutputRoute::Bluetooth);
+    }
+
+    // With a link to each output, only the one that carries the sound counts.
+    #[test]
+    fn a_resting_link_does_not_tell_the_route() {
+        let paused = |output, input| {
+            let mut link = link(output, input);
+            link["info"]["state"] = json!("paused");
+            link
+        };
+        for (links, expected) in [
+            ([link(2, 3), paused(2, 4)], OutputRoute::Other),
+            ([paused(2, 3), link(2, 4)], OutputRoute::Bluetooth),
+            ([paused(2, 3), paused(2, 4)], OutputRoute::Bluetooth),
+        ] {
+            let mut objects = graph();
+            objects.extend(links);
+            assert_eq!(classify(objects, 123), expected);
+        }
     }
 
     // Trust the server PID and require a unique reader stream and a reachable sink.

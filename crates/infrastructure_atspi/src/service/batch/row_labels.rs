@@ -68,7 +68,7 @@ impl RequestRowLabels {
         }
     }
 
-    // Keep the node whose role is being asked.
+    // Keep the node whose role lets its name or its children be read.
     fn note_role(&mut self) {
         if let Some(place) = self
             .visited
@@ -162,8 +162,9 @@ impl ServiceMirror {
         Ok(false)
     }
 
-    // Tell whether any part that was read may have taken a private role since it was asked.
-    fn row_became_private(&self, pending: &RequestRowLabels) -> bool {
+    /// Tells whether any part that was read may have taken a private role since it was asked.
+    #[must_use]
+    pub fn row_became_private(&self, pending: &RequestRowLabels) -> bool {
         let bus = pending.sender.as_str();
         pending.read[..pending.visited]
             .iter()
@@ -199,9 +200,7 @@ impl ServiceMirror {
                     sender: bus,
                     file_path,
                 };
-                self.start_kept_individual(&mut pending.request, node, Query::Role)?;
-                pending.note_role();
-                return Ok(());
+                return self.start_kept_individual(&mut pending.request, node, Query::Role);
             }
             Step::Name => Query::TokenName,
         };
@@ -230,6 +229,10 @@ impl ServiceMirror {
             }
         })?;
         pending.stack_children(&children);
+        // a control that was private from the start gave no text
+        if matches!(end, EndIndividual::Response(Outcome::Continue(_))) && step == Step::Role {
+            pending.note_role();
+        }
         Ok(match end {
             EndIndividual::InProgress => None,
             EndIndividual::Response(outcome) => Some(outcome),

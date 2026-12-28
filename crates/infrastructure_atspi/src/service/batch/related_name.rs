@@ -108,7 +108,7 @@ impl ServiceMirror {
     /// Whether the object of the last name is still public, and it can be said.
     #[must_use]
     pub fn is_related_public(&self, request: &RequestNameRelated) -> bool {
-        !self.became_private(&request.request, request.source())
+        self.stayed_public(&request.request, request.source())
     }
 
     /// Collects the name without blocking; the buffer truncates at character boundaries.
@@ -178,7 +178,7 @@ pub(super) fn copy_name<const N: usize>(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod test_suite {
+pub(super) mod test_suite {
     use super::*;
     use infrastructure_dbus::{
         DataFields, Flags, MethodSignature, OrderBytes, TypeMessage, TypeUnique, WriterMessage,
@@ -210,6 +210,11 @@ mod test_suite {
         author(message_body);
         message_body.close_variant();
         correspondence.complete().unwrap().to_vec()
+    }
+
+    // The answer about the name of an object.
+    pub(in super::super) fn response_name(name: &str) -> Vec<u8> {
+        response("s", |writer| writer.write_string(name).unwrap())
     }
 
     #[test]

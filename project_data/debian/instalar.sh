@@ -25,6 +25,8 @@ autostart="$directory/blindtext-autostart.desktop"
 destination_autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/blindtext-autostart.desktop"
 state_orca="$HOME/.config/blindtext/orca-antes"
 state_toolkit="$HOME/.config/blindtext/toolkit-antes"
+# The program, its service and its start, as this installer leaves them.
+record_program="$HOME/.config/blindtext/program-files"
 . "$directory/orca-sesion.sh" || exit 2
 . "$directory/recorded-files.sh" || exit 2
 # shellcheck source=../plasma/plasma-session.sh
@@ -152,8 +154,25 @@ for installed in "$destination_binary" "$destination_unit" "$destination_autosta
   [ ! -f "$installed" ] || cp -p -- "$installed" "$saved/" || exit 1
 done
 
+# The installations from before left no record, and what is there is then of the package. In a first one there
+# is nothing of the package yet.
+start_record() {
+  [ ! -e "$record_program" ] || return 0
+  : >"$record_program.new" || return 1
+  [ ! -f "$state_orca" ] || write_record || return 1
+  mv -f -- "$record_program.new" "$record_program"
+}
+
+# Write the three files as they are now in the new record.
+write_record() {
+  for installed in "$destination_binary" "$destination_unit" "$destination_autostart"; do
+    [ -f "$installed" ] && [ ! -L "$installed" ] || continue
+    record_line "$installed" "$installed" >>"$record_program.new" || return 1
+  done
+}
+
 say "Guardando cómo estaba Orca."
-mkdir -p "$HOME/.config/blindtext" || exit 1
+mkdir -p "$HOME/.config/blindtext" && start_record || exit 1
 if [ ! -f "$state_orca" ]; then
   previous=$(gsettings get org.gnome.desktop.a11y.applications screen-reader-enabled 2>/dev/null) || previous=desconocido
   # A note cut in the middle would be taken for another one.
@@ -193,6 +212,7 @@ if ! change_reader_gnome true; then
   [ "$was_active" = active ] || recover_orca
   exit 1
 fi
+note_woken_orca "$orca_was_active"
 
 # Plasma launches the reader from its own accessibility switch.
 if ! install_plasma_switch "$directory"; then
@@ -243,17 +263,42 @@ start_service() {
   service_healthy
 }
 
+# Give a file its place. It is noted before, so that an installation that is cut knows it, and one that the user
+# made or changed keeps a copy.
+place_file() { # MODE SOURCE DESTINATION
+  keep_changed "$record_program" "$3" || return 1
+  [ -z "$recorded_aside" ] || printf '%s\n' "$recorded_aside" >>"$saved/copies" || return 1
+  record_line "$2" "$3" >>"$record_program" && install -m "$1" "$2" "$3"
+}
+
+# Say where the files of the user are, or remove their copies because the files themselves are back.
+end_copies() { # said | removed
+  [ -f "$saved/copies" ] || return 0
+  while read -r copy_kept; do
+    if [ "$1" = removed ]; then
+      rm -f -- "$copy_kept"
+    else
+      say "En ese lugar había un archivo que no dejó este instalador. Lo guardé en $copy_kept."
+    fi
+  done <"$saved/copies"
+}
+
+# Leave in the record only the files as they are now.
+note_program() {
+  : >"$record_program.new" && write_record && mv -f -- "$record_program.new" "$record_program"
+}
+
 # Hand future activations to GNOME after confirming that speech can start.
 install_autostart() {
   mkdir -p "$(dirname -- "$destination_autostart")" &&
-    install -m 644 "$autostart" "$destination_autostart"
+    place_file 644 "$autostart" "$destination_autostart"
 }
 
 # Replace the program and its service.
 copy_program() {
   mkdir -p "$HOME/.local/bin" "$(dirname -- "$destination_unit")" &&
-    install -m 755 "$binary" "$destination_binary" &&
-    install -m 644 "$unit" "$destination_unit"
+    place_file 755 "$binary" "$destination_binary" &&
+    place_file 644 "$unit" "$destination_unit"
 }
 
 # Put back the files that were there. The program may be running, so it is not written over.
@@ -261,8 +306,11 @@ restore_files() {
   [ -f "$saved/${destination_binary##*/}" ] || return 1
   for installed in "$destination_binary" "$destination_unit" "$destination_autostart"; do
     [ -f "$saved/${installed##*/}" ] || continue
-    cp -p -- "$saved/${installed##*/}" "$installed.previous" &&
-      mv -f -- "$installed.previous" "$installed" || return 1
+    returning=$(mktemp "$installed.XXXXXX") || return 1
+    if ! cp -p -- "$saved/${installed##*/}" "$returning" || ! mv -fT -- "$returning" "$installed"; then
+      rm -f -- "$returning"
+      return 1
+    fi
   done
 }
 
@@ -285,10 +333,13 @@ if ! install_version; then
   restored=0
   if restore_files; then
     restored=1
+    end_copies removed
   elif [ -f "$saved/${destination_binary##*/}" ]; then
     # What could not go back is the only copy of the version before.
     trap undo_access EXIT
     say "No pude volver a poner la versión anterior. Quedó guardada en $saved."
+  else
+    end_copies said
   fi
   if [ "$restored" -eq 1 ] && previous_speaks; then
     say "Volví a la versión que tenías, y está funcionando."
@@ -325,12 +376,19 @@ if ! install_version; then
 fi
 
 access_added=0
+# the longer record of before also has them
+note_program || rm -f -- "$record_program.new"
+end_copies said
 # Make a running Plasma session use the new launcher.
 administrator try-restart plasma-kaccess.service >/dev/null 2>&1 || true
 
-close_new_orca "$orca_was_active"
+close_new_orca
 # Xfce has no switch for a reader, and Plasma may be installed later.
-install_session_start "$directory" || say "No pude preparar el arranque en Xfce; sigo igual."
+starts_alone=1
+if ! install_session_start "$directory"; then
+  starts_alone=0
+  say "No pude preparar el arranque en Xfce, o hay otro archivo tuyo en su lugar. Sigo igual."
+fi
 show_thunar_list || say "No pude cambiar la vista de Thunar. Con Control+2 dice los archivos."
 say "blindtext arrancó y el servicio quedó andando."
 if needs_login_voice; then
@@ -344,8 +402,11 @@ if orca_active; then
   say "Orca sigue leyendo en esta sesión. Blindtext tomará el teclado al volver a entrar."
 fi
 # The group of the keyboard is only taken by a new start.
-if needs_own_keyboard; then
+if needs_own_keyboard && { [ "$starts_alone" -eq 1 ] || has_cinnamon; }; then
   say "Para terminar, reiniciá la computadora. Al entrar te va a hablar blindtext."
+elif needs_own_keyboard; then
+  say "Para terminar, reiniciá la computadora. En Xfce blindtext no va a arrancar solo."
+  say "Para arrancarlo: systemctl --user start blindtext."
 fi
 if [ -d "$voice_folder" ]; then
   say "Para agregar otra voz, dejá su archivo en la carpeta BlindText de tu carpeta personal."

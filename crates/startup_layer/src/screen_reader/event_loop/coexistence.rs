@@ -161,6 +161,8 @@ impl ReaderLoop {
         };
         let (current_status, reaction) = coexistence.current_status.apply(incident);
         coexistence.current_status = current_status;
+        // once Orca has left, saying that it has the keyboard would silence the reader again
+        coexistence.owes_notice &= current_status.orca;
         match reaction {
             Reaction::Nothing => Ok(()),
             Reaction::Yield => self.yield_the_keyboard(),

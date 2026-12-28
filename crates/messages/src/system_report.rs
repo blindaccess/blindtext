@@ -104,8 +104,8 @@ pub fn write_battery(
     )?;
     if battery.is_partial {
         destination.write_str(language.text(
-            ". Hay otra que no se pudo leer",
-            ". Another one could not be read",
+            ". Puede haber otra que no se pudo leer",
+            ". There may be another one that could not be read",
         ))?;
     }
     Ok(())

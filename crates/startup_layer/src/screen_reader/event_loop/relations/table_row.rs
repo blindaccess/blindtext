@@ -98,6 +98,13 @@ impl TableRowName {
         };
     }
 
+    // Give the text again without the cells that may be private by now.
+    pub(super) fn leave_private(&mut self, service: &ServiceMirror, name: &mut TextContent) {
+        service.join_public_cells(&mut self.row);
+        name.clear();
+        let _ = name.write_str(self.row.text());
+    }
+
     pub(super) const fn is_reading(&self) -> bool {
         !matches!(self.stage, Stage::Idle)
     }

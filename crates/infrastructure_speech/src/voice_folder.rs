@@ -9,7 +9,7 @@ mod archive;
 mod rhvoice_info;
 mod shelf;
 
-pub use shelf::{Lack, RhvoiceSource, ShelfVoice, VoiceShelf, VoiceSource};
+pub use shelf::{Lack, RhvoiceSource, ShelfVoice, Speaker, VoiceShelf, VoiceSource};
 
 use std::path::{Path, PathBuf};
 
@@ -146,6 +146,12 @@ impl Found {
         for (info, _) in &self.voices {
             let language = info.language.as_deref().unwrap_or_default();
             let known = self.can_speak(info);
+            // the preferences would take a voice called like an engine for that engine
+            if is_reserved(&info.name, &info.name) {
+                let name = format!("{} (RHVoice)", info.name);
+                candidates.push(Candidate::incomplete(name, Lack::Name));
+                continue;
+            }
             candidates.push(Candidate {
                 name: info.name.clone(),
                 full_name: info.name.clone(),
@@ -206,7 +212,10 @@ fn piper_candidates(base: &Path, files: &FilesPiper, candidates: &mut Vec<Candid
         Ok((source, speakers)) if speakers.is_empty() => add("", Ok(source)),
         Ok((source, speakers)) => {
             for (number, speaker) in (0..).zip(speakers.iter().take(MOST_SPEAKERS)) {
-                add(&format!(" {speaker}"), Ok(source.with_speaker(number)));
+                add(
+                    &format!(" {speaker}"),
+                    Ok(source.with_speaker(number, speaker)),
+                );
             }
         }
         Err(lack) => add("", Err(lack)),

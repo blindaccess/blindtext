@@ -42,11 +42,19 @@ install_plasma_switch() {
     write_plasma_switch true
 }
 
-# The installations from before noted the switch but not the files, which are theirs.
+# The sums of the only files that the installations without a record left.
+older_plasma="047e21a90cf6f6816917cce75e1d335aa1aee0124d4836bb35a1ffe13ff972c8
+b96d596c59e16ae1c189c0168bcf06b14a3f10c828260fd8e848e4322439d05a"
+
+# The installations from before noted the switch but not the files, which are theirs unless somebody has changed
+# them.
 adopt_plasma_files() {
   [ -f "$state_plasma" ] && [ ! -e "$record_plasma" ] || return 0
   for file_plasma in "$plasma_launcher" "$plasma_drop_in"; do
-    [ ! -f "$file_plasma" ] || record_line "$file_plasma" "$file_plasma" >>"$record_plasma" || return 1
+    [ -f "$file_plasma" ] && [ ! -L "$file_plasma" ] || continue
+    line_plasma=$(record_line "$file_plasma" "$file_plasma") || return 1
+    ! printf '%s\n' "$older_plasma" | grep -qxF -- "${line_plasma%% *}" ||
+      printf '%s\n' "$line_plasma" >>"$record_plasma" || return 1
   done
 }
 

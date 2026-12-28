@@ -4,12 +4,15 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use domain::{ChangeSelectionText, ObjectId, TextFixed};
+use domain::{ObjectId, TextFixed};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{
     QuerySelectionText, RequestSelectionText, SelectionDocument, StateSelectionText,
 };
-use messages::selection_text::{write_fragments, write_selection_change, write_selection_document};
+use messages::selection_text::{
+    CurrentSelection, write_fragments, write_selection_change, write_selection_current,
+    write_selection_document,
+};
 
 use super::{
     CAPACITY_REFERENCE, ReaderLoop, relations::Destination, reverberation::focus_allows_reading,
@@ -21,19 +24,13 @@ mod disambiguation;
 mod document_value;
 mod known;
 mod pending;
+use completion::Notice;
 use disambiguation::Disambiguation;
 use document_value::{allows_document, document_of_event, selection_in_editor};
 use pending::Pending;
 
 const MAXIMUM_CHARACTERS: usize = 64;
 const CAPACITY_FRAGMENT: usize = MAXIMUM_CHARACTERS * 4;
-
-#[derive(Clone, Copy)]
-enum Notice {
-    Change(ChangeSelectionText),
-    Fragments(u32),
-    DocumentText(u32),
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct DocumentCurrent {
@@ -199,6 +196,7 @@ impl ReaderLoop {
                 change_event: None,
                 document_value: Some(document_value),
                 attempts: 0,
+                is_selected: false,
             },
         )
     }
@@ -286,7 +284,7 @@ impl ReaderLoop {
                 self.resolve_selection(Disambiguation::NoSelection, pending)
             }
             StateSelectionText::Quantity(1) => {
-                self.request_selection(QuerySelectionText::FirstRange, pending);
+                self.request_selection(QuerySelectionText::FirstRange, pending.of_range());
                 Ok(())
             }
             StateSelectionText::Quantity(quantity) => {
@@ -372,6 +370,9 @@ impl ReaderLoop {
             Notice::Fragments(quantity) => write_fragments(&mut self.phrase, quantity, language)?,
             Notice::DocumentText(quantity) => {
                 write_selection_document(&mut self.phrase, quantity, language)?;
+            }
+            Notice::Unread => {
+                write_selection_current(&mut self.phrase, CurrentSelection::Unavailable, language)?;
             }
         }
         Ok(())

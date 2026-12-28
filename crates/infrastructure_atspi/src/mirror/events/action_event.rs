@@ -2,7 +2,8 @@
 
 use domain::{ObjectId, State};
 
-use super::{Effect, TableApplication, UNKNOWN, option_flags};
+use super::super::table::UNKNOWN;
+use super::{Effect, TableApplication, option_flags};
 use crate::input_event::{AtspiEvent, changes_geometry_terminal};
 
 #[derive(Clone, Copy)]

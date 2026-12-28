@@ -38,7 +38,7 @@ pub fn read_battery_level_in(file_path: &Path) -> io::Result<Option<BatteryLevel
     }
 }
 
-// Mark the figure of some batteries when there is another one. Nobody knows whether it is full too.
+// Mark the figure of some batteries when there may be another one. Nobody knows whether it is full too.
 fn without_the_other(level: BatteryLevel) -> BatteryLevel {
     let charging = match level.charging {
         Charging::Full => Charging::Unknown,
@@ -154,7 +154,9 @@ pub fn read_usage_in(proc_root: &Path) -> io::Result<SystemUsage> {
     let (Some(total), Some(available)) = (total, available) else {
         return Err(invalid());
     };
-    let used = u128::from(total.saturating_sub(available)) * 100 / u128::from(total);
+    // more memory available than there is tells that the figures are wrong
+    let used = total.checked_sub(available).ok_or_else(invalid)?;
+    let used = u128::from(used) * 100 / u128::from(total);
     Ok(SystemUsage {
         load_hundredths,
         memory_percent: u8::try_from(used.min(100)).map_err(|_| invalid())?,
@@ -164,6 +166,9 @@ pub fn read_usage_in(proc_root: &Path) -> io::Result<SystemUsage> {
 /// A figure such as `0.42` in hundredths.
 fn hundredths(number: &str) -> Option<u32> {
     let (whole, fraction) = number.split_once('.').unwrap_or((number, "0"));
+    if !fraction.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
     let fraction: String = fraction.chars().chain("00".chars()).take(2).collect();
     whole
         .parse::<u32>()

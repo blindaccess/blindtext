@@ -9,10 +9,14 @@ sum_menu_extension() { # FOLDER
   for file_menu in extension.js metadata.json; do cksum <"$1/$file_menu"; done 2>/dev/null
 }
 
-# Tell whether the files are still the ones of the note. The first notes only had the code.
+# Tell whether the files are still the ones of the note. The first notes only had the code, and the other file
+# was always the same one then.
 is_menu_noted() {
-  [ -f "$state_menu" ] && sum_menu_extension "$extensions_cinnamon/$menu_extension" |
-    sed -n "1,$(grep -c '' "$state_menu")p" | cmp -s - "$state_menu"
+  [ -f "$state_menu" ] || return 1
+  noted_menu=$(cat -- "$state_menu") || return 1
+  [ "$(grep -c '' "$state_menu")" -ne 1 ] || noted_menu="$noted_menu
+2541130692 258"
+  [ "$(sum_menu_extension "$extensions_cinnamon/$menu_extension")" = "$noted_menu" ]
 }
 
 # Tell whether the files are the ones of this package, or of the versions that left no note.

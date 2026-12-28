@@ -21,6 +21,7 @@ destination_unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/blindtext.servi
 destination_autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/blindtext-autostart.desktop"
 state_orca="$HOME/.config/blindtext/orca-antes"
 state_toolkit="$HOME/.config/blindtext/toolkit-antes"
+record_program="$HOME/.config/blindtext/program-files"
 directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 . "$directory/orca-sesion.sh" || exit 2
 . "$directory/recorded-files.sh" || exit 2
@@ -121,7 +122,22 @@ leave_pending() {
   incomplete=1
 }
 
+# A file that changed since it was installed is of the user. The installations from before left no record.
 for installed in "$destination_unit" "$destination_binary" "$destination_autostart"; do
+  if [ -e "$record_program" ]; then
+    is_recorded "$record_program" "$installed"
+    case $? in
+      0) ;;
+      1)
+        [ ! -e "$installed" ] || say "Este archivo cambió después de instalarlo, y lo dejo: $installed"
+        continue
+        ;;
+      *)
+        leave_pending "No pude leer $installed."
+        continue
+        ;;
+    esac
+  fi
   rm -f -- "$installed"
   [ ! -e "$installed" ] || leave_pending "No pude borrar $installed."
 done
@@ -155,7 +171,7 @@ if [ -d "$HOME/.config/blindtext/vscode-before" ]; then
 fi
 
 if [ "$incomplete" -eq 0 ]; then
-  (cd "$HOME/.config/blindtext" && rm -f -- orca-antes cinnamon-antes)
+  (cd "$HOME/.config/blindtext" && rm -f -- orca-antes cinnamon-antes program-files)
   say "Listo. blindtext quedó desinstalado."
 else
   say "La desinstalación quedó a medias. Volvé a correr ./desinstalar.sh para terminarla."

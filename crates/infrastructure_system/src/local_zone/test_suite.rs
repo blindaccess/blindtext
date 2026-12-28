@@ -106,6 +106,8 @@ fn a_summer_rule_goes_on_every_year() {
             -3600,
         ),
         ("AAA0BBB-2,J60/0,300/0", 1_772_323_200, 0, 7200),
+        // the summer of 2027 starts on the last day of 2026
+        ("ABC0DEF,J1/-2,J180/0", 1_798_754_400, 0, 3600),
     ] {
         assert_eq!(footer_offset(rule.as_bytes(), change - 1), Some(before));
         assert_eq!(

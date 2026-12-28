@@ -58,7 +58,7 @@ fn says_the_battery_or_its_absence() {
     write_battery(&mut spoken_text, Some(partial), Spanish).expect("escritor de cadena");
     assert_eq!(
         spoken_text,
-        "Batería al 80 por ciento, cargando. Hay otra que no se pudo leer"
+        "Batería al 80 por ciento, cargando. Puede haber otra que no se pudo leer"
     );
     spoken_text.clear();
     write_battery(&mut spoken_text, None, English).expect("escritor de cadena");

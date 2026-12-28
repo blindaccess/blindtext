@@ -50,6 +50,15 @@ impl Mirror {
         })
     }
 
+    /// Whether an object went to another parent, and its application has not said which one.
+    #[must_use]
+    pub fn parent_is_old(&self, bus: &str, file_path: &str) -> bool {
+        self.id_de(bus, file_path)
+            .and_then(|id| self.locate(id))
+            .and_then(|(_, table, slot)| table.slot_index(slot))
+            .is_some_and(|slot| slot.has(option_flags::OBSOLETE_PARENT))
+    }
+
     /// Whether the known parent of an object has left the mirror.
     #[must_use]
     pub fn parent_is_gone(&self, bus: &str, file_path: &str) -> bool {

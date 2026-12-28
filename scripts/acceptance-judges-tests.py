@@ -180,6 +180,7 @@ class JudgeTests(unittest.TestCase):
             ("enter", [f"{protected}. abc."]),
             ("leave", ["Complete, texto. a. b. c."]),
             ("leave", ["Complete, texto", "abc"]),
+            ("leave", ["Complete, texto", "a", "b", "c"]),
             ("secret-b", ["b"]),
             ("leave", ["Unknown"]),
         ):
@@ -767,6 +768,21 @@ class SetupTests(unittest.TestCase):
         paths = (folder / "output/paths").read_text(encoding="utf-8").splitlines()
         expected = [str(folder / name) for name in ("reader-binary", "menu", "extension")]
         self.assertEqual(paths, expected)
+
+    # A unit with the same name may be of somebody else, so only the ones of this run are stopped.
+    def test_only_the_units_of_this_run_are_stopped(self) -> None:
+        import subprocess
+
+        names = ("stop_session", "CREATED", "SESSIONS")
+        space = load_functions("reader/check-two-keyboards.py", *names)
+        # both lists are written together with another one
+        space |= {"subprocess": subprocess, "SESSIONS": [], "OTHER_UNIT": "other", "UNIT": "own"}
+        for created, stopped in (([], []), (["own"], ["own"])):
+            space["CREATED"][:] = created
+            with mock.patch.object(subprocess, "run") as run:
+                space["stop_session"]()
+            asked = [name for call in run.call_args_list for name in call.args[0][2:]]
+            self.assertEqual(asked, stopped)
 
 
 # Take some functions of a program that needs a virtual machine to be loaded whole.

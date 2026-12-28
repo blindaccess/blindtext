@@ -12,6 +12,7 @@
 
 pub mod arena;
 pub mod attributes;
+mod departures;
 #[cfg(target_os = "linux")]
 mod document_collection;
 mod error;

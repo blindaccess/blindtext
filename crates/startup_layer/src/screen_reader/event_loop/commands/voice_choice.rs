@@ -15,6 +15,7 @@ use infrastructure_speech::voice_folder::VoiceShelf;
 use messages::command_notice::CommandNotice;
 
 use super::ReaderLoop;
+use crate::screen_reader::VoiceKey;
 use crate::voices::{NextVoice, as_heard, is_whole, next_voice, same_voice, shelf};
 
 /// The voice that speaks and the one where the key is.
@@ -23,11 +24,14 @@ pub(in super::super) struct VoiceChoice {
     speaking: ReaderVoice,
     /// The last one that was told, which may be a voice that is not whole.
     told: ReaderVoice,
+    /// Its name in the folder, if it is not whole.
+    told_name: Option<String>,
     /// The reader has to start again with the voice that was saved.
     pub saved: bool,
     /// A diagnostic measures one voice, and does not touch the preferences of the user.
     is_fixed: bool,
-    /// The voice that was chosen and did not load, so eSpeak speaks. The next key tries it again.
+    /// The voice that was chosen and did not load, so eSpeak speaks. The next key tries it again,
+    /// unless this start was already that attempt.
     missing: Option<ReaderVoice>,
     work: Option<Work>,
 }
@@ -39,6 +43,20 @@ impl VoiceChoice {
             told: voice,
             ..Self::default()
         }
+    }
+}
+
+impl VoiceChoice {
+    // Let eSpeak take the place of the chosen voice. If the key has just tried it, the next one goes on
+    // to the voice after it, because it would fail for ever.
+    fn lose_chosen(&mut self, is_attempt: bool) {
+        let chosen = std::mem::replace(&mut self.speaking, ReaderVoice::Espeak);
+        self.missing = (!is_attempt).then_some(chosen);
+        self.told = if is_attempt {
+            chosen
+        } else {
+            ReaderVoice::Espeak
+        };
     }
 }
 
@@ -90,9 +108,8 @@ impl ReaderLoop {
     /// Notes that eSpeak speaks in the place of the voice that was chosen.
     pub(in crate::screen_reader) fn with_missing_voice(mut self, is_missing: bool) -> Self {
         if is_missing {
-            let voice = &mut self.commands.voice;
-            voice.missing = Some(voice.speaking);
-            (voice.speaking, voice.told) = (ReaderVoice::Espeak, ReaderVoice::Espeak);
+            let is_attempt = VoiceKey::of_environment() == VoiceKey::Now;
+            self.commands.voice.lose_chosen(is_attempt);
         }
         self
     }
@@ -144,10 +161,13 @@ impl ReaderLoop {
             self.commands.voice.told = chosen;
             return self.go_on_with(apart(move || save(chosen)).map(Work::Saving));
         }
-        match next_voice(voices, &self.commands.voice.told, language) {
+        let told_name = self.commands.voice.told_name.take();
+        let told = &self.commands.voice.told;
+        match next_voice(voices, told, told_name.as_deref(), language) {
             None => self.answer_voice(messages::voices::no_other(language)),
-            Some(NextVoice::Incomplete(voice, text)) => {
+            Some(NextVoice::Incomplete(voice, name, text)) => {
                 self.commands.voice.told = voice;
+                self.commands.voice.told_name = Some(name);
                 self.answer_voice(&text)
             }
             Some(NextVoice::Whole(voice)) => {
@@ -184,6 +204,20 @@ mod test_suite {
     use std::time::Duration;
 
     use super::*;
+
+    // The voice that did not load is tried once with the key, and then the key goes on.
+    #[test]
+    fn a_voice_that_always_fails_does_not_hold_the_key() {
+        for (is_attempt, told, missing) in [
+            (false, ReaderVoice::Espeak, Some(ReaderVoice::Rhvoice)),
+            (true, ReaderVoice::Rhvoice, None),
+        ] {
+            let mut choice = VoiceChoice::starting(ReaderVoice::Rhvoice);
+            choice.lose_chosen(is_attempt);
+            assert_eq!(choice.speaking, ReaderVoice::Espeak);
+            assert_eq!((choice.told, choice.missing), (told, missing));
+        }
+    }
 
     // Neither a file that takes long to be unpacked nor another program with the preferences holds the
     // reader, which can also close.

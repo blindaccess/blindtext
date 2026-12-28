@@ -108,11 +108,7 @@ impl Mirror {
         let r = table
             .slot_in_order(slot_index)
             .ok_or(ErrorMirror::WithoutSpace)?;
-        // An answer that is still on its way may give the role that it had before.
-        if r.role != element.role {
-            r.role = element.role;
-            r.late.note_data(option_flags::OBSOLETE_ROLE);
-        }
+        r.take_role(element.role);
         if let Some(states) = states {
             r.states = states.bits();
         }
@@ -169,7 +165,6 @@ impl Mirror {
 
     /// Removes an object (`RemoveAccessible`). Returns its identifier if it was there.
     pub fn remove_object(&mut self, bus: &str, file_path: &str) -> Option<ObjectId> {
-        self.note_private_departure(bus, file_path);
         let application_layer = self.application_layer(bus)?;
         let (table, comp) = self.table_and_shared(application_layer)?;
         let slot_index = table.look_up(file_path)?;

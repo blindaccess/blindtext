@@ -111,7 +111,9 @@ impl Session<'_, '_> {
             ipa.push_str(std::str::from_utf8(bytes).map_err(|_| ErrorPiperEngine::TextContent)?);
         }
         let mut destination = Destination::new_item(current_status, order).with_capture(capture);
-        for piece in pieces(ipa).filter(|piece| !piece.trim().is_empty()) {
+        let configuration = self.configuration;
+        let symbol = |text: &str| configuration.length_of_symbol(text);
+        for piece in pieces(ipa, symbol).filter(|piece| !piece.trim().is_empty()) {
             self.speak(piece, order, &mut destination)?;
         }
         Ok(())

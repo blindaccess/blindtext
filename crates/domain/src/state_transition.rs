@@ -80,7 +80,7 @@ fn opposite(current_item: StateSet, other_item: State) -> Option<PresentationDat
 }
 
 /// The set of what has been said after handling the change of `estado`: a copy of `actual` with
-/// only that bit.
+/// only that bit. Losing the expanded state already says the opposite one, which may come later.
 #[must_use]
 pub fn remember_state(
     declared_value: StateSet,
@@ -92,6 +92,9 @@ pub fn remember_state(
         recalled_state.insert_item(current_status);
     } else {
         recalled_state.remove_from(current_status);
+        if current_status == State::ExpandedState && declared_value.includes(current_status) {
+            recalled_state.insert_item(State::Collapsed);
+        }
     }
     recalled_state
 }
@@ -224,6 +227,35 @@ mod test_suite {
             Some(PresentationData::State(State::Collapsed))
         );
         assert_eq!(say(tree, &enlarged, &collapsed, State::ExpandedState), None);
+    }
+
+    // The two events of a branch that closes may come in different batches, and it closes only once.
+    #[test]
+    fn a_branch_that_closes_in_two_batches_says_it_once() {
+        let tree = Role::ElementOfTree;
+        let states = |more: &[State]| {
+            let mut all = vec![State::Focused, State::Expandable];
+            all.extend(more);
+            item_set(&all)
+        };
+        let (open, between, closed) = (
+            states(&[State::ExpandedState]),
+            states(&[]),
+            states(&[State::Collapsed]),
+        );
+        let mut said = open;
+        let mut phrases = Vec::new();
+        for (now, changed) in [
+            (between, State::ExpandedState),
+            (closed, State::Collapsed),
+            (between, State::Collapsed),
+            (open, State::ExpandedState),
+        ] {
+            phrases.extend(decide_change_state(tree, said, now, changed));
+            said = remember_state(said, now, changed);
+        }
+        let expected = [State::Collapsed, State::ExpandedState].map(PresentationData::State);
+        assert_eq!(phrases, expected);
     }
 
     #[test]

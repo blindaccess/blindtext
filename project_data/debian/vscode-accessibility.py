@@ -178,7 +178,8 @@ def restore_file(path, backup, key, value):
     original = "" if absent.exists() else read(backup)
     text = read(path)
     if text == set_key(original, key, value):
-        path.unlink() if absent.exists() else write(path, original)
+        # a link of the user stays, and what it leads to is missing again
+        path.resolve().unlink() if absent.exists() else write(path, original)
         return "quedó como antes de instalar"
     if read_object(text).get(key) != value:
         return "tiene tu propio ajuste y no lo toqué"

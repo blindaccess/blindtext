@@ -225,6 +225,8 @@ impl ReaderLoop {
 
     // Send the assembled answer once the caller has cut the voice.
     pub(in super::super) fn say_after_cut(&mut self, cause: u32) -> Result<(), Box<dyn Error>> {
+        // this answer takes the place of the one that still waited
+        self.announcement.refused = None;
         let mark = self.voice.mark_of_now();
         self.voice.assign_cause(cause);
         match super::super::super::speech_output::announce(

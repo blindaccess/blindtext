@@ -10,25 +10,25 @@ const MONTHS: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 pub(super) fn offset_at(rule: &str, now: i64) -> Option<i32> {
     let (names, changes) = rule.split_once(',')?;
     let (standard, summer) = offsets(names)?;
-    let (start, end) = changes.split_once(',')?;
     let year = year_of(now.checked_add(i64::from(standard))?.div_euclid(DAY))?;
+    // The change of a year may fall in the last hours of the one before, or in the first of the next.
+    let mut last: Option<(i64, i32)> = None;
+    for year in year - 1..=year + 1 {
+        let changes = changes_in(changes, year, (standard, summer))?;
+        for change in changes.into_iter().filter(|(when, _)| *when <= now) {
+            last = last.filter(|(when, _)| *when > change.0).or(Some(change));
+        }
+    }
+    last.map(|(_, offset)| offset)
+}
+
+// The two changes of a year, with the offset that each one starts.
+fn changes_in(changes: &str, year: i64, (standard, summer): (i32, i32)) -> Option<[(i64, i32); 2]> {
+    let (start, end) = changes.split_once(',')?;
     // each change is told in the time that ends with it
     let start = change_in(start, year)? - i64::from(standard);
     let end = change_in(end, year)? - i64::from(summer);
-    Some(if is_between(now, start, end) {
-        summer
-    } else {
-        standard
-    })
-}
-
-// In the south summer ends before it starts again in the same year.
-fn is_between(now: i64, start: i64, end: i64) -> bool {
-    if start < end {
-        (start..end).contains(&now)
-    } else {
-        !(end..start).contains(&now)
-    }
+    Some([(start, summer), (end, standard)])
 }
 
 // The offsets of the two times. Without its own, summer is one hour ahead.

@@ -4,6 +4,7 @@
 //! application was stopped and delivers several at once, nobody heard the ones before: they are said
 //! one after the other, until a key cuts them.
 
+use std::error::Error;
 use std::time::{Duration, Instant};
 
 use infrastructure_audio::MarkAudio;
@@ -12,6 +13,7 @@ use infrastructure_audio::MarkAudio;
 use super::Destination;
 use super::EchoVerified;
 use crate::screen_reader::event_loop::ReaderLoop;
+use crate::screen_reader::event_loop::source_items::unsaid::Scope;
 
 /// In less than this nobody understands a letter.
 const TOO_SOON: Duration = Duration::from_millis(100);
@@ -84,6 +86,32 @@ impl ReaderLoop {
             ordered_ns: self.indicator.now_ns(),
             voice: self.voice.mark_of_now(),
         });
+    }
+
+    /// Says the armed echo. Without room for it, it waits in its field until another key.
+    pub(in super::super) fn say_or_keep_echo(
+        &mut self,
+        cause: u32,
+        follows: bool,
+    ) -> Result<(), Box<dyn Error>> {
+        self.confirmed_echo.forget_refusal();
+        let focus = self.focus_current().map(Scope::Object);
+        if follows && focus.is_some_and(|focus| self.announcement.unsaid.waits_in(focus)) {
+            // it goes after the one that already waits for its place
+            self.refuse_letter();
+        } else {
+            self.order_echo(cause, None, follows)?;
+        }
+        self.keep_refused_echo();
+        Ok(())
+    }
+
+    // Leave for later the armed echo that the voice has just refused, while its field has the focus.
+    pub(in super::super) fn keep_refused_echo(&mut self) {
+        let is_refused = self.confirmed_echo.take_refusal();
+        if let Some(focus) = self.focus_current().filter(|_| is_refused) {
+            self.keep_unsaid_notice(Scope::Object(focus), self.phrase.clone().as_str());
+        }
     }
 
     // The voice has no room: the letter waits.

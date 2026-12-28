@@ -46,6 +46,8 @@ Desinstalar Daniela:
 
   ./desinstalar.sh
 
+Quita solo los archivos que dejó el instalador. Los tuyos, y los que hayas cambiado, quedan.
+
 Qué esperar: Daniela suena mucho más natural que eSpeak, pero tarda un poco más en empezar a
 hablar (alrededor de una décima de segundo, contra unas centésimas de eSpeak). Usa dos núcleos
 del procesador para generar la voz; el resto queda libre para el sonido.

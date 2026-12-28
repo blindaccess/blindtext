@@ -108,6 +108,37 @@ impl Slot {
         }
     }
 
+    // Write the role that the cache gives. An answer on its way may give the one that it had before.
+    pub(in crate::mirror) fn take_role(&mut self, role: u32) {
+        if self.role == role {
+            return;
+        }
+        let is_private = |role| domain::Role::from_value(role).is_private();
+        if !self.has(option_flags::MARKER) && (is_private(self.role) || is_private(role)) {
+            self.late.note_private();
+        }
+        self.role = role;
+        self.late.note_data(option_flags::OBSOLETE_ROLE);
+    }
+
+    // Note as new the data that the cache has just given. The role is noted when it changes.
+    pub(in crate::mirror) const fn note_card(&mut self) {
+        let mut data = option_flags::OBSOLETE_NAME
+            | option_flags::OBSOLETE_DESCRIPTION
+            | option_flags::OBSOLETE_PARENT
+            | option_flags::OBSOLETE_INTERFACES;
+        if self.item_index != UNKNOWN {
+            data |= option_flags::OBSOLETE_INDEX;
+        }
+        if self.children != UNKNOWN {
+            data |= option_flags::OBSOLETE_CHILDREN;
+        }
+        self.late.note_data(data & !self.option_flags);
+        if !self.has(option_flags::OBSOLETE_STATES) {
+            self.late.note_states();
+        }
+    }
+
     // Keeps the validity of the geometry and the table when updating the record.
     pub(in crate::mirror) fn set_cache_flags(&mut self, flags: u16) {
         if self.has(option_flags::DEFUNCT) {

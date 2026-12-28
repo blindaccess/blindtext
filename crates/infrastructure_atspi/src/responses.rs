@@ -49,7 +49,8 @@ struct TokenOfGetAll<'a> {
     children: i32,
 }
 
-/// Stores one property of the dictionary in the record; the others are ignored.
+/// Stores one property of the dictionary in the record; the others are ignored. A known one with
+/// another type is an error, because an empty name in its place would look like a good one.
 fn enter_in_the_token<'a>(
     keycode: &str,
     input_value: Amount<'a>,
@@ -64,6 +65,7 @@ fn enter_in_the_token<'a>(
         }
         ("Parent", input_value) => index_card.parent_node = reference(input_value),
         ("ChildCount", Amount::I32(quantity)) => index_card.children = quantity,
+        ("Name" | "Description" | "ChildCount", _) => return Err(ErrorBatch::TypeUnexpected),
         _ => {}
     }
     Ok(())

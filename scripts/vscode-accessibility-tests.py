@@ -194,6 +194,19 @@ class Helper(unittest.TestCase):
             self.assertEqual(self.run_action(home, "restore"), 0)
             self.assertEqual(real.read_bytes(), b'{\r\n\t"a": 1\r\n}\r\n')
 
+    # A link whose file does not exist yet stays, and what it led to is missing again.
+    def test_a_link_that_leads_nowhere_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            real = home / "dotfiles" / "settings.json"
+            settings = home / ".config" / "Code" / "User" / "settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.symlink_to(real)
+            self.assertEqual(self.run_action(home, "enable"), 0)
+            self.assertEqual(read_jsonc(real)[helper.SETTINGS_KEY], "on")
+            self.assertEqual(self.run_action(home, "restore"), 0)
+            self.assertEqual((settings.readlink(), real.exists()), (real, False))
+
     # The editor and its settings are gone, but the file that it shared stays with its old value.
     def test_an_editor_that_was_removed_gets_its_file_back(self):
         with tempfile.TemporaryDirectory() as folder:

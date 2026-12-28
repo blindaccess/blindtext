@@ -26,6 +26,10 @@ impl ReaderLoop {
             audio.follow(self.voice.expects_sound())?;
             let advance = self.voice.move_ahead()?;
             self.note_first_pcm(advance);
+            if self.voice.take_lost_setting() {
+                let notice = messages::voices::setting_lost(self.voice.language());
+                self.queue_notice(Scope::Reader, notice)?;
+            }
             self.advance_say_all(advance.order)?;
             if advance.advanced {
                 self.wait_period.on_progress();

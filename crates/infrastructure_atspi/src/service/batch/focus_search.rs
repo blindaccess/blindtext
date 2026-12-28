@@ -65,9 +65,22 @@ struct Node {
     level: Level,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     States,
     Children,
+}
+
+impl Node {
+    // Tell whether the question is about the inside of the active window, where the focus has to be.
+    fn is_inside(&self, step: Step) -> bool {
+        match self.level {
+            Level::Application => false,
+            // only the active window is asked for its children
+            Level::Window => step == Step::Children,
+            Level::Content => true,
+        }
+    }
 }
 
 /// Progress of a focus search.
@@ -91,10 +104,10 @@ pub struct RequestFocusSearch {
     remaining: usize,
     /// The question had no room, so it is asked again.
     is_unsent: bool,
-    /// The active window was found, and the search is inside it.
-    is_inside: bool,
-    /// Answers that did not come from inside it. The first one is asked again.
-    gaps: usize,
+    /// A node inside the active window did not answer, and it is asked again at the end.
+    has_retried: bool,
+    /// A part of the active window will not be asked, so the focus may be there.
+    is_incomplete: bool,
     deadline: Instant,
     limit: Instant,
 }
@@ -112,36 +125,31 @@ impl RequestFocusSearch {
             step: Step::Children,
             remaining: 0,
             is_unsent: false,
-            is_inside: false,
-            gaps: 0,
+            has_retried: false,
+            is_incomplete: false,
             deadline: Instant::now(),
             limit: Instant::now(),
         }
     }
 
-    // What it means that the time is over. Only the active window has to have the focus.
-    const fn unanswered(&self) -> FocusSearchReply {
-        if self.is_inside {
-            FocusSearchReply::Unanswered
-        } else {
-            FocusSearchReply::Exhausted
-        }
-    }
-
-    // Note that a node of the active window did not answer. The first one is asked again at the end.
+    // Note that a node did not answer. The first one of the active window is asked again at the end.
     fn note_gap(&mut self, node: Node) {
-        if !self.is_inside {
+        if !node.is_inside(self.step) {
             return;
         }
-        if self.gaps == 0 {
+        if self.has_retried {
+            self.is_incomplete = true;
+        } else {
+            self.has_retried = true;
             self.pending.insert(0, node);
         }
-        self.gaps += 1;
     }
 
-    // What it means that nothing else is left. The focus may be where nobody answered.
-    const fn exhausted(&self) -> FocusSearchReply {
-        if self.gaps > 1 {
+    // What it means that the search ends here. The focus may be where nobody answered, or in a part of
+    // the active window that was left without being asked.
+    fn exhausted(&self) -> FocusSearchReply {
+        let is_left = |node: &Node| node.is_inside(Step::States);
+        if self.is_incomplete || self.pending.iter().any(is_left) {
             FocusSearchReply::Unanswered
         } else {
             FocusSearchReply::Exhausted
@@ -181,7 +189,7 @@ impl ServiceMirror {
         search.bus.clear();
         let _ = search.bus.write_str(bus);
         search.remaining = MAXIMUM_NODES;
-        (search.is_inside, search.gaps) = (false, 0);
+        (search.has_retried, search.is_incomplete) = (false, false);
         search.deadline = Instant::now() + PATIENCE;
         search.limit = Instant::now() + LONGEST_SEARCH;
         self.request_children(
@@ -204,8 +212,10 @@ impl ServiceMirror {
     ) -> Result<FocusSearchReply, ErrorService> {
         while let Some(node) = search.current.take() {
             if Instant::now() > search.deadline {
+                search.is_incomplete |= node.is_inside(search.step);
+                let reply = search.exhausted();
                 self.cancel_focus_search(search);
-                return Ok(search.unanswered());
+                return Ok(reply);
             }
             if let Some(reply) = self.follow_search_step(search, node, found)? {
                 return Ok(reply);
@@ -265,10 +275,7 @@ impl ServiceMirror {
                 search.pending.clear();
                 return Ok(Some(FocusSearchReply::Found));
             }
-            Verdict::Descend => {
-                search.is_inside |= node.level == Level::Window;
-                self.request_children(search, node)?;
-            }
+            Verdict::Descend => self.request_children(search, node)?,
             Verdict::Skip => self.request_next(search)?,
         }
         Ok(None)
@@ -296,7 +303,10 @@ impl ServiceMirror {
             search.current = Some(node);
             return Ok(Some(FocusSearchReply::Pending));
         }
-        if matches!(reply, EndIndividual::Response(Some(_))) {
+        if let EndIndividual::Response(Some(lacks_some)) = reply {
+            // with every place taken, the ones that are missing did not fit
+            let is_full = search.children.iter().all(|path| !path.is_empty());
+            search.is_incomplete |= lacks_some && is_full && node.is_inside(search.step);
             search.push_children(node.level.below());
         } else {
             search.note_gap(node);
@@ -357,7 +367,7 @@ mod test_suite {
 
     use domain::{State, StateSet};
 
-    use super::{Level, Path, RequestFocusSearch, Verdict};
+    use super::{FocusSearchReply, Level, Node, Path, RequestFocusSearch, Step, Verdict};
 
     fn states(list: &[State]) -> StateSet {
         StateSet::desde_bits(list.iter().fold(0, |bits, state| bits | 1 << *state as u64))
@@ -401,24 +411,41 @@ mod test_suite {
         assert_eq!(visited, ["/a", "/b"]);
     }
 
+    fn node(level: Level) -> Node {
+        Node {
+            path: Path::new_item(),
+            level,
+        }
+    }
+
     // What does not answer inside the active window is asked again, and then the focus is unknown.
     #[test]
     fn a_gap_in_the_active_window_leaves_the_focus_unknown() {
-        let node = || super::Node {
-            path: Path::new_item(),
-            level: Level::Content,
-        };
         let mut search = RequestFocusSearch::new_item();
-        search.note_gap(node());
+        search.step = Step::States;
+        search.note_gap(node(Level::Content));
+        // without room to ask it again nobody knows either
+        assert_eq!(search.exhausted(), FocusSearchReply::Unanswered);
+        let again = search.pending.pop().unwrap();
+        assert_eq!(search.exhausted(), FocusSearchReply::Exhausted);
+        search.note_gap(again);
         assert!(search.pending.is_empty());
-        search.is_inside = true;
-        for (asked_again, reply) in [
-            (1, super::FocusSearchReply::Exhausted),
-            (0, super::FocusSearchReply::Unanswered),
-        ] {
-            search.note_gap(node());
-            assert_eq!(search.pending.drain(..).count(), asked_again);
-            assert_eq!(search.exhausted(), reply);
+        assert_eq!(search.exhausted(), FocusSearchReply::Unanswered);
+    }
+
+    // Another window that does not answer says nothing of the active one, before it or after it.
+    #[test]
+    fn another_window_does_not_make_the_focus_unknown() {
+        let mut search = RequestFocusSearch::new_item();
+        search.step = Step::States;
+        for _ in 0..2 {
+            search.note_gap(node(Level::Window));
         }
+        search.pending.push(node(Level::Window));
+        assert_eq!(search.exhausted(), FocusSearchReply::Exhausted);
+        // but the active one is asked for its children
+        search.step = Step::Children;
+        search.note_gap(node(Level::Window));
+        assert!(search.has_retried);
     }
 }

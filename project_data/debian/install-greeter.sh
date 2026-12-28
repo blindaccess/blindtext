@@ -24,6 +24,9 @@ switch=$root/usr/share/gdm/dconf/95-blindtext
 # Serialize changes to the system greeter.
 exec 9>"$root/run/lock/blindtext-greeter.lock"
 flock -x 9
+# What this run leaves of the setting, for a failure to take it back.
+temporary_switch=
+switched=0
 
 # Make the login screen read its settings again. Without this program it does it when it starts.
 apply_settings() {
@@ -31,18 +34,38 @@ apply_settings() {
     explain "No pude aplicar el ajuste ahora: vale desde el próximo arranque."
 }
 
-# Turn on the reader of the login screen, which Debian leaves off.
+# The setting that turns on the reader of the login screen, which Debian leaves off.
+print_switch() {
+  printf '[org/gnome/desktop/a11y/applications]\nscreen-reader-enabled=true\n'
+}
+
+# Tell whether the setting that is there is the one of this installer.
+owns_switch() {
+  [ -f "$switch" ] && [ ! -L "$switch" ] && print_switch | cmp -s - "$switch"
+}
+
+# Turn on the reader of the login screen. A setting of the administrator in its place stays.
 turn_on_reader() {
+  if [ -e "$switch" ] || [ -L "$switch" ]; then
+    owns_switch || explain "Este ajuste no es el mío y no lo toco: $switch"
+    return 0
+  fi
   mkdir -p -- "$(dirname -- "$switch")"
-  printf '[org/gnome/desktop/a11y/applications]\nscreen-reader-enabled=true\n' >"$switch.new"
-  chmod 644 "$switch.new"
-  mv -fT -- "$switch.new" "$switch"
+  temporary_switch=$(mktemp "$switch.XXXXXXXX")
+  print_switch >"$temporary_switch"
+  chmod 644 "$temporary_switch"
+  switched=1
+  mv -T -- "$temporary_switch" "$switch"
+  temporary_switch=
   apply_settings
 }
 
-# Leave the switch of the login screen as Debian has it.
+# Leave the switch of the login screen as Debian has it. One that somebody has changed stays.
 turn_off_reader() {
-  [ -e "$switch" ] || return 0
+  if ! owns_switch; then
+    [ ! -e "$switch" ] || explain "Este ajuste cambió después de instalarlo y no lo toco: $switch"
+    return 0
+  fi
   rm -f -- "$switch"
   apply_settings
 }
@@ -71,7 +94,8 @@ rollback_enable() {
   status=$?
   trap - EXIT HUP INT TERM
   if [ "$committed" -eq 0 ]; then
-    rm -f -- "$switch" "$switch.new"
+    [ -z "$temporary_switch" ] || rm -f -- "$temporary_switch"
+    [ "$switched" -eq 0 ] || ! owns_switch || rm -f -- "$switch"
     if [ "$(dpkg-divert --truename "$entry")" = "$backup" ]; then
       if cmp -s "$entry" "$runtime/greeter.desktop"; then
         rm -f -- "$entry"

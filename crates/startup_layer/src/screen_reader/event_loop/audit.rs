@@ -25,6 +25,7 @@ pub(super) use self::action::ReviewAction;
 use self::focus::FocusExchange;
 use self::incremental::ReviewExpansion;
 use self::origin_state::AuditOrigin;
+pub(super) use self::render::RestOfUnit;
 use self::response::AuditResponse;
 pub(super) use self::structural::StructuralNavigation;
 pub(super) use self::web_navigation::WebNavigation;
@@ -50,7 +51,7 @@ pub(super) struct ReviewFlat {
     expansion: ReviewExpansion,
     unplaced: Option<ObjectId>,
     returning: Option<SavedWebPosition>,
-    rest_of_unit: Option<render::RestOfUnit>,
+    rest_of_unit: Option<RestOfUnit>,
 }
 
 impl ReviewFlat {

@@ -1,5 +1,30 @@
 # Cambios
 
+## 1.08.18
+
+- La tecla de voces no se traba si una voz tiene un nombre muy largo o falla al cargar.
+- «Leer todo» sigue si una línea no tiene sonido, y una voz que se recupera sigue hablando.
+- El lector no vuelve a callarse por un aviso atrasado cuando Orca ya se fue.
+- Volver enseguida a un control o a una ventana dice dónde se quedó, y no el lugar intermedio.
+- Una notificación, una selección o un «valor inválido» que tardan en contestarse se dicen igual, aunque sea con un aviso general.
+- El nombre de algo privado no se dice después, aunque el objeto haya salido de la pantalla o vuelva a ser público.
+- Al borrar rápido, las letras se dicen en su orden, y el eco no pierde una letra ni una palabra si la voz está ocupada.
+- Después de un emoji, la revisión y la lectura quedan en la letra correcta.
+- La revisión no se saltea el comienzo de una línea ni inventa una vacía. Una línea muy larga se lee entera aunque tarde.
+- Lo que se recortó por largo se avisa: un nombre, un encabezado, una celda, una selección o una ruta en la terminal.
+- Cerrar una rama dice «contraído» una sola vez, y la cantidad de elementos de una lista es la de ahora.
+- El lector no nombra Bluetooth si el sonido sale por un cable, y no cuenta el cargador como otra batería.
+- Una voz de Piper o de RHVoice mal copiada no tapa una buena, y se explica qué nombre se puede usar.
+- El instalador guarda una copia si en el lugar del programa había un archivo tuyo, y el desinstalador deja lo que cambiaste.
+- Desinstalar Daniela quita solo sus archivos, y las otras voces de Piper siguen teniendo su biblioteca.
+- El instalador cierra solo el Orca que él mismo despertó, y avisa si en Xfce el lector no va a arrancar solo.
+- Si falla una consulta a Thunar, a Plasma o a la pantalla de ingreso, no se cambia ni se borra nada a ciegas.
+- Corregidos los primeros 89 hallazgos de la lectura entera de la 1.08.16.
+
+## 1.08.17
+
+- El lector es el mismo que en la 1.08.16. Cambian la presentación del proyecto y el botón para apoyarlo.
+
 ## 1.08.16
 
 - En las listas de GTK, como la de archivos de Thunar, se lee la fila entera. Antes decía «celda» sin el nombre del archivo.

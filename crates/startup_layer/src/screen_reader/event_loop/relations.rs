@@ -45,8 +45,6 @@ pub(super) struct RelationsSpoken {
     tier: LevelLogical,
     inverse_label: LabelInverse,
     row_name: RowName,
-    /// The name is the text of a row, and not the one of another object.
-    is_row_name: bool,
     typo: Typo,
 }
 
@@ -106,7 +104,6 @@ impl RelationsSpoken {
             tier: LevelLogical::new_item(),
             inverse_label: LabelInverse::new_instance(),
             row_name: RowName::new_item(),
-            is_row_name: false,
             typo: Typo::new_item(),
         }
     }
@@ -115,6 +112,7 @@ impl RelationsSpoken {
         self.origin_state = None;
         self.deadline = None;
         self.object_name.spoken_text.clear();
+        self.row_name.clear();
         self.details.spoken_text.clear();
         self.error.spoken_text.clear();
         self.item_position = None;
@@ -169,7 +167,6 @@ impl RelationsSpoken {
             .launch(service, plan.destinations.object_name.as_ref());
         self.inverse_label
             .launch(service, plan.accessible_label.as_ref());
-        self.is_row_name = plan.unnamed_row || plan.row_cell.is_some();
         if let Some(place) = &plan.row_cell {
             self.row_name.launch_cell(service, place);
         } else if plan.unnamed_row {
@@ -187,8 +184,7 @@ impl RelationsSpoken {
         self.details.move_ahead(service);
         self.error.move_ahead(service);
         self.typo.move_ahead(service);
-        self.row_name
-            .move_ahead(service, &mut self.object_name.spoken_text);
+        self.row_name.move_ahead(service);
         // an answer that has already come counts, however late the reader looks at it
         self.tier.move_ahead(service);
         if let Some(accessible_label) = self.inverse_label.move_ahead(service, self.origin_state) {
@@ -251,10 +247,8 @@ impl RelationsSpoken {
 
     // Leave what came from objects that may be private by now, right before it is said.
     pub(super) fn leave_private(&mut self, service: &ServiceMirror) {
-        // the text of a row has no object of its own here, and its reading checks its parts
-        if !self.is_row_name {
-            self.object_name.leave_private(service);
-        }
+        self.object_name.leave_private(service);
+        self.row_name.leave_private(service);
         self.details.leave_private(service);
         self.error.leave_private(service);
         self.typo.leave_private(service);
@@ -267,9 +261,9 @@ impl RelationsSpoken {
 
     // Return the name that the relations gave to this object.
     pub(super) fn name_of(&self, accessible_object: ObjectId) -> Option<&str> {
-        self.object_name
-            .spoken_text()
-            .filter(|_| self.origin_state == Some(accessible_object))
+        let label = || self.object_name.spoken_text();
+        let name = self.row_name.text().or_else(label);
+        name.filter(|_| self.origin_state == Some(accessible_object))
     }
 
     /// Tells whether the label before this object is known to be of another one.
@@ -288,10 +282,11 @@ impl RelationsSpoken {
             accessible_object.index_in_parent = Some(item_position.number() - 1);
             accessible_object.size_of_group = Some(item_position.total());
         }
-        if (self.is_row_name || without_text(accessible_object.object_name))
-            && let Some(spoken_text) = self.object_name.spoken_text()
-        {
-            accessible_object.object_name = Some(spoken_text);
+        // the text of a row takes the place of the name of its cell, and a label only fills a gap
+        let label = self.object_name.spoken_text();
+        let label = label.filter(|_| without_text(accessible_object.object_name));
+        if let Some(name) = self.row_name.text().or(label) {
+            accessible_object.object_name = Some(name);
         }
         if without_text(accessible_object.details)
             && let Some(spoken_text) = self

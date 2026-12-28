@@ -182,6 +182,7 @@ impl super::ReaderLoop {
             self.counters.pending_replaced += 1;
         }
         self.announcement.unsaid.leave_windows(|_| false);
+        self.announcement.unsaid.leave(Scope::UnknownFocus);
         self.voice.cut_off()?;
         Ok(())
     }
@@ -265,12 +266,14 @@ impl super::ReaderLoop {
         self.discard_batch();
         self.revision_edit.discard_item();
         self.retry.on_focus();
+        // the user hears where they are again if the focus comes back to the object before
+        self.announcement.stale = true;
         self.voice.cut_off()?;
         if self.voice.silence.sleeping {
             return Ok(false);
         }
         let notice = CommandNotice::UnknownFocus.text(self.voice.language());
-        self.queue_notice(Scope::of_application(self.bus.as_str()), notice)?;
+        self.queue_notice(Scope::UnknownFocus, notice)?;
         Ok(false)
     }
 

@@ -5,6 +5,13 @@ use std::path::PathBuf;
 
 use domain::VoiceName;
 
+/// One of the speakers of a voice. Its number is only good for the card that gave it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Speaker {
+    pub number: i64,
+    pub name: String,
+}
+
 /// Where a voice is and how to load it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VoiceSource {
@@ -12,7 +19,7 @@ pub enum VoiceSource {
         json: PathBuf,
         model: PathBuf,
         /// The one that is wanted, in a voice whose card names several.
-        speaker: Option<i64>,
+        speaker: Option<Speaker>,
     },
     PiperSplit {
         json: PathBuf,
@@ -24,10 +31,11 @@ pub enum VoiceSource {
 
 impl VoiceSource {
     // The same file with another speaker. The other voices have only one.
-    pub(super) fn with_speaker(&self, number: i64) -> Self {
+    pub(super) fn with_speaker(&self, number: i64, name: &str) -> Self {
         let mut source = self.clone();
         if let Self::Piper { speaker, .. } = &mut source {
-            *speaker = Some(number);
+            let name = name.to_owned();
+            *speaker = Some(Speaker { number, name });
         }
         source
     }
@@ -44,7 +52,7 @@ pub enum Lack {
     Damaged,
     /// A voice of another kind.
     Unsupported,
-    /// A name that a preference cannot carry, such as one that is too long.
+    /// A name that a preference cannot carry, because it is too long or is the one of an engine.
     Name,
 }
 

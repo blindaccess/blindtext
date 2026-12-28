@@ -149,16 +149,30 @@ start_orca() {
   orca_stays
 }
 
-# Close the Orca that this installation woke: the switch of GNOME starts it at once, and two readers would
-# speak. One that was reading before stays until the session ends.
-close_new_orca() { # WAS_ACTIVE
+# Print the processes of Orca on this screen. From a console nobody can tell of which screen they are.
+own_orcas() {
+  [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] || return 0
+  for process_orca in $(pgrep -u "$(id -u)" -x orca 2>/dev/null); do
+    ! on_this_screen "$process_orca" || printf '%s\n' "$process_orca"
+  done
+}
+
+# Note the Orca that this installation wakes, right after its switch: GNOME starts it at once. One that comes
+# later is of the user, who may need a voice.
+note_woken_orca() { # WAS_ACTIVE
+  woken_orca=
   [ "$1" -eq 0 ] || return 0
   for _ in 1 2 3 4 5 6; do
-    ! orca_active || break
+    woken_orca=$(own_orcas)
+    [ -z "$woken_orca" ] || return 0
     sleep 0.5
   done
-  for process_orca in $(pgrep -u "$(id -u)" -x orca 2>/dev/null); do
-    ! on_this_screen "$process_orca" || kill "$process_orca" 2>/dev/null || true
+}
+
+# Close the Orca that was noted, because two readers would speak.
+close_new_orca() {
+  for process_orca in $(own_orcas); do
+    ! printf '%s\n' "${woken_orca:-}" | grep -qxF -- "$process_orca" || kill "$process_orca" 2>/dev/null || true
   done
 }
 

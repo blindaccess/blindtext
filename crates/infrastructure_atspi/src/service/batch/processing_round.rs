@@ -15,6 +15,7 @@ use crate::session::BatchInFlight;
 
 use super::super::{OBJECTS_PER_ROUND, ResultBatch, connections::DirectConnectionId};
 use super::requests::Task;
+use super::scheduling::Rise;
 use super::{CAPACITY_REFERENCE, REQUESTS_PER_ROUND};
 
 /// How a focus batch that does not block is going.
@@ -63,7 +64,7 @@ pub struct BatchFocus {
     pub(super) expired_items: usize,
     pub(super) failed_items: usize,
     /// Something remains to go up: the next object is already in `actual_bus`/`actual_ruta`.
-    pub(super) rises: bool,
+    pub(super) rises: Rise,
     /// Finished: `avanzar_lote_foco` returns the result.
     pub(super) completed_record: bool,
 }
@@ -93,7 +94,7 @@ impl BatchFocus {
             replies_received: 0,
             expired_items: 0,
             failed_items: 0,
-            rises: false,
+            rises: Rise::No,
             completed_record: false,
         }
     }
@@ -124,7 +125,7 @@ impl BatchFocus {
         self.replies_received = 0;
         self.expired_items = 0;
         self.failed_items = 0;
-        self.rises = false;
+        self.rises = Rise::No;
         self.completed_record = false;
     }
 

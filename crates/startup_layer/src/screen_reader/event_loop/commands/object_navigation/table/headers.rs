@@ -1,10 +1,13 @@
 //! Says the headers without moving the review point.
 
 use std::error::Error;
+use std::fmt::Write as _;
 
 use domain::TablePosition;
 use infrastructure_atspi::service::{HeaderSources, RequestTableHeaders};
-use messages::screen_reader::{DynamicHeadersNotice, write_dynamic_headers, write_table_headers};
+use messages::screen_reader::{
+    DynamicHeadersNotice, text_cut, write_dynamic_headers, write_table_headers,
+};
 
 use super::{Destination, ReaderLoop};
 
@@ -65,6 +68,9 @@ impl ReaderLoop {
             visit.request.column(),
             self.voice.language(),
         );
+        if visit.request.is_cut() {
+            let _ = write!(self.phrase, " {}", text_cut(self.voice.language()));
+        }
         self.say_response_command(visit.cause)
     }
 

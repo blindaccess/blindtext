@@ -131,7 +131,10 @@ install -m 644 "$root/project_data/debian/package-dependencies.sh" "$destination
 install -m 644 "$root/project_data/debian/own-keyboard.sh" "$destination/own-keyboard.sh" || exit 1
 install -m 644 "$root/project_data/debian/cinnamon-menu.sh" "$destination/cinnamon-menu.sh" || exit 1
 install -d "$destination/blindtext-menu@blindtext" || exit 1
-install -m 644 "$root/project_data/cinnamon/blindtext-menu@blindtext/"* "$destination/blindtext-menu@blindtext/" || exit 1
+for file_item in extension.js metadata.json; do
+  install -m 644 "$root/project_data/cinnamon/blindtext-menu@blindtext/$file_item" \
+    "$destination/blindtext-menu@blindtext/" || exit 1
+done
 install -m 644 "$root/recursos/udev/90-blindtext-input.rules" "$destination/90-blindtext-input.rules" || exit 1
 printf '%s\n' "$release" > "$destination/package-release.txt" || exit 1
 install -m 644 "$root/project_data/debian/orca-sesion.sh" "$destination/orca-sesion.sh" || exit 1

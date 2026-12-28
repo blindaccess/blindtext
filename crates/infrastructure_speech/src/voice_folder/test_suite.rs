@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use miniz_oxide::deflate::compress_to_vec;
 
 use super::archive::checksum;
-use super::{Lack, VoiceShelf, VoiceSource, look_for_voices};
+use super::{Lack, Speaker, VoiceShelf, VoiceSource, look_for_voices};
+
+mod refused;
 
 const MATEO: &str = "name=Mateo\nlanguage=Spanish\ngender=male\n";
 const SPANISH: &str = "name=Spanish\ndata_only=true\n";
@@ -105,9 +107,9 @@ fn piper_voices_are_taken_as_downloaded() {
     assert!(matches!(
         source("SHARVARD f"),
         VoiceSource::Piper {
-            speaker: Some(1),
+            speaker: Some(Speaker { number: 1, name }),
             ..
-        }
+        } if name == "F"
     ));
     assert!(matches!(
         source("davefx"),

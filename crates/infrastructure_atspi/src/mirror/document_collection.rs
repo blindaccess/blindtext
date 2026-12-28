@@ -113,12 +113,14 @@ impl Mirror {
             return;
         };
         for (index, path) in (0_i32..).zip(paths) {
-            if let Some(child) = table
-                .look_up(path)
-                .and_then(|slot| table.slot_in_order(slot))
-                && child.parent_node == parent.input_value()
-                && child.option_flags & (option_flags::OBSOLETE_PARENT | option_flags::DEFUNCT) == 0
-            {
+            let position = table.look_up(path).filter(|position| {
+                table.slot_index(*position).is_some_and(|child| {
+                    child.parent_node == parent.input_value()
+                        && !child.has(option_flags::OBSOLETE_PARENT | option_flags::DEFUNCT)
+                })
+            });
+            // the place of a child of another parent stays as old as it was
+            if let Some(child) = position.and_then(|position| table.slot_in_order(position)) {
                 child.item_index = index;
                 child.option_flags &= !option_flags::OBSOLETE_INDEX;
             }

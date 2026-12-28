@@ -43,6 +43,15 @@ impl SelectionChange {
         }
     }
 
+    // Leave what this owner had chosen before, also if nobody knew yet what it was.
+    fn leave_choice_of(&mut self, service: &mut ServiceMirror, owner: ReferenceObject<'_>) {
+        for slot in &mut self.choices {
+            if let Some(mut old) = slot.take_if(|choice| choice.owner.reference() == owner) {
+                old.cancel(service);
+            }
+        }
+    }
+
     // When the reader has to wake up to ask again.
     pub(in super::super) fn deadline(&self) -> Option<Instant> {
         let choices = self.choices.iter().flatten();
@@ -104,6 +113,9 @@ impl ReaderLoop {
         }
         let selection = &mut self.announcement.selection_change;
         selection.arrived = arrived;
+        for (from, _, _) in sources.iter().flatten() {
+            selection.leave_choice_of(service, *from);
+        }
         for (slot, source) in selection.choices.iter_mut().zip(sources) {
             let Some(source) = source else {
                 continue;

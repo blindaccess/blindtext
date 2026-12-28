@@ -48,6 +48,40 @@ pub(super) fn repeats_role(mirror: &Mirror, batch: &mut BatchFocus) -> bool {
     is_old
 }
 
+/// Whether another round goes on from the last object of this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Rise {
+    No,
+    /// More objects are left above it.
+    Further,
+    /// It went to another parent, which it is being asked for.
+    ToNewParent,
+}
+
+impl Rise {
+    // What is above an object without a known parent.
+    fn above(mirror: &Mirror, bus: &str, file_path: &str) -> Self {
+        if mirror.parent_is_old(bus, file_path) {
+            Self::ToNewParent
+        } else if mirror.parent_is_gone(bus, file_path) {
+            Self::Further
+        } else {
+            Self::No
+        }
+    }
+}
+
+// Tell whether nothing is left above. An application that does not say the new parent would be asked
+// for ever.
+pub(super) fn ends_here(mirror: &Mirror, batch: &BatchFocus) -> bool {
+    let (bus, path) = (batch.current_bus.as_str(), batch.current_path.as_str());
+    match batch.rises {
+        Rise::No => true,
+        Rise::Further => false,
+        Rise::ToNewParent => mirror.parent_is_old(bus, path),
+    }
+}
+
 /// Walks from the current object upward collecting what is missing. Fills the tasks from the
 /// beginning and leaves in `actual_bus`/`actual_ruta` the object to continue from, if anything
 /// remains. Returns how many tasks it built and whether another round must go up further.
@@ -57,19 +91,19 @@ pub(super) fn plan_round<const B: usize, const R: usize>(
     current_path: &mut TextFixed<R>,
     processing_round: PlanOfRound,
     tasks: &mut [Task; OBJECTS_PER_ROUND],
-) -> (usize, bool) {
+) -> (usize, Rise) {
     let (with_focus, operation_mode) =
         (processing_round.with_focus, processing_round.operation_mode);
     let bus = *current_bus;
     let mut file_path = *current_path;
     let mut quantity = 0;
-    let mut rises = false;
+    let mut rises = Rise::No;
     for tier in 0..super::super::HEIGHT_MAXIMUM {
         let is_focus = with_focus && tier == 0;
         let plan = mirror.plan_query(bus.as_str(), file_path.as_str(), is_focus);
         if !plan.blank() {
             let Some(task) = tasks.get_mut(quantity) else {
-                rises = true;
+                rises = Rise::Further;
                 break;
             };
             task.load_data(bus.as_str(), file_path.as_str(), plan, operation_mode);
@@ -78,7 +112,7 @@ pub(super) fn plan_round<const B: usize, const R: usize>(
         let Some(view) = view_of(mirror, bus.as_str(), file_path.as_str()) else {
             // Nothing is known about this object, not even its parent: it is discovered in the next
             // round.
-            rises = true;
+            rises = Rise::Further;
             break;
         };
         if is_role_of_window(view.role) {
@@ -92,7 +126,7 @@ pub(super) fn plan_round<const B: usize, const R: usize>(
                 let _ = file_path.write_str(next_path);
             }
             _ => {
-                rises = mirror.parent_is_gone(bus.as_str(), file_path.as_str());
+                rises = Rise::above(mirror, bus.as_str(), file_path.as_str());
                 break;
             }
         }
@@ -123,6 +157,31 @@ mod tests {
     use crate::mirror::interfaces::Interfaces;
 
     const BUS: &str = ":1.7";
+
+    // An object that went to another parent is asked for it, and the new one is asked after it.
+    #[test]
+    fn a_parent_that_is_being_asked_is_followed() {
+        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        mirror.register_application(BUS).unwrap();
+        for parent in [None, Some((BUS, "/new"))] {
+            let mut object = mirror.edit(BUS, "/field").unwrap();
+            object.index_card("", "", 0, parent);
+            object.role(Role::Paragraph.input_value());
+            object.states(StateSet::default());
+            object.interfaces(Interfaces::default());
+            let plan = PlanOfRound {
+                with_focus: false,
+                operation_mode: ModeToken::de_toolkit(None),
+            };
+            let (mut bus, mut current) = (TextFixed::<8>::new_item(), TextFixed::<8>::new_item());
+            let _ = (bus.write_str(BUS), current.write_str("/field"));
+            let mut tasks = [Task::new_instance(); OBJECTS_PER_ROUND];
+            let (_, rises) = plan_round(&mirror, &mut bus, &mut current, plan, &mut tasks);
+            assert_ne!(rises, Rise::No);
+            let last = if parent.is_some() { "/new" } else { "/field" };
+            assert_eq!(current.as_str(), last);
+        }
+    }
 
     // A parent whose path does not fit is left out: its beginning is the path of another object.
     #[test]

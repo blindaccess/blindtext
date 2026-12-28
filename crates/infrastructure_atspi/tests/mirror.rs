@@ -695,14 +695,14 @@ fn children_changed_updates_count_and_marks_indices() {
         Some(2)
     );
     assert!(mirror.accessible_object(button).is_none());
-    // removing a child that the mirror does not know does not subtract: it was never counted
+    // nobody knows whether a child that the mirror never saw was counted
     apply(&mut mirror, &change_event("remove", 0, "/noexiste"));
     assert_eq!(
         mirror
             .accessible_object(window_frame)
             .unwrap()
             .amount_children,
-        Some(2)
+        None
     );
     // an odd detail leaves the list stale without touching the count
     let rare = armed::input_event(
@@ -715,7 +715,7 @@ fn children_changed_updates_count_and_marks_indices() {
             .accessible_object(window_frame)
             .unwrap()
             .amount_children,
-        Some(2)
+        None
     );
 }
 

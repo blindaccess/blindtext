@@ -13,6 +13,7 @@ from pathlib import Path
 
 from lib.script_tests import with_deadline
 from openvino_devices import openvino_devices
+from piper_profile_metadata import measurement_turn
 
 SCRIPTS = Path(__file__).resolve().parent
 VOICE = "es_AR-daniela-high"
@@ -170,6 +171,21 @@ class DeviceChoiceTests(unittest.TestCase):
         self.model.write_text(old)
         self.choose(times[0], "--if-changed")
         self.assertNotEqual(self.ran(), [])
+
+    # The plugin that arrives while this process waits for its turn is measured too.
+    @with_deadline(60)
+    def test_the_installation_is_looked_at_in_its_turn(self) -> None:
+        state = self.home / ".local/state/blindtext/voices" / VOICE
+        plugin = self.plugin.read_text()
+        self.plugin.unlink()
+        times = '{"native": 9000000, "cpu": 1000000}'
+        with ThreadPoolExecutor() as pool:
+            with measurement_turn(state):
+                waiting = pool.submit(self.choose, times)
+                time.sleep(1)
+                self.assertFalse(waiting.done() or (self.home / "runs").exists())
+                self.plugin.write_text(plugin)
+            self.assertEqual(waiting.result(), ["config set daniela-device openvino-cpu"])
 
     # Without a device that is fast enough the preferences stay as they were.
     def test_no_device_is_fast_enough(self):

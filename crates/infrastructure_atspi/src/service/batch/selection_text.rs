@@ -136,7 +136,7 @@ impl RequestSelectionText {
     /// Whether the last text is only a part of what was asked.
     #[must_use]
     pub const fn is_short(&self) -> bool {
-        self.is_short
+        self.is_short || self.objects.is_finished && self.objects.walk.is_partial
     }
 
     /// What changed since the remembered selection, if the last answer read objects.

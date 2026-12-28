@@ -64,6 +64,10 @@ impl Header {
         Stage::End
     }
 
+    const fn is_cut(&self) -> bool {
+        !self.is_missing && self.label.trimmed()
+    }
+
     fn name(&self) -> Option<&str> {
         (!self.is_missing).then_some(self.label.as_str())
     }
@@ -121,6 +125,12 @@ impl RequestTableHeaders {
     #[must_use]
     pub fn column(&self) -> Option<&str> {
         self.column.name()
+    }
+
+    /// Whether some name is longer than what was kept of it.
+    #[must_use]
+    pub const fn is_cut(&self) -> bool {
+        self.row.is_cut() || self.column.is_cut()
     }
 }
 
@@ -274,6 +284,8 @@ impl ServiceMirror {
         } else if !matches!(result, Ok(EndIndividual::Response(true))) {
             return header.miss();
         }
+        // half a number would look like another one
+        header.label.drop_cut_word();
         Stage::End
     }
 

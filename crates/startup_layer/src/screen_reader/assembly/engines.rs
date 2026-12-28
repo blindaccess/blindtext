@@ -11,6 +11,7 @@ use std::time::Duration;
 use domain::{DanielaDuration, DanielaSpeed, ReaderVoice, SpeechRate};
 use ffi_espeak::{InitialVoice, PreparationEspeak, SettingEspeak};
 use infrastructure_speech::engine_reader::combine_engines;
+use infrastructure_speech::piper::{ConfigurationPiper, MAX_BYTES_JSON};
 use infrastructure_speech::piper_engine::PolicyMemoryOrt;
 use infrastructure_speech::{
     CardVoice, ConfigurationEspeak, EngineReader, Espeak, ModelsDaniela, PartsModel, Piper,
@@ -192,9 +193,14 @@ fn find_daniela(config: &ReaderConfig) -> ModelsDaniela {
         .map_or(models, |(models, _)| models)
 }
 
-// A file that somebody left alone does not hide another copy of the voice.
+// A file that somebody left alone, or a card that cannot be read, does not hide another copy of the
+// voice.
 fn is_whole(models: &ModelsDaniela) -> bool {
-    let has_card = matches!(&models.json, CardVoice::Path(card) if card.is_file());
+    let CardVoice::Path(card) = &models.json else {
+        return false;
+    };
+    let has_card = ffi_linux::read_regular(card, MAX_BYTES_JSON as u64)
+        .is_ok_and(|card| ConfigurationPiper::desde_json(&card).is_ok());
     let PartsModel::Split { encoder, decoder } = &models.parts else {
         return false;
     };
@@ -312,8 +318,16 @@ mod tests_threshold {
             encoder: encoder.clone(),
             decoder: decoder.clone(),
         };
-        for (file, whole) in [(encoder, false), (decoder, false), (card, true)] {
-            std::fs::write(file, "x").unwrap();
+        let right = r#"{"audio":{"sample_rate":22050},"espeak":{"voice":"es"},"num_symbols":256,
+            "num_speakers":1,"phoneme_id_map":{"_":[0],"^":[1],"$":[2]}}"#;
+        for (file, text, whole) in [
+            (&encoder, "x", false),
+            (&decoder, "x", false),
+            (&card, "", false),
+            (&card, "x", false),
+            (&card, right, true),
+        ] {
+            std::fs::write(file, text).unwrap();
             assert_eq!(is_whole(&models), whole);
         }
     }

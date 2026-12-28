@@ -75,6 +75,8 @@ pub(super) struct Walk {
     added: usize,
     kept: usize,
     has_objects: bool,
+    /// An object gave less text than what it says to have selected.
+    pub(super) is_partial: bool,
     /// Whether the known selection goes into objects.
     pub(super) is_inside: bool,
     /// The range of the focus to compare with, if the known selection has no objects.
@@ -91,6 +93,7 @@ impl Walk {
             added: 0,
             kept: 0,
             has_objects: false,
+            is_partial: false,
             is_inside: false,
             plain: None,
         }
@@ -101,7 +104,8 @@ impl Walk {
         self.levels.clear();
         self.left.clear();
         self.found.clear();
-        (self.added, self.kept, self.has_objects) = (0, 0, false);
+        (self.added, self.kept) = (0, 0);
+        (self.has_objects, self.is_partial) = (false, false);
         if !self.is_inside {
             self.known.clear();
             if let Some(plain) = self.plain {
@@ -215,7 +219,8 @@ impl Walk {
         level.marks = rest.chars().take_while(is_mark).count();
         level.next = start + before.chars().map(|it| width(it, is_wide)).sum::<usize>();
         if text.is_empty() {
-            // The object has less text than what it said.
+            // The object has less text than what it said. Only its last line break may not count.
+            self.is_partial |= level.end - level.next > 1;
             level.next = level.end;
         }
         self.compare(object, start, (before, is_wide), out);

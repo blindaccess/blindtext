@@ -17,6 +17,10 @@ pub(super) struct RowName {
     request: RequestRowLabels,
     /// The cells of a list that is a table.
     table_row: TableRowName,
+    /// The text of the row that has come until now.
+    text: TextContent,
+    /// The text is the one of a cell and the others beside it.
+    is_of_table: bool,
     pending: bool,
     deadline: Instant,
     limit: Instant,
@@ -27,6 +31,8 @@ impl RowName {
         Self {
             request: RequestRowLabels::new_item(),
             table_row: TableRowName::new_item(),
+            text: TextContent::new_item(),
+            is_of_table: false,
             pending: false,
             deadline: Instant::now(),
             limit: Instant::now(),
@@ -41,6 +47,7 @@ impl RowName {
     // Ask for the row content without waiting for it.
     pub(super) fn launch(&mut self, service: &mut ServiceMirror, row: ReferenceObject<'_>) {
         self.cancel(service);
+        self.clear();
         self.pending = service
             .start_row_labels(&mut self.request, row)
             .unwrap_or(false);
@@ -50,8 +57,34 @@ impl RowName {
     // Ask for the cells beside the one that has the focus.
     pub(super) fn launch_cell(&mut self, service: &mut ServiceMirror, place: &RowCell) {
         self.cancel(service);
+        self.clear();
+        self.is_of_table = true;
         self.pending = self.table_row.launch(service, place);
         self.give_time();
+    }
+
+    // Forget the text of the row before.
+    pub(super) fn clear(&mut self) {
+        self.text.clear();
+        self.is_of_table = false;
+    }
+
+    // The text of the row, if it has any.
+    pub(super) fn text(&self) -> Option<&str> {
+        Some(self.text.as_str().trim()).filter(|text| !text.is_empty())
+    }
+
+    // Leave out what may be private by now, right before it is said.
+    pub(super) fn leave_private(&mut self, service: &ServiceMirror) {
+        if self.text.is_empty() {
+            return;
+        }
+        if self.is_of_table {
+            self.table_row.leave_private(service, &mut self.text);
+        } else if service.row_became_private(&self.request) {
+            // the words of a label cannot be told apart from the others
+            self.text.clear();
+        }
     }
 
     fn give_time(&mut self) {
@@ -60,16 +93,16 @@ impl RowName {
     }
 
     // Add each label to the name as it arrives.
-    pub(super) fn move_ahead(&mut self, service: &mut ServiceMirror, name: &mut TextContent) {
+    pub(super) fn move_ahead(&mut self, service: &mut ServiceMirror) {
         if !self.pending {
             return;
         }
         let answers = self.answers();
         let is_whole = if self.table_row.is_reading() {
-            self.table_row.move_ahead(service, name)
+            self.table_row.move_ahead(service, &mut self.text)
         } else {
             service
-                .advance_row_labels(&mut self.request, name)
+                .advance_row_labels(&mut self.request, &mut self.text)
                 .unwrap_or(true)
         };
         self.pending = !is_whole;

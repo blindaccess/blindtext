@@ -248,7 +248,22 @@ fn hundredths_of_a_load() {
     assert_eq!(hundredths("0.42"), Some(42));
     assert_eq!(hundredths("12.3"), Some(1230));
     assert_eq!(hundredths("2"), Some(200));
-    assert_eq!(hundredths("x"), None);
+    for wrong in ["x", "1.23x", "1.x", "1.2.3", "1.+3"] {
+        assert_eq!(hundredths(wrong), None, "{wrong}");
+    }
+}
+
+// A computer with more memory available than it has gives an error, and not a nought.
+#[test]
+fn memory_that_does_not_add_up_is_refused() {
+    let folder = scratch();
+    let root = folder.path();
+    fs::write(root.join("loadavg"), "1.00 0 0\n").expect("loadavg");
+    for (available, is_right) in [(100, true), (101, false)] {
+        let memory = format!("MemTotal: 100 kB\nMemAvailable: {available} kB\n");
+        fs::write(root.join("meminfo"), memory).expect("meminfo");
+        assert_eq!(read_usage_in(root).is_ok(), is_right, "{available}");
+    }
 }
 
 // Figures too large to count are refused or counted right, without overflowing.

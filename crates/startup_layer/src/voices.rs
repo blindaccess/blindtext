@@ -53,27 +53,37 @@ pub fn shelf() -> VoiceShelf {
 /// A voice that can be chosen, or one that is not whole.
 pub enum NextVoice {
     Whole(ReaderVoice),
-    Incomplete(ReaderVoice, String),
+    /// Its name in the folder, which may not fit in a preference, and what it lacks.
+    Incomplete(ReaderVoice, String, String),
 }
 
 /// The voice that comes after another one. After the last one comes eSpeak again.
+///
+/// `told` is the name in the folder of the last one that was not whole: two long names may have the
+/// same beginning.
 pub fn next_voice(
     shelf: &VoiceShelf,
     after: &ReaderVoice,
+    told: Option<&str>,
     language: SessionLanguage,
 ) -> Option<NextVoice> {
     let all: Vec<_> = order(shelf);
-    let place = all
-        .iter()
-        .position(|(voice, _)| same_voice(voice, after, shelf));
+    let by_name = told.and_then(|told| {
+        all.iter()
+            .position(|(_, found)| found.is_some_and(|found| found.name == told))
+    });
+    let place = by_name.or_else(|| {
+        all.iter()
+            .position(|(voice, _)| same_voice(voice, after, shelf))
+    });
     let next = place.map_or(0, |place| (place + 1) % all.len());
     if place == Some(next) {
         return None;
     }
     let (voice, found) = all.get(next)?;
-    let missing = found.and_then(|found| lack_text(found, language));
+    let missing = found.and_then(|found| Some((found, lack_text(found, language)?)));
     Some(match missing {
-        Some(text) => NextVoice::Incomplete(*voice, text),
+        Some((found, text)) => NextVoice::Incomplete(*voice, found.name.clone(), text),
         None => NextVoice::Whole(*voice),
     })
 }
@@ -196,9 +206,9 @@ mod test_suite {
     fn the_voices_go_round() {
         let folder = folder();
         let shelf = look_for_voices(&[folder.path().to_owned()], None);
-        let next = |after: &ReaderVoice| match next_voice(&shelf, after, SPANISH) {
+        let next = |after: &ReaderVoice| match next_voice(&shelf, after, None, SPANISH) {
             Some(NextVoice::Whole(voice)) => (voice, String::new()),
-            Some(NextVoice::Incomplete(voice, text)) => (voice, text),
+            Some(NextVoice::Incomplete(voice, _, text)) => (voice, text),
             None => panic!("there are other voices"),
         };
         let lack = "A la voz Alan le falta el idioma English de RHVoice.";
@@ -211,7 +221,7 @@ mod test_suite {
         assert_eq!(next(&ReaderVoice::Rhvoice).0, ReaderVoice::Espeak);
         assert_eq!(next(&installed("deleted")).0, ReaderVoice::Espeak);
         let empty = VoiceShelf::default();
-        assert!(next_voice(&empty, &ReaderVoice::Espeak, SPANISH).is_none());
+        assert!(next_voice(&empty, &ReaderVoice::Espeak, None, SPANISH).is_none());
     }
 
     // The voice that did not load is tried again only if nothing of it is missing.
@@ -234,12 +244,14 @@ mod test_suite {
     #[test]
     fn the_key_goes_out_of_every_voice() {
         let folder = tempfile::tempdir().unwrap();
-        let long = "b".repeat(64);
+        // two names that begin in the same way are cut to the same one
+        let long = ["x", "y"].map(|end| "b".repeat(63) + end);
         for name in [
             "es_AR-daniela-high",
             "es_ES-mixta-medium",
             "es_MX-ald-low",
-            &long,
+            &long[0],
+            &long[1],
         ] {
             let card = r#"{"audio":{"sample_rate":22050},"espeak":{"voice":"es"},"num_symbols":256,
                 "num_speakers":1,"phoneme_id_map":{"_":[0],"^":[1],"$":[2]}}"#;
@@ -249,21 +261,29 @@ mod test_suite {
         let shelf = look_for_voices(&[folder.path().to_owned()], None);
         let mut told = ReaderVoice::Espeak;
         let mut round = Vec::new();
-        for _ in 0..6 {
-            told = match next_voice(&shelf, &told, SPANISH).unwrap() {
-                NextVoice::Whole(voice) => voice,
-                NextVoice::Incomplete(voice, text) => {
-                    assert!(text.contains(&long) && text.contains("63"));
+        let (mut name, mut incomplete) = (None, Vec::new());
+        for _ in 0..7 {
+            told = match next_voice(&shelf, &told, name.as_deref(), SPANISH).unwrap() {
+                NextVoice::Whole(voice) => {
+                    name = None;
+                    voice
+                }
+                NextVoice::Incomplete(voice, called, text) => {
+                    assert!(text.contains(&called));
+                    incomplete.push(called.clone());
+                    name = Some(called);
                     voice
                 }
             };
             round.push(told);
         }
+        assert_eq!(incomplete, long);
         let ald = installed("es_MX-ald-low");
         assert_eq!(as_heard(ald, &shelf), installed("ald"));
         let expected = [
             ald,
-            installed(&long[..63]),
+            installed(&long[0][..63]),
+            installed(&long[0][..63]),
             ReaderVoice::Daniela,
             ReaderVoice::Mixed,
             installed("es_ES-mixta-medium"),

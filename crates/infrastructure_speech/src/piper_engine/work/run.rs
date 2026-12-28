@@ -60,7 +60,10 @@ impl Retry {
         generations: &CounterGeneration,
     ) -> bool {
         let failed = self.accelerated
-            && matches!(error, Some(ErrorPiperEngine::Model))
+            && matches!(
+                error,
+                Some(ErrorPiperEngine::Model | ErrorPiperEngine::WithoutPcm)
+            )
             && generations.is_current_item(order.mark);
         if failed {
             self.order = Some(*order);

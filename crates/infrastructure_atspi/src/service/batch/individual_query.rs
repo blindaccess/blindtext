@@ -192,6 +192,18 @@ impl ServiceMirror {
         self.mirror.may_be_protected(request.question, bus, path)
     }
 
+    // Tell whether the text that an object gave can be said: it is public, and it was all the time
+    // since the question, because its answer may be the one of a moment as a password.
+    pub(super) fn stayed_public(
+        &self,
+        request: &RequestIndividual,
+        source: ReferenceObject<'_>,
+    ) -> bool {
+        let (bus, path) = (source.sender, source.file_path);
+        !self.became_private(request, source)
+            && !self.mirror.took_private_role(request.question, bus, path)
+    }
+
     pub(super) fn expect_individual(
         &mut self,
         request: &mut RequestIndividual,

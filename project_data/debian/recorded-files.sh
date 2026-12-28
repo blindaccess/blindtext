@@ -11,7 +11,8 @@ record_line() { # CONTENTS FILE
 is_recorded() { # RECORD FILE
   [ -e "$1" ] || return 1
   [ -r "$1" ] || return 2
-  if [ -L "$2" ] || [ ! -e "$2" ]; then return 1; fi
+  # a pipe in the place of a file would hold whoever reads it
+  if [ -L "$2" ] || [ ! -f "$2" ]; then return 1; fi
   recorded_line=$(record_line "$2" "$2" 2>/dev/null) || return 2
   grep -qxF -- "$recorded_line" "$1"
 }
@@ -31,6 +32,16 @@ offer_file() { # RECORD MODE SOURCE DESTINATION
     rm -f -- "$recorded_copy"
     return 1
   fi
+}
+
+# Keep a copy of a file that is going to be replaced and that no installation left as it is. The path of its copy is
+# in recorded_aside, which is empty if there was nothing to keep.
+keep_changed() { # RECORD FILE
+  recorded_aside=
+  [ -e "$2" ] || [ -L "$2" ] || return 0
+  is_recorded "$1" "$2"
+  case $? in 0) return 0 ;; 1) ;; *) return 1 ;; esac
+  recorded_aside=$(mktemp "$2.propio.XXXXXX") && cp -P -p --remove-destination -- "$2" "$recorded_aside"
 }
 
 # Remove what is as it was left, except what is also in KEPT. A file that cannot be known or removed fails, and

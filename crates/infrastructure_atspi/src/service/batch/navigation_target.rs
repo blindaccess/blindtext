@@ -16,7 +16,7 @@ use crate::session::ErrorSession;
 use super::super::{ErrorService, HEIGHT_MAXIMUM, ROUNDS_MAXIMUM, ResultBatch, ServiceMirror};
 use super::processing_round::{BatchFocus, RoundAdvanced, StateBatchFocus};
 use super::requests::{RequestsRound, session_for};
-use super::scheduling::{PlanOfRound, known, plan_round, repeats_role};
+use super::scheduling::{PlanOfRound, ends_here, known, plan_round, repeats_role};
 use super::{CAPACITY_REFERENCE, PATIENT_TIMEOUT};
 
 /// What is needed to apply a round's replies to the mirror.
@@ -332,7 +332,7 @@ impl ServiceMirror {
         if repeats_role(&self.mirror, batch) {
             return None;
         }
-        if !batch.rises {
+        if ends_here(&self.mirror, batch) {
             batch.outcome.complete_item = true;
             return Some(self.finish_batch_focus(batch));
         }

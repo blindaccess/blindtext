@@ -12,6 +12,7 @@ use messages::action_list::{
     ActionNotice, write_action_notice, write_actions, write_selected_action,
 };
 use messages::command_notice::CommandNotice;
+use messages::screen_reader::text_cut;
 
 use super::super::{ReaderLoop, relations::Destination};
 
@@ -177,6 +178,9 @@ impl ReaderLoop {
             entries.len(),
             self.voice.language(),
         );
+        if action.is_cut() {
+            let _ = write!(self.phrase, ". {}", text_cut(self.voice.language()));
+        }
         self.say_response_command(cause)
     }
 
@@ -312,7 +316,9 @@ impl ReaderLoop {
         let _ = write_actions(
             &mut self.phrase,
             Some(names.as_str()),
-            !list.is_whole() || names.trimmed(),
+            !list.is_whole()
+                || names.trimmed()
+                || list.entries().iter().any(AvailableAction::is_cut),
             self.voice.language(),
         );
         self.say_response_command(cause)

@@ -24,7 +24,7 @@ pub(in super::super) enum Confirming {
 }
 
 // The first of these objects with a role in doubt, in itself or around it.
-fn in_doubt(mirror: &Mirror, objects: [ObjectId; 2]) -> Option<ObjectId> {
+fn in_doubt(mirror: &Mirror, objects: impl IntoIterator<Item = ObjectId>) -> Option<ObjectId> {
     let is_doubtful = |id: &ObjectId| {
         let view = mirror.accessible_object(*id);
         view.is_some_and(|view| !view.defunct()) && privacy_of(mirror, *id) == Privacy::InDoubt
@@ -38,7 +38,10 @@ impl PendingRegion {
         let Some((region, _)) = &self.ready else {
             return;
         };
-        let doubtful = in_doubt(service.mirror(), [region.region, region.part]);
+        // the links of the phrase lent it their words
+        let links = region.expansion.iter().flat_map(|links| links.objects);
+        let around = [region.region, region.part];
+        let doubtful = in_doubt(service.mirror(), around.into_iter().chain(links.flatten()));
         let Some(object) = doubtful else {
             self.stop_confirming(service);
             return;

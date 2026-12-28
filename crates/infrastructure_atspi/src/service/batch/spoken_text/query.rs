@@ -19,14 +19,6 @@ pub(super) enum QueryText {
 }
 
 impl QueryText {
-    // Where the text of the answer starts, if it was asked by its places.
-    pub(super) const fn start(self) -> i32 {
-        match self {
-            Self::Between(start, _) => start,
-            _ => 0,
-        }
-    }
-
     pub(super) fn call(self) -> (&'static str, &'static str, ArgumentsBatch<'static>) {
         const TEXT: &str = INTERFACE_ORG_A11Y_ATSPI_TEXT;
         match self {

@@ -7,18 +7,22 @@ const FIRST: usize = 256;
 /// Any longer sentence, of about 25 seconds, is divided between clauses or words.
 const LONGEST: usize = 512;
 
-/// The pieces of an adapted IPA, in order and without losing anything.
-pub(crate) fn pieces(mut ipa: &str) -> impl Iterator<Item = &str> {
+/// The pieces of an adapted IPA, in order and without losing anything. `symbol` gives the bytes of
+/// the first sound of a text, which no piece divides.
+pub(crate) fn pieces(
+    mut ipa: &str,
+    symbol: impl Fn(&str) -> Option<usize>,
+) -> impl Iterator<Item = &str> {
     let mut limit = FIRST;
     std::iter::from_fn(move || {
-        let (piece, rest) = ipa.split_at(length_of_piece(ipa, limit));
+        let (piece, rest) = ipa.split_at(length_of_piece(ipa, limit, &symbol));
         (ipa, limit) = (rest, LONGEST);
         (!piece.is_empty()).then_some(piece)
     })
 }
 
 // One sentence, with its neighbours if they are short.
-fn length_of_piece(ipa: &str, limit: usize) -> usize {
+fn length_of_piece(ipa: &str, limit: usize, symbol: &impl Fn(&str) -> Option<usize>) -> usize {
     let end = ipa
         .match_indices(['.', '?', '!'])
         .map(|(mark, _)| mark + 1)
@@ -30,7 +34,7 @@ fn length_of_piece(ipa: &str, limit: usize) -> usize {
     }
     last_clause(ipa, limit)
         .or((end <= LONGEST).then_some(end))
-        .unwrap_or_else(|| last_word(ipa))
+        .unwrap_or_else(|| last_word(ipa, symbol))
 }
 
 // Up to the last clause that fits.
@@ -43,18 +47,46 @@ fn last_clause(ipa: &str, limit: usize) -> Option<usize> {
 }
 
 // Up to the last word that fits, or part of a word that is too long.
-fn last_word(ipa: &str) -> usize {
+fn last_word(ipa: &str, symbol: &impl Fn(&str) -> Option<usize>) -> usize {
     let limit = ipa.floor_char_boundary(LONGEST);
-    ipa[..limit].rfind(' ').map_or(limit, |space| space + 1)
+    if let Some(space) = ipa[..limit].rfind(' ') {
+        return space + 1;
+    }
+    let mut end = 0;
+    while let Some(next) = symbol(&ipa[end..]).map(|length| end + length)
+        && next <= limit
+    {
+        end = next;
+    }
+    if end == 0 { limit } else { end }
 }
 
 #[cfg(test)]
 mod test_suite {
     use super::{FIRST, LONGEST, SHORTEST, pieces};
 
+    // A voice where each letter is a sound.
+    fn one_letter(ipa: &str) -> Option<usize> {
+        ipa.chars().next().map(char::len_utf8)
+    }
+
+    // The sound of two letters stays whole when a word without spaces is divided.
+    #[test]
+    fn a_sound_of_two_letters_is_not_divided() {
+        let word = "b".repeat(LONGEST - 1) + "aibb";
+        let cluster = |ipa: &str| {
+            ipa.starts_with("ai")
+                .then_some(2)
+                .or_else(|| one_letter(ipa))
+        };
+        let divided: Vec<_> = pieces(&word, cluster).collect();
+        assert_eq!(divided, [&word[..LONGEST - 1], "aibb"]);
+        assert!(divide(&word)[0].ends_with("ba"));
+    }
+
     // Divides a text and checks that nothing is lost.
     fn divide(ipa: &str) -> Vec<&str> {
-        let divided: Vec<_> = pieces(ipa).collect();
+        let divided: Vec<_> = pieces(ipa, one_letter).collect();
         assert_eq!(divided.concat(), ipa);
         assert!(divided.iter().all(|piece| piece.len() <= LONGEST));
         divided

@@ -61,6 +61,15 @@ impl Silence {
     }
 }
 
+/// What the loop has not been told yet.
+#[derive(Default)]
+struct Owed {
+    /// The end of an order without sound that came together with the start of another one.
+    silence: Option<EventOrderSpeech>,
+    /// The engine did not take a setting, such as the speed, and goes on without it.
+    setting: bool,
+}
+
 /// The voice and the audio output, with the chunk being passed from one to the other.
 pub struct SpeechOutput {
     language: messages::language::SessionLanguage,
@@ -81,6 +90,7 @@ pub struct SpeechOutput {
     last_unrepeated: u64,
     /// An order that failed, until another one sounds or nothing is left to say.
     failed: Option<u64>,
+    owed: Owed,
     /// espeak has already delivered the phrase's last chunk.
     completed_record: bool,
     active: bool,
@@ -120,6 +130,7 @@ impl SpeechOutput {
             last_started: 0,
             last_unrepeated: 0,
             failed: None,
+            owed: Owed::default(),
             completed_record: false,
             active: false,
             replaced: false,
@@ -337,63 +348,5 @@ impl SpeechOutput {
         self.completed_record = false;
         self.active = true;
         Ok(Some(self.engine.last_order()))
-    }
-
-    /// One pass: takes a chunk from espeak if none is pending and writes what the audio ring
-    /// accepts. An announcement that espeak discards or fails ends without cutting the loop.
-    ///
-    /// # Errors
-    /// The voice engine died or the audio flow stopped accepting samples.
-    pub fn move_ahead(&mut self) -> Result<Progress, Box<dyn Error>> {
-        if let Some(progress) = self.tone_at_boundary()? {
-            return Ok(progress);
-        }
-        if !self.reactivate() {
-            return Ok(self.end_after_failure());
-        }
-        let mut advance = Progress::default();
-        if self.desde == self.hasta && !self.completed_record {
-            advance = self.remove_chunk()?;
-        }
-        if let Some(progress) = self.tone_before_order(advance)? {
-            return Ok(progress);
-        }
-        self.write_turn(advance)
-    }
-
-    /// Requests PCM from the engine and keeps the start associated with the chunk until it is
-    /// written.
-    fn remove_chunk(&mut self) -> Result<Progress, Box<dyn Error>> {
-        let audio_chunk = match self.engine.synthesize_per_order(&mut self.audio_chunk) {
-            Ok(audio_chunk) => audio_chunk,
-            Err(
-                ErrorEngineSpeech::AnnouncementDiscarded { id }
-                | ErrorEngineSpeech::AnnouncementFailed { id, .. }
-                | ErrorEngineSpeech::AnnouncementPiper { id, .. }
-                | ErrorEngineSpeech::AnnouncementRhvoice { id, .. }
-                | ErrorEngineSpeech::AnnouncementIpa { id, .. },
-            ) => {
-                self.complete();
-                self.last_started = self.last_started.max(id);
-                self.failed = Some(id);
-                self.memory.drop_failed(id);
-                self.causes.drop_failed(id);
-                return Ok(Progress {
-                    advanced: true,
-                    order: Some(EventOrderSpeech::Failure(id)),
-                    ..Progress::default()
-                });
-            }
-            Err(error) => return Err(error.into()),
-        };
-        self.desde = 0;
-        self.hasta = audio_chunk.samples.min(SAMPLES_PER_CHUNK);
-        self.completed_record = audio_chunk.completed_record;
-        self.start_pending =
-            infrastructure_speech::engine_reader::take_start_order(&mut self.engine);
-        Ok(Progress {
-            advanced: self.hasta > 0 || self.completed_record,
-            ..Progress::default()
-        })
     }
 }

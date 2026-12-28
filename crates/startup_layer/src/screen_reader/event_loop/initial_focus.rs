@@ -47,7 +47,7 @@ impl ReaderLoop {
             return Ok(());
         }
         let notice = CommandNotice::UnknownFocus.text(self.voice.language());
-        self.queue_notice(Scope::of_application(self.bus.as_str()), notice)
+        self.queue_notice(Scope::UnknownFocus, notice)
     }
 
     // Go on with the search. Tells whether the active window did not answer.

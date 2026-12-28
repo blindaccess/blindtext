@@ -4,13 +4,14 @@ use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt::Write as _;
 
-use domain::{ClassAnnouncement, Role, TextFixed, is_gnome_shell};
+use domain::{ClassAnnouncement, Role, TextFixed, is_gnome_shell, whole_words};
 use infrastructure_atspi::input_event::{AtspiEvent, ReferenceObject};
 use infrastructure_atspi::mirror::table::option_flags;
 use infrastructure_atspi::service::{
     AccessibleNotice, LabelApplication, RequestNotification, ServiceMirror,
 };
 use messages::language::SessionLanguage;
+use messages::screen_reader::text_cut;
 use messages::speak_focus::CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS;
 
 use super::super::{ReaderLoop, overview::name_application, relations::Destination};
@@ -89,6 +90,25 @@ impl NotificationSlot {
         {
             let _ = self.text.write_str(messages::notification_unread(language));
         }
+    }
+
+    // Say that there is more after a text that did not fit.
+    fn mark_cut(&mut self, language: SessionLanguage) {
+        if !self.text.trimmed() {
+            return;
+        }
+        let notice = text_cut(language);
+        let mut whole = self.text.as_str();
+        while whole.len() + notice.len() + 2 > CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS {
+            let shorter = whole_words(whole);
+            if shorter.len() == whole.len() {
+                return;
+            }
+            whole = shorter;
+        }
+        let mut marked = TextFixed::new_item();
+        let _ = write!(marked, "{whole}. {notice}");
+        self.text = marked;
     }
 }
 
@@ -173,6 +193,7 @@ impl ReaderLoop {
             }
             let turn = slot.turn;
             slot.tell_missing_words(self.voice.language());
+            slot.mark_cut(self.voice.language());
             let text = slot.text;
             let is_global = matches!(
                 slot.notice,
@@ -342,6 +363,27 @@ mod tests {
         assert_eq!(taken.source.reference().file_path, "/free");
         assert!(notices.take(|bus| bus != ":1.9").is_none());
         assert!(notices.take(|_| true).is_some());
+    }
+
+    // A notice that does not fit says that there is more, and never the first digits of a number.
+    #[test]
+    fn a_long_notice_tells_that_it_was_cut() {
+        for (length, is_cut) in [(20, false), (20, true), (1020, true)] {
+            let mut slot = NotificationSlot::default();
+            let words = "saldo ".repeat(length / 6);
+            write!(slot.text, "{words}123456").unwrap();
+            if is_cut {
+                slot.text.note_missing();
+            }
+            let whole = slot.text;
+            slot.mark_cut(SessionLanguage::Spanish);
+            assert_eq!(slot.text == whole, !is_cut);
+            let said = slot.text.as_str();
+            assert_eq!(said.ends_with(". Hay más texto."), is_cut);
+            let fits = length < 1000;
+            assert!(!fits || said.contains("123456"), "{said}");
+            assert!(fits || said.ends_with("saldo. Hay más texto."), "{said}");
+        }
     }
 
     // A desktop shows many unknown objects at once, and the only real notice comes the last.

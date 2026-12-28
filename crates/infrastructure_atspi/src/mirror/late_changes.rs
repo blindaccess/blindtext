@@ -4,23 +4,14 @@
 //! first, so an answer that was given before a change could undo it. Whatever changes later has
 //! an event of its own: what an event said after the question is always newer than the answer.
 
-use std::collections::VecDeque;
-use std::hash::{DefaultHasher, Hash, Hasher};
-
 use domain::{Role, State};
 
+use super::departures::Departures;
 use super::events::{ActionEvent, states_of_change};
 use super::item_set::Mirror;
 use super::table::{Slot, option_flags};
 use crate::input_event::AtspiEvent;
 use crate::states::value_of_detail;
-
-/// Private objects that are remembered after they go away.
-const LEFT_PRIVATE: usize = 32;
-
-/// The marks of the last private objects that went away.
-#[derive(Debug, Default)]
-pub(super) struct LeftPrivate(VecDeque<u64>);
 
 /// The number of a question, which tells its answer from those of the others in flight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,6 +39,8 @@ pub(super) struct LateChanges {
     /// The first question since the object took its path, and the last one.
     first: Question,
     last: Question,
+    /// The last question of when its role was another one, so that it may have been private.
+    private_at: Question,
     /// The order of the siblings when the last question was sent.
     order: u32,
 }
@@ -71,6 +64,7 @@ impl LateChanges {
         answered: 0,
         first: Question(0),
         last: Question(0),
+        private_at: Question(0),
         order: 0,
     };
 
@@ -100,15 +94,10 @@ impl LateChanges {
 
     // Note what an event has just said, and whether it left the data without a value.
     pub(super) fn note(&mut self, action: ActionEvent, event: &AtspiEvent<'_>, is_old: bool) {
-        let change = match action {
-            ActionEvent::State => {
-                value_of_detail(event.detail).map(|state| (state, event.data1 != 0))
-            }
-            ActionEvent::StateFixed(state, is_active) => Some((state as u32, is_active)),
-            ActionEvent::Destroyed => Some((State::Obsolete as u32, true)),
-            _ => None,
-        };
-        self.states[0] |= change.map_or(0, |(state, is_active)| states_of_change(state, is_active));
+        if matches!(action, ActionEvent::Property) && event.detail == "accessible-role" {
+            self.note_private();
+        }
+        self.states[0] |= states_of_event(action, event);
         let data = match action {
             ActionEvent::Parent => option_flags::OBSOLETE_PARENT,
             ActionEvent::Property => data_of_property(event.detail),
@@ -131,6 +120,16 @@ impl LateChanges {
     // Note that an answer to an earlier question must not write some data.
     pub(super) const fn note_data(&mut self, data: u16) {
         self.data[0] |= data;
+    }
+
+    // Note that the object has, had or may have a private role.
+    pub(super) const fn note_private(&mut self) {
+        self.private_at = self.last;
+    }
+
+    // Note that the cache gave all the states.
+    pub(super) const fn note_states(&mut self) {
+        self.states[0] = u64::MAX;
     }
 
     // Note that some events of the object did not come.
@@ -157,7 +156,7 @@ impl LateChanges {
 
     // The data of which an event has said something newer than the answer. The event of another
     // role may be among the lost ones, and without the right role a password could be read. The one of
-    // other attributes too, and an old answer could silence a live region. The states are asked again.
+    // other attributes too, and an old answer could silence a live region. The rest is asked again.
     pub(super) const fn newer_data(&self, asked: Asked) -> u16 {
         let data = match asked {
             Asked::Last => self.data[0],
@@ -168,6 +167,10 @@ impl LateChanges {
             data | option_flags::OBSOLETE_ROLE
                 | option_flags::OBSOLETE_ATTRIBUTES
                 | option_flags::OBSOLETE_STATES
+                | option_flags::OBSOLETE_NAME
+                | option_flags::OBSOLETE_DESCRIPTION
+                | option_flags::OBSOLETE_PARENT
+                | option_flags::OBSOLETE_CHILDREN
         } else {
             data
         }
@@ -191,6 +194,17 @@ impl LateChanges {
     }
 }
 
+// The states that an event sets or clears.
+fn states_of_event(action: ActionEvent, event: &AtspiEvent<'_>) -> u64 {
+    let change = match action {
+        ActionEvent::State => value_of_detail(event.detail).map(|state| (state, event.data1 != 0)),
+        ActionEvent::StateFixed(state, is_active) => Some((state as u32, is_active)),
+        ActionEvent::Destroyed => Some((State::Obsolete as u32, true)),
+        _ => None,
+    };
+    change.map_or(0, |(state, is_active)| states_of_change(state, is_active))
+}
+
 // The data that the event of a property brings or declares old.
 fn data_of_property(detail: &str) -> u16 {
     match detail {
@@ -205,8 +219,7 @@ fn data_of_property(detail: &str) -> u16 {
 impl Mirror {
     /// Gives a number to the questions that are about to be sent together.
     pub const fn new_question(&mut self) -> Question {
-        self.questions = self.questions.wrapping_add(1);
-        Question(self.questions)
+        Question(self.shared_value.departures.new_question())
     }
 
     /// Tells whether an object must not be read although the answer to a question gave it a public
@@ -217,14 +230,19 @@ impl Mirror {
             .is_none_or(|slot| slot.has(option_flags::DEFUNCT) || is_private_since(slot, question))
     }
 
-    /// Tells whether an object may have taken a private role since a question about it. One that is
-    /// gone, as a notice that has closed, keeps the role that it had.
+    /// Tells whether an object may have had a private role since a question about it, although it is
+    /// public again. One that is gone, as a notice that has closed, keeps the role that it had.
     #[must_use]
     pub fn took_private_role(&self, question: Question, bus: &str, file_path: &str) -> bool {
-        self.slot_of(bus, file_path).map_or_else(
-            || self.left_private.0.contains(&mark_of(bus, file_path)),
-            |slot| is_private_since(slot, question),
-        )
+        let slot = self.slot_of(bus, file_path);
+        let is_same = slot.is_some_and(|slot| slot.late.asked(question) != Asked::Stranger);
+        slot.is_some_and(|slot| {
+            is_private_since(slot, question) || slot.late.private_at.0 >= question.0
+        }) || !is_same
+            && self
+                .shared_value
+                .departures
+                .was_private(question.0, bus, file_path)
     }
 
     /// The role of an object, if the last thing that was known of it still holds.
@@ -244,26 +262,7 @@ impl Mirror {
             .is_none_or(|slot| slot.has(option_flags::OBSOLETE_STATES))
     }
 
-    // Remember an object that goes away when it may have a private role.
-    pub(super) fn note_private_departure(&mut self, bus: &str, file_path: &str) {
-        let is_private = self.slot_of(bus, file_path).is_some_and(|slot| {
-            if slot.has(option_flags::OBSOLETE_ROLE) {
-                slot.late.newer_data(Asked::Before) & option_flags::OBSOLETE_ROLE != 0
-            } else {
-                Role::from_value(slot.role).is_private()
-            }
-        });
-        if !is_private {
-            return;
-        }
-        let left = &mut self.left_private.0;
-        if left.len() == LEFT_PRIVATE {
-            left.pop_front();
-        }
-        left.push_back(mark_of(bus, file_path));
-    }
-
-    fn slot_of(&self, bus: &str, file_path: &str) -> Option<&Slot> {
+    pub(super) fn slot_of(&self, bus: &str, file_path: &str) -> Option<&Slot> {
         let (_, table, position) = self.locate(self.id_de(bus, file_path)?)?;
         table.slot_index(position)
     }
@@ -285,11 +284,17 @@ impl Mirror {
     }
 }
 
-// A number for an object that is not in the mirror any more.
-fn mark_of(bus: &str, file_path: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    (bus, file_path).hash(&mut hasher);
-    hasher.finish()
+// The last question of when an object that goes away was private, or may have been.
+pub(super) fn private_until(slot: &Slot, departures: &Departures) -> Option<u32> {
+    let is_private = if slot.has(option_flags::OBSOLETE_ROLE) {
+        slot.late.newer_data(Asked::Before) & option_flags::OBSOLETE_ROLE != 0
+    } else {
+        Role::from_value(slot.role).is_private()
+    };
+    if is_private {
+        return Some(departures.last_question());
+    }
+    Some(slot.late.private_at.0).filter(|until| *until != 0)
 }
 
 // Tell whether the role of an object is private, or may be since a question.

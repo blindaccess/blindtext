@@ -91,7 +91,8 @@ impl ReviewCursor {
             span.bytes.contains(&self.offset)
                 || (self.offset == row.text.len() && span.bytes.end == self.offset)
         })?;
-        let distance = row.text.get(span.bytes.start..self.offset)?.chars().count();
+        let before = row.text.get(span.bytes.start..self.offset)?;
+        let distance = span.measure.places(before);
         Some(ReviewPoint {
             object: span.point.object,
             offset: span.point.offset.checked_add(distance)?,
@@ -229,8 +230,7 @@ fn provider_byte(row: &ReviewRow, point: ReviewPoint) -> Option<usize> {
             if text.is_empty() && distance == 0 {
                 return Some(span.bytes.start);
             }
-            let (byte, _) = text.char_indices().nth(distance)?;
-            Some(span.bytes.start + byte)
+            Some(span.bytes.start + span.measure.byte_at(text, distance)?)
         })
 }
 
@@ -241,7 +241,7 @@ fn end_byte(row: &ReviewRow, point: ReviewPoint) -> Option<usize> {
         .filter(|span| span.point.object == point.object)
         .find_map(|span| {
             let text = row.text.get(span.bytes.clone())?;
-            let end = span.point.offset.checked_add(text.chars().count())?;
+            let end = span.point.offset.checked_add(span.measure.places(text))?;
             if end != point.offset {
                 return None;
             }

@@ -109,13 +109,16 @@ impl ServiceMirror {
             sender: request.bus.as_str(),
             file_path: request.cell_path.as_str(),
         };
-        if request.cell.as_str().trim().is_empty()
-            && request.part < MAXIMUM_PARTS
-            && self
-                .start_object_child(&mut request.child, cell, request.part)
-                .is_ok()
-        {
-            return Stage::Child;
+        if request.cell.as_str().trim().is_empty() {
+            if request.part < MAXIMUM_PARTS
+                && self
+                    .start_object_child(&mut request.child, cell, request.part)
+                    .is_ok()
+            {
+                return Stage::Child;
+            }
+            // the words may be in a part that is not asked
+            request.is_missing = true;
         }
         request.add_cell();
         self.next_row_cell(request)

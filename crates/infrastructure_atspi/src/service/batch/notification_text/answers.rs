@@ -59,6 +59,9 @@ pub(super) fn keep_names<'a, const N: usize>(
         }
     }
     if kept.len() < text.len() {
+        if text.trimmed() {
+            kept.note_missing();
+        }
         *text = kept;
     }
 }
@@ -72,10 +75,16 @@ pub(in super::super) fn append_name<const N: usize>(
     if !copy_name(message, &mut name) {
         return;
     }
-    let name = name.as_str().trim();
-    if !name.is_empty() && !text.trimmed() {
+    // half a number would look like another one
+    name.drop_cut_word();
+    let spoken = name.as_str().trim();
+    if !spoken.is_empty() && !text.trimmed() {
         let separator = if text.is_empty() { "" } else { ", " };
-        let _ = write!(text, "{separator}{name}");
+        let _ = write!(text, "{separator}{spoken}");
+        text.drop_cut_word();
+        if name.trimmed() {
+            text.note_missing();
+        }
     }
 }
 impl ServiceMirror {

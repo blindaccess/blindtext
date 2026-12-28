@@ -5,19 +5,16 @@ runtime changed since the last time.
 """
 
 import argparse
-import contextlib
-import fcntl
 import math
 import os
 import subprocess
 import sys
 import tempfile
 import tomllib
-from collections.abc import Iterator
 from pathlib import Path
 
 from openvino_devices import PREFERENCES
-from piper_profile_metadata import VOICE_NAME, production_metadata
+from piper_profile_metadata import VOICE_NAME, measurement_turn, production_metadata
 
 TOOLS = Path(__file__).resolve().parent
 PLUGIN = "openvino/libonnxruntime_providers_openvino_plugin.so"
@@ -102,28 +99,13 @@ def without_winner():
     return 1
 
 
-# Only one process at a time checks, measures and publishes: the installer and the start of a
-# session may come together, and each one would leave its mark beside the profile of the other.
-@contextlib.contextmanager
-def alone(state: Path) -> Iterator[None]:
-    state.mkdir(parents=True, exist_ok=True)
-    flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW
-    with os.fdopen(os.open(state / "measurement.lock", flags, 0o600), "wb") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("Hay otra medición de Daniela en marcha. Espero a que termine.", flush=True)
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
-
-
 # Measure again only if it is needed, and keep the previous profile after a failure. The mark of
 # what was measured goes last, so that anything that fails before is tried again next time.
 def choose(options):
-    args = installation(options.benchmark)
     state = user_folder("XDG_STATE_HOME", ".local/state") / "blindtext/voices" / VOICE_NAME
-    with alone(state):
-        return choose_alone(options, args, state)
+    with measurement_turn(state):
+        # another process may have changed the installation until now
+        return choose_alone(options, installation(options.benchmark), state)
 
 
 def choose_alone(options: argparse.Namespace, args: argparse.Namespace, state: Path) -> int:
@@ -143,7 +125,9 @@ def choose_alone(options: argparse.Namespace, args: argparse.Namespace, state: P
         status = measure(args, results)
         if status not in (0, 1):
             raise ValueError("La medición no pudo terminar.")
-        if (results / "measured.toml").read_text(encoding="utf-8") != production_metadata(args):
+        # the plugin may have come or gone meanwhile
+        after = production_metadata(installation(options.benchmark))
+        if (results / "measured.toml").read_text(encoding="utf-8") != after:
             raise ValueError("La voz, sus bibliotecas o el equipo cambiaron durante la medición.")
         # the mark of the last measurement never describes the profile of another one
         measured.unlink(missing_ok=True)
