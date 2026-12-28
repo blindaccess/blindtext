@@ -1,4 +1,5 @@
-//! Optional native test with the Mateo data directory indicated by the environment.
+//! Native tests of Mateo. `BLINDTEXT_RHVOICE_DATOS` names its data folder. They only run when asked:
+//! `cargo test -p infrastructure_speech --features voices_by_hand --test rhvoice_real`.
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
 
@@ -12,9 +13,7 @@ use infrastructure_speech::{ConfigurationEspeak, EngineReader, Rhvoice};
 
 #[test]
 fn mateo_publishes_pcm_and_discards_old_speech_on_cutoff() {
-    let Some(project_data) = std::env::var_os("BLINDTEXT_RHVOICE_DATOS").map(PathBuf::from) else {
-        return;
-    };
+    let project_data = data_folder();
     let mut engine = mateo(&project_data, SpeechRate::default());
     assert!(engine.frequency() > 0);
 
@@ -42,9 +41,7 @@ fn mateo_publishes_pcm_and_discards_old_speech_on_cutoff() {
 // The same phrase takes about half the time when the reader asks for twice the speed.
 #[test]
 fn mateo_speaks_at_the_speed_of_the_reader() {
-    let Some(project_data) = std::env::var_os("BLINDTEXT_RHVOICE_DATOS").map(PathBuf::from) else {
-        return;
-    };
+    let project_data = data_folder();
     let samples = [175, 350].map(|speed| {
         let mut engine = mateo(&project_data, SpeechRate::new(speed).unwrap());
         engine
@@ -54,6 +51,16 @@ fn mateo_speaks_at_the_speed_of_the_reader() {
     });
     assert!(samples[1] * 10 < samples[0] * 7, "{samples:?}");
     assert!(samples[1] * 10 > samples[0] * 3, "{samples:?}");
+}
+
+// The data of the voice, which has to be there when these tests are asked for.
+fn data_folder() -> PathBuf {
+    let folder = std::env::var_os("BLINDTEXT_RHVOICE_DATOS");
+    assert!(
+        folder.is_some(),
+        "BLINDTEXT_RHVOICE_DATOS has to name the data of Mateo"
+    );
+    folder.unwrap().into()
 }
 
 fn mateo(project_data: &Path, rate: SpeechRate) -> EngineReader {

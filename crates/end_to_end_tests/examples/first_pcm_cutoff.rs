@@ -116,7 +116,9 @@ mod measurement {
                 thread::yield_now();
                 continue;
             }
-            let audio_chunk = engine.synthesize(&mut destination)?;
+            // no more than what the output has already taken
+            let room = room_for(allowed_item - consumed_items);
+            let audio_chunk = engine.synthesize(&mut destination[..room])?;
             if audio_chunk.samples > 0 {
                 initial.get_or_insert(order.elapsed());
                 #[allow(clippy::cast_precision_loss)]
@@ -127,6 +129,25 @@ mod measurement {
             thread::yield_now();
         }
         Ok(initial.map_or(f64::NAN, |t| t.as_secs_f64() * 1e6))
+    }
+
+    // The whole samples that fit now, at most one chunk.
+    fn room_for(free: f64) -> usize {
+        let fits = |samples: &u16| f64::from(*samples) <= free;
+        let whole = (1..=u16::MAX).take(SAMPLES_PER_CHUNK).take_while(fits);
+        whole.count()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_ring_with_one_place_takes_one_sample() {
+            for (free, room) in [(0.5, 0), (1.0, 1), (1.9, 1), (300.0, 300), (9_000.0, 512)] {
+                assert_eq!(room_for(free), room);
+            }
+        }
     }
 
     fn print_output(measured_values: &[Measurement]) {

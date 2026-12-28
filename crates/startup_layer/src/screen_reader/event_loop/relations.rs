@@ -247,6 +247,12 @@ impl RelationsSpoken {
         self.typo.move_ahead(service);
         self.row_name
             .move_ahead(service, &mut self.object_name.spoken_text);
+        // an answer that has already come counts, however late the reader looks at it
+        self.tier.move_ahead(service);
+        if let Some(accessible_label) = self.inverse_label.move_ahead(service, self.origin_state) {
+            self.object_name.launch(service, Some(&accessible_label));
+            self.object_name.move_ahead(service);
+        }
         if self
             .deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
@@ -257,13 +263,6 @@ impl RelationsSpoken {
             self.deadline = until.filter(|until| Instant::now() < *until);
             if self.deadline.is_none() {
                 self.row_name.cancel(service);
-            }
-        } else {
-            self.tier.move_ahead(service);
-            if let Some(accessible_label) =
-                self.inverse_label.move_ahead(service, self.origin_state)
-            {
-                self.object_name.launch(service, Some(&accessible_label));
             }
         }
         if self.finished_operations() {
@@ -318,6 +317,11 @@ impl RelationsSpoken {
         self.object_name
             .spoken_text()
             .filter(|_| self.origin_state == Some(accessible_object))
+    }
+
+    /// Tells whether the label before this object is known to be of another one.
+    pub(super) fn denies_label(&self, accessible_object: ObjectId) -> bool {
+        self.inverse_label.denies(accessible_object)
     }
 
     pub(super) fn finish_work<'a>(

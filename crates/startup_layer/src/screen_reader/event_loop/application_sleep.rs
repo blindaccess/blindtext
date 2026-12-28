@@ -9,11 +9,19 @@ use messages::command_notice::CommandNotice;
 use super::{CAPACITY_REFERENCE, ReaderLoop};
 use crate::screen_reader::input_entry::EventOfInput;
 
-// Bound storage on the input path and rotate slots when full.
+// Bound storage on the input path.
 #[derive(Default)]
 pub(super) struct SleepingApps {
     entries: [TextFixed<CAPACITY_REFERENCE>; 16],
-    next: usize,
+}
+
+/// What the key did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Toggled {
+    Asleep,
+    Awake,
+    /// No more applications can sleep, and none of the others may wake up by itself.
+    Full,
 }
 
 impl SleepingApps {
@@ -22,24 +30,29 @@ impl SleepingApps {
         !sender.is_empty() && self.entries.iter().any(|entry| entry.as_str() == sender)
     }
 
-    // Remove a sleeping sender or remember the current connection.
-    fn toggle(&mut self, sender: &TextFixed<CAPACITY_REFERENCE>) -> bool {
+    // Wake a sleeping sender, or remember it in a free place or in the one of a closed application.
+    fn toggle(
+        &mut self,
+        sender: &TextFixed<CAPACITY_REFERENCE>,
+        is_open: impl Fn(&str) -> bool,
+    ) -> Toggled {
         if let Some(entry) = self
             .entries
             .iter_mut()
             .find(|entry| entry.as_str() == sender.as_str())
         {
             entry.clear();
-            return false;
+            return Toggled::Awake;
         }
-        let index = self
+        let place = self
             .entries
-            .iter()
-            .position(|entry| entry.as_str().is_empty())
-            .unwrap_or(self.next);
-        self.entries[index] = *sender;
-        self.next = (index + 1) % self.entries.len();
-        true
+            .iter_mut()
+            .find(|entry| entry.is_empty() || !is_open(entry.as_str()));
+        let Some(place) = place else {
+            return Toggled::Full;
+        };
+        *place = *sender;
+        Toggled::Asleep
     }
 }
 
@@ -64,7 +77,13 @@ impl ReaderLoop {
         if self.bus.as_str().is_empty() || self.bus.trimmed() {
             return self.say_command_notice(CommandNotice::NoFocus);
         }
-        let sleeping = self.commands.sleeping_apps.toggle(&self.bus);
+        let mirror = self.live.service_ref().mirror();
+        let is_open = |sender: &str| mirror.application_layer(sender).is_some();
+        let sleeping = match self.commands.sleeping_apps.toggle(&self.bus, is_open) {
+            Toggled::Asleep => true,
+            Toggled::Awake => false,
+            Toggled::Full => return self.say_command_notice(CommandNotice::TooManyAsleep),
+        };
         self.voice.silence.sleeping = false;
         let cause = self.origin_state.of_source(self.indicator.now_ns());
         self.phrase.clear();
@@ -90,11 +109,31 @@ mod tests {
         first.write_str(":1.2").unwrap();
         second.write_str(":1.23").unwrap();
         assert!(!apps.contains(""));
-        assert!(apps.toggle(&first));
+        let is_open = |_: &str| true;
+        assert_eq!(apps.toggle(&first, is_open), Toggled::Asleep);
         assert!(!apps.contains(second.as_str()));
-        assert!(apps.toggle(&second));
-        assert!(!apps.toggle(&first));
+        assert_eq!(apps.toggle(&second, is_open), Toggled::Asleep);
+        assert_eq!(apps.toggle(&first, is_open), Toggled::Awake);
         assert!(!apps.contains(first.as_str()));
         assert!(apps.contains(second.as_str()));
+    }
+
+    // With every place taken nobody wakes up, and only a closed application gives its place.
+    #[test]
+    fn no_application_wakes_up_by_itself() {
+        let sender = |number: usize| {
+            let mut sender = TextFixed::new_item();
+            write!(sender, ":1.{number}").unwrap();
+            sender
+        };
+        let mut apps = SleepingApps::default();
+        for number in 0..16 {
+            assert_eq!(apps.toggle(&sender(number), |_| true), Toggled::Asleep);
+        }
+        assert_eq!(apps.toggle(&sender(16), |_| true), Toggled::Full);
+        assert!((0..16).all(|number| apps.contains(sender(number).as_str())));
+        let is_open = |bus: &str| bus != ":1.7";
+        assert_eq!(apps.toggle(&sender(16), is_open), Toggled::Asleep);
+        assert!(!apps.contains(":1.7") && apps.contains(":1.0") && apps.contains(":1.16"));
     }
 }

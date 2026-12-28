@@ -15,12 +15,12 @@ saved copies, so an editor that was removed meanwhile gets its files back too.
 import argparse
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
 import sys
 import tempfile
+from pathlib import Path
 
 # Editor command, argv.json folder and settings folder, relative to the home folder.
 EDITORS = (

@@ -74,6 +74,12 @@ def step(seat, label, *keys):
     return said.splitlines()[-1].partition(":")[2].strip()
 
 
+# The number of the terminal that is seen.
+def active_terminal(seat: object) -> str:
+    shown = seat.command("cat /sys/class/tty/tty0/active").splitlines()[-1]
+    return shown.strip().removeprefix("tty")
+
+
 # Check typing, commands, both layouts, another terminal and a sudden end.
 def check_profile(seat, name, preference, modifier):
     compositor = COMPOSITORS[name]
@@ -92,18 +98,25 @@ def check_profile(seat, name, preference, modifier):
     results["toggle"] = step(seat, "toggle", "meta_l-spc", "semicolon", "meta_l-spc", "semicolon")
     seat.command(f"{compositor['client']} {compositor['spanish']}")
     results["layout"] = step(seat, "layout", "semicolon", f"{modifier}-t")
-    home = seat.command("cat /sys/class/tty/tty0/active").splitlines()[-1].strip().removeprefix("tty")
+    home = active_terminal(seat)
     seat.key("ctrl-alt-f4")
     results["terminal"] = step(seat, "terminal", "x", "y")
-    seat.command("cat /sys/class/tty/tty0/active")
+    results["left"] = active_terminal(seat)
     seat.key(f"ctrl-alt-f{home}")
-    seat.command("sleep 2; cat /sys/class/tty/tty0/active")
+    seat.command("sleep 2")
+    results["home"] = (home, active_terminal(seat))
     results["return"] = step(seat, "return", "d", f"{modifier}-t")
     results["speech"] = seat.command(f"pkill -TERM -x -f blindtext; until_check test -s {SPEECH}; cut -f2 {SPEECH}")
     seat.command(f"{compositor['client']} {compositor['launch']}; until_check {READER} 2>/dev/null; sleep 2; "
                  "pkill -KILL -x -f blindtext; sleep 1")
     results["killed"] = step(seat, "killed", "e")
     return results
+
+
+# The actions with their keys, in order.
+def pairs(record: str) -> list[tuple[str, str]]:
+    words = record.split()
+    return list(zip(words[::2], words[1::2]))
 
 
 # Compare what reached the application with what each key must do.
@@ -114,15 +127,24 @@ def verify(results, modifier):
         "command": "", "after": "press c release c",
         "double": f"press {named} release {named}", "layout": "press ntilde release ntilde",
         "return": "press d release d", "killed": "press e release e",
+        # another terminal has its own keys, and the window behind it gets none
+        "terminal": "",
     }
-    letters = [key for key in results["toggle"].split() if key in ("ntilde", "semicolon")]
-    if letters != ["ntilde"] * 2 + ["semicolon"] * 2:
-        results["killed"] = results["toggle"]
     wrong = {label: results[label] for label, text in expected.items() if results[label] != text}
+    letters = [key for key in pairs(results["toggle"]) if key[1] in ("ntilde", "semicolon")]
+    actions = ("press", "release")
+    if letters != [(action, key) for key in ("ntilde", "semicolon") for action in actions]:
+        wrong["toggle"] = results["toggle"]
+    home, back = results["home"]
+    if results["left"] != "4" or home != back or home == "4":
+        wrong["terminals"] = (results["left"], results["home"])
     said = results["speech"].splitlines()
     wrong.update({word: "not said" for word in ("a", "c", "ñ", "d") if word not in said})
     wrong.update({word: "said" for word in ("x", "y") if word in said})
-    if not {"press KP_1", "press KP_End"} <= {f"press {key}" for key in results["keypad"].split()}:
+    # each key goes down and up, with the lock and without it, whichever of both comes first
+    keypad = [key for key in pairs(results["keypad"]) if key[1] in ("KP_1", "KP_End")]
+    if keypad not in [[(action, key) for key in order for action in ("press", "release")]
+                      for order in (("KP_1", "KP_End"), ("KP_End", "KP_1"))]:
         wrong["keypad"] = results["keypad"]
     return wrong
 
@@ -151,7 +173,8 @@ def main():
             seat.power_off()
         finally:
             seat.guest.close(force=True)
-    assert not failures, failures
+    if failures:
+        raise SystemExit(f"these failed: {failures}")
 
 
 if __name__ == "__main__":

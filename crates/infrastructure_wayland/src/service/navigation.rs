@@ -53,18 +53,31 @@ pub(super) struct NavigationGrabs {
     last_press: LastPress,
 }
 
-// The key pressed last, while it is down.
+/// A held key repeats sooner than this. Later, it is a new press whose release was lost.
+const LONGEST_PAUSE: Duration = Duration::from_secs(2);
+
+// The last keys that are down, and when each one said something.
 #[derive(Default)]
-struct LastPress(Option<u16>);
+struct LastPress([Option<(u16, Instant)>; 8]);
 
 impl LastPress {
     // Tell whether the key was already down.
-    fn repeats(&mut self, event: EventKeyboard) -> bool {
+    fn repeats(&mut self, event: EventKeyboard, now: Instant) -> bool {
+        let is_same =
+            |held: &Option<(u16, Instant)>| held.is_some_and(|(code, _)| code == event.source_code);
+        let previous = self.0.iter().position(is_same).and_then(|place| {
+            let held = self.0[place].take();
+            // the hole goes to the end, where the next key takes it
+            self.0[place..].rotate_left(1);
+            held
+        });
         if event.released_resource {
-            self.0 = self.0.filter(|code| *code != event.source_code);
             return false;
         }
-        self.0.replace(event.source_code) == Some(event.source_code)
+        // the last one takes the first place, and the oldest one gives its own
+        self.0.rotate_right(1);
+        self.0[0] = Some((event.source_code, now));
+        previous.is_some_and(|(_, last)| now.saturating_duration_since(last) < LONGEST_PAUSE)
     }
 }
 
@@ -124,7 +137,7 @@ impl NavigationGrabs {
         event: EventKeyboard,
         capture: &CaptureRequests,
     ) -> bool {
-        let repeated = self.last_press.repeats(event);
+        let repeated = self.last_press.repeats(event, Instant::now());
         let with_reader = self.held.is_down();
         repeated
             && (with_reader || self.in_force.mode == OperatingMode::Navigation)
@@ -151,8 +164,10 @@ impl NavigationGrabs {
         }
     }
 
-    fn passed_mode(&self) -> OperatingMode {
-        if self.announced == OperatingMode::PassThrough {
+    // The table that took the key. The one that lets it pass counts also before it is told, unless the
+    // whole keyboard was still taken.
+    fn passed_mode(&self, is_captured: bool) -> OperatingMode {
+        if self.announced == OperatingMode::PassThrough || !is_captured {
             self.in_force.mode
         } else {
             self.announced
@@ -183,11 +198,11 @@ impl NavigationGrabs {
     }
 
     // Tell each mode once. The one that lets a key pass is not real while a reader key is held,
-    // because that takes the whole keyboard.
-    fn take_news(&mut self, is_captured: bool) -> Option<OperatingMode> {
+    // because that takes the whole keyboard, nor news once a key has used it.
+    fn take_news(&mut self, is_captured: bool, wanted: OperatingMode) -> Option<OperatingMode> {
         let mode = self.active.mode;
-        let is_early = mode == OperatingMode::PassThrough && is_captured;
-        if mode == self.announced || is_early {
+        let is_void = mode == OperatingMode::PassThrough && (is_captured || wanted != mode);
+        if mode == self.announced || is_void {
             return None;
         }
         self.announced = mode;
@@ -250,7 +265,7 @@ impl<V: CutoffImmediate, A: CutoffImmediate> Resources<V, A> {
                 .update(shared.capture.mode(), state, &mut self.monitor, now)
                 .map_err(monitor_failure)?;
             let is_captured = grabs.held.captures() || capture.goal || capture.confirmed_item;
-            if let Some(active) = grabs.take_news(is_captured) {
+            if let Some(active) = grabs.take_news(is_captured, shared.capture.mode()) {
                 if active == OperatingMode::PassThrough {
                     shared.capture.ready.store(true, Ordering::Release);
                 } else {
@@ -281,7 +296,11 @@ impl<V: CutoffImmediate, A: CutoffImmediate> Resources<V, A> {
     pub(super) fn passed_mode(&self) -> OperatingMode {
         self.navigation_grabs
             .as_ref()
-            .map_or(OperatingMode::Focus, NavigationGrabs::passed_mode)
+            .map_or(OperatingMode::Focus, |grabs| {
+                let capture = self.monitor.state_control().capture;
+                let held = grabs.held.captures();
+                grabs.passed_mode(held || capture.goal || capture.confirmed_item)
+            })
     }
 
     // Labels keys with the current capture when taking them out of the monitor.
@@ -368,6 +387,46 @@ mod test_suite {
         assert!(!grabs.already_answered(line, &capture));
     }
 
+    // Another key in the middle does not make a held command answer again.
+    #[test]
+    fn a_held_command_answers_once_although_another_key_comes() {
+        let mut keys = LastPress::default();
+        let start = Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        let sleep = event(u32::from(b'd'), 32, false);
+        let (shift, released) = (event(0xFFE1, 50, false), event(0xFFE1, 50, true));
+        assert!(!keys.repeats(event(0xFF63, 118, false), at(0)));
+        assert!(!keys.repeats(sleep, at(10)));
+        assert!(!keys.repeats(shift, at(300)) && !keys.repeats(released, at(400)));
+        assert!(keys.repeats(sleep, at(500)));
+        // however many times the other one is pressed
+        for time in (600..1_400).step_by(100) {
+            assert!(!keys.repeats(shift, at(time)) && !keys.repeats(released, at(time + 50)));
+        }
+        assert!(keys.repeats(sleep, at(1_500)));
+        // a release that never came does not swallow the next press
+        assert!(!keys.repeats(sleep, at(4_000)));
+        assert!(!keys.repeats(event(u32::from(b'd'), 32, true), at(4_100)));
+        assert!(!keys.repeats(sleep, at(4_200)));
+    }
+
+    // A key that passes before the reader was told uses the pass, and nobody is told later.
+    #[test]
+    fn a_quick_key_uses_the_pass() {
+        let mut grabs = NavigationGrabs::new(&[0xFF63], &[]);
+        grabs.active.mode = OperatingMode::PassThrough;
+        grabs.in_force = grabs.active;
+        let capture = CaptureRequests::default();
+        capture.bypass.store(true, Ordering::Release);
+        let letter = event(u32::from(b'h'), 43, false);
+        // the whole keyboard was still taken, so the application did not get it
+        capture.observe(grabs.passed_mode(true), letter);
+        assert_eq!(capture.mode(), OperatingMode::PassThrough);
+        capture.observe(grabs.passed_mode(false), letter);
+        assert_eq!(capture.mode(), OperatingMode::Focus);
+        assert_eq!(grabs.take_news(false, capture.mode()), None);
+    }
+
     // Writing a held letter in an application is not a command.
     #[test]
     fn a_held_letter_of_the_application_goes_on() {
@@ -397,13 +456,16 @@ mod test_suite {
             confirmed_items,
         };
         grabs.confirm(state(0));
-        assert_eq!(grabs.take_news(true), None);
+        assert_eq!(grabs.take_news(true, table.mode), None);
         grabs.confirm(state(1));
         assert_eq!(grabs.active, table);
-        assert_eq!(grabs.take_news(true), None);
+        assert_eq!(grabs.take_news(true, table.mode), None);
         assert_eq!(grabs.announced, OperatingMode::Focus);
-        assert_eq!(grabs.take_news(false), Some(OperatingMode::PassThrough));
-        assert_eq!(grabs.take_news(false), None);
+        assert_eq!(
+            grabs.take_news(false, table.mode),
+            Some(OperatingMode::PassThrough)
+        );
+        assert_eq!(grabs.take_news(false, table.mode), None);
     }
 
     // The answer about a new table may be collected while a key from before it still waits.
@@ -438,7 +500,7 @@ mod test_suite {
             let capture = CaptureRequests::default();
             capture.bypass.store(true, Ordering::Release);
             grabs.announced = OperatingMode::PassThrough;
-            capture.observe(grabs.passed_mode(), event(u32::from(b'h'), 43, false));
+            capture.observe(grabs.passed_mode(true), event(u32::from(b'h'), 43, false));
             let passed = capture.mode() != OperatingMode::PassThrough;
             assert_eq!(passed, follows_the_table);
         }

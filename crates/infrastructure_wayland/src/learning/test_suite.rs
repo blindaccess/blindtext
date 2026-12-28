@@ -287,3 +287,24 @@ fn terminal_failure_clears_presses_and_ignores_late_reply() {
     assert!(cycle.enter().is_err());
     assert!(cycle.request_output().is_err());
 }
+
+// A key whose release never came does not keep the keyboard after Escape.
+#[test]
+fn a_lost_release_does_not_hold_the_capture_after_escape() {
+    let mut cycle = active_state();
+    let mut processor = processor(OperatingMode::Focus);
+    for event in [
+        input_event(0xff63, 118, false),
+        input_event(0xff1b, 9, false),
+        input_event(0xff1b, 9, true),
+    ] {
+        cycle.interpretar(&mut processor, event).unwrap();
+    }
+    assert_eq!(cycle.current_status, StateLearning::Exiting);
+    let start = Instant::now();
+    assert!(!cycle.forget_lost_releases(start) && !cycle.must_release());
+    let soon = start + Duration::from_secs(4);
+    assert!(!cycle.forget_lost_releases(soon) && !cycle.must_release());
+    assert!(cycle.forget_lost_releases(start + Duration::from_secs(5)));
+    assert!(cycle.must_release());
+}

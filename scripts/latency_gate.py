@@ -17,6 +17,7 @@ un archivo o el uso es incorrecto.
 """
 import argparse
 import json
+import math
 import statistics
 import sys
 from pathlib import Path
@@ -128,6 +129,15 @@ def read_toml(spoken_text):
     return data
 
 
+def validate_margins(relative: float, absolute_ns: float, minimum: int) -> None:
+    """un margen que no es un número finito deja pasar cualquier cifra."""
+    values = (relative, absolute_ns, minimum)
+    numbers = all(type(value) in (int, float) and math.isfinite(value) for value in values)
+    if not numbers or relative < 0 or absolute_ns < 0 or minimum < 1:
+        raise ErrorGate("los márgenes tienen que ser finitos y no negativos, "
+                        "y el mínimo de causas positivo")
+
+
 def read_line_base(file_path):
     try:
         data = read_toml(Path(file_path).read_text(encoding="utf-8"))
@@ -137,6 +147,7 @@ def read_line_base(file_path):
     for keycode in ("margen_relativo", "margen_absoluto_ns", "causas_minimas"):
         if keycode not in meta:
             raise ErrorGate(f"a la línea base le falta meta.{keycode}")
+    validate_margins(meta["margen_relativo"], meta["margen_absoluto_ns"], meta["causas_minimas"])
     if not data["etapa"]:
         raise ErrorGate("la línea base no tiene etapas")
     return data
@@ -255,6 +266,8 @@ def execute(options):
         print("\n".join(dispersion(run_instances)))
         return 0
     if options.order == "linea":
+        validate_margins(options.margin_relative, options.margin_absolute_ns,
+                         options.causes_minimum)
         stages = dict.fromkeys(stage for run in run_instances for stage in run["etapas"])
         if options.previous:
             stages |= dict.fromkeys(base["nombre"] for base in read_line_base(options.previous)["etapa"])

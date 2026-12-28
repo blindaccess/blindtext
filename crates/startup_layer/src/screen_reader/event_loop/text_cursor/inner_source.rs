@@ -177,6 +177,13 @@ impl ReaderLoop {
 
     // Ask for the card of an unknown paragraph, and tell when its text can be read.
     pub(super) fn text_source_ready(&mut self) -> bool {
+        let paragraph = &self.spoken_text.next_paragraph;
+        // The text of a paragraph goes after all that is said of the way to it.
+        if paragraph.is_unknown()
+            || (paragraph.has_context() && self.there_is_continuation_of_focus())
+        {
+            return false;
+        }
         let Some(source) = self.spoken_text.inner.place else {
             return true;
         };

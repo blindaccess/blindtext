@@ -499,12 +499,7 @@ mod test_suite {
                 }));
                 assert!(outcome.is_err());
             }
-            assert_eq!(
-                engine
-                    .synthesize(c"se puede hablar otra vez", |_| true, &cancel)
-                    .unwrap(),
-                ResultSynthesis::Finished
-            );
+            check_voice(&mut engine, c"se puede hablar otra vez", &cancel);
             check_keys(&mut engine, &cancel);
             check_phonemes(&mut engine, &cancel);
             recovery::test_suite::check_volume_zero(&mut engine, &cancel);
@@ -648,13 +643,20 @@ mod test_suite {
                 current_status: 42
             })
         ));
-        assert_eq!(
-            engine
-                .synthesize(c"texto posterior a la tecla", |_| true, cancel)
-                .unwrap(),
-            ResultSynthesis::Finished
-        );
+        check_voice(engine, c"texto posterior a la tecla", cancel);
         assert_eq!(engine.parameters_current().unwrap(), adjusted);
+    }
+
+    // A phrase that ends well also has to sound.
+    fn check_voice(engine: &mut EngineEspeak, text: &CStr, cancel: &AtomicBool) {
+        let mut has_signal = false;
+        let receive = |block: &[i16]| {
+            has_signal |= block.iter().any(|sample| *sample != 0);
+            true
+        };
+        let outcome = engine.synthesize(text, receive, cancel).unwrap();
+        assert_eq!(outcome, ResultSynthesis::Finished);
+        assert!(has_signal, "{text:?} had no sound");
     }
 
     #[test]

@@ -1,8 +1,8 @@
 import os
-from pathlib import Path
 import runpy
 import subprocess
 import time
+from pathlib import Path
 
 
 # Reuses the DevTools channel and the AT-SPI registry of the window bench.

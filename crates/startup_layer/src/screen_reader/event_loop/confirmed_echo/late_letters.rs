@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use infrastructure_audio::MarkAudio;
 
+#[cfg(test)]
+use super::Destination;
 use super::EchoVerified;
 use crate::screen_reader::event_loop::ReaderLoop;
 
@@ -19,10 +21,10 @@ pub(in super::super) struct LateLetters {
     last: Option<LastLetter>,
     /// The next letter, while the voice has no room for it.
     pub(super) held: Option<EchoVerified>,
-    /// The voice had no room for the letter that was just tried.
-    refused: bool,
-    /// The letter that is tried now had to wait.
-    waited: bool,
+    /// The voice had no room for the letter that was just tried, and what was its last order.
+    pub(super) refused: Option<Instant>,
+    /// The same for the letter that is tried now, if it had to wait.
+    waited: Option<Instant>,
 }
 
 /// The last letter that was said.
@@ -40,10 +42,14 @@ fn is_late(typed_ns: u64, last_ns: u64, since_last: Duration, waited: bool) -> b
 impl LateLetters {
     // Keep a letter that found no room, and tell whether it did.
     pub(super) fn hold_refused(&mut self, echo: EchoVerified) -> bool {
-        let refused = std::mem::take(&mut self.refused);
-        self.waited = refused;
-        self.held = refused.then_some(echo);
-        refused
+        self.waited = self.refused.take();
+        self.held = self.waited.map(|_| echo);
+        self.held.is_some()
+    }
+
+    // Tell whether something else was said while the letter waited, so the letter must not cut it.
+    fn lost_its_turn(&self, last_order: Instant) -> bool {
+        self.waited.is_some_and(|order| order != last_order)
     }
 }
 
@@ -51,6 +57,9 @@ impl ReaderLoop {
     // Tell whether the letter of a key goes after the last one instead of cutting it.
     pub(in super::super) fn goes_after_last_letter(&self, cause: u32) -> bool {
         let late = &self.confirmed_echo.late;
+        if late.lost_its_turn(self.last_order) {
+            return true;
+        }
         let Some((last, typed_ns)) = late.last.as_ref().zip(self.origin_state.arrival_of(cause))
         else {
             return false;
@@ -64,7 +73,7 @@ impl ReaderLoop {
                 typed_ns,
                 last.ordered_ns,
                 last.ordered.elapsed(),
-                late.waited,
+                late.waited.is_some(),
             )
     }
 
@@ -79,7 +88,7 @@ impl ReaderLoop {
 
     // The voice has no room: the letter waits.
     pub(in super::super) const fn refuse_letter(&mut self) {
-        self.confirmed_echo.late.refused = true;
+        self.confirmed_echo.late.refused = Some(self.last_order);
     }
 }
 
@@ -95,5 +104,28 @@ mod test_suite {
         assert!(!is_late(901, 900, at_once, false));
         assert!(!is_late(10, 900, Duration::from_millis(150), false));
         assert!(is_late(10, 900, Duration::from_millis(150), true));
+    }
+
+    // A letter without room is tried again, also the first one, and never cuts what was said later.
+    #[test]
+    fn a_refused_letter_waits_for_its_turn() {
+        let echo = || EchoVerified {
+            character: 'a',
+            cause: 1,
+            hour: Instant::now(),
+            item_position: 0,
+            source: Destination::new_item(),
+        };
+        let order = Instant::now();
+        let mut late = LateLetters::default();
+        assert!(!late.hold_refused(echo()) && late.held.is_none());
+        late.refused = Some(order);
+        assert!(late.hold_refused(echo()));
+        assert_eq!(late.held.take().unwrap().character, 'a');
+        assert!(!late.lost_its_turn(order));
+        assert!(late.lost_its_turn(order + TOO_SOON));
+        // once it is said, nothing waits any more
+        assert!(!late.hold_refused(echo()) && late.held.is_none());
+        assert!(!late.lost_its_turn(order + TOO_SOON));
     }
 }

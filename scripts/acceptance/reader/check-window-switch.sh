@@ -87,21 +87,5 @@ timeout -k 10s 120s "$lab/measure-text.sh" --modo pasos --tecla-lector "${3:-ins
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$lab/live" >"$lab/live.log" 2>&1 || measured=$?
 [ "$measured" -eq 0 ] || { tail -n 3 "$lab/live.log"; exit "$measured"; }
 cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"
-# After each window there must be one long stretch: the title, the name, the role and the state.
-python3 -I - "$lab" <<'PY'
-from pathlib import Path
-import re
-import sys
-
-lab = Path(sys.argv[1])
-sounds = [tuple(map(int, re.findall(r"=(\d+)", line))) for line in (lab / "live.tramos").open()]
-taps = [int(line.split()[0]) for line in (lab / "live.pasos").open() if "tap-" in line]
-lengths = []
-for start in taps:
-    inside = [(first, last) for first, last in sounds if start < first < start + 4_000_000_000]
-    lengths.append((inside[-1][1] - inside[0][0]) / 1e9 if inside else 0.0)
-print("seconds heard for each window:", " ".join(f"{length:.2f}" for length in lengths))
-heard = sum(length > 2.5 for length in lengths)
-print(f"windows heard whole: {heard} of {len(taps)}")
-raise SystemExit(0 if taps and heard == len(taps) else 1)
-PY
+# After each window its title, its name and its role are heard whole.
+python3 -I "$code/scripts/acceptance/lib/judge.py" "windows-$WINDOW_MODE" "$BLINDTEXT_REGISTRAR_DICHOS" "$lab/live"

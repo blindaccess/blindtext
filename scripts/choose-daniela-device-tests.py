@@ -1,16 +1,15 @@
 """Test the choice of Daniela's device with a synthetic benchmark."""
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
+from pathlib import Path
 
 from openvino_devices import openvino_devices
-
 
 SCRIPTS = Path(__file__).resolve().parent
 VOICE = "es_AR-daniela-high"
@@ -112,6 +111,28 @@ class DeviceChoiceTests(unittest.TestCase):
             changed.write_text("another version")
             self.assertEqual(len(self.choose(times, "--if-changed")), 1)
             self.assertEqual(len(self.ran()), 4)
+
+    # A link with the name of a temporary file does not lead the profile to another file.
+    def test_the_files_of_others_stay(self) -> None:
+        state = self.home / ".local/state/blindtext/voices" / VOICE
+        state.mkdir(parents=True)
+        document = self.home / "document"
+        document.write_text("mine")
+        document.chmod(0o644)
+        for name in ("measured.new", "hardware_profile.new"):
+            (state / name).symlink_to(document)
+        self.choose('{"native": 9000000}')
+        self.assertEqual((document.read_text(), document.stat().st_mode & 0o777), ("mine", 0o644))
+        self.assertEqual((state / "measured.toml").stat().st_mode & 0o777, 0o600)
+        kinds = ("measured", "hardware_profile")
+        names = {f"{kind}.{end}" for kind in kinds for end in ("new", "toml")}
+        self.assertEqual({path.name for path in state.iterdir()}, names)
+
+    # A pipe in the place of the model ends the check instead of holding it.
+    def test_a_pipe_is_not_a_model(self) -> None:
+        self.model.unlink()
+        os.mkfifo(self.model)
+        self.choose('{"native": 9000000}', status=2)
 
     # Without a device that is fast enough the preferences stay as they were.
     def test_no_device_is_fast_enough(self):

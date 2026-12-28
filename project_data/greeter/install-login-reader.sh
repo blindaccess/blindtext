@@ -4,7 +4,7 @@
 # Usage: install-login-reader.sh enable [READER_BINARY] | disable
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo "Run this script with sudo." >&2; exit 2; }
-directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 # DESTDIR is the root of another tree, such as the one of the tests.
 root=${DESTDIR:-}
 runtime=/usr/local/libexec/blindtext-login
@@ -33,7 +33,9 @@ installed_files() {
   if [ -f "$root$list" ]; then
     cat -- "$root$list"
   elif [ -f "$root$runtime/blindtext" ]; then
+    # shellcheck disable=SC2086 # one line for each file
     printf '%s\n' $reader_files
+    # shellcheck disable=SC2086 # one line for each file
     [ ! -f "$root$unit" ] || printf '%s\n' $sddm_files
   fi
 }
@@ -125,6 +127,7 @@ enable_reader() {
     echo "SDDM will speak on its next login screen."
   fi
   # what a previous version installed is still of this installer
+  # shellcheck disable=SC2086 # one line for each file
   printf '%s\n' $planned $installed | sort -u >"$root$list"
   if [ -f "$root/etc/greetd/config.toml" ]; then
     echo "For greetd, put this before the greeter command in /etc/greetd/config.toml:"

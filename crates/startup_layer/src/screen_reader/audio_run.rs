@@ -119,7 +119,12 @@ impl RouteWatch {
             return false;
         };
         self.probe = None;
-        self.changed_to_bluetooth(route)
+        self.settle(route, starts)
+    }
+
+    // An answer about a start that is over says nothing of the output of now.
+    fn settle(&mut self, route: OutputRoute, starts: u32) -> bool {
+        starts == self.checked && self.changed_to_bluetooth(route)
     }
 
     // Tell each change to Bluetooth once, and keep the last output when it is not known.
@@ -135,6 +140,20 @@ impl RouteWatch {
 #[cfg(test)]
 mod test_suite {
     use super::*;
+
+    // The headphones went away while the reader was asking about them.
+    #[test]
+    fn an_old_answer_tells_nothing() {
+        let mut watch = RouteWatch {
+            checked: 1,
+            ..RouteWatch::default()
+        };
+        assert!(!watch.settle(OutputRoute::Bluetooth, 2));
+        watch.checked = 2;
+        assert!(!watch.settle(OutputRoute::Other, 2));
+        watch.checked = 3;
+        assert!(watch.settle(OutputRoute::Bluetooth, 3));
+    }
 
     // Connecting the headphones again deserves another notice, but a failed probe does not.
     #[test]

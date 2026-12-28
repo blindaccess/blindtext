@@ -379,7 +379,7 @@ class ApplicationFalse:
         elif self.call_arguments.scenario == "raiz-logica-incompleta":
             self.relations[root.file_path] = [(7, []), (8, [(self.name_app, branch.file_path)])]
         elif self.call_arguments.scenario == "referencia-ausente":
-            self.relations[sheet.file_path] = [(7, [(self.name_app, ROOT + "/no-publicado")])]
+            self.relations[sheet.file_path] = [(7, [(self.name_app, ROOT + "/no_publicado")])]
         elif self.call_arguments.scenario == "ciclo-logico":
             self.relations[sheet.file_path] = [(7, [(self.name_app, branch.file_path)])]
             self.relations[branch.file_path] = [(7, [(self.name_app, root.file_path)])]

@@ -5,7 +5,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 . "$directory_script/lib/session-isolated.sh"
 
 binary=
@@ -38,7 +38,7 @@ done
 [ "$(uname -s 2>/dev/null || true)" = Linux ] || session_error "esta prueba solo se ejecuta en linux"
 [ -n "$binary" ] || session_error "falta --binario RUTA"
 [ -x "$binary" ] || session_error "el binario no existe o no es ejecutable: $binary"
-binary=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary") || session_error "no se pudo resolver el binario"
+binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary") || session_error "no se pudo resolver el binario"
 script_absolute=$directory_script/$(basename -- "$0")
 
 if [ "$internal" -eq 0 ]; then
@@ -46,7 +46,7 @@ if [ "$internal" -eq 0 ]; then
   command -v gdbus >/dev/null 2>&1 || session_error "falta gdbus"
   command -v timeout >/dev/null 2>&1 || session_error "falta timeout"
   if [ -n "$output_result" ]; then
-    folder_output=$(CDPATH= cd -- "$(dirname -- "$output_result")" 2>/dev/null && pwd) || session_error "no existe el directorio de --salida"
+    folder_output=$(CDPATH='' cd -- "$(dirname -- "$output_result")" 2>/dev/null && pwd) || session_error "no existe el directorio de --salida"
     output_result=$folder_output/$(basename -- "$output_result")
     session_output_apart "$output_result" "$binary" "$script_absolute"
   fi

@@ -3,7 +3,7 @@
 
 set -u
 
-directorio_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directorio_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 . "$directorio_script/lib/sesion-aislada.sh"
 
 uso() {

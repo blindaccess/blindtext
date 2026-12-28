@@ -9,12 +9,11 @@ import hashlib
 import statistics
 import sys
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
 
 from sample_statistics import percentile_range_nearest
-
 
 ROOT = Path(__file__).resolve().parents[1]
 LINE_BASE = ROOT / "docs/mediciones/linea-base-normalizacion.toml"

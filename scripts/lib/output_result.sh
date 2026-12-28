@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # common output of blindtext's scripts, designed for a screen reader. It is loaded with `source`; it
 # is not run on its own. Compatible with bash 3.2 and Linux.
 #
@@ -143,6 +144,7 @@ output_json_text() {
   if [[ "$spoken_text" == *[[:cntrl:]]* ]]; then
     for ((code = 1; code < 32; code++)); do
       printf -v octal '%03o' "$code"
+      # shellcheck disable=SC2059 # the format is the octal escape itself
       printf -v character "\\$octal"
       printf -v escaped '\\u%04x' "$code"
       spoken_text=${spoken_text//"$character"/"$escaped"}

@@ -90,12 +90,13 @@ driver = import_module("drive-text")
 
 
 # Go to the address bar, write in it, delete, move and accept.
-def steps(fifo, _steps_file, _interval_ms):
+def steps(fifo, steps_file, _interval_ms):
     usual = "ffe3+6c 69 64 65 6e ff08 6e 74 69 2e ff51 ff50 ff57 ff54 ff52 ff1b"
     driver.wait_until_ready(9000)
     with (Path(os.environ["BAR_OUTPUT"]) / "keys").open("w", encoding="utf-8") as journal:
         for key in (os.environ["BAR_KEYS"] or usual).replace("PORT", os.environ["BAR_PORT"]).split():
             print(f"{time.time():.4f} {key}", file=journal, flush=True)
+            driver.note(steps_file, key)
             if key.startswith("="):
                 for letter in key[1:]:
                     driver.transmit_message(fifo, f"tecla {ord(letter):x}")
@@ -141,3 +142,5 @@ text = "\n".join(f"{hour - float(start[0]):8.3f} {what}" for hour, what in sorte
 (output / "events.txt").write_text(text + "\n")
 PY
 cat "$BLINDTEXT_REGISTRAR_DICHOS"
+# A reader that is silent after the keys has not passed, whatever the keys are.
+python3 -I "$code/scripts/acceptance/lib/judge.py" address-bar "$BLINDTEXT_REGISTRAR_DICHOS" "$lab/bar"

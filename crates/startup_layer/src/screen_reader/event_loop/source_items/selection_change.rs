@@ -4,17 +4,18 @@
 //! selection: Firefox keeps the focus on its single address bar across tabs (f23.007).
 
 use std::error::Error;
-use std::fmt::Write as _;
+use std::time::Instant;
 
 use domain::{ClassAnnouncement, Role, TextFixed};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::navigation_target::desktop_window;
-use infrastructure_atspi::service::{
-    RelatedNameState, RequestNameRelated, RequestSelectedChild, SelectedChildReply, ServiceMirror,
-};
+use infrastructure_atspi::service::{RelatedNameState, ServiceMirror};
 
-use super::super::{ReaderLoop, overview::name_application, relations::Destination};
+use super::super::{ReaderLoop, overview::name_application};
+
+mod choice;
+use choice::{Choice, ChoiceStep, SelectionScope};
 
 const REFERENCE_BYTES: usize = 256;
 const NAME_BYTES: usize = 256;
@@ -30,23 +31,20 @@ pub(in super::super) struct SelectionChange {
     arrived: u32,
 }
 
-struct Choice {
-    step: ChoiceStep,
-    /// The focus when the choice changed, which the user may leave before its name comes.
-    focus: Option<Destination>,
-    /// The object that has the choice.
-    owner: Option<Destination>,
-    order: u32,
-}
-
 impl SelectionChange {
     // Leave the choices that are older than this one.
     fn supersede(&mut self, service: &mut ServiceMirror, order: u32) {
         for slot in &mut self.choices {
             if let Some(mut old) = slot.take_if(|choice| choice.order < order) {
-                cancel_step(service, &mut old.step);
+                old.cancel(service);
             }
         }
+    }
+
+    // When the reader has to wake up to ask again.
+    pub(in super::super) fn deadline(&self) -> Option<Instant> {
+        let choices = self.choices.iter().flatten();
+        choices.filter_map(|choice| choice.ask_at).min()
     }
 }
 
@@ -56,30 +54,6 @@ fn is_in_another_window(mirror: &Mirror, focus: (&str, &str), owner: (&str, &str
     window_of(focus)
         .zip(window_of(owner))
         .is_some_and(|(focused, other)| focused != other)
-}
-
-// Go from the chosen child to its name, unless it already has the focus.
-fn follow_child(
-    service: &mut ServiceMirror,
-    mut step: ChoiceStep,
-    focus: (&str, &str),
-) -> Option<ChoiceStep> {
-    let ChoiceStep::Child { request, bus } = &mut step else {
-        return Some(step);
-    };
-    let bus = bus.as_str();
-    let mut path = TextFixed::<REFERENCE_BYTES>::new_item();
-    match service.advance_selected_child(request, bus, &mut path) {
-        Ok(SelectedChildReply::Pending) => return Some(step),
-        Ok(SelectedChildReply::Found) if (bus, path.as_str()) != focus => {}
-        _ => return None,
-    }
-    let mut request = RequestNameRelated::new_item();
-    let started = service.start_name_related(&mut request, bus, path.as_str());
-    started.is_ok().then(|| ChoiceStep::Name {
-        request,
-        chromium: is_chromium(service.mirror(), bus),
-    })
 }
 
 // The objects that have the focus inside, from the nearest one.
@@ -96,17 +70,6 @@ fn ancestors_of<'m>(
         current = parent;
     }
     ancestors
-}
-
-enum ChoiceStep {
-    Child {
-        request: Box<RequestSelectedChild>,
-        bus: TextFixed<REFERENCE_BYTES>,
-    },
-    Name {
-        request: RequestNameRelated,
-        chromium: bool,
-    },
 }
 
 impl ReaderLoop {
@@ -136,21 +99,17 @@ impl ReaderLoop {
         let selection = &mut self.announcement.selection_change;
         selection.arrived = arrived;
         for (slot, source) in selection.choices.iter_mut().zip(sources) {
-            let Some((owner, scope, order)) = source else {
+            let Some(source) = source else {
                 continue;
             };
             if let Some(mut old) = slot.take() {
-                cancel_step(service, &mut old.step);
+                old.cancel(service);
             }
-            *slot = start_choice(service, owner, scope).map(|step| Choice {
-                step,
-                focus: Destination::desde(ReferenceObject {
-                    sender: focus.0,
-                    file_path: focus.1,
-                }),
-                owner: Destination::desde(owner),
-                order,
-            });
+            let focus = ReferenceObject {
+                sender: focus.0,
+                file_path: focus.1,
+            };
+            *slot = Choice::start(service, focus, source);
         }
     }
 
@@ -168,42 +127,42 @@ impl ReaderLoop {
     // Take a choice a step further, and give it back if it is not finished.
     fn advance_choice(&mut self, mut choice: Choice) -> Result<Option<Choice>, Box<dyn Error>> {
         let focus = (self.bus.as_str(), self.file_path.as_str());
-        let asked_from = choice.focus.as_ref().map(Destination::reference);
-        let is_same_focus =
-            asked_from.is_some_and(|asked| (asked.sender, asked.file_path) == focus);
-        let owner = choice.owner.as_ref().map(Destination::reference);
+        let asked_from = choice.focus.reference();
+        let is_same_focus = (asked_from.sender, asked_from.file_path) == focus;
+        let owner = choice.owner.reference();
         let service = self.live.service();
         // The window of the owner may only be known by now.
-        let is_elsewhere = owner.is_some_and(|owner| {
-            is_in_another_window(service.mirror(), focus, (owner.sender, owner.file_path))
-        });
+        let is_elsewhere =
+            is_in_another_window(service.mirror(), focus, (owner.sender, owner.file_path));
         if !is_same_focus || is_elsewhere {
-            cancel_step(service, &mut choice.step);
+            choice.cancel(service);
             return Ok(None);
         }
-        match &mut choice.step {
-            ChoiceStep::Child { .. } => {
-                let Some(next) = follow_child(service, choice.step, focus) else {
-                    return Ok(None);
-                };
-                choice.step = next;
-                if matches!(choice.step, ChoiceStep::Name { .. }) {
-                    let selection = &mut self.announcement.selection_change;
-                    selection.supersede(service, choice.order);
-                }
-            }
-            ChoiceStep::Name { request, chromium } => {
-                let mut name = TextFixed::<NAME_BYTES>::new_item();
-                match service.advance_name_related(request, &mut name) {
-                    Ok(RelatedNameState::InProgress) => {}
-                    Ok(RelatedNameState::Completed) if !name.as_str().trim().is_empty() => {
-                        let title = selection_title(name.as_str(), *chromium);
-                        let class_kind = self.class_of_choice();
-                        self.speak_announcement(title, class_kind)?;
-                        return Ok(None);
+        let was_found = choice.is_found();
+        let Some(mut choice) = choice
+            .ask(service)
+            .and_then(|choice| choice.follow_child(service, focus))
+        else {
+            return Ok(None);
+        };
+        if choice.is_found() && !was_found {
+            let selection = &mut self.announcement.selection_change;
+            selection.supersede(service, choice.order);
+        }
+        if let ChoiceStep::Name { request, chromium } = &mut choice.step {
+            let mut name = TextFixed::<NAME_BYTES>::new_item();
+            match service.advance_name_related(request, &mut name) {
+                Ok(RelatedNameState::InProgress) => {}
+                Ok(RelatedNameState::Completed) => {
+                    if name.as_str().trim().is_empty() {
+                        return Ok(choice.start_again());
                     }
-                    _ => return Ok(None),
+                    let title = selection_title(name.as_str(), *chromium);
+                    let class_kind = self.class_of_choice();
+                    self.speak_announcement(title, class_kind)?;
+                    return Ok(None);
                 }
+                _ => return Ok(None),
             }
         }
         Ok(Some(choice))
@@ -223,46 +182,10 @@ impl ReaderLoop {
         let selection = &mut self.announcement.selection_change;
         for slot in &mut selection.choices {
             if let Some(mut choice) = slot.take() {
-                cancel_step(self.live.service(), &mut choice.step);
+                choice.cancel(self.live.service());
             }
         }
     }
-}
-
-// Ask for the object that an owner has chosen, or first what the owner is.
-fn start_choice(
-    service: &mut ServiceMirror,
-    owner: ReferenceObject<'_>,
-    scope: SelectionScope,
-) -> Option<ChoiceStep> {
-    let mut bus = TextFixed::new_item();
-    let _ = bus.write_str(owner.sender);
-    if bus.trimmed() {
-        return None;
-    }
-    let mut request = Box::new(RequestSelectedChild::new_item());
-    let started = match scope {
-        SelectionScope::Asked(roles) => service.start_browser_selection(&mut request, owner, roles),
-        SelectionScope::Local => service.start_selected_child(&mut request, owner, 0),
-    };
-    started
-        .is_ok()
-        .then_some(ChoiceStep::Child { request, bus })
-}
-
-// Withdraws the in-flight request of a replaced step.
-fn cancel_step(service: &mut ServiceMirror, step: &mut ChoiceStep) {
-    match step {
-        ChoiceStep::Child { request, .. } => service.cancel_selected_child(request),
-        ChoiceStep::Name { request, .. } => service.cancel_name_related(request),
-    }
-}
-
-// Whether the choice is followed at once, or only if its owner answers that it has one of the roles.
-#[derive(Clone, Copy)]
-enum SelectionScope {
-    Local,
-    Asked(&'static [Role]),
 }
 
 // Keep page content outside the focus chain silent.
@@ -283,13 +206,11 @@ fn selection_scope(
         .id_de(from.sender, from.file_path)
         .and_then(|id| mirror.accessible_object(id))
         .map(|view| view.as_domain().role);
-    let roles = browser_roles(mirror, from.sender);
+    // the name of the application may not be known yet
+    let roles = browser_roles(mirror, from.sender).unwrap_or(&[Role::ListOfTabs]);
     match role {
-        None | Some(Role::Unknown | Role::Invalid) => roles.map(SelectionScope::Asked),
-        Some(role) => {
-            let is_followed = roles.unwrap_or(&[Role::ListOfTabs]).contains(&role);
-            is_followed.then_some(SelectionScope::Local)
-        }
+        None | Some(Role::Unknown | Role::Invalid) => Some(SelectionScope::Asked(roles)),
+        Some(role) => roles.contains(&role).then_some(SelectionScope::Local),
     }
 }
 
@@ -384,6 +305,8 @@ mod test_suite {
             ("Thunderbird", Role::Menu, false),
             ("Chromium", Role::FrameOfList, false),
             ("Chromium", Role::Menu, true),
+            ("", Role::ListOfTabs, true),
+            ("", Role::Menu, false),
         ] {
             for known in [Role::Invalid, Role::Unknown, role] {
                 let mut mirror =

@@ -1,9 +1,10 @@
 """Coteja argumentos reales de C y su orden; no evalúa inteligibilidad ni latencia."""
 
 from __future__ import annotations
+
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 ORDEN = ("ordinario", "fonetico", "alfabeto")
 ALFABETO = (

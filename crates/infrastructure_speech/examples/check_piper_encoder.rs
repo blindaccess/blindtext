@@ -9,6 +9,10 @@ mod audio_stream;
 mod model;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "support/regular_file.rs"]
+mod regular_file;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "check_piper_encoder/overlap.rs"]
 mod overlap;
 
@@ -49,7 +53,7 @@ mod probe {
             [input_value] => read_policy(input_value)?,
             _ => return Err(USE.into()),
         };
-        let configuration = super::speed::without_noise(&std::fs::read(json)?)?;
+        let configuration = super::speed::without_noise(&super::regular_file::read(json)?)?;
         let serializer = ModelProbe::open_resource(Path::new(serializer), policy)?;
         let message_decoder = ModelProbe::open_resource(Path::new(message_decoder), policy)?;
         let runtime = RuntimeOnnx::load_data(Path::new(library))?;

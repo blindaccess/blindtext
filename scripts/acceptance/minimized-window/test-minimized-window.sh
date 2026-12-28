@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Prepares Chromium and the event channel in the reader's session.
 code=$(cd "$1" && pwd)

@@ -260,6 +260,26 @@ mod linux {
         assert_eq!(service.without_cache(), [app.to_owned()]);
     }
 
+    // Firefox may enter the desktop before it serves its cache. The bus itself never serves one, so
+    // it is asked some times and then left.
+    #[test]
+    fn an_application_that_refuses_its_cache_is_asked_again() {
+        const NAME: &str = "org.freedesktop.DBus";
+        let bus = BusPrivate::new_item();
+        let mut live = service_reconnectable(&bus);
+        live.service().incorporate(&root_application(NAME));
+        assert_eq!(live.service_ref().summary_statistics().load_counts, 1);
+        let upper_bound = Instant::now() + Duration::from_secs(6);
+        while Instant::now() < upper_bound {
+            let currently = Instant::now();
+            live.manage(currently);
+            live.wait_until_ready(currently + Duration::from_millis(10));
+        }
+        let service = live.service_ref();
+        assert_eq!(service.summary_statistics().load_counts, 5);
+        assert_eq!(service.without_cache(), [NAME.to_owned()]);
+    }
+
     fn root_application(bus: &str) -> AccessibleObject {
         AccessibleObject {
             sender: bus.to_owned(),

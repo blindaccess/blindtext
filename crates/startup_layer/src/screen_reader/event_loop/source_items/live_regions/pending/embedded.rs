@@ -92,6 +92,9 @@ impl Embedded {
         for part in self.parent.as_str().split(EMBEDDED) {
             let _ = own.write_str(part);
         }
+        if self.parent.trimmed() {
+            own.note_missing();
+        }
         Some(Expansion { objects, own })
     }
 
@@ -99,7 +102,7 @@ impl Embedded {
     fn next_child(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
         let rest = self.parent.as_str().get(self.cursor..).unwrap_or_default();
         let Some(position) = rest.find(EMBEDDED) else {
-            return self.finish(rest.len());
+            return self.finish(rest.len(), self.parent.trimmed());
         };
         if self.output.write_str(&rest[..position]).is_err() || self.index >= MAXIMUM_EMBEDDED {
             return Progress::Failed;
@@ -121,7 +124,7 @@ impl Embedded {
     }
 
     // Adds the last span and delivers the complete utterance.
-    fn finish(&mut self, length: usize) -> Progress {
+    fn finish(&mut self, length: usize, is_cut: bool) -> Progress {
         let end = self.cursor + length;
         let tail = self
             .parent
@@ -134,6 +137,9 @@ impl Embedded {
         self.output.drop_cut_word();
         let mut phrase = Phrase::new_item();
         let _ = phrase.write_str(self.output.as_str().trim());
+        if is_cut || self.output.trimmed() {
+            phrase.note_missing();
+        }
         if phrase.is_empty() {
             Progress::Failed
         } else {
@@ -164,7 +170,7 @@ impl Embedded {
                         }
                         // A full phrase is said with what fits.
                         if self.output.trimmed() || text.trimmed() {
-                            return self.finish(0);
+                            return self.finish(0, true);
                         }
                         self.index += 1;
                         self.next_child(service, parent)

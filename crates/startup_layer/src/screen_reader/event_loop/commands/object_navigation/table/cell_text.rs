@@ -3,7 +3,7 @@
 use std::error::Error;
 
 use domain::{ObjectId, Role, TextFixed, is_cell_coordinate, object_current};
-use infrastructure_atspi::mirror::{Mirror, table::option_flags};
+use infrastructure_atspi::mirror::{Mirror, ViewObject, table::option_flags};
 use infrastructure_atspi::service::{
     BatchFocus, ObjectChildReply, RequestObjectChild, RequestText, StateBatchFocus, StateText,
     TextGranularity,
@@ -159,14 +159,21 @@ impl ReaderLoop {
 }
 
 impl CellTextLookup {
-    // Reject protected, stale and missing children.
+    // Tell whether the page has taken the paragraph out of the cell since it was asked.
+    fn has_moved(&self, mirror: &Mirror, child: &ViewObject<'_>) -> bool {
+        let cell = mirror.id_de(self.cell.bus.as_str(), self.cell.file_path.as_str());
+        cell.is_none() || child.obsolete(option_flags::OBSOLETE_PARENT) || child.parent_node != cell
+    }
+
+    // Reject protected, stale, moved and missing children.
     fn paragraph(&self, mirror: &Mirror) -> Option<ObjectId> {
         let child = mirror.id_de(self.cell.bus.as_str(), self.child_path.as_str())?;
         let view = mirror.accessible_object(child)?;
         (view.role == Role::Paragraph
             && !view.defunct()
             && object_current(view.states)
-            && !view.obsolete(option_flags::OBSOLETE_ROLE))
+            && !view.obsolete(option_flags::OBSOLETE_ROLE)
+            && !self.has_moved(mirror, &view))
         .then_some(child)
     }
 }
@@ -179,17 +186,22 @@ mod tests {
     use infrastructure_atspi::mirror::interfaces::Interfaces;
     use std::fmt::Write as _;
 
-    // A role change must invalidate the pending text request.
-    #[test]
-    fn cell_rejects_password_child() {
+    const SENDER: &str = ":1.7";
+
+    // Two cells of a table, and the question about the paragraph of the first one.
+    fn cells() -> (Mirror, CellTextLookup) {
         let mut mirror = Mirror::new_item(LimitsMirror {
             applications: 1,
             objects_per_application: 8,
             bytes_arena: 4096,
         })
         .unwrap();
-        let sender = ":1.7";
-        mirror.register_application(sender).unwrap();
+        mirror.register_application(SENDER).unwrap();
+        for path in ["/cell", "/other"] {
+            let mut cell = mirror.edit(SENDER, path).unwrap();
+            cell.index_card("", "", 0, Some((SENDER, "/table")));
+            cell.role(Role::SpreadsheetCell.input_value());
+        }
         let mut lookup = CellTextLookup {
             cell: Destination::new_item(),
             child_path: TextFixed::new_item(),
@@ -197,20 +209,53 @@ mod tests {
             stage: LookupStage::Child(RequestObjectChild::new_item()),
             cause: 1,
         };
-        lookup.cell.bus.write_str(sender).unwrap();
+        lookup.cell.bus.write_str(SENDER).unwrap();
+        lookup.cell.file_path.write_str("/cell").unwrap();
         lookup.child_path.write_str("/child").unwrap();
-        assert!(lookup.paragraph(&mirror).is_none());
+        (mirror, lookup)
+    }
+
+    // Tell whether the paragraph is read once it has this role and this parent.
+    fn is_read(
+        mirror: &mut Mirror,
+        lookup: &CellTextLookup,
+        role: Role,
+        parent: (&str, &str),
+    ) -> bool {
         let mut states = StateSet::default();
         states.insert_item(State::VisibleInScreen);
+        let mut child = mirror.edit(SENDER, "/child").unwrap();
+        child.index_card("", "", 0, Some(parent));
+        child.role(role.input_value());
+        child.states(states);
+        child.interfaces(Interfaces::default());
+        lookup.paragraph(mirror).is_some()
+    }
+
+    // A role change must invalidate the pending text request.
+    #[test]
+    fn cell_rejects_password_child() {
+        let (mut mirror, lookup) = cells();
+        assert!(lookup.paragraph(&mirror).is_none());
         for role in [Role::Paragraph, Role::FieldOfPassword, Role::Unknown] {
-            {
-                let mut child = mirror.edit(sender, "/child").unwrap();
-                child.index_card("", "", 0, Some((sender, "/cell")));
-                child.role(role.input_value());
-                child.states(states);
-                child.interfaces(Interfaces::default());
+            let was_read = is_read(&mut mirror, &lookup, role, (SENDER, "/cell"));
+            assert_eq!(was_read, role == Role::Paragraph);
+        }
+    }
+
+    // The page may put the paragraph in another cell, or in none, while its line is asked.
+    #[test]
+    fn a_paragraph_that_left_the_cell_is_not_read() {
+        let (mut mirror, lookup) = cells();
+        for parent in [
+            (SENDER, "/other"),
+            (SENDER, "/org/a11y/atspi/null"),
+            (":1.8", "/cell"),
+        ] {
+            for (parent, expected) in [((SENDER, "/cell"), true), (parent, false)] {
+                let was_read = is_read(&mut mirror, &lookup, Role::Paragraph, parent);
+                assert_eq!(was_read, expected, "{parent:?}");
             }
-            assert_eq!(lookup.paragraph(&mirror).is_some(), role == Role::Paragraph);
         }
     }
 

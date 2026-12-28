@@ -13,7 +13,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 events=60
 
 if [ "${1:-}" = "--eventos" ]; then
@@ -24,8 +24,10 @@ fi
 destination=$1
 shift
 mkdir -p "$destination" || exit 2
-destination=$(CDPATH= cd -- "$destination" && pwd)
+destination=$(CDPATH='' cd -- "$destination" && pwd)
 prefix_atspi=${BLINDTEXT_PREFIJO_ATSPI:-$HOME/.local/opt/blindtext}
+
+. "$directory_script/lib/reserve_prefix.sh" || exit 2
 
 failed=0
 for sequence_set in "$@"; do
@@ -33,8 +35,7 @@ for sequence_set in "$@"; do
   remainder=${sequence_set#*@}
   binary=${remainder%%@*}
   options=${remainder#*@}
-  created_state=$(find "$destination" -maxdepth 1 -name "$accessible_label-*.txt" | wc -l)
-  output_result="$destination/$accessible_label-$((created_state + 1)).txt"
+  output_result=$(reserve_prefix "$destination/$accessible_label").txt || exit 1
   attempt=1
   while [ "$attempt" -le 3 ]; do
     if "$directory_script/speak-focus-tests.sh" --eventos "$events" --salida "$output_result" \

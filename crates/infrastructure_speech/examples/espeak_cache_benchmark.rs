@@ -1,7 +1,10 @@
 //! First PCM from the eSpeak worker, for repetitions of text, letter and key.
 
 #[cfg(not(target_os = "linux"))]
-fn main() {}
+fn main() -> std::process::ExitCode {
+    eprintln!("this benchmark needs Linux");
+    std::process::ExitCode::from(2)
+}
 
 #[cfg(target_os = "linux")]
 mod linux {

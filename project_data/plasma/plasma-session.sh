@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 plasma_drop_in="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/plasma-kaccess.service.d/blindtext.conf"
 plasma_launcher="$HOME/.local/share/blindtext/plasma/orca"
 state_plasma="$HOME/.config/blindtext/plasma-before"

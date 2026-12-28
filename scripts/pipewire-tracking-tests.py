@@ -2,15 +2,15 @@
 """seguimiento con wireplumber real; sólo modifica el servidor privado del ensayo."""
 import json
 import os
-from pathlib import Path
 import re
 import selectors
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-from pcm_tracking import analyze_pcm, MAX_BYTES
+from pcm_tracking import MAX_BYTES, analyze_pcm
 
 
 def require(condition, correspondence):

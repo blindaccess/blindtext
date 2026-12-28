@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # The extension that makes the menu of Cinnamon tell the reader about every program.
 menu_extension=blindtext-menu@blindtext
 extensions_cinnamon="${XDG_DATA_HOME:-$HOME/.local/share}/cinnamon/extensions"

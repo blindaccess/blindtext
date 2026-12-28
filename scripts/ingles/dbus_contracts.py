@@ -4,7 +4,6 @@ from pathlib import Path
 
 from inventory import parser, walk
 
-
 CONTRACTS = Path(__file__).with_name('dbus-contracts.csv')
 DBUS_NAME = rb'(?<![\w.])org\.blindtext(?:\.[A-Za-z_][A-Za-z_0-9]*)+(?![\w.])'
 DBUS_PATH = rb'(?<![\w/])/org/blindtext(?:/[A-Za-z_0-9]+)*(?![\w/])'

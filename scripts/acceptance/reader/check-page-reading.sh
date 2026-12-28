@@ -7,6 +7,8 @@
 # PAGE_BODY=FILE for the HTML of that file. PAGE_BODY=editor has an editable text with the focus.
 # With CLIPBOARD=1 the session has GPaste, so the reader can say what was copied.
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 measured=0
 code=$(cd "$1" && pwd)
 mkdir -p "$2"
@@ -133,3 +135,4 @@ timeout -k 10s 170s "$lab/measure-text.sh" --modo pasos --tecla-lector insert \
     --binario "$lab/reader" --salida "$lab/live" >"$lab/live.log" 2>&1 || measured=$?
 [ "$measured" -eq 0 ] || { tail -3 "$lab/live.log"; exit "$measured"; }
 cat "$BLINDTEXT_REGISTRAR_DICHOS"
+[ -n "$PAGE_KEYS" ] || python3 -I "$code/scripts/acceptance/lib/judge.py" page-reading "$BLINDTEXT_REGISTRAR_DICHOS" "$lab/live"

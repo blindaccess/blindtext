@@ -342,6 +342,10 @@ mod linux {
         loop {
             let has_more = print_received(receiver, output_result, (&mut printed, &mut illegible))?;
             let currently = Instant::now();
+            // nobody registers again once the time is over
+            if limits.end.is_some_and(|end| currently >= end) {
+                return Ok((printed, illegible));
+            }
             if limits
                 .reregistration
                 .take_if(|when| currently >= *when)
@@ -355,9 +359,6 @@ mod linux {
                         ("antes", printed.into()),
                     ],
                 )?;
-            }
-            if limits.end.is_some_and(|end| currently >= end) {
-                return Ok((printed, illegible));
             }
             if !has_more {
                 let next = currently + WAIT_MAXIMUM;

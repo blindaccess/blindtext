@@ -1,5 +1,29 @@
 # Cambios
 
+## 1.08.11
+
+- En LibreOffice Writer se lee el renglón al pasar de un párrafo a otro, y la celda con Tab. Antes decía «párrafo».
+- En Thunderbird se dice siempre lo que se selecciona. Antes, justo después de escribir, a veces no se decía nada.
+- La primera letra, la confirmación de una acción y los avisos que se dan una sola vez esperan si la voz está ocupada.
+- «Dormida» siempre se confirma, y dormir una aplicación no despierta a otra.
+- Al retomar con Control no se saltea ninguna frase.
+- El destino de un enlace se encuentra aunque el foco esté muy adentro.
+- «Dónde estoy» no le pone a un campo la etiqueta de otro, y en un párrafo de Writer dice también el renglón.
+- Al cambiar de pestaña con el foco en la barra de direcciones se dice siempre el título, también en una pestaña nueva.
+- El lector reconoce a Firefox aunque le pregunte justo cuando se abre. Antes, a veces, no usaba sus ajustes en toda la sesión.
+- Al recorrer una página de Firefox, las listas y los párrafos se separan siempre. A veces se leían pegados.
+- Dos flechas rápidas en un programa lento dicen el último renglón.
+- Las consultas canceladas devuelven su lugar, y un programa no puede quedar mudo por eso.
+- El teclado propio respeta la segunda distribución en X11, y una tecla que pierde su liberación no corta la voz para siempre.
+- Dos teclas del lector apretadas juntas se siguen por separado, y pasar una tecla deja pasar solo una.
+- Daniela no guarda un silencio como si fuera una palabra, y un corte la frena entre oraciones.
+- Bluetooth no se anuncia si el sonido ya volvió al cable.
+- Las pruebas con programas reales comparan cada frase con su paso, su hora y el sonido grabado.
+- Si se pierde el aviso de que se soltó una tecla, la orden siguiente se contesta. Antes podía cortar la voz y quedar muda.
+- Al cambiar de teclado o de distribución, una tecla nunca se lee con el mapa anterior.
+- Si la página cambia el enlace mientras el lector espera la voz, se dice el nuevo.
+- Corregidos 228 hallazgos de las últimas lecturas, muchos en pruebas que podían aprobar sin comprobar nada.
+
 ## 1.08.10
 
 - Los instaladores dejan todo como estaba si algo falla, y no tocan lo que no pusieron. También los de las voces.

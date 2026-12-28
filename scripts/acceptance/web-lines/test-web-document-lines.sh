@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Opens a static page without an editable focus.
 code=$(cd "$1" && pwd)

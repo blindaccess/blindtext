@@ -3,7 +3,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 . "$directory_script/lib/session-isolated.sh"
 
 usage_text() {
@@ -45,9 +45,11 @@ pipewire_pid=$!
 BLINDTEXT_PIPEWIRE_PID=$pipewire_pid
 export BLINDTEXT_PIPEWIRE_PID
 
+# Each question has its own limit, because a server that stops would keep it for ever.
+preparation_end=$(($(date +%s) + 20))
 attempts=0
-while [ "$attempts" -lt 100 ]; do
-  if pw-cli info 0 >/dev/null 2>&1; then
+while [ "$attempts" -lt 100 ] && [ "$(date +%s)" -lt "$preparation_end" ]; do
+  if timeout -k 1 2 pw-cli info 0 >/dev/null 2>&1; then
     break
   fi
   if ! kill -0 "$pipewire_pid" 2>/dev/null; then
@@ -58,20 +60,20 @@ while [ "$attempts" -lt 100 ]; do
   sleep 0.1
   attempts=$((attempts + 1))
 done
-[ "$attempts" -lt 100 ] || {
-  printf 'error: pipewire no respondió dentro de 10 segundos\n' >&2
+timeout -k 1 2 pw-cli info 0 >/dev/null 2>&1 || {
+  printf 'error: pipewire no respondió a tiempo\n' >&2
   cat "$root/pipewire.log" >&2
   exit 1
 }
 
-if ! pw-cli create-node adapter \
+if ! timeout -k 1 5 pw-cli create-node adapter \
   '{ factory.name=support.null-audio-sink node.name=blindtext.audio.nulo node.description=blindtext_audio_test media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] }'; then
   printf 'error: pipewire no pudo crear el sumidero nulo\n' >&2
   exit 1
 fi
 
 sink_present() {
-  pw-dump 2>/dev/null | python3 -c '
+  timeout -k 1 2 pw-dump 2>/dev/null | python3 -c '
 import json
 import sys
 
@@ -93,7 +95,7 @@ raise SystemExit(1)
 }
 
 attempts=0
-while [ "$attempts" -lt 50 ]; do
+while [ "$attempts" -lt 50 ] && [ "$(date +%s)" -lt "$preparation_end" ]; do
   if sink_present; then
     break
   fi
@@ -105,8 +107,8 @@ while [ "$attempts" -lt 50 ]; do
   sleep 0.1
   attempts=$((attempts + 1))
 done
-[ "$attempts" -lt 50 ] || {
-  printf 'error: el sumidero nulo no apareció en pw-dump dentro de 5 segundos\n' >&2
+sink_present || {
+  printf 'error: el sumidero nulo no apareció en pw-dump a tiempo\n' >&2
   exit 1
 }
 

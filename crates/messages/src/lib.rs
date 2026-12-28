@@ -116,7 +116,7 @@ mod lexicon;
 mod symbols_mathematical;
 mod symbols_unicode;
 pub use lexicon::{
-    LETTERS_PACKAGE_DANIELA, key_clip_character, name_symbol, text_abbreviation,
+    LETTERS_PACKAGE_DANIELA, control_character, key_clip_character, name_symbol, text_abbreviation,
     write_capital_word, write_character, write_character_in, write_mail, write_path, write_url,
 };
 

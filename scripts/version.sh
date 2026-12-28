@@ -71,9 +71,22 @@ new_instance=$(printf '%d.%02d.%02d' "$x" "$yy" "$zz")
 
 if [ "$operation_mode" != "ver" ]; then
   cargo_file="$root/Cargo.toml"
+  tmp="$cargo_file.tmp.$$"
+  before="$cargo_file.before.$$"
+  tmp_version="$file_item.tmp.$$"
+  is_saved=0
+  # Both files change or none does: a manifest whose version could not follow goes back.
+  give_back() {
+    if [ "$is_saved" -eq 1 ] && [ -f "$tmp_version" ]; then
+      mv -f -- "$before" "$cargo_file"
+    fi
+    rm -f -- "$tmp" "$before" "$tmp_version"
+  }
+  trap give_back EXIT
+  trap 'exit 143' HUP INT TERM
+  printf '%s\n' "$new_instance" > "$tmp_version"
   if [ -f "$cargo_file" ]; then
     semver=$(printf '%d.%d.%d' "$x" "$yy" "$zz")
-    tmp="$cargo_file.tmp.$$"
     # The manifest has exactly one version of the workspace. Otherwise nothing changes.
     if ! awk -v nv="$semver" '
       /^[ \t]*\[/ { insec = ($0 ~ /^[ \t]*\[[ \t]*workspace[ \t]*\.[ \t]*package[ \t]*\][ \t]*(#.*)?$/) }
@@ -84,13 +97,14 @@ if [ "$operation_mode" != "ver" ]; then
       { print }
       END { exit hecho != 1 }
     ' "$cargo_file" > "$tmp"; then
-      rm -f -- "$tmp"
       echo "error: no encontré una única versión en [workspace.package] de Cargo.toml" >&2
       exit 1
     fi
-    mv "$tmp" "$cargo_file"
+    cp -p -- "$cargo_file" "$before"
+    is_saved=1
+    mv -f -- "$tmp" "$cargo_file"
   fi
-  printf '%s\n' "$new_instance" > "$file_item"
+  mv -f -- "$tmp_version" "$file_item"
 fi
 
 echo "version: $new_instance"

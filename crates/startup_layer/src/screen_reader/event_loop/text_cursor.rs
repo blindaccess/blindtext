@@ -13,6 +13,7 @@
 mod inner_source;
 mod insistence;
 mod navigation_key;
+mod next_paragraph;
 mod phrase;
 
 pub(super) use inner_source::{Author, event_in_focus};
@@ -28,6 +29,7 @@ use infrastructure_speech::ErrorEngineSpeech;
 
 use self::insistence::Insistence;
 use self::navigation_key::{Navigation, NavigationKeys};
+use self::next_paragraph::NextParagraph;
 use super::ReaderLoop;
 use super::relations::Destination;
 use crate::screen_reader::event_loop::CAPACITY_TEXT;
@@ -37,6 +39,9 @@ use inner_source::InnerSource;
 /// keyboard-state mask that marks control on (`XKB_MOD_NAME_CTRL`).
 pub(super) const MASK_CONTROL: u32 = 1 << 2;
 const MASK_SHIFT: u32 = 1;
+
+/// The place of a cursor that the application has not told.
+const AT_CARET: i32 = -1;
 
 #[derive(Clone, Copy)]
 struct MovementCursor {
@@ -53,6 +58,7 @@ pub(super) struct TextCursor {
     pub(super) capitals: StyleUppercase,
     /// the navigation key that awaits its movements.
     navigation: NavigationKeys,
+    next_paragraph: NextParagraph,
     movement_pending: Option<MovementCursor>,
     /// The last movement without a key, whose notice may be late.
     movement_alone: Option<MovementCursor>,
@@ -86,6 +92,7 @@ impl TextCursor {
             programming_profile: false,
             capitals: StyleUppercase::Nothing,
             navigation: NavigationKeys::default(),
+            next_paragraph: NextParagraph::default(),
             movement_pending: None,
             movement_alone: None,
             movement_next: None,
@@ -103,6 +110,7 @@ impl TextCursor {
 
     pub(super) fn change_focus(&mut self) {
         self.navigation.clear();
+        self.next_paragraph.leave();
         self.movement_pending = None;
         self.movement_alone = None;
         self.cursor = None;
@@ -124,7 +132,7 @@ impl ReaderLoop {
         if navigates {
             let alone = cursor.movement_alone.take();
             cursor.movement_pending = cursor.movement_pending.or(alone);
-        } else {
+        } else if !self.brought_to_paragraph(key_button.arrival_ns) {
             // Its line would come late and over the answer of this key.
             self.cancel_text_cursor();
         }
@@ -178,10 +186,12 @@ impl ReaderLoop {
         let delivered_value = self.indicator.nanos_de(movement.hour);
         let terminal = self.focused_terminal().is_some();
         let cursor = &mut self.spoken_text;
-        let Some(navigation) =
-            cursor
-                .navigation
-                .take(delivered_value, movement.displacement, terminal)
+        let navigation = cursor
+            .navigation
+            .take(delivered_value, movement.displacement, terminal);
+        let Some(navigation) = cursor
+            .next_paragraph
+            .take_arrival(navigation, delivered_value)
         else {
             cursor.movement_alone = Some(movement);
             return;
@@ -217,13 +227,7 @@ impl ReaderLoop {
         );
         self.indicator
             .mark_number_in(StageText::CursorReceived.number(), cause, delivered_value);
-        let outcome = self.live.service().start_text(
-            &mut self.spoken_text.request,
-            source.reference().sender,
-            source.reference().file_path,
-            movement.displacement,
-            navigation.granularity,
-        );
+        let outcome = self.start_place(source.reference(), movement.displacement, navigation);
         self.spoken_text.insistence.note(movement, navigation);
         if outcome.is_ok() {
             self.spoken_text.in_progress =
@@ -265,7 +269,8 @@ impl ReaderLoop {
                     self.spoken_text.say_everything = false;
                     return self.say_all_text_received(granularity);
                 }
-                self.mark_and_say_text(cause, granularity, displacement)
+                let place = self.told_place(displacement);
+                self.mark_and_say_text(cause, granularity, place)
             }
             Ok(StateText::Unsuccessful) | Err(_) => {
                 self.spoken_text.in_progress = None;
@@ -343,6 +348,9 @@ impl ReaderLoop {
             .mark_number(StageText::TextReceived.number(), cause);
         if !self.assemble_phrase_text(granularity, displacement) {
             return Ok(());
+        }
+        if self.spoken_text.next_paragraph.take_context() {
+            return self.add_text_to_context(cause, granularity, displacement);
         }
         self.voice.cut_off()?;
         self.say_asked_text(cause, granularity, displacement)

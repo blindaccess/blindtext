@@ -9,7 +9,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 binary=
 name_prefix=
 internal=0
@@ -25,7 +25,7 @@ done
 [ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
 [ -n "$binary" ] || binary="$directory_script/../target/debug/blindtext"
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
-binary=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
+binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
 
 if [ "$internal" -eq 0 ]; then
   real="${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user"
@@ -60,6 +60,7 @@ failures=0
 require() { # exigir "descripción" "esperado" "obtenido"
   if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FALLO: $1 (esperado '$2', obtenido '$3')"; failures=$((failures + 1)); fi
 }
+# shellcheck disable=SC2153 # the first part of this script gives BASE to this one
 export XDG_CONFIG_HOME="$BASE/config" XDG_CACHE_HOME="$BASE/cache" GSETTINGS_BACKEND=dconf
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
 without_orca="$BASE/etc"          # sin entradas de autoarranque
@@ -78,11 +79,13 @@ bt() { dirs=$1; shift; XDG_CONFIG_DIRS="$dirs" "$binary" diagnostico ajustes "$@
 
 echo "--- 1. solo lectura"
 output_result=$(bt "$without_orca")
+require "el diagnóstico terminó bien" 0 "$?"
 echo "$output_result"
 require "sin opciones no escribe" "false false" "$(input_value $T) $(input_value $L)"
 
 echo "--- 2. escribe las dos y restaura"
 output_result=$(bt "$without_orca" --toolkit --lector --segundos 1)
+require "el diagnóstico terminó bien" 0 "$?"
 echo "$output_result"
 echo "$output_result" | grep -q 'etapa=durante esquema=org.gnome.desktop.interface clave=toolkit-accessibility valor=si' && r=si || r=no
 require "durante: toolkit en verdadero" si "$r"
@@ -92,6 +95,7 @@ require "después: las dos restauradas" "false false" "$(input_value $T) $(input
 
 echo "--- 3. orca con autoarranque: el lector se omite, toolkit sí"
 output_result=$(bt "$with_orca" --toolkit --lector --segundos 0)
+require "el diagnóstico terminó bien" 0 "$?"
 echo "$output_result"
 echo "$output_result" | grep -q 'ajuste_omitido: clave=screen-reader-enabled motivo=orca_se_lanzaria' && r=si || r=no
 require "omitido por orca" si "$r"
@@ -99,6 +103,7 @@ require "restauradas" "false false" "$(input_value $T) $(input_value $L)"
 
 echo "--- 4. con --aun-con-orca y --conservar se escribe y queda"
 output_result=$(bt "$with_orca" --lector --aun-con-orca --conservar)
+require "el diagnóstico terminó bien" 0 "$?"
 echo "$output_result"
 require "lector conservado" true "$(input_value $L)"
 gsettings set $L false
@@ -107,6 +112,7 @@ echo "--- 5. la entrada del usuario con Hidden=true tapa a la del sistema"
 mkdir -p "$XDG_CONFIG_HOME/autostart"
 printf '[Desktop Entry]\nHidden=true\n' > "$XDG_CONFIG_HOME/autostart/orca-autostart.desktop"
 output_result=$(bt "$with_orca" --lector --segundos 0)
+require "el diagnóstico terminó bien" 0 "$?"
 echo "$output_result"
 echo "$output_result" | grep -q 'ajuste_cambio: clave=screen-reader-enabled' && r=si || r=no
 require "escrito porque orca está oculto" si "$r"
@@ -126,6 +132,7 @@ pid_t=$!
 sleep 1.5
 echo "con toolkit-accessibility en verdadero: IsEnabled=$(state_a11y IsEnabled) ScreenReaderEnabled=$(state_a11y ScreenReaderEnabled)"
 wait "$pid_t"
+require "el diagnóstico del paso 6 terminó bien" 0 "$?"
 sleep 1
 echo "restaurado: IsEnabled=$(state_a11y IsEnabled)"
 XDG_CONFIG_DIRS="$without_orca" "$binary" diagnostico ajustes --lector --segundos 3 >"$BASE/l.log" 2>&1 &
@@ -133,6 +140,7 @@ pid_l=$!
 sleep 1.5
 echo "con screen-reader-enabled en verdadero: IsEnabled=$(state_a11y IsEnabled) ScreenReaderEnabled=$(state_a11y ScreenReaderEnabled)"
 wait "$pid_l"
+require "el diagnóstico del paso 6 terminó bien" 0 "$?"
 sleep 1
 echo "restaurado: IsEnabled=$(state_a11y IsEnabled) ScreenReaderEnabled=$(state_a11y ScreenReaderEnabled)"
 kill "$pid_launcher" 2>/dev/null

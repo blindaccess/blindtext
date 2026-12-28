@@ -115,20 +115,31 @@ impl NavigationKeys {
             .last
             .filter(|_| in_time && self.read_offset != Some(offset))?;
         self.read_offset = Some(offset);
+        self.answer(received_ns, held, terminal);
+        Some(navigation)
+    }
+
+    // Count a movement, and leave the time that the next one may take.
+    fn answer(&mut self, received_ns: u64, held: bool, terminal: bool) {
         let last_answer = self.unanswered == 1;
         self.unanswered = self.unanswered.saturating_sub(1);
         let limit_ns = if held { u64::MAX } else { self.limit_ns };
-        if !terminal {
-            self.until_ns = received_ns.saturating_add(NEXT_MOVEMENT_NS).min(limit_ns);
-        } else if held || last_answer {
+        // While another key waits for its movement, the time of that key still counts.
+        if terminal && (held || last_answer) {
             self.until_ns = received_ns.saturating_add(SETTLE_NS);
+        } else if !terminal && self.unanswered == 0 {
+            self.until_ns = received_ns.saturating_add(NEXT_MOVEMENT_NS).min(limit_ns);
         }
-        Some(navigation)
     }
 
     // Take any place as new, because the cursor is in another text now.
     pub(super) const fn forget_offset(&mut self) {
         self.read_offset = None;
+    }
+
+    // Tell whether an arrow has not had its movement yet.
+    pub(super) fn waits(&self, now_ns: u64) -> bool {
+        self.last.is_some() && self.read_offset.is_none() && now_ns <= self.until_ns
     }
 
     // Forget the keys of the previous focus.
@@ -186,6 +197,16 @@ mod test_suite {
         assert!(!reads(&mut tapped_down(&[100]), 5_116, 7));
     }
 
+    #[test]
+    fn an_arrow_waits_until_its_movement_or_its_time() {
+        let mut keys = tapped_down(&[100]);
+        assert!(keys.waits(200 * MILLISECOND));
+        assert!(!keys.waits(9_000 * MILLISECOND));
+        assert!(reads(&mut keys, 105, 900));
+        assert!(!keys.waits(200 * MILLISECOND));
+        assert!(!NavigationKeys::default().waits(0));
+    }
+
     // The last place is where the cursor stays, and the same place is read once.
     #[test]
     fn key_reads_each_new_place_of_its_cursor() {
@@ -202,6 +223,20 @@ mod test_suite {
         for (step, time) in [300, 900, 1_500, 2_100].into_iter().enumerate() {
             assert!(reads(&mut keys, time, i32::try_from(step).unwrap()));
         }
+    }
+
+    // The second movement of two quick keys may take longer than what follows a last one.
+    #[test]
+    fn each_key_of_a_burst_keeps_its_own_time() {
+        let mut keys = tapped_down(&[100, 133]);
+        assert!(reads(&mut keys, 300, 1));
+        assert!(reads(&mut keys, 1_500, 2));
+        // both keys have their answer, so only what comes at once is still theirs
+        assert!(!reads(&mut keys, 2_501, 3));
+        // one movement for both keys does not extend their time
+        let mut keys = tapped_down(&[100, 133]);
+        assert!(reads(&mut keys, 300, 2));
+        assert!(!reads(&mut keys, 5_149, 3));
     }
 
     // The application repeats a held key, and the next paragraph has the cursor in the same column.

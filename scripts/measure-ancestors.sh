@@ -18,7 +18,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 . "$directory_script/lib/session_processes.sh" || exit 2
 output_result=
 reader_command=lector
@@ -49,9 +49,9 @@ if [ -z "$binary" ]; then
   binary="$directory_script/../target/release/blindtext"
 fi
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
-binary=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
+binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
 mkdir -p "$(dirname -- "$output_result")" || exit 2
-output_result=$(CDPATH= cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
+output_result=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
 
 if [ "$internal" -eq 0 ]; then
   PATH="$prefix_pipewire/bin:$PATH"

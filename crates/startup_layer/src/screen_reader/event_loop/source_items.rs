@@ -113,8 +113,10 @@ impl ReaderLoop {
     }
 
     fn advance_pending_text(&mut self) -> Result<(), Box<dyn Error>> {
+        self.look_for_cursor();
         self.handle_movement_pending();
         self.offer_refused_answer()?;
+        self.follow_resumed_speech()?;
         self.advance_text_cursor()?;
         self.retry_text()?;
         self.advance_review()?;

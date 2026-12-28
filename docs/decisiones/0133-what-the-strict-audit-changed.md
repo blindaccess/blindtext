@@ -158,6 +158,16 @@ The last readings added these:
 - A time that passes without an answer is not a refusal. It is asked again, and then the reader says that it
   could not know.
 - A test that did nothing does not pass.
+- The reader's notices about itself are said once, so no key silences them while they wait.
+- An answer that waits goes before the notices, and what is resumed waits for its first phrase.
+- What a newer key replaced is told only if it failed, and after the answer of that key.
+- A key that is held repeats for twenty seconds at most. Nobody holds one so long, and a release that was
+  lost would cut the voice for ever.
+- When PipeWire fails twice, the first cause decides. A connection that can be tried again is tried again,
+  although a worse failure came later: a reader that ends is worse than one more attempt.
+- An installer takes away only the files whose sums it noted.
+- A paragraph that gets the focus is told by its text, not by its role. An arrow asks for its own unit, and
+  Tab, Enter or a click for the line. What is new of the way to it, such as a table, goes before.
 
 ## Why
 

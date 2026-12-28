@@ -1,4 +1,6 @@
+# shellcheck shell=sh
 # Select the packages and manager of this distribution. The reader works without the optional one.
+# shellcheck disable=SC2034 # the scripts that load this file read them
 select_package_dependencies() {
   case "$ID" in
     debian|ubuntu|linuxmint)

@@ -7,11 +7,17 @@ mod cutoff_trials;
 #[path = "../examples/support/ring_capacity.rs"]
 mod ring_capacity;
 
+#[path = "../examples/support/retry_until.rs"]
+mod retry_until;
+
 use std::convert::Infallible;
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cutoff_trials::{Clock, Waits, distance, report, series, trial};
+use retry_until::retry_until;
 use ring_capacity::ring_capacity;
 
 const WAITS: Waits = Waits {
@@ -21,21 +27,41 @@ const WAITS: Waits = Waits {
 
 // Press once with a clock that answers at once and another one that takes this long, or never does.
 fn press(passive: &Clock, desktop: &Clock, late: Option<Duration>) -> Option<i128> {
-    thread::scope(|scope| {
-        let answered = trial([passive, desktop], &WAITS, || {
-            passive.stamp();
-            if let Some(late) = late {
-                scope.spawn(move || {
-                    thread::sleep(late);
-                    desktop.stamp();
-                });
+    let answered = trial([passive, desktop], &WAITS, || {
+        let now = Instant::now();
+        passive.stamp_at(now);
+        if let Some(late) = late {
+            desktop.stamp_at(now + late);
+        }
+        Ok::<_, Infallible>(())
+    });
+    answered
+        .unwrap()
+        .map(|[sent, _, desktop]| distance(sent, desktop))
+}
+
+// A key that somebody holds down does not keep the measurement waiting for ever.
+#[test]
+fn a_noise_without_end_is_an_error() {
+    let (passive, desktop) = (Clock::default(), Clock::default());
+    let is_noisy = AtomicBool::new(true);
+    let answered = thread::scope(|scope| {
+        scope.spawn(|| {
+            // it ends by itself, whatever the measurement does
+            let limit = Instant::now() + Duration::from_secs(20);
+            while is_noisy.load(Ordering::Relaxed) && Instant::now() < limit {
+                desktop.stamp();
+                thread::sleep(Duration::from_millis(5));
             }
-            Ok::<_, Infallible>(())
         });
+        while desktop.count() == 0 {
+            thread::yield_now();
+        }
+        let answered = press(&passive, &desktop, Some(Duration::ZERO));
+        is_noisy.store(false, Ordering::Relaxed);
         answered
-            .unwrap()
-            .map(|[sent, _, desktop]| distance(sent, desktop))
-    })
+    });
+    assert_eq!(answered, None);
 }
 
 // A cut that comes late is not the one of the next press, and one that never comes is not counted.
@@ -87,4 +113,20 @@ fn the_ring_has_a_finite_capacity() {
     for refused in ["-inf", "inf", "NaN", "-1e300", "-1", "x"] {
         assert!(ring_capacity(Some(refused), 8192.0).is_err(), "{refused}");
     }
+}
+
+// A device that always says that it is ready, and never takes anything, does not hold the trial.
+#[test]
+fn a_device_that_takes_nothing_ends_in_its_time() {
+    let start = Instant::now();
+    let limit = start + Duration::from_millis(50);
+    let ended = retry_until(limit, || Ok::<_, io::Error>(false));
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert!(start.elapsed() < Duration::from_secs(2));
+    let mut attempts = 0;
+    let ended = retry_until(Instant::now() + Duration::from_secs(5), || {
+        attempts += 1;
+        Ok::<_, io::Error>(attempts == 3)
+    });
+    assert!(ended.is_ok() && attempts == 3);
 }

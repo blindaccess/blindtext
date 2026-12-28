@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Use a fresh browser profile with a local synthetic password form.
 root=$(realpath -e "$1")
@@ -61,8 +63,10 @@ driver = import_module("drive-text")
 # Keep every change separate and exit through the selected reader shortcut.
 def steps(fifo, stream, interval_ms):
     driver.wait_until_ready(11000)
-    for key in (ord("x"), driver.TABULATOR, ord("a"), ord("b"), ord("c"),
-                driver.BACKSPACE, driver.TABULATOR, ord("z")):
+    for name, key in (("before", ord("x")), ("enter", driver.TABULATOR), ("secret-a", ord("a")),
+                      ("secret-b", ord("b")), ("secret-c", ord("c")),
+                      ("secret-backspace", driver.BACKSPACE), ("leave", driver.TABULATOR), ("after", ord("z"))):
+        driver.note(stream, name)
         driver.transmit_message(fifo, f"tecla {key:X}")
         driver.wait_until_ready(interval_ms)
     driver.with_reader(fifo, driver.KEY_Q)
@@ -77,14 +81,4 @@ PY
 timeout -k 10s 100s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
     --intervalo-ms 1400 --binario "${READER:-$root/target/debug/blindtext}" --salida "$output/run" >"$output/driver.log" 2>&1
 grep -Fxq 0 "$output/run.estado"
-python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
-from pathlib import Path
-import sys
-
-speech = [line.split("\t", 1)[1] for line in Path(sys.argv[1]).read_text().splitlines()]
-index = next(i for i, text in enumerate(speech) if "Access code" in text and "contraseña" in text)
-assert "x" in speech[:index], speech
-assert "Complete" in speech[index + 1], speech
-assert "z" in speech[index + 2:], speech
-assert speech[-1] == "Lector cerrado.", speech
-PY
+python3 -I "$root/scripts/acceptance/lib/judge.py" password-web "$BLINDTEXT_REGISTRAR_DICHOS" "$output/run"

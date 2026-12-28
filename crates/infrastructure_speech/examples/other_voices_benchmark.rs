@@ -1,6 +1,10 @@
 //! Time Kokoro and Supertonic with inputs from `prepare.py`.
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "support/regular_file.rs"]
+mod regular_file;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "other_voices_benchmark/voices.rs"]
 mod voices;
 
@@ -77,7 +81,8 @@ mod benchmark {
                     "vocoder",
                 ]
             };
-            let read = |name: &&str| fs::read(folder.join(format!("onnx__{name}.onnx")));
+            let read =
+                |name: &&str| super::regular_file::read(folder.join(format!("onnx__{name}.onnx")));
             Ok(Self(names.iter().map(read).collect::<Result<_, _>>()?))
         }
     }

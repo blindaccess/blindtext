@@ -136,6 +136,28 @@ fn state_measured(
     Ok(current_status)
 }
 
+// Ask for something that does not fit. A reservation is a failure of its own, and not the refusal.
+#[cfg(target_os = "linux")]
+fn refuse(
+    monitor: &mut infrastructure_wayland::MonitorKeyboard,
+    (modifiers, keystrokes): (&[u32], &[(u32, u32)]),
+    masks: Option<infrastructure_wayland::shortcuts::MasksLock>,
+    accepted: &'static str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let now = std::time::Instant::now();
+    let (outcome, reservations) = ffi_linux::count_reservations(|| {
+        monitor.schedule_shortcuts(modifiers, keystrokes, masks, now)
+    });
+    if reservations != 0 {
+        return Err(keyboard_common::failure("teclado.programar_reservo").into());
+    }
+    match outcome {
+        Err(infrastructure_wayland::ErrorMonitorKeyboard::CapacityShortcuts(_)) => Ok(()),
+        Err(error) => Err(error.into()),
+        Ok(()) => Err(keyboard_common::failure(accepted).into()),
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn reject_without_change(
     monitor: &mut infrastructure_wayland::MonitorKeyboard,
@@ -145,29 +167,19 @@ fn reject_without_change(
     use infrastructure_wayland::shortcuts::MasksLock;
 
     let too_many_modifiers = [0_u32; 257];
-    if schedule(
+    refuse(
         monitor,
-        &too_many_modifiers,
-        &[(97, 0)],
+        (&too_many_modifiers, &[(97, 0)]),
         None,
-        std::time::Instant::now(),
-    )
-    .is_ok()
-    {
-        return Err(keyboard_common::failure("teclado.acepto_demasiados_modificadores").into());
-    }
+        "teclado.acepto_demasiados_modificadores",
+    )?;
     let too_many_keystrokes = [(97_u32, 0_u32); 257];
-    if schedule(
+    refuse(
         monitor,
-        &[],
-        &too_many_keystrokes,
+        (&[], &too_many_keystrokes),
         None,
-        std::time::Instant::now(),
-    )
-    .is_ok()
-    {
-        return Err(keyboard_common::failure("teclado.acepto_demasiadas_pulsaciones").into());
-    }
+        "teclado.acepto_demasiadas_pulsaciones",
+    )?;
     let mut table_expanded = [(0_u32, 0_u32); 256];
     for (item_index, input_entry) in table_expanded.iter_mut().enumerate() {
         *input_entry = (
@@ -180,17 +192,12 @@ fn reject_without_change(
         capital_letters: 2,
         numeric: 16,
     };
-    if schedule(
+    refuse(
         monitor,
-        &[],
-        &table_expanded,
+        (&[], &table_expanded),
         Some(masks),
-        std::time::Instant::now(),
-    )
-    .is_ok()
-    {
-        return Err(keyboard_common::failure("teclado.acepto_expansion_excesiva").into());
-    }
+        "teclado.acepto_expansion_excesiva",
+    )?;
     let current_item = state_measured(monitor)?;
     if current_item != state_previous || current_item.sent_items != 0 {
         return Err(keyboard_common::failure("teclado.rechazo_altero_estado").into());

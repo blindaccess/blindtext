@@ -35,7 +35,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 seconds=15
 output_result=
 binary=
@@ -99,8 +99,11 @@ if [ "$internal" -eq 0 ]; then
   mkdir "$base/runtime" && chmod 700 "$base/runtime"
   # The folder of the session is removed at the end, so the output is not there.
   [ -n "$output_result" ] || output_result="$PWD/arbol-atspi-salida.txt"
-  output_absolute=$(CDPATH= cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
-  binary_absolute=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
+  # without its folder the name would be one of the root
+  output_folder=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd) || exit 2
+  output_absolute="$output_folder/$(basename -- "$output_result")"
+  binary_folder=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd) || exit 2
+  binary_absolute="$binary_folder/$(basename -- "$binary")"
   if [ -n "$name_prefix" ]; then
     export LD_LIBRARY_PATH="$name_prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export XDG_DATA_DIRS="$name_prefix/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
@@ -135,6 +138,7 @@ fi
 
 # From here it runs inside dbus-run-session.
 groups=
+# shellcheck disable=SC2329 # the trap calls it
 clean_up() {
   trap '' HUP INT TERM
   for object_group in $groups; do
@@ -241,6 +245,7 @@ if [ -n "$freeze" ] && [ -n "$gtk3" ]; then
   echo "congelada la aplicación gtk3 a los $freeze s" >>"$output_result.notas"
 fi
 
+stopped=
 if [ -n "$restart_record" ]; then
   # Independent witness of the reader: which Socket signals go through the accessibility bus.
   timeout $((seconds + 10)) dbus-monitor --address "unix:path=$XDG_RUNTIME_DIR/at-spi/bus" \
@@ -249,9 +254,11 @@ if [ -n "$restart_record" ]; then
   # Only this session's registry: it is recognized by its XDG_RUNTIME_DIR.
   for pid in $(pgrep -f at-spi2-registryd); do
     if tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"; then
-      /bin/kill -KILL "$pid" 2>/dev/null && echo "registro $pid matado a los $restart_record s" >>"$output_result.notas"
+      /bin/kill -KILL "$pid" 2>/dev/null && stopped="$stopped $pid" &&
+        echo "registro $pid matado a los $restart_record s" >>"$output_result.notas"
     fi
   done
+  [ -n "$stopped" ] || { echo "error: no se pudo detener el registro de esta sesión" >&2; exit 1; }
   sleep 2
   # The bus reactivates it on the first request for its name, as any client would.
   busctl --address="unix:path=$XDG_RUNTIME_DIR/at-spi/bus" call org.a11y.atspi.Registry \
@@ -264,6 +271,7 @@ if [ -n "$restart_record" ]; then
 fi
 
 if [ -n "$kill_bus" ]; then
+  stopped=
   sleep "$kill_bus"
   {
     echo "--- procesos de at-spi antes de matar el bus"
@@ -272,9 +280,11 @@ if [ -n "$kill_bus" ]; then
   # Only this session's bus: it is recognized by its XDG_RUNTIME_DIR.
   for pid in $(pgrep -f accessibility.conf); do
     if tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"; then
-      /bin/kill -KILL "$pid" 2>/dev/null && echo "bus de accesibilidad $pid matado a los $kill_bus s" >>"$output_result.notas"
+      /bin/kill -KILL "$pid" 2>/dev/null && stopped="$stopped $pid" &&
+        echo "bus de accesibilidad $pid matado a los $kill_bus s" >>"$output_result.notas"
     fi
   done
+  [ -n "$stopped" ] || { echo "error: no se pudo detener el bus de esta sesión" >&2; exit 1; }
   sleep 2
   echo "--- procesos de at-spi justo después" >>"$output_result.notas"
   pgrep -a -f 'at-spi|accessibility.conf' >>"$output_result.notas"
@@ -306,4 +316,10 @@ for registration in gnome-shell gtk4 gtk3 extra-1 extra-2 extra-3; do
     tail -8 "$XDG_RUNTIME_DIR/$registration.log" >>"$output_result.notas"
   fi
 done
+# The reader has to say that it lost the bus, and that it found the new one.
+if [ -n "$kill_bus" ] && [ "$current_status" -eq 0 ]; then
+  for mark in 'bus_perdidos?=[1-9]' 'bus_reconectados?=[1-9]'; do
+    grep -Eq "$mark" "$output_result" || { echo "error: falta $mark en la salida" >&2; exit 1; }
+  done
+fi
 exit "$current_status"

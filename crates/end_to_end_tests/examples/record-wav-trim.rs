@@ -203,6 +203,15 @@ mod recording {
         Ok(())
     }
 
+    // Take the only file. Another one, or an option with a mistake, would take its place.
+    fn name_file(options: &mut Options, argument: String) -> Result<(), Box<dyn Error>> {
+        if argument.starts_with("--") || !options.file_path.is_empty() {
+            return Err(format!("argumento de más: {argument}").into());
+        }
+        options.file_path = argument;
+        Ok(())
+    }
+
     fn read_options() -> Result<Options, Box<dyn Error>> {
         let mut options = Options {
             trim_initial: true,
@@ -223,7 +232,7 @@ mod recording {
                 "--pausa-final-ms" | "--pausa-maxima-ms" => {
                     read_pause(&mut options, &argument, &mut call_arguments)?;
                 }
-                _ => options.file_path = argument,
+                _ => name_file(&mut options, argument)?,
             }
         }
         if options.file_path.is_empty() {
@@ -274,6 +283,9 @@ mod recording {
                 std::thread::park_timeout(Duration::from_millis(1));
             }
         }
+        if samples.iter().all(|sample| *sample == 0) {
+            return Err(format!("la frase no tuvo sonido: {spoken_text:?}").into());
+        }
         let silence_initial = samples.iter().take_while(|m| **m == 0).count();
         let silence_final = samples.iter().rev().take_while(|m| **m == 0).count();
         let startup_ms = startup_layer.map_or(u64::MAX, |wait_period| {
@@ -313,7 +325,7 @@ mod recording {
 
     fn write_wav(file_path: &str, frequency: u32, samples: &[i16]) -> Result<(), Box<dyn Error>> {
         let bytes = u32::try_from(samples.len() * 2)?;
-        let mut file_item = BufWriter::new(File::create(file_path)?);
+        let mut file_item = BufWriter::new(File::create_new(file_path)?);
         file_item.write_all(&header_wav(frequency, bytes))?;
         for demonstration in samples {
             file_item.write_all(&demonstration.to_le_bytes())?;

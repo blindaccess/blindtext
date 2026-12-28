@@ -7,6 +7,7 @@ use messages::{ContentKind, NormalizationOptions, normalize};
 #[test]
 fn normalizes_spanish_corpus_by_explicit_context() {
     let corpus = include_str!("../../../docs/pruebas/corpus-espanol.tsv");
+    let mut checked = std::collections::BTreeSet::new();
     for text_line in corpus
         .lines()
         .filter(|text_line| !text_line.starts_with('#') && !text_line.is_empty())
@@ -36,5 +37,16 @@ fn normalizes_spanish_corpus_by_explicit_context() {
             output_result, anticipated,
             "entrada {input_entry:?}, contexto {context}"
         );
+        checked.insert(context);
     }
+    // each context has its own rules, so none of them may be missing
+    let expected = [
+        "correo",
+        "identificador",
+        "matematicas",
+        "ruta",
+        "texto",
+        "url",
+    ];
+    assert!(checked.into_iter().eq(expected));
 }

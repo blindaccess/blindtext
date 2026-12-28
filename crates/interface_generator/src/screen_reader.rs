@@ -217,6 +217,35 @@ fn outside_of_place(accessible_label: &Caption) -> ErrorReader {
     ErrorReader::ElementOutsideOfPlace(accessible_label.object_name.clone())
 }
 
+/// The elements that only make sense inside an interface.
+const MEMBERS: [&str; 4] = ["method", "signal", "property", "arg"];
+
+// Leave an element that says nothing here. A member out of its place would be taken for a part of the
+// one before.
+fn ignore(name: &str) -> Result<(), ()> {
+    if MEMBERS.contains(&name) {
+        Err(())
+    } else {
+        Ok(())
+    }
+}
+
+// Start an interface. Inside another one, what comes after it would be taken for a part of it.
+fn open_interface(
+    accessible_label: &Caption,
+    stack_frame: &[String],
+) -> Result<Interface, ErrorReader> {
+    if stack_frame.iter().any(|name| name == "interface") {
+        return Err(outside_of_place(accessible_label));
+    }
+    Ok(Interface {
+        object_name: required_item(accessible_label, "interface", "name")?.to_string(),
+        methods: Vec::new(),
+        signals: Vec::new(),
+        properties: Vec::new(),
+    })
+}
+
 fn apply(
     accessible_label: &Caption,
     stack_frame: &[String],
@@ -224,12 +253,7 @@ fn apply(
 ) -> Result<(), ErrorReader> {
     let parent_node = stack_frame.last().map(String::as_str);
     match accessible_label.object_name.as_str() {
-        "interface" => interfaces.push(Interface {
-            object_name: required_item(accessible_label, "interface", "name")?.to_string(),
-            methods: Vec::new(),
-            signals: Vec::new(),
-            properties: Vec::new(),
-        }),
+        "interface" => interfaces.push(open_interface(accessible_label, stack_frame)?),
         "method" | "signal" | "property" if parent_node == Some("interface") => {
             let interface = interfaces
                 .last_mut()
@@ -242,7 +266,7 @@ fn apply(
                 .ok_or_else(|| outside_of_place(accessible_label))?;
             append_argument(accessible_label, parent_node == Some("method"), interface)?;
         }
-        _ => {}
+        other => return ignore(other).map_err(|()| outside_of_place(accessible_label)),
     }
     Ok(())
 }

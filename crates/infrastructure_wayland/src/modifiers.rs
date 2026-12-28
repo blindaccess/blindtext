@@ -9,6 +9,8 @@ use thiserror::Error;
 
 const MAXIMUM_ASSIGNMENTS: usize = 32;
 const MAXIMUM_PRESSURES: usize = 32;
+/// Ordinary keys that are followed at once.
+const PLAIN_KEYS: usize = 16;
 const MASK_MODIFIER_READER: u32 = 1;
 const INSERT_DESKTOP: u32 = 0xFF63;
 const INSERT_NUMERIC: u32 = 0xFF9E;
@@ -68,6 +70,8 @@ pub struct ModifiersVirtual {
     assignments: [AssignmentModifier; MAXIMUM_ASSIGNMENTS],
     amount_assignments: usize,
     presses: [PressureVirtual; MAXIMUM_PRESSURES],
+    /// The ordinary keys that are down, by code.
+    plain: [u16; PLAIN_KEYS],
     current_items: u32,
 }
 
@@ -191,6 +195,7 @@ impl Default for ModifiersVirtual {
             assignments: [AssignmentModifier { symbol: 0, mask: 0 }; MAXIMUM_ASSIGNMENTS],
             amount_assignments: 0,
             presses: [PressureVirtual::default(); MAXIMUM_PRESSURES],
+            plain: [0; PLAIN_KEYS],
             current_items: 0,
         }
     }
@@ -261,8 +266,11 @@ impl ModifiersVirtual {
                 self.presses[item_index] = PressureVirtual::default();
                 self.reconstruct();
             }
+            self.forget_plain(input_event.source_code);
         } else {
-            if self.index_pressure(input_event.source_code).is_some() {
+            if self.index_pressure(input_event.source_code).is_some()
+                || self.is_plain(input_event.source_code)
+            {
                 return Ok(self.event_current(input_event));
             }
             if let Some(assignment) = self.assignment(input_event.symbol) {
@@ -281,6 +289,8 @@ impl ModifiersVirtual {
                     occupied: true,
                 };
                 self.reconstruct();
+            } else {
+                self.note_plain(input_event.source_code);
             }
         }
         Ok(self.event_current(input_event))
@@ -289,6 +299,7 @@ impl ModifiersVirtual {
     /// Discards the active presses and keeps the configuration.
     pub fn restart_service(&mut self) {
         self.presses.fill(PressureVirtual::default());
+        self.plain.fill(0);
         self.current_items = 0;
     }
 
@@ -296,6 +307,27 @@ impl ModifiersVirtual {
     #[must_use]
     pub const fn current_items(&self) -> u32 {
         self.current_items
+    }
+
+    // Tell whether a held key was pressed as an ordinary one: it stays so until its release.
+    fn is_plain(&self, source_code: u16) -> bool {
+        source_code != 0 && self.plain.contains(&source_code)
+    }
+
+    // Remember an ordinary key. The one that was pressed first gives its place.
+    fn note_plain(&mut self, source_code: u16) {
+        if source_code != 0 {
+            self.plain.rotate_right(1);
+            self.plain[0] = source_code;
+        }
+    }
+
+    fn forget_plain(&mut self, source_code: u16) {
+        if let Some(place) = self.plain.iter().position(|code| *code == source_code) {
+            // the hole goes to the end, where the next key takes it
+            self.plain[place] = 0;
+            self.plain[place..].rotate_left(1);
+        }
     }
 
     fn assignment(&self, symbol: u32) -> Option<AssignmentModifier> {

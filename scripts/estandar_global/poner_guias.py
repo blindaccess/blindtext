@@ -11,7 +11,7 @@ from pathlib import Path
 raiz = Path(sys.argv[1]).resolve()
 crates = set(sys.argv[2].split(','))
 sys.path.insert(0, str(raiz / 'scripts' / 'estandar_global'))
-from comun import analizar, fuentes_actuales  # noqa: E402
+from comun import analizar, fuentes_actuales
 
 hallazgos = analizar(raiz, fuentes_actuales(raiz))
 por_archivo = {}

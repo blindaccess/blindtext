@@ -69,6 +69,7 @@ class GeckoWindow(fake.ApplicationFalse):
         if AGAIN:
             GLib.timeout_add(20, self.focus, self.panel)
         self.dispatched = 2
+        Path(os.environ["EMITTED"]).write_text("both focuses\n", encoding="utf-8")
         GLib.timeout_add(2500, self.complete)
         return GLib.SOURCE_REMOVE
 
@@ -76,7 +77,13 @@ class GeckoWindow(fake.ApplicationFalse):
 fake.ApplicationFalse = GeckoWindow
 fake.main()
 PY
+export EMITTED="$output/emitted"
+measured=0
 timeout -k 5 60 "$lab/synthetic-benchmark.sh" --escenario frio --eventos 2 --pausa-ms 300 --jitter-ms 0 \
-    --salida "$output/run.txt" --binario "${READER:-$code/target/debug/blindtext}" >"$output/run.log" 2>&1 || true
+    --salida "$output/run.txt" --binario "${READER:-$code/target/debug/blindtext}" >"$output/run.log" 2>&1 || measured=$?
 grep '^dicho:' "$output/run.txt" || echo "nothing was said"
+[ "$measured" -eq 0 ] || { tail -3 "$output/run.log"; exit "$measured"; }
+[ -s "$EMITTED" ] || { echo "the application did not send its focuses"; exit 1; }
+# without the panel this is only a comparison, and not the check
+[ -z "${WITHOUT_PANEL:-}" ] || { echo "comparison without the panel"; exit 3; }
 grep -q '^dicho:.*Campo, campo de texto' "$output/run.txt" && ! grep -q '^dicho:.*panel' "$output/run.txt"

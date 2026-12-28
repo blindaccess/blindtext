@@ -33,7 +33,7 @@ is_linux=1
 total=8
 if [ "$(uname -s)" != "Linux" ]; then
   is_linux=0
-  total=9
+  total=10
 fi
 
 output_begin "$total"
@@ -113,12 +113,20 @@ verify_emojis() {
   rm -f "$trace"
 }
 
+# Build one program and print the path that Cargo reports. The usual one may hold an older program when
+# the account builds for a target of its own.
+build_program() { # NAME CARGO_ARGUMENT...
+  local name="$1"
+  shift
+  cargo build --message-format=json-render-diagnostics "$@" | python3 -B scripts/built_program.py "$name"
+}
+
 # Latency gate (f01.031): the synthetic bench against docs/mediciones/linea-base.toml. A failure is
 # repeated once with other seeds, so the meter's randomness does not break it; a real regression
 # fails both times. A lack of tools or of private pipewire gives 2 (skipped).
 verify_latency_synthetic() {
-  local binary="${CARGO_TARGET_DIR:-$root/target}/debug/blindtext" source_code
-  cargo build -p startup_layer --bin blindtext || return 1
+  local binary source_code
+  binary=$(build_program blindtext -p startup_layer --bin blindtext) || return 1
   scripts/latency-benchmark.sh --binario "$binary"
   source_code=$?
   if [ "$source_code" -eq 1 ]; then
@@ -131,16 +139,16 @@ verify_latency_synthetic() {
 
 # E4 is measured in independent processes with the profile of the historical series.
 verify_normalization() {
-  local destination="${CARGO_TARGET_DIR:-$root/target}" temporary source_code
+  local destination="${CARGO_TARGET_DIR:-$root/target}" binary temporary source_code
   if ! python3 -B -c 'import tomllib; from hashlib import file_digest' >/dev/null 2>&1; then
     echo "aviso: el banco de normalización necesita Python 3.11 o posterior"
     return 2
   fi
-  cargo build --locked --profile measurement --target-dir "$destination" \
-    -p end_to_end_tests --example normalization_cost || return 1
+  binary=$(build_program normalization_cost --locked --profile measurement --target-dir "$destination" \
+    -p end_to_end_tests --example normalization_cost) || return 1
   temporary=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-normalizacion.XXXXXX") || return 2
   python3 -B scripts/normalization-benchmark.py --solo-e4 \
-    "$destination/measurement/examples/normalization_cost" "$temporary/corridas"
+    "$binary" "$temporary/corridas"
   source_code=$?
   if [ "$source_code" -eq 0 ]; then
     rm -rf -- "$temporary"
@@ -174,6 +182,7 @@ verify_architecture() {
   python3 -m unittest discover -s scripts/estandar_global -p 'pruebas*.py' || return 1
   python3 scripts/output-tests.py || return 1
   python3 scripts/linux-evidence-tests.py || return 1
+  python3 -B scripts/check-scripts-tests.py || return 1
   python3 -B scripts/first-pcm-tests.py || return 1
   python3 -B scripts/latency-reinjection-tests.py || return 1
   python3 -B scripts/vscode-accessibility-tests.py || return 1
@@ -196,7 +205,10 @@ verify_architecture() {
   python3 -B scripts/emoji-tests.py || return 1
   python3 -B scripts/check-emojis-tests.py || return 1
   python3 -B scripts/measurement-scripts-tests.py || return 1
+  python3 -B scripts/focus-bench-tests.py || return 1
   python3 -B scripts/measurement-analysis-tests.py || return 1
+  python3 -B scripts/measurement-guards-tests.py || return 1
+  python3 -B scripts/acceptance-judges-tests.py || return 1
   verify_emojis || return 1
   python3 scripts/estandar_global/verificar.py --modo topes
 }
@@ -208,6 +220,9 @@ if [ "$is_linux" -eq 0 ]; then
     cargo clippy --workspace --all-targets --all-features --target x86_64-unknown-linux-gnu -- -D warnings
   output_step "check aarch64" "mirá el error de compilación en el detalle" \
     cargo check --workspace --all-targets --target aarch64-unknown-linux-gnu
+  # It gives the same on any system, and the Linux machine does not need the tools.
+  output_step "scripts" "corregí lo que muestra el detalle; si falta una herramienta, dice cuál" \
+    python3 -B scripts/check-scripts.py
 fi
 output_step "arquitectura" "revisá las capas, topes, guías y la deuda congelada" verify_architecture
 output_step "pruebas" "revisá fallos y casos que requieren Linux real" verify_behavior

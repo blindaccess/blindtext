@@ -18,7 +18,7 @@ use self::discovery::{DiscoveryScope, DocumentDiscovery};
 use self::embedded::DocumentLinks;
 use self::incremental::DocumentExtent;
 use self::origin::AnchorCheck;
-use super::audit::ReviewScope;
+use super::audit::{Awakening, ReviewScope};
 use super::{RequestReview, StateReview};
 use crate::access_path::AccessibleObject;
 use crate::input_event::ReferenceObject;
@@ -48,6 +48,7 @@ pub struct RequestWindowReview {
     partial: bool,
     in_progress: bool,
     rereads: u8,
+    awakening: Awakening,
 }
 
 // Associates the query in flight with a current mirror identifier.
@@ -207,6 +208,7 @@ impl ServiceMirror {
             partial: false,
             in_progress: true,
             rereads: 0,
+            awakening: Awakening::default(),
         };
         targets::refresh_review_targets(&self.mirror, &mut request);
         if matches!(scope, ReviewScope::Document) && !expanded {
@@ -316,10 +318,11 @@ impl ServiceMirror {
             }
             if let Some((sender, file_path)) = self.mirror.reference(source.id) {
                 let object = ReferenceObject { sender, file_path };
-                let text = match request.scope {
+                let mut text = match request.scope {
                     ReviewScope::Window => RequestReview::new_item(object),
                     ReviewScope::Document => RequestReview::new_document_lines(object),
                 };
+                text.awakening = request.awakening;
                 request.active = Some(ActiveReview {
                     id: source.id,
                     index: request.next_source - 1,
@@ -345,6 +348,7 @@ impl ServiceMirror {
         let status = self
             .advance_review(&mut active.request)
             .unwrap_or(StateReview::FailedAttempt);
+        request.awakening = active.request.awakening;
         // A text that changed after it was asked is asked again in its turn.
         if status != StateReview::InProgress
             && let Some(mut active) = request.active.take().filter(|active| !active.stale)

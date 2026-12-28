@@ -3,6 +3,7 @@
 Usage: check-own-keyboard.py LIVE_IMAGE PACKAGES READER_BINARY NEW_OUTPUT_FOLDER
 """
 
+import re
 import runpy
 import subprocess
 import sys
@@ -79,6 +80,42 @@ def nothing_captured(seat):
     return typed, said(seat, "held")
 
 
+# The key and the turns of both wheels come out as they went in, and the volume axis does not.
+def turns_kept(got: list[str]) -> bool:
+    sent = ((1, 37, 1), (1, 37, 0), (2, 8, 1), (2, 6, -1))
+    expected = {f"got type={kind} code={code} value={value}" for kind, code, value in sent}
+    return expected <= set(got) and not any(line.startswith("got type=3 ") for line in got)
+
+
+# The desktop learns nothing of the volume axis, and does get the key (300) and the wheel (404).
+def volume_ignored(lines: list[str]) -> bool:
+    seen = dict(line.removeprefix("libinput after ").partition(": ")[::2] for line in lines)
+    controls = (("key", "300"), ("wheel", "404"))
+    came = all(kind in re.findall(r"\d+", seen.get(name, "")) for name, kind in controls)
+    return seen.get("volume") == "[]" and came
+
+
+# Compare the result of each scene with what the user needs of it. The live image speaks English.
+def verify(results: dict[str, object]) -> list[str]:
+    letter = "press a release a"
+    locked = results["locks"]
+    state, stopped = results["terminal_stop"]
+    root_typed, root_said = results["terminal_of_root"]
+    got, _ = results["wheels"]
+    held_typed, held_said = results["nothing_captured"]
+    without_keys = [phrase for phrase in held_said if "shortcuts are not available" in phrase]
+    locks_on = ("Caps Lock on", "Num Lock on")
+    right = {
+        "locks": all(any(lock in phrase for phrase in locked) for lock in locks_on),
+        "terminal_stop": "T" not in state and stopped == letter,
+        "terminal_of_root": root_typed == letter and "a" in root_said,
+        "wheels": turns_kept(got),
+        "volume_axis": volume_ignored(results["volume_axis"]),
+        "nothing_captured": len(without_keys) == 1 and held_typed == letter,
+    }
+    return [name for name, is_right in right.items() if not is_right]
+
+
 def main():
     image, packages, binary, output = (Path(argument).resolve() for argument in sys.argv[1:5])
     output.mkdir(mode=0o700)
@@ -105,6 +142,9 @@ def main():
             print("RESULTS", flush=True)
             for name, result in results.items():
                 print(f"{name}: {result}", flush=True)
+    wrong = verify(results)
+    if wrong:
+        raise SystemExit(f"these scenes failed: {wrong}")
 
 
 if __name__ == "__main__":

@@ -22,7 +22,9 @@ impl ReaderLoop {
             self.counters.writes_blocked += 1;
             self.wait_place |= self.waiting_pcm.is_some();
         }
-        if matches!(advance.order, Some(EventOrderSpeech::Start(_))) {
+        // the first part may start after the second one was ordered
+        let awaited = self.waiting_continuation.map(|(_, order)| order);
+        if matches!(advance.order, Some(EventOrderSpeech::Start(id)) if Some(id) == awaited) {
             self.continuation_per_mark = true;
         }
         if !advance.wrote_value {
@@ -48,7 +50,7 @@ impl ReaderLoop {
             return;
         }
         self.continuation_per_mark = false;
-        let Some(cause) = self.waiting_continuation.take() else {
+        let Some((cause, _)) = self.waiting_continuation.take() else {
             return;
         };
         self.indicator

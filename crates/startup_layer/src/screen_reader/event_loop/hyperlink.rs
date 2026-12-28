@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Instant;
 
 use domain::{MAXIMUM_ANCESTORS, ObjectId, TextFixed, object_current};
@@ -35,7 +36,8 @@ pub(super) struct SelectionOfLink {
     request: RequestLink,
     notice: Option<Notice>,
     object_name: TextFixed<MAXIMUM_TEXT>,
-    declared_value: Option<Disambiguation>,
+    /// What was said last, with the mark of the link that was there.
+    declared_value: Option<(Disambiguation, u64)>,
 }
 
 impl SelectionOfLink {
@@ -46,6 +48,14 @@ impl SelectionOfLink {
             object_name: TextFixed::new_item(),
             declared_value: None,
         }
+    }
+
+    // The mark of the link that answered: the page may put another one in the same place.
+    fn mark(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        let link = (self.request.path_anchor(), self.object_name.as_str());
+        link.hash(&mut hasher);
+        hasher.finish()
     }
 }
 
@@ -111,16 +121,9 @@ impl ReaderLoop {
             return;
         };
 
+        // The same place may have another link by now, so what waits for the voice is asked again.
         let hyperlink = &mut self.announcement.hyperlink;
-        if hyperlink.notice.map(Notice::selection) == Some(selection) {
-            return;
-        }
         let service = self.live.service();
-        if hyperlink.declared_value == Some(selection) {
-            service.cancel_link(&mut hyperlink.request);
-            hyperlink.notice = None;
-            return;
-        }
         hyperlink.notice = service
             .start_link(&mut hyperlink.request, reference, selection.item_index)
             .ok()
@@ -128,7 +131,7 @@ impl ReaderLoop {
     }
 
     fn revalidate_last_link(&mut self) {
-        if let Some(last_entry) = self.announcement.hyperlink.declared_value
+        if let Some((last_entry, _)) = self.announcement.hyperlink.declared_value
             && self.focus_current() != Some(last_entry.navigation_target)
         {
             self.discard_link();
@@ -157,7 +160,9 @@ impl ReaderLoop {
             return Ok(());
         }
         let hyperlink = &self.announcement.hyperlink;
-        if hyperlink.request.path_anchor() == self.file_path.as_str() {
+        let mark = hyperlink.mark();
+        let is_said = hyperlink.declared_value == Some((selection, mark));
+        if is_said || hyperlink.request.path_anchor() == self.file_path.as_str() {
             self.announcement.hyperlink.notice = None;
             return Ok(());
         }
@@ -169,7 +174,7 @@ impl ReaderLoop {
         )?;
         if self.enqueue_change_focus()? {
             self.announcement.hyperlink.notice = None;
-            self.announcement.hyperlink.declared_value = Some(selection);
+            self.announcement.hyperlink.declared_value = Some((selection, mark));
         }
         Ok(())
     }

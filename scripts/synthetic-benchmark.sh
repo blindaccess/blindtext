@@ -19,7 +19,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 events=60
 output_result=
 binary=
@@ -63,8 +63,11 @@ esac
 for reader_command in dbus-daemon python3; do
   command -v "$reader_command" >/dev/null 2>&1 || { echo "error: falta $reader_command" >&2; exit 2; }
 done
-output_absolute=$(CDPATH= cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
-binary_absolute=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
+# A folder that is not there must not leave the name alone, which would be a file of the root.
+output_folder=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd) || exit 2
+output_absolute=$output_folder/$(basename -- "$output_result")
+binary_folder=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd) || exit 2
+binary_absolute=$binary_folder/$(basename -- "$binary")
 
 if [ "$internal" -eq 0 ]; then
   [ -d "$prefix_pipewire/lib/spa-0.2" ] || { echo "error: falta el prefijo de pipewire $prefix_pipewire" >&2; exit 2; }
@@ -83,6 +86,7 @@ fi
 
 # From here it runs inside audio-null.sh's pipewire.
 groups=
+# shellcheck disable=SC2329 # the trap calls it
 clean_up() {
   trap '' HUP INT TERM
   for object_group in $groups; do
@@ -135,7 +139,8 @@ screen_reader=$!
 groups="$groups $screen_reader"
 anticipated=0
 until grep -q '^listo:' "$output_result" 2>/dev/null; do
-  kill -0 "$screen_reader" 2>/dev/null || { echo "error: hablar-foco terminó antes de estar listo" >&2; cat "$output_result.errores" >&2; exit 1; }
+  # it may have been ready and ended since the last look
+  kill -0 "$screen_reader" 2>/dev/null || grep -q '^listo:' "$output_result" || { echo "error: hablar-foco terminó antes de estar listo" >&2; cat "$output_result.errores" >&2; exit 1; }
   [ "$anticipated" -lt 300 ] || { echo "error: hablar-foco no estuvo listo en 30 segundos" >&2; exit 1; }
   sleep 0.1
   anticipated=$((anticipated + 1))
@@ -158,7 +163,25 @@ while kill -0 "$screen_reader" 2>/dev/null; do
 done
 wait "$screen_reader"
 current_status=$?
-grep -q '^fin:' "$dispatched" || { echo "error: la aplicación falsa no terminó de emitir" >&2; current_status=1; }
+# The application waits one more pause after its last event before it ends.
+anticipated=0
+upper_bound=$((pause_ms / 100 + 100))
+while kill -0 "$false_flag" 2>/dev/null && [ "$anticipated" -lt "$upper_bound" ]; do
+  sleep 0.1
+  anticipated=$((anticipated + 1))
+done
+if kill -0 "$false_flag" 2>/dev/null; then
+  echo "error: la aplicación falsa no terminó a tiempo" >&2
+  current_status=1
+else
+  wait "$false_flag" || { echo "error: la aplicación falsa falló" >&2; current_status=1; }
+fi
+focuses=$(sed -n 's/^hablar_foco_fin:.* focos=\([0-9][0-9]*\).*/\1/p' "$output_result" | tail -1)
+[ "${focuses:-0}" -ge "$events" ] || {
+  echo "error: hablar-foco informó ${focuses:-0} focos y hacían falta $events" >&2
+  current_status=1
+}
+grep -q "^fin: eventos=$events\$" "$dispatched" || { echo "error: la aplicación falsa no terminó de emitir" >&2; current_status=1; }
 if [ "$current_status" -ne 0 ]; then
   cat "$output_result.errores" >&2
 fi

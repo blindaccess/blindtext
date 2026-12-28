@@ -276,8 +276,8 @@ mod test_suite {
         let output_writer = RecordInRing::new_item(output_writer);
         let mark = MarkFrame::new_instance(
             Arc::clone(&notice),
-            Arc::clone(&notice),
-            Arc::clone(&notice),
+            Arc::default(),
+            Arc::default(),
             output_writer,
             Instant::now(),
         );
@@ -411,6 +411,7 @@ mod test_suite {
         let echo = Arc::clone(&mark.notice_echo);
         echo.assemble(5);
         notice.assemble(6);
+        assert_eq!(mark.expected_echo().audible, 5);
         // the phrase of the second one takes the voice before anything sounds
         for waiting in [&echo, &notice] {
             waiting.keep_only(6);

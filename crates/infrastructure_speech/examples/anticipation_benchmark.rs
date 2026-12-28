@@ -52,14 +52,7 @@ mod linux {
     /// CPU time of this process, from the scheduler ticks of `/proc`.
     fn cpu_ms() -> Result<u64, Box<dyn Error>> {
         let stat = std::fs::read_to_string("/proc/self/stat")?;
-        let fields = stat.rsplit(')').next().unwrap_or_default();
-        let ticks: u64 = fields
-            .split_whitespace()
-            .skip(11)
-            .take(2)
-            .filter_map(|field| field.parse::<u64>().ok())
-            .sum();
-        Ok(ticks * 10)
+        Ok(ticks_of(&stat)? * 10)
     }
 
     /// Speaks a line until the gap ends and returns the time to its first audio.
@@ -101,6 +94,29 @@ mod linux {
             speed: domain::DanielaSpeed::default(),
             duration: domain::DanielaDuration::default(),
             accelerator: None,
+        }
+    }
+
+    /// The user and system ticks. Both have to be there, because zero is also a measurement.
+    fn ticks_of(stat: &str) -> Result<u64, Box<dyn Error>> {
+        let fields = stat.rsplit_once(')').ok_or("stat without a name")?.1;
+        let mut fields = fields.split_whitespace().skip(11);
+        let mut next = || Ok::<u64, Box<dyn Error>>(fields.next().ok_or("stat is cut")?.parse()?);
+        Ok(next()? + next()?)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_cut_reading_is_not_a_measurement() {
+            let stat = |ticks: &str| format!("7 (a) b) S{}{ticks}", " 1".repeat(10));
+            assert_eq!(ticks_of(&stat(" 0 0 9")).unwrap(), 0);
+            assert_eq!(ticks_of(&stat(" 3 4 9")).unwrap(), 7);
+            for cut in ["", " 3", " 3 x"] {
+                assert!(ticks_of(&stat(cut)).is_err());
+            }
         }
     }
 
@@ -146,4 +162,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn main() {}
+fn main() -> std::process::ExitCode {
+    eprintln!("this benchmark needs Linux");
+    std::process::ExitCode::from(2)
+}

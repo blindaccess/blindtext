@@ -1,0 +1,29 @@
+# What ruff asks of the Python scripts. What the old ones do not meet is in docs/estandar/frozen-scripts.txt.
+line-length = 100
+target-version = "py311"
+
+[lint]
+# These go with the ones that ruff brings on. A function says what it does in a comment, not a docstring.
+extend-select = [
+    "ANN",     # types in every function
+    "C90",     # complexity
+    "E501",    # length of the line
+    "ERA",     # code left in a comment
+    "PLR0913", # number of parameters
+    "PLR0915", # number of statements
+    "PTH",     # paths with pathlib
+    "S",       # security
+]
+# They point at every subprocess, also at the ones that are right: a list and no shell.
+ignore = ["S603", "S607"]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pylint]
+max-args = 5
+max-statements = 50
+
+[lint.per-file-ignores]
+# A test compares with assert.
+"**/*{-tests,_test,pruebas,pruebas_traza}.py" = ["S101"]

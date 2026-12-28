@@ -7,7 +7,6 @@ import argparse
 import json
 import math
 import os
-from pathlib import Path
 import resource
 import shutil
 import stat
@@ -15,6 +14,7 @@ import struct
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent

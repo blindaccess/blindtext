@@ -48,7 +48,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 subject=
 output_result=
 scenario=foco
@@ -100,12 +100,12 @@ done
 if [ "$subject" = blindtext ]; then
   [ -n "$binary" ] || binary="$directory_script/../target/release/blindtext"
   [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
-  binary=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
+  binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
 else
   [ -x "$prefix_atspi/bin/orca" ] || { echo "error: falta orca en $prefix_atspi/bin" >&2; exit 2; }
 fi
 mkdir -p "$(dirname -- "$output_result")" || exit 2
-output_result=$(CDPATH= cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
+output_result=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
 
 if [ "$internal" -eq 0 ]; then
   [ -d "$prefix_pipewire/lib/spa-0.2" ] || { echo "error: falta el prefijo de pipewire $prefix_pipewire" >&2; exit 2; }
@@ -128,6 +128,7 @@ fi
 
 # From here it runs inside the session bus and the PipeWire of audio-null.sh.
 groups=
+# shellcheck disable=SC2329 # the trap calls it
 clean_up() {
   trap '' HUP INT TERM
   for object_group in $groups; do
@@ -360,7 +361,7 @@ esac
 # shellcheck disable=SC2086 # the application's environment is split by words on purpose
 if [ -n "$application_command" ]; then
   # the application output goes to PREFIJO.app, with its exit code at the end.
-  setsid sh -c 'timeout "$1" sh -c "$2"; echo "salida: $?"' sh "$seconds" "$application_command" >"$output_result.app" 2>&1 &
+  setsid sh -c 'timeout "$1" sh -c "$2"; status=$?; echo "salida: $status"; exit "$status"' sh "$seconds" "$application_command" >"$output_result.app" 2>&1 &
 else
   env $environment_app setsid timeout "$seconds" python3 "$directory_script/test-application-gtk.py" 4 "$seconds" >"$XDG_RUNTIME_DIR/gtk4.log" 2>&1 &
 fi
@@ -408,6 +409,7 @@ for o in json.load(sys.stdin):
 } >>"$notes" 2>&1
 
 wait "$application_layer"
+application_status=$?
 sleep 2
 # Capture usage before the reader exits and its process counters disappear.
 record_reader_resources end >>"$notes"
@@ -431,6 +433,7 @@ if [ "$subject" = blindtext ]; then
   current_status=$?
 fi
 if [ "$subject" = orca ]; then
+  kill -0 "$screen_reader" 2>/dev/null || { echo "error: orca terminó antes que el escenario" >&2; current_status=1; }
   {
     echo "--- orca"
     "$prefix_atspi/bin/orca" --version 2>&1 | head -1
@@ -457,6 +460,16 @@ for registration in gnome-shell gtk4 wireplumber grabador.err observador.err; do
   fi
 done
 # orderly shutdown of the two observers so they write their summary.
-kill -TERM "$recorder" "$observer" 2>/dev/null
-sleep 1
+for watcher in "$recorder" "$observer"; do
+  kill -TERM "$watcher" 2>/dev/null
+  (sleep 10; kill -KILL "$watcher" 2>/dev/null) &
+  limiter=$!
+  wait "$watcher" || { echo "error: un observador de la serie falló al cerrar" >&2; current_status=1; }
+  kill "$limiter" 2>/dev/null
+done
+# The application ends by its own time limit, or well.
+case "$application_status" in
+  0 | 124) ;;
+  *) echo "error: la aplicación terminó con $application_status" >&2; current_status=1 ;;
+esac
 exit "$current_status"

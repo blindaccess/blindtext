@@ -4,9 +4,9 @@
 import hashlib
 import importlib.util
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 FILE_PATH = Path(__file__).with_name("check-emojis.py")
 SPECIFICATION = importlib.util.spec_from_file_location("comprobar_emojis", FILE_PATH)
@@ -24,9 +24,9 @@ def create_sources_fixture():
             '</annotations></ldml>\n'
         ).encode(),
         "es-derivados.xml": (
-            '<ldml><identity><language type="es"/></identity><annotations>'
-            '</annotations></ldml>\n'
-        ).encode(),
+            b'<ldml><identity><language type="es"/></identity><annotations>'
+            b'</annotations></ldml>\n'
+        ),
         "LICENSE-UNICODE": b"SPDX-License-Identifier: Unicode-3.0\n",
         "emoji-test.txt": (
             "# Emoji Keyboard/Display Test Data for UTS #51\n"

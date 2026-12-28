@@ -1,6 +1,10 @@
 //! Compares the PCM of Daniela's original ONNX with the complete split decoder.
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "support/regular_file.rs"]
+mod regular_file;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod probe {
     use std::error::Error;
     use std::ffi::CStr;
@@ -96,11 +100,11 @@ mod probe {
             );
         };
         let runtime = RuntimeOnnx::load_data(Path::new(lib))?;
-        let configuration = ConfigurationPiper::desde_json(&std::fs::read(json)?)?;
+        let configuration = ConfigurationPiper::desde_json(&super::regular_file::read(json)?)?;
         let models = [
-            std::fs::read(original)?,
-            std::fs::read(encoder)?,
-            std::fs::read(decoder)?,
+            super::regular_file::read(original)?,
+            super::regular_file::read(encoder)?,
+            super::regular_file::read(decoder)?,
         ];
         inspect_state(&runtime, &models, &configuration)
     }

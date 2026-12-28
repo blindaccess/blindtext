@@ -1,13 +1,12 @@
 """Test the flat decoder with a small graph, without the onnx package or the voice."""
 
 import hashlib
-from pathlib import Path
 import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("flatten-daniela-decoder.py")
 TOOL = runpy.run_path(str(SCRIPT))

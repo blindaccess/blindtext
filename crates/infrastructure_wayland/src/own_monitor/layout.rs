@@ -28,11 +28,17 @@ pub(super) struct Layout {
     state: StateXkb,
     masks: MasksLockXkb,
     pressed: Vec<u16>,
+    /// A group that this layout does not have. It may be of the next one, which comes later.
+    awaited_group: Option<u32>,
 }
 
 impl Layout {
-    /// Prepares a layout with the given locks.
+    /// Prepares a layout with the given locks, in its first group.
     pub(super) fn new(text: Vec<u8>, locks: InitialLocks) -> Result<Self, ErrorXkb> {
+        Self::with_group(text, locks, 0)
+    }
+
+    fn with_group(text: Vec<u8>, locks: InitialLocks, group: u32) -> Result<Self, ErrorXkb> {
         let map = MapXkb::from_text(&text)?;
         let masks = map.masks_lock()?;
         let mask = |active, bit: Option<std::num::NonZeroU32>| match bit {
@@ -42,6 +48,7 @@ impl Layout {
         let state = map.create_state(StateModifiersXkb {
             blocked_values: mask(locks.caps_lock, masks.capital_letters)
                 | mask(locks.num_lock, masks.numeric),
+            object_group: group,
             ..StateModifiersXkb::default()
         })?;
         Ok(Self {
@@ -49,6 +56,7 @@ impl Layout {
             state,
             masks,
             pressed: Vec::with_capacity(32),
+            awaited_group: None,
         })
     }
 
@@ -57,12 +65,35 @@ impl Layout {
         if text == self.text {
             return Ok(());
         }
-        let mut next = Self::new(text, self.locks())?;
-        for code in self.pressed.clone() {
-            next.apply(code, true);
+        // the new layout may have fewer groups
+        let group = self.state.effective_group();
+        let next = self
+            .awaited_group
+            .into_iter()
+            .chain([group])
+            .find_map(|group| Self::with_group(text.clone(), self.locks(), group).ok());
+        let next = next.map_or_else(|| Self::new(text, self.locks()), Ok)?;
+        self.go_on_with(next);
+        Ok(())
+    }
+
+    /// Uses the group that the display server has, which another program may have chosen.
+    pub(super) fn follow_group(&mut self, group: u32) -> Result<(), ErrorXkb> {
+        self.awaited_group = Some(group);
+        if group != self.state.effective_group() {
+            let next = Self::with_group(self.text.clone(), self.locks(), group)?;
+            self.go_on_with(next);
+        }
+        self.awaited_group = None;
+        Ok(())
+    }
+
+    // Take another state with the keys that are down.
+    fn go_on_with(&mut self, mut next: Self) {
+        for code in &self.pressed {
+            next.apply(*code, true);
         }
         *self = next;
-        Ok(())
     }
 
     /// Reads a key without moving the state; an undefined key has no symbol.
@@ -162,6 +193,35 @@ mod test_suite {
         // The new layout has no Num Lock, so only Caps Lock remains.
         assert_eq!(layout.translate(LETTER_A).state, CAPS_LOCK);
         assert!(layout.locks().caps_lock && !layout.locks().num_lock);
+    }
+
+    // The desktop may already be in its second group, and change it without another layout.
+    #[test]
+    fn the_group_of_the_desktop_is_followed() {
+        let mut layout = Layout::new(LAYOUT.to_vec(), InitialLocks::default()).unwrap();
+        for (group, letter) in [(1, 'q'), (0, 'a'), (1, 'q')] {
+            layout.follow_group(group).unwrap();
+            assert_eq!(layout.translate(LETTER_A).symbol, u32::from(letter));
+        }
+        // a group that does not exist changes nothing, and another layout keeps the group it can
+        assert!(layout.follow_group(7).is_err());
+        assert_eq!(layout.translate(LETTER_A).symbol, u32::from('q'));
+        layout.replace(WITHOUT_NUM_LOCK.to_vec()).unwrap();
+        assert_ne!(layout.translate(LETTER_A).symbol, 0);
+    }
+
+    // The desktop may tell the group of a new layout before the reader has that layout.
+    #[test]
+    fn a_group_that_comes_before_its_layout_is_not_lost() {
+        let mut layout = Layout::new(WITHOUT_NUM_LOCK.to_vec(), InitialLocks::default()).unwrap();
+        assert!(layout.follow_group(1).is_err());
+        layout.replace(LAYOUT.to_vec()).unwrap();
+        assert_eq!(layout.translate(LETTER_A).symbol, u32::from('q'));
+        // it is used once
+        layout.follow_group(0).unwrap();
+        layout.replace(WITHOUT_NUM_LOCK.to_vec()).unwrap();
+        layout.replace(LAYOUT.to_vec()).unwrap();
+        assert_eq!(layout.translate(LETTER_A).symbol, u32::from('a'));
     }
 
     #[test]

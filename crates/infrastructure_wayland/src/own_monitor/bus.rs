@@ -25,6 +25,7 @@ const READER_RULE: &str = "type='signal',sender='org.freedesktop.DBus',\
     interface='org.freedesktop.DBus',member='NameOwnerChanged',\
     arg0='org.gnome.Orca.KeyboardMonitor'";
 const WITHOUT_QUEUE: u32 = 4;
+const RULE_SERIAL: u32 = 2;
 const OWNER_SERIAL: u32 = 3;
 const NAME_SERIAL: u32 = 4;
 const MESSAGE: usize = 8 * 1024;
@@ -68,7 +69,7 @@ impl<'a> Bus<'a> {
             reader: None,
             named: false,
         };
-        // The serials of the third and fourth requests identify their answers.
+        // The serials of the requests identify their answers.
         for request in [
             RequestBus::Hello,
             RequestBus::AddMatch(READER_RULE),
@@ -240,7 +241,12 @@ fn read_answer(
     reader: &mut Option<String>,
     named: &mut bool,
 ) -> Result<(), ErrorOwnMonitor> {
-    match message.masthead().data_fields.serial_response {
+    let header = message.masthead();
+    match header.data_fields.serial_response {
+        // Without the rule nobody tells who the reader is, so no key would reach it.
+        Some(RULE_SERIAL) if header.fixed.value_type == TypeMessage::Error => {
+            return Err(ErrorOwnMonitor::RuleRefused);
+        }
         // Without an owner the bus answers with an error, and there is no reader yet.
         Some(OWNER_SERIAL) => {
             let owner = decode_response_get_name_owner(message).ok();
@@ -257,6 +263,18 @@ fn read_answer(
     Ok(())
 }
 
+/// Tells whether a call without arguments brings some.
+fn is_malformed(message: &MessageText<'_>) -> bool {
+    let header = message.masthead();
+    let is_empty = header.data_fields.signature_body().bytes().is_empty();
+    let has_arguments = !is_empty || header.fixed.long_body != 0;
+    has_arguments
+        && matches!(
+            header.data_fields.member.map(StringValue::bytes),
+            Some(b"GrabKeyboard" | b"UngrabKeyboard" | b"WatchKeyboard" | b"UnwatchKeyboard")
+        )
+}
+
 /// Applies one call of the interface.
 fn obey(message: &MessageText<'_>, request: &mut Request) -> Reply {
     let fields = &message.masthead().data_fields;
@@ -265,7 +283,11 @@ fn obey(message: &MessageText<'_>, request: &mut Request) -> Reply {
     {
         return Reply::Refused("org.freedesktop.DBus.Error.UnknownMethod");
     }
-    match fields.member.map(StringValue::bytes) {
+    let member = fields.member.map(StringValue::bytes);
+    if is_malformed(message) {
+        return Reply::Refused("org.freedesktop.DBus.Error.InvalidArgs");
+    }
+    match member {
         Some(b"GrabKeyboard") => request.everything = true,
         Some(b"UngrabKeyboard") => request.everything = false,
         Some(b"WatchKeyboard") => request.watch = true,

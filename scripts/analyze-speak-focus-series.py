@@ -10,6 +10,7 @@ import re
 import sys
 from collections import defaultdict
 
+
 def range_extent(sequence_set, p):
     s = sorted(sequence_set)
     r = max(1, -(-p * len(s) // 100))

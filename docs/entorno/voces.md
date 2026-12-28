@@ -69,8 +69,21 @@ están en el [catálogo de RHVoice](https://rhvoice.org/languages/). Poder elegi
 
 ## Licencias
 
-- El código de eSpeak NG, RHVoice y Piper es libre. Cada proyecto tiene su licencia y cada voz, la suya.
-- Mateo se publica con Unlicense, según [su repositorio](https://github.com/RHVoice/mateo-spa).
-- Daniela se entrenó con [OpenSLR SLR61](https://www.openslr.org/61/), con licencia CC BY-SA 4.0. Su
-  [nota de licencia](../../project_data/debian/daniela/LICENCIA-DANIELA.txt) cuenta lo que falta confirmar.
-- ONNX Runtime tiene licencia MIT.
+Esto es lo que dice cada proyecto. No es un consejo legal.
+
+- **eSpeak NG** y **Piper**: GPL 3 o posterior, igual que BlindText.
+- **RHVoice**: LGPL 2.1 o posterior, y su motor HTS, GPL 2 o posterior. Las dos se llevan bien con la GPL 3.
+- **ONNX Runtime**: MIT. Su aviso y los de terceros viajan con la biblioteca.
+- **Mateo**: [Unlicense](https://github.com/RHVoice/mateo-spa), así que se puede usar y repartir sin pedir permiso. Sus
+  autores piden no usarla para engañar ni para mensajes dañinos, y aclaran que un lector de pantalla puede decir
+  cualquier texto. La grabó Mateo Cedillo, con Sergey Parshakov, Sound Guard y Zvonimir Ztanecic.
+- **Daniela**: **no se publica con BlindText.** Sus grabaciones son de [OpenSLR SLR61](https://www.openslr.org/61/), de
+  Google, con CC BY-SA 4.0, y eso no tiene problema. Pero se entrenó a partir de una voz Lessac, cuyas
+  [condiciones](https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html) son solo para
+  investigación y no dejan repartir el material. La [nota de licencia](../../project_data/debian/daniela/LICENCIA-DANIELA.txt)
+  tiene los enlaces.
+- **Otra voz de Piper**: mirá su `MODEL_CARD`, y también de qué voz partió. Piper tiene una
+  [guía de licencias](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md) y una
+  [lista de voces sin esa traba](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md). En español están
+  `es_ES-davefx-medium`, `es_ES-carlfm-medium` y `es_ES-sharvard-medium`. BlindText todavía no se probó con ellas. `es_MX-ald-medium` no
+  está en esa lista, porque Piper no sabe si quien habla dio su permiso.

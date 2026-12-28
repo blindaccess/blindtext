@@ -16,7 +16,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 directory=${1:-}
 [ -n "$directory" ] || { sed -n '2,15p' "$0"; exit 2; }
 shift || true
@@ -40,10 +40,12 @@ done
 [ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
 [ -n "$binary" ] || binary="$directory_script/../target/release/blindtext"
 mkdir -p "$directory" || exit 2
-directory=$(CDPATH= cd -- "$directory" && pwd)
+directory=$(CDPATH='' cd -- "$directory" && pwd)
 pages=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-paginas.XXXXXX") || exit 2
 trap 'rm -rf "$pages"' 0
 
+failed=0
+: >"$directory/fallos.txt" || exit 2
 for toolkit in $toolkits; do
   for traversal in $traversals; do
     case "$traversal" in tab) operation_mode=controles ;; flecha) operation_mode=lista ;; *) echo "error: recorrido $traversal" >&2; exit 2 ;; esac
@@ -72,9 +74,13 @@ for toolkit in $toolkits; do
         [ "$current_status" -ne 0 ] && grep -q "no se pudo abrir el teclado virtual" "$directory/$object_name.salida" && continue
         break
       done
-      [ "$current_status" -eq 0 ] || echo "$object_name: falló con código $current_status (intentos: $attempt)" >>"$directory/fallos.txt"
+      if [ "$current_status" -ne 0 ]; then
+        failed=1
+        echo "$object_name: falló con código $current_status (intentos: $attempt)" >>"$directory/fallos.txt"
+      fi
       # no browser or application from the run should be left behind (the VM is small).
       sleep 3
     done
   done
 done
+exit "$failed"

@@ -10,8 +10,8 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
-root=$(CDPATH= cd -- "$directory_script/.." && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
+root=$(CDPATH='' cd -- "$directory_script/.." && pwd) || exit 2
 events=60
 binary="$root/target/debug/blindtext"
 directory=

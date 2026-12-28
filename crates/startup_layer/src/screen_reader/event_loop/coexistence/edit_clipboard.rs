@@ -3,6 +3,7 @@
 use std::error::Error;
 use std::fmt::Write as _;
 
+use domain::ClassAnnouncement;
 use infrastructure_wayland::coexistence::{
     ClipboardEdit, ClipboardEditState, RequestClipboardEdit,
 };
@@ -15,6 +16,8 @@ pub(super) struct PendingClipboardEdit {
     request: RequestClipboardEdit,
     edit: ClipboardEdit,
     cause: u32,
+    /// Another key came later, and has its own answer.
+    is_superseded: bool,
 }
 
 impl ReaderLoop {
@@ -43,6 +46,7 @@ impl ReaderLoop {
             request,
             edit,
             cause,
+            is_superseded: false,
         });
         Ok(())
     }
@@ -67,9 +71,21 @@ impl ReaderLoop {
             (ClipboardEditState::Written, ClipboardEdit::Append) => ClipboardEditNotice::Appended,
             (ClipboardEditState::Unavailable, _) => ClipboardEditNotice::Unavailable,
         };
-        let cause = pending.cause;
+        let (cause, is_superseded) = (pending.cause, pending.is_superseded);
         connection.editing = None;
+        if is_superseded {
+            let text = notice.text(self.voice.language());
+            return self.speak_announcement(text, ClassAnnouncement::AnnouncementPolite);
+        }
         self.say_clipboard_edit(notice, cause)
+    }
+
+    // Another key goes first. The copy goes on, and is told after the answer of that key.
+    pub(in crate::screen_reader::event_loop) fn note_key_after_copy(&mut self) {
+        let pending = self.coexistence.as_mut();
+        if let Some(pending) = pending.and_then(|connection| connection.editing.as_mut()) {
+            pending.is_superseded = true;
+        }
     }
 
     // Presents the writing state in the session language.

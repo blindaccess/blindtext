@@ -16,6 +16,8 @@ case "${6:-plain}" in
     # Only open the spelling window, and keep what Thunderbird tells about it.
     window) touch "$lab/window" ;;
     html) touch "$lab/html" ;;
+    # Select after each letter: Thunderbird tells it before it can answer about it.
+    selection) touch "$lab/html" "$lab/selection" ;;
     plain) ;;
     *) exit 2 ;;
 esac
@@ -177,6 +179,19 @@ def open_spelling_window(fifo):
     driver.with_reader(fifo, driver.KEY_Q)
 
 
+# Write or delete a letter, select the line and leave the selection, many times.
+def select_many_times(fifo):
+    for turn in range(40):
+        driver.transmit_message(fifo, "tecla 64" if turn % 2 == 0 else "tecla FF08")
+        driver.wait_until_ready(260)
+        for order in ("pulsar FFE1", "tecla FF50", "soltar FFE1"):
+            driver.transmit_message(fifo, order)
+        driver.wait_until_ready(260)
+        driver.transmit_message(fifo, "tecla FF57")
+        driver.wait_until_ready(260)
+    driver.with_reader(fifo, driver.KEY_Q)
+
+
 # Ask for focus after each navigation step.
 def steps(fifo, output, _interval_ms):
     driver.wait_until_ready(10000)
@@ -201,6 +216,8 @@ def steps(fifo, output, _interval_ms):
     for key in ("61", "62", "63"):
         driver.transmit_message(fifo, f"tecla {key}")
         driver.wait_until_ready(650)
+    if Path(__file__).with_name("selection").exists():
+        return select_many_times(fifo)
     for order in ("pulsar FFE1", "tecla FF50", "soltar FFE1"):
         driver.transmit_message(fifo, order)
     driver.wait_until_ready(1200)
@@ -341,6 +358,10 @@ timeout -k 10s 105s "$lab/measure-text.sh" --modo pasos --tecla-lector "$3" \
 grep -Fxq 0 "$output/run.estado"
 if [[ -e "$lab/window" ]]; then
     grep -q "Palabra mal escrita, helllo" "$BLINDTEXT_REGISTRAR_DICHOS"
+    exit
+fi
+if [[ -e "$lab/selection" ]]; then
+    python3 -I "$root/scripts/acceptance/lib/judge.py" mail-selection "$BLINDTEXT_REGISTRAR_DICHOS"
     exit
 fi
 if [[ -e "$lab/spelling" ]]; then

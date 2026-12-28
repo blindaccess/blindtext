@@ -7,9 +7,8 @@ from functools import cache
 from importlib import import_module
 from pathlib import Path, PurePosixPath
 
-from tree_sitter import Language, Parser
-
 from glossary import NAME
+from tree_sitter import Language, Parser
 
 LANGUAGES = {
     '.rs': 'rust',

@@ -7,11 +7,16 @@
 static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[path = "support/transmit_key.rs"]
+mod transmit_key;
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod linux {
+    use super::transmit_key::transmit_message;
     use ffi_linux::{
         CaptureInput, ConfigurationKeyboardVirtual, DeviceInput, Errno, ErrorReadingInput,
-        EventInputRaw, InterestSocket, KeyboardVirtual, ResultEmptyingVirtual, StateKeyVirtual,
-        count_reservations, wait_socket,
+        EventInputRaw, InterestSocket, KeyboardVirtual, StateKeyVirtual, count_reservations,
+        wait_socket,
     };
     use std::error::Error;
     use std::io::{self, Read};
@@ -229,21 +234,6 @@ mod linux {
             std::thread::sleep(Duration::from_millis(10));
         }
         Err(failure("estado.dispositivo_no_retirado").into())
-    }
-
-    fn transmit_message(
-        keyboard: &mut KeyboardVirtual,
-        source_code: u16,
-        current_status: StateKeyVirtual,
-    ) -> Outcome<()> {
-        keyboard.enqueue_key(source_code, current_status)?;
-        for _ in 0..32 {
-            if keyboard.empty_pending()? == ResultEmptyingVirtual::CompleteItem {
-                return Ok(());
-            }
-            std::thread::yield_now();
-        }
-        Err(failure("estado.salida_no_completada").into())
     }
 
     fn check_closed(descriptor: i32) -> Outcome<()> {

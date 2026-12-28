@@ -69,7 +69,8 @@ impl KeyGrabs {
 
     /// Classifies a key; `delay` is the time allowed for the second tap.
     pub(super) fn classify(&mut self, key: Key, delay: Duration) -> Verdict {
-        let modifier = self.request.modifiers.contains(&key.symbol);
+        // while everything is taken, no second tap goes to the application
+        let modifier = !self.request.everything && self.request.modifiers.contains(&key.symbol);
         let ignored = self.tap.first_tap(key, modifier, delay);
         let wanted = self.wants(key);
         let taken = if modifier && !ignored {
@@ -143,11 +144,12 @@ impl DoubleTap {
             symbol == key.symbol && key.time.saturating_sub(time) < delay
         });
         self.last = Some((key.symbol, key.time));
-        if !modifier {
-            return false;
-        }
         if !key.pressed && self.passed == Some(key.code) {
             self.passed = None;
+            return false;
+        }
+        if !modifier {
+            self.released_once = false;
             return false;
         }
         let second = quick && key.pressed && self.released_once;
@@ -217,6 +219,25 @@ mod test_suite {
             [(true, true), (true, true), (false, false), (false, false)]
         );
         assert_eq!(taps(900), [(true, true); 4]);
+    }
+
+    // With everything taken, a double tap of the reader key is also of the reader.
+    #[test]
+    fn a_full_grab_has_no_second_tap() {
+        let mut grabs = reader();
+        let taps = [(true, 0), (false, 80), (true, 200), (false, 280)];
+        assert!(grabs.classify(key(58, CAPS, true, 0), DELAY).taken);
+        assert!(grabs.classify(key(58, CAPS, false, 80), DELAY).taken);
+        // the second press went to the application, and so does its release
+        assert!(!grabs.classify(key(58, CAPS, true, 200), DELAY).taken);
+        grabs.request.everything = true;
+        assert!(!grabs.classify(key(58, CAPS, false, 280), DELAY).taken);
+        for (pressed, time) in taps {
+            let verdict = grabs.classify(key(58, CAPS, pressed, 1_000 + time), DELAY);
+            assert!(verdict.taken && verdict.notified && !verdict.ignored);
+        }
+        grabs.request.everything = false;
+        assert!(grabs.classify(key(58, CAPS, true, 1_400), DELAY).taken);
     }
 
     #[test]

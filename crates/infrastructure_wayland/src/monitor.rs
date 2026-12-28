@@ -1671,6 +1671,16 @@ mod test_suite {
     }
 
     fn signal_key(sender: &str, signature: &[u8], file_path: &str, member: &str) -> Vec<u8> {
+        signal_change((sender, signature), file_path, member, false)
+    }
+
+    // Write a press or a release as the compositor sends it.
+    fn signal_change(
+        (sender, signature): (&str, &[u8]),
+        file_path: &str,
+        member: &str,
+        released: bool,
+    ) -> Vec<u8> {
         let mut buffer_data = [0_u8; 1024];
         let mut data_fields = DataFields::event_signal(
             DirectoryPath::new_instance(file_path.as_bytes()).unwrap(),
@@ -1683,7 +1693,10 @@ mod test_suite {
             WriterMessage::event_signal(&mut buffer_data, OrderBytes::Small, 31, &data_fields)
                 .unwrap();
         if signature == b"buuuq" {
-            correspondence.message_body().write_boolean(false).unwrap();
+            correspondence
+                .message_body()
+                .write_boolean(released)
+                .unwrap();
             correspondence.message_body().write_u32(0).unwrap();
             correspondence.message_body().write_u32(97).unwrap();
             correspondence.message_body().write_u32(97).unwrap();
@@ -1786,42 +1799,38 @@ mod test_suite {
 
     #[test]
     fn overflow_is_terminal_and_does_not_hide_release() {
-        let current_status = current_status();
-        let (mut transmit_message, mut receive) = create_ring(1).unwrap();
-        let bytes = signal_key(
-            ":1.42",
-            b"buuuq",
-            keyboard::PATH_MONITOR_KEYBOARD,
-            "KeyEvent",
-        );
-        let correspondence = MessageText::decode_message(&bytes).unwrap();
-        process_signal(
-            &correspondence,
-            &current_status,
-            &mut transmit_message,
-            || Ok(()),
-        );
-        process_signal(
-            &correspondence,
-            &current_status,
-            &mut transmit_message,
-            || Ok(()),
-        );
-        assert!(matches!(
-            current_status
-                .error
-                .get()
-                .map(|registration| &registration.failure),
-            Some(ErrorReceptionMonitor::Overflowed)
-        ));
-        assert!(matches!(receive.receive(), Reading::Element(_)));
-        process_signal(
-            &correspondence,
-            &current_status,
-            &mut transmit_message,
-            || Ok(()),
-        );
-        assert!(matches!(receive.receive(), Reading::Blank));
+        let path = keyboard::PATH_MONITOR_KEYBOARD;
+        let key = |released| signal_change((":1.42", b"buuuq"), path, "KeyEvent", released);
+        for released in [false, true] {
+            let current_status = current_status();
+            let (mut transmit_message, mut receive) = create_ring(1).unwrap();
+            // the press takes the only place, and what comes after it has none
+            let mut arrives = |bytes: Vec<u8>| {
+                let correspondence = MessageText::decode_message(&bytes).unwrap();
+                process_signal(
+                    &correspondence,
+                    &current_status,
+                    &mut transmit_message,
+                    || Ok(()),
+                );
+            };
+            arrives(key(false));
+            arrives(key(released));
+            assert!(matches!(
+                current_status
+                    .error
+                    .get()
+                    .map(|registration| &registration.failure),
+                Some(ErrorReceptionMonitor::Overflowed)
+            ));
+            let Reading::Element(first) = receive.receive() else {
+                panic!("the press is missing");
+            };
+            assert!(!first.event.released_resource);
+            // nothing enters any more, although there is room again
+            arrives(key(released));
+            assert!(!matches!(receive.receive(), Reading::Element(_)));
+        }
     }
 
     #[test]

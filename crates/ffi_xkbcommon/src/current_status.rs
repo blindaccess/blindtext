@@ -6,6 +6,7 @@ use crate::mapping::{MODIFIERS_EFFECTIVE, MapInternal};
 use crate::{CodeXkb, ErrorXkb, MAX_SYMBOLS_XKB, StateModifiersXkb, TranslationXkb};
 
 const MODIFIERS_LOCKED: u32 = 4;
+const GROUP_EFFECTIVE: u32 = 1 << 7;
 
 /// XKB state exclusive to one thread, maintained with snapshots or with all the caller's keys. Does
 /// not infer the session's active group.
@@ -74,6 +75,13 @@ impl StateXkb {
     #[must_use]
     pub fn locked_modifiers(&self) -> u32 {
         self.serialize(MODIFIERS_LOCKED)
+    }
+
+    /// The group that translates the next key.
+    #[must_use]
+    pub fn effective_group(&self) -> u32 {
+        // SAFETY: live state; the query changes nothing.
+        unsafe { (self.mapping.api().serialize_group)(self.pointer.as_ptr(), GROUP_EFFECTIVE) }
     }
 
     fn serialize(&self, components: u32) -> u32 {

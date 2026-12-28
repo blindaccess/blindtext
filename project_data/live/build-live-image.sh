@@ -6,6 +6,7 @@ cd -- "$(dirname -- "$0")"
   echo "Build the staged image on x86-64 Debian 13." >&2
   exit 2
 }
+# shellcheck source=/dev/null
 . /etc/os-release
 [ "${ID:-}:${VERSION_ID:-}" = debian:13 ] || exit 2
 command -v lb >/dev/null 2>&1 || { echo "Install the Debian live-build package." >&2; exit 2; }

@@ -10,6 +10,7 @@ use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::service::{RequestFocusRescued, ServiceMirror, StateFocusRescued};
 use messages::command_notice::CommandNotice;
 
+use super::source_items::unsaid::Scope;
 use super::{
     CAPACITY_REFERENCE, ReaderLoop, descendant::DescendantActive, focus_recheck::FocusRecheck,
     overview::name_application,
@@ -298,8 +299,7 @@ impl ReaderLoop {
             return Ok(());
         }
         let notice = CommandNotice::UnknownFocus.text(self.voice.language());
-        self.journal.note(0, notice);
-        self.queue_notice(notice)
+        self.queue_notice(Scope::of_application(self.bus.as_str()), notice)
     }
 
     pub(super) fn discard_rescue_of_focus(&mut self) {

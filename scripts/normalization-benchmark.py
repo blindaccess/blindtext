@@ -2,12 +2,13 @@
 """Mide la normalización en tres procesos nuevos y comprueba el presupuesto E4."""
 
 import argparse
-from hashlib import file_digest
-from pathlib import Path
 import subprocess
 import sys
+from hashlib import file_digest
+from pathlib import Path
 
-from normalization_gate import PROCESSES, main as compare
+from normalization_gate import PROCESSES
+from normalization_gate import main as compare
 
 TIMEOUT_SECONDS = 30
 

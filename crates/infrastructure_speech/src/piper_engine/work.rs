@@ -96,7 +96,13 @@ impl Session<'_, '_> {
         ipa.clear();
         if self.engine.is_some() {
             let text_c = text_c(order)?;
-            self.phonemize(text_c, ipa, areas)?;
+            let is_wanted = || current_status.is_wanted(order.mark);
+            let outcome = self.phonemize(text_c, ipa, areas, is_wanted);
+            // nobody waits for the rest of an order that was cut
+            if !current_status.is_wanted(order.mark) {
+                return Ok(());
+            }
+            outcome?;
         } else {
             let bytes = order
                 .spoken_text
@@ -117,6 +123,7 @@ impl Session<'_, '_> {
         spoken_text: &CStr,
         ipa: &mut String,
         (clean, prepared_item): (&mut String, &mut String),
+        is_wanted: impl FnMut() -> bool,
     ) -> Result<(), ErrorPiperEngine> {
         let mut problem = None;
         let engine = self
@@ -126,7 +133,7 @@ impl Session<'_, '_> {
         let outcome = engine.phonemize_clauses(
             spoken_text,
             self.area_phonemes,
-            || true,
+            is_wanted,
             // The two branches decide whether to continue with the next clause
             #[allow(clippy::single_match_else)]
             |clause| match adapt_in(clause.ipa, clause.terminator, clean, prepared_item) {

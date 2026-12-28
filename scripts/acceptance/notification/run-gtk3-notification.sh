@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Send a desktop notification over a GTK3 text view and watch what gnome-shell exposes.
 code=$(cd "$1" && pwd)
@@ -145,5 +147,6 @@ if sys.argv[2] in {"history", "list"}:
     print("pasó: historial vacío, último aviso, anterior, siguiente y límites")
 else:
     assert len(banners) == 1, phrases
-    print("pasó: aviso completo una vez y la lectura continuó")
+    print("pasó: aviso completo una vez")
 PY_CHECK
+python3 -I "$code/scripts/acceptance/lib/judge.py" notification "$output/notification.dichos" "$output/notification"

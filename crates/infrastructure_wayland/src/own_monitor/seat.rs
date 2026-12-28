@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 use ffi_linux::{InterestSocket, MAX_DESCRIPTORS_RECEIVED, SocketUnix};
 
-use super::wire::{Event, REGISTRY, RELEASE_VERSION, Request, SEAT, SEAT_VERSION, next_event};
+use super::wire::{Event, Objects, REGISTRY, RELEASE_VERSION, Request, SEAT_VERSION, next_event};
 
-const FIRST_KEYBOARD: u32 = 4;
+const FIRST_OBJECT: u32 = 3;
 const XKB_V1: u32 = 1;
 const KEYBOARD_CAPABILITY: u32 = 2;
 pub(super) const LAYOUT_LIMIT: usize = 1024 * 1024;
@@ -30,11 +30,13 @@ pub(super) struct Seat {
     socket: SocketUnix,
     incoming: Vec<u8>,
     descriptors: VecDeque<OwnedFd>,
-    /// The version of the seat in use, once it was offered.
-    version: Option<u32>,
-    keyboard: Option<u32>,
+    /// The seats that the compositor offers, with their version. The first one is in use.
+    offers: Vec<(u32, u32)>,
+    objects: Objects,
     next_id: u32,
     layout: Option<Vec<u8>>,
+    /// The layout that was read is the one of the keyboard in use.
+    is_current: bool,
     /// Time before a held key repeats, which is also the time for a second tap.
     pub(super) delay: Duration,
 }
@@ -58,10 +60,11 @@ impl Seat {
             socket,
             incoming: Vec::with_capacity(BUFFER),
             descriptors: VecDeque::new(),
-            version: None,
-            keyboard: None,
-            next_id: FIRST_KEYBOARD,
+            offers: Vec::new(),
+            objects: Objects::default(),
+            next_id: FIRST_OBJECT,
             layout: None,
+            is_current: false,
             delay: DEFAULT_DELAY,
         }
     }
@@ -78,9 +81,9 @@ impl Seat {
         self.socket.as_fd()
     }
 
-    /// Whether the compositor has a keyboard for its applications now.
+    /// Whether the compositor has a keyboard for its applications now, with its layout known.
     pub(super) fn has_keyboard(&self) -> bool {
-        self.keyboard.is_some()
+        self.objects.keyboard.is_some() && self.is_current
     }
 
     /// The newest layout, if it changed since the last call.
@@ -95,7 +98,7 @@ impl Seat {
                 break;
             }
             let mut read = 0;
-            while let Some((event, length)) = next_event(&self.incoming[read..], self.keyboard)? {
+            while let Some((event, length)) = next_event(&self.incoming[read..], &self.objects)? {
                 read += length;
                 self.apply(event)?;
             }
@@ -141,16 +144,11 @@ impl Seat {
     /// Reacts to one event.
     fn apply(&mut self, event: Event) -> io::Result<()> {
         match event {
-            Event::SeatOffered { name, version } if self.version.is_none() => {
-                let version = version.min(SEAT_VERSION);
-                self.version = Some(version);
-                self.send(&Request::BindSeat {
-                    registry: REGISTRY,
-                    name,
-                    version,
-                    id: SEAT,
-                })
+            Event::SeatOffered { name, version } => {
+                self.offers.push((name, version.min(SEAT_VERSION)));
+                self.bind_first_seat()
             }
+            Event::Removed { name } => self.leave_seat(name),
             Event::Capabilities(capabilities) => {
                 self.follow_keyboard(capabilities & KEYBOARD_CAPABILITY != 0)
             }
@@ -163,25 +161,65 @@ impl Seat {
                 Ok(())
             }
             Event::Failed => Err(io::Error::other("wayland.rejected")),
-            Event::SeatOffered { .. } | Event::Other => Ok(()),
+            Event::Other => Ok(()),
         }
+    }
+
+    /// Uses the first seat of the offers, if none is in use.
+    fn bind_first_seat(&mut self) -> io::Result<()> {
+        let Some(&(name, version)) = self.offers.first().filter(|_| self.objects.seat.is_none())
+        else {
+            return Ok(());
+        };
+        let id = self.take_id();
+        self.objects.seat = Some(id);
+        self.send(&Request::BindSeat {
+            registry: REGISTRY,
+            name,
+            version,
+            id,
+        })
+    }
+
+    /// Goes on with another seat if the one in use went away. Its layout comes with its keyboard.
+    fn leave_seat(&mut self, name: u32) -> io::Result<()> {
+        let is_in_use = self.offers.first().is_some_and(|offer| offer.0 == name);
+        self.offers.retain(|offer| offer.0 != name);
+        if !is_in_use {
+            return Ok(());
+        }
+        self.objects.keyboard = None;
+        self.objects.old_seats.extend(self.objects.seat.take());
+        // what was read of its keyboard says nothing of the next one
+        self.layout = None;
+        self.is_current = false;
+        self.delay = DEFAULT_DELAY;
+        self.bind_first_seat()
+    }
+
+    /// The number of a new object. They are never used again.
+    const fn take_id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
     }
 
     /// Asks for the keyboard each time that the seat gains one.
     fn follow_keyboard(&mut self, available: bool) -> io::Result<()> {
-        match (available, self.keyboard) {
+        let Some(seat) = self.objects.seat else {
+            return Ok(());
+        };
+        match (available, self.objects.keyboard) {
             (true, None) => {
-                let id = self.next_id;
-                self.next_id += 1;
-                self.keyboard = Some(id);
-                self.send(&Request::GetKeyboard { seat: SEAT, id })
+                let id = self.take_id();
+                self.objects.keyboard = Some(id);
+                self.send(&Request::GetKeyboard { seat, id })
             }
             (false, Some(id)) => {
-                self.keyboard = None;
-                if self
-                    .version
-                    .is_some_and(|version| version >= RELEASE_VERSION)
-                {
+                self.objects.keyboard = None;
+                self.is_current = false;
+                let version = self.offers.first().map_or(0, |offer| offer.1);
+                if version >= RELEASE_VERSION {
                     self.send(&Request::ReleaseKeyboard { id })?;
                 }
                 Ok(())
@@ -209,6 +247,7 @@ impl Seat {
         let end = text.iter().position(|byte| *byte == 0);
         text.truncate(end.unwrap_or(length));
         self.layout = Some(text);
+        self.is_current = true;
         Ok(())
     }
 

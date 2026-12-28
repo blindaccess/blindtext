@@ -17,6 +17,7 @@ códigos de salida: 0 todo bien, 1 algo falló, 2 uso incorrecto"
 output_start "$usage_text" "$@"
 
 # Checks that target does not exist or weighs 0B.
+# shellcheck disable=SC2329 # output_step calls it
 check_target() {
   if [ ! -e target ]; then
     echo "target no existe"

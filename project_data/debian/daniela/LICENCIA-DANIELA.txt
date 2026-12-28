@@ -14,7 +14,11 @@ The Daniela card identifies Lessac High as the starting model. The Lessac
 training materials have a separate research agreement:
 https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html
 
-The scope of the MIT declaration for the fine-tuned weights still needs
-confirmation from the weight publisher.
+That agreement is for research only and does not allow sharing its materials.
+Piper states that it makes no license grant over the voices, and that the
+license in a model card is only the one of its own recordings:
+https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md
+
+So this package is for personal use. Do not publish it.
 The encoder and decoder in this package were produced from those weights
 with scripts/split-daniela.py.

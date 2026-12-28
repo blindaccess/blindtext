@@ -13,8 +13,8 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
-root=$(CDPATH= cd -- "$directory_script/.." && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
+root=$(CDPATH='' cd -- "$directory_script/.." && pwd) || exit 2
 output_result="$HOME/paquetes"
 compile_sources=1
 # Only a folder that this script creates is deleted, never one of the environment.
@@ -35,6 +35,7 @@ architecture=$(uname -m)
   echo "error: el paquete es para x86_64; este sistema es $architecture" >&2
   exit 2
 }
+# shellcheck source=/dev/null
 . /etc/os-release 2>/dev/null || true
 . "$root/project_data/debian/package-platform.sh" || exit 2
 . "$root/scripts/lib/publish_package.sh" || exit 2

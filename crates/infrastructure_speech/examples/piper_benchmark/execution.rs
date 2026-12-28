@@ -82,7 +82,8 @@ const PROFILES: [Profile; 3] = [
 
 pub(super) fn execute() -> Result<(), Box<dyn Error>> {
     let call_arguments = read_arguments()?;
-    let configuration = ConfigurationPiper::desde_json(&std::fs::read(&call_arguments.json)?)?;
+    let configuration =
+        ConfigurationPiper::desde_json(&super::regular_file::read(&call_arguments.json)?)?;
     let serializer =
         ModelProbe::open_resource(&call_arguments.serializer, call_arguments.options.policy)?;
     let message_decoder = ModelProbe::open_resource(

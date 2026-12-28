@@ -262,6 +262,9 @@ impl<'a> LearningKeyboard<'a> {
         currently: Instant,
         deadline: Duration,
     ) -> Result<(), CauseLearning> {
+        if self.cycle.forget_lost_releases(currently) {
+            self.processor.restart_service();
+        }
         if self.cycle.must_release() {
             self.monitor
                 .schedule_capture_total(false)

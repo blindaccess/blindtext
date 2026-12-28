@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Processes of the private session where a measurement runs. It is loaded with a dot.
 
 # Stop the programs with this name that belong to the session of the caller, and no other. The ones

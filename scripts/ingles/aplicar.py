@@ -10,10 +10,23 @@ from cli_contracts import CLI_SOURCES, cli_spans, read_cli_contracts
 from dbus_contracts import dbus_spans, keyboard_member_spans, read_dbus_contracts
 from glossary import GLOSSARY, problems, read_glossary
 from inventory import LANGUAGES, git, identifier_spans, parser, tracked_files, tracked_sources, walk
-from paths import cargo_target_names, generated_manifest_spans, internal_path_references
-from paths import internal_reference_spans, move_with_parent, path_map, path_spans
+from paths import (
+    cargo_target_names,
+    generated_manifest_spans,
+    internal_path_references,
+    internal_reference_spans,
+    move_with_parent,
+    path_map,
+    path_spans,
+)
 from rust_strings import capture_spans, serde_path_spans
-from script_sources import comment_edits, embedded_edits, protected_python_names, python_reference_edits, script_functions
+from script_sources import (
+    comment_edits,
+    embedded_edits,
+    protected_python_names,
+    python_reference_edits,
+    script_functions,
+)
 
 
 @dataclass(frozen=True)

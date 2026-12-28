@@ -3,7 +3,7 @@
 
 set -u
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 2
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd) || exit 2
 helper=$root/scripts/lib/session-isolated.sh
 setsid_real=$(command -v setsid)
 for reader_command in setsid mktemp ps tr sleep cat dirname awk sed; do
@@ -24,15 +24,43 @@ done
 base=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-prueba-grupo.XXXXXXXX") || exit 2
 runner_pid=
 canary_pid=
+# The group of the case, kept until nothing of it is left.
+own_group=
+# A runner that ignores the request must not hold the end of the test. Its group is the one of the case.
+end_runner() {
+  /bin/kill -TERM "$runner_pid" 2>/dev/null || true
+  waited=0
+  while [ "$waited" -lt 30 ]; do
+    case "$(ps -o stat= -p "$runner_pid" 2>/dev/null | tr -d ' ')" in '' | Z*) break ;; esac
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  runner_group=$(ps -o pgid= -p "$runner_pid" 2>/dev/null | tr -d ' ')
+  if [ -n "$runner_group" ] && [ "$runner_group" != "$(ps -o pgid= -p $$ | tr -d ' ')" ]; then
+    /bin/kill -KILL -- "-$runner_group" 2>/dev/null || true
+  fi
+  /bin/kill -KILL "$runner_pid" 2>/dev/null || true
+  wait "$runner_pid" 2>/dev/null || true
+}
+# The group of the case is stopped also when its runner has already ended.
+end_group() {
+  session_pgid_signal KILL "$own_group" 2>/dev/null || true
+  waited=0
+  while session_pgid_exists "$own_group" && [ "$waited" -lt 30 ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+}
 clear_test() {
-  [ -z "$runner_pid" ] || /bin/kill -TERM "$runner_pid" 2>/dev/null || true
-  [ -z "$runner_pid" ] || wait "$runner_pid" 2>/dev/null || true
+  [ -z "$runner_pid" ] || end_runner
+  [ -z "$own_group" ] || end_group
   [ -z "$canary_pid" ] || /bin/kill -TERM "$canary_pid" 2>/dev/null || true
   [ -z "$canary_pid" ] || wait "$canary_pid" 2>/dev/null || true
   /bin/rm -rf "$base"
 }
 trap clear_test 0
 
+# shellcheck source=lib/session-isolated.sh
 . "$helper"
 for pgid_bad in '' 0 -1 1x 2147483648 99999999999999999999; do
   if session_pgid_valid "$pgid_bad"; then
@@ -149,6 +177,7 @@ run_case() {
     }
     group_file=$use_case/grupo-temprano
     read -r object_group < "$group_file"
+    own_group=$object_group
     directory_session=$(sed -n '2p' "$group_file")
   else
     while [ "$attempts" -lt 200 ]; do
@@ -159,6 +188,7 @@ run_case() {
       sleep 0.01
       attempts=$((attempts + 1))
     done
+    [ -z "$group_file" ] || read -r own_group < "$group_file"
     [ -n "$group_file" ] && [ -s "$use_case/trabajador.pid" ] || {
       printf 'error: el grupo aislado no arrancó para %s\n' "$operation_mode" >&2
       return 1
@@ -212,6 +242,7 @@ run_case() {
     ps -eo pid=,ppid=,pgid=,stat=,args= | awk -v grupo="$object_group" '$3 == grupo { print; encontrados = 1 } END { if (!encontrados) print "el grupo desapareció durante el diagnóstico" }' >&2
     return 1
   fi
+  own_group=
   /bin/kill -0 "$canary_pid" 2>/dev/null || {
     printf 'error: la limpieza de %s señaló el grupo ajeno del fixture\n' "$operation_mode" >&2
     return 1

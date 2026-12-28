@@ -123,25 +123,33 @@ import time
 sys.path.insert(0, os.environ["BLINDTEXT_SCRIPTS"])
 driver = import_module("drive-text")
 log = Path(os.environ["LOST_LOG"])
+STEPS = []
 
 
 # Leave a line in the log with the hour of each step.
 def note(text):
     with log.open("a", encoding="utf-8") as file:
         file.write(f"{int(time.time())} {text}\n")
+    if STEPS:
+        driver.note(STEPS[0], text.replace(" ", "-"))
 
 
 # Ask the reader over the real bus to say something.
 def present(text):
     bus = "unix:path=" + Path(f"{log}.bus").read_text().strip()
+    note(f"ask {text}")
     outcome = subprocess.run(["busctl", f"--address={bus}", "call", "ar.blindtext.Reader",
                               "/ar/blindtext/Reader/Speech", "ar.blindtext.Reader.Speech",
                               "PresentMessage", "s", text], capture_output=True, encoding="utf-8")
+    driver.wait_until_ready(700)
     note(f"present {text}: {(outcome.stdout + outcome.stderr).strip()}")
+    if outcome.stdout.strip() != "b true":
+        raise SystemExit(f"the reader did not accept «{text}»")
 
 
 # Type a letter, and ask where the focus is with a key of the reader.
 def use(fifo, letter):
+    note(f"use {letter}")
     driver.transmit_message(fifo, f"tecla {ord(letter):X}")
     driver.wait_until_ready(1200)
     driver.with_reader(fifo, driver.TABULATOR)
@@ -216,7 +224,8 @@ def follow_first_orca(fifo):
 
 
 # Do what the check asks for.
-def steps(fifo, _steps_file, _interval_ms):
+def steps(fifo, steps_file, _interval_ms):
+    STEPS.append(steps_file)
     driver.wait_until_ready(6000)
     {"bus": lose_bus, "voice": stop_voice, "orca": follow_orca,
      "first": follow_first_orca}[os.environ["LOST_PART"]](fifo)
@@ -232,4 +241,12 @@ timeout -k 10s 170s "$lab/measure-text.sh" --modo pasos --tecla-lector insert --
 [ "$measured" -eq 0 ] || { tail -n 3 "$lab/live.log"; exit "$measured"; }
 cat "$LOST_LOG"
 tail -n 5 "$lab/live.interno"
-[ ! -s "$BLINDTEXT_REGISTRAR_DICHOS" ] || cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"
+# The reader without a voice ends by itself, and leaves nothing to judge.
+case $LOST_PART in
+    voice) [ ! -s "$BLINDTEXT_REGISTRAR_DICHOS" ] || cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"; exit ;;
+    bus) judged=lost-bus ;;
+    orca) judged=orca-leaves ;;
+    first) judged=orca-first ;;
+esac
+cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"
+python3 -I "$code/scripts/acceptance/lib/judge.py" "$judged" "$BLINDTEXT_REGISTRAR_DICHOS" "$lab/live"

@@ -43,6 +43,11 @@ fn files_xml(folder: &Path, destination: &mut Vec<PathBuf>) -> Result<(), ErrorF
         if file_path.is_dir() {
             files_xml(&file_path, destination)?;
         } else if file_path.extension().is_some_and(|e| e == "xml") {
+            // a pipe would hold the generator for ever
+            if !file_path.is_file() {
+                let cause = std::io::ErrorKind::InvalidInput.into();
+                return Err(ErrorFolder::Input { file_path, cause });
+            }
             destination.push(file_path);
         }
     }

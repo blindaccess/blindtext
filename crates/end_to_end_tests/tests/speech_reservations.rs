@@ -142,11 +142,25 @@ fn check_cutoff_shared(voice: &mut Espeak, destination: &mut [f32]) {
         2
     );
     assert_eq!(output_result, [0.0; 4]);
-    assert_eq!(voice.synthesize(destination).unwrap().samples, 0);
+    check_silence(voice, destination);
     voice
         .launch("anuncio nuevo despues del teclado", Priority::Removal)
         .unwrap();
     consume_announcement(voice, destination);
+}
+
+// The cut order ends without sound before the next one.
+fn check_silence(voice: &mut Espeak, destination: &mut [f32]) {
+    let limit = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < limit, "the cut has no end");
+        let chunk = voice.synthesize(destination).unwrap();
+        assert_eq!(chunk.samples, 0);
+        if chunk.completed_record {
+            break;
+        }
+        std::thread::park_timeout(Duration::from_millis(1));
+    }
 }
 
 fn consume_announcement(voice: &mut Espeak, destination: &mut [f32]) {

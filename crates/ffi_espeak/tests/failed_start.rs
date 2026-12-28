@@ -124,6 +124,8 @@ fn child() {
     ));
 }
 
-/// on platforms without the linux adapter, the test executable does not emit a false result.
+/// On platforms without the Linux adapter nothing is tested, and it says so.
 #[cfg(not(target_os = "linux"))]
-fn main() {}
+fn main() {
+    println!("failed_start: skipped, it needs Linux");
+}

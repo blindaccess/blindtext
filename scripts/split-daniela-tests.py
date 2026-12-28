@@ -13,7 +13,6 @@ from unittest.mock import patch
 import onnx
 from onnx import TensorProto, helper
 
-
 FILE = Path(__file__).with_name("split-daniela.py")
 INPUT = runpy.run_path(str(FILE))["main"]
 SETTINGS = INPUT.__globals__
@@ -118,13 +117,15 @@ class TestsSplitDaniela(unittest.TestCase):
         self.settings = {
             "BYTES_DIVISOR": self.splitter.stat().st_size,
             "SHA_DIVISOR": hashlib.sha256(self.splitter.read_bytes()).hexdigest(),
-            "BYTES_MODELO": len(self.original),
-            "SHA_MODELO": hashlib.sha256(self.original).hexdigest(),
+            "BYTES_MODEL": len(self.original),
+            "SHA_MODEL": hashlib.sha256(self.original).hexdigest(),
         }
     # End of setUp.
 
     def execute(self, operation_mode="correcto", **changes):
         settings = dict(self.settings, **changes)
+        # a name that the program does not have would change nothing
+        self.assertLessEqual(settings.keys(), SETTINGS.keys())
         variables = {
             "XDG_DATA_HOME": str(self.data),
             "MODO_DIVISOR_DANIELA": operation_mode,
@@ -189,7 +190,7 @@ class TestsSplitDaniela(unittest.TestCase):
         self.assertFalse(self.destination.exists())
 
     def test_exhausts_the_time_of_divisor(self):
-        self.wait_failure("superó el plazo", operation_mode="agotado", PLAZO_SEGUNDOS=0.5)
+        self.wait_failure("superó el plazo", operation_mode="agotado", TIMEOUT_SECONDS=0.5)
         self.assertFalse(self.destination.exists())
 
     def test_preserves_the_directory_created_during_the_division(self):

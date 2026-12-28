@@ -173,8 +173,7 @@ impl ReaderLoop {
             return Ok(());
         }
         let notice = CommandNotice::UnknownFocus.text(self.voice.language());
-        self.journal.note(0, notice);
-        self.queue_notice(notice)
+        self.queue_notice(Scope::of_application(self.bus.as_str()), notice)
     }
 
     // Move the query forward and tell whether one has just ended.

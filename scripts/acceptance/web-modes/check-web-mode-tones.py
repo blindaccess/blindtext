@@ -1,73 +1,47 @@
-"""Comprueba las señales periódicas en el monitor estéreo de PipeWire."""
+"""Check the tones of the web modes in the recording of a check, and print the ones that sounded.
 
-from array import array
+Usage: check-web-mode-tones.py BASE
+"""
+
+from __future__ import annotations
+
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
-SAMPLE_RATE = 48_000
-WINDOW = 240
-MINIMUM_WINDOWS = 8
-FREQUENCIES = (500, 1_000)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+from heard import read_times
+from tones import recorded_tones
+
 MONITOR_TOLERANCE_NS = 100_000_000
+EXPECTED = (
+    ("link", "browse-arrow", 1000),
+    ("editor", "editor-arrow", 500),
+    ("pin-browse", "pinned-browse-arrow", 1000),
+    ("pin-focus", "pinned-focus-arrow", 500),
+)
 
 
-# Recognizes a wave when it repeats the period and inverts the half-period.
-def has_period(samples, start, period):
-    end = start + WINDOW
-    energy = sum(value * value for value in samples[start:end])
-    if energy < 0.001:
-        return False
-    repeat_error = sum((samples[index] - samples[index - period]) ** 2
-                       for index in range(start, end))
-    if repeat_error > energy * 0.015:
-        return False
-    half = period // 2
-    reverse_error = sum((samples[index] + samples[index - half]) ** 2
-                        for index in range(start, end))
-    return reverse_error < energy * 0.015
+# Give the tone that sounded between each pair of steps, or say which one is missing.
+def match(tones: list[tuple[int, int]], keys: dict[str, int]) -> list[dict[str, object]]:
+    found = []
+    for step, following, frequency in EXPECTED:
+        start, end = keys[step] - MONITOR_TOLERANCE_NS, keys[following]
+        times = [at for hertz, at in tones if hertz == frequency and start <= at < end]
+        if not times:
+            message = f"the tone of {step} did not sound: {tones}"
+            raise SystemExit(message)
+        found.append({"paso": step, "frecuencia_hz": frequency, "ns": times[0]})
+    return found
 
 
-# Joins the consecutive windows of each tone and discards short stretches.
-def find_tones(samples):
-    tones = []
-    current = None
-    streak = 0
-    for start in range(WINDOW, len(samples) - WINDOW, WINDOW):
-        found = next((frequency for frequency in FREQUENCIES
-                      if has_period(samples, start, SAMPLE_RATE // frequency)), None)
-        if found == current:
-            streak += 1
-            continue
-        if current is not None and streak >= MINIMUM_WINDOWS:
-            tones.append((current, start - streak * WINDOW))
-        current = found
-        streak = 1
-    if current is not None and streak >= MINIMUM_WINDOWS:
-        tones.append((current, start + WINDOW - streak * WINDOW))
-    return tones
-
-
-# Checks the two automatic and the two manual transitions.
-def main():
-    source = sys.argv[1]
-    samples = array("f", Path(f"{source}.pcm").read_bytes())[::2]
-    if sys.byteorder != "little":
-        samples.byteswap()
-    zero = int(Path(f"{source}.pcm.inicio").read_text())
-    tones = [(frequency, zero + frame * 1_000_000_000 // SAMPLE_RATE)
-             for frequency, frame in find_tones(samples)]
-    keys = dict((name, int(when)) for when, name in
-                (line.split() for line in Path(f"{source}.pasos").read_text().splitlines()))
-    expected = (("link", "browse-arrow", 1000), ("editor", "editor-arrow", 500),
-                ("pin-browse", "pinned-browse-arrow", 1000),
-                ("pin-focus", "pinned-focus-arrow", 500))
-    for step, following, frequency in expected:
-        assert any(hertz == frequency
-                   and keys[step] - MONITOR_TOLERANCE_NS <= when < keys[following]
-                   for hertz, when in tones), (step, tones)
-    print(json.dumps({"señales": [{"paso": step, "frecuencia_hz": frequency}
-                                  for step, _, frequency in expected]}, ensure_ascii=False))
+# Check the two automatic and the two manual transitions.
+def main() -> None:
+    base = Path(sys.argv[1])
+    keys = {step.text: step.at for step in read_times(Path(f"{base}.pasos"), " ")}
+    tones = recorded_tones(base, (500, 1_000))
+    print(json.dumps({"señales": match(tones, keys)}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

@@ -22,6 +22,14 @@ use super::relations::Destination;
 use super::{CAPACITY_TEXT, MAXIMUM_ANCESTORS, ReaderLoop};
 use crate::screen_reader::stages::Stage;
 
+/// What is known of a focus before its first part is written.
+#[derive(Clone, Copy)]
+pub(super) struct FirstPart<'a> {
+    pub window: Option<&'a PendingWindow>,
+    /// It is another paragraph of the text that already had the focus.
+    pub same_text: bool,
+}
+
 impl ReaderLoop {
     /// retries the text the engine rejected. the voice worker wakes the loop when it processes an
     /// order; this pass takes advantage to request room again, with no short wait and no polling.
@@ -66,7 +74,9 @@ impl ReaderLoop {
     ///
     /// if the object is not yet in the mirror, nothing is waited for: nothing is said, and the
     /// batch fills the mirror for the next focus (f11.009).
-    pub(super) fn write_first_part(&mut self, window: Option<&PendingWindow>) -> (bool, bool) {
+    ///
+    /// A paragraph of the same text is told by its text, so then only its ancestors are written.
+    pub(super) fn write_first_part(&mut self, focus: FirstPart<'_>) -> (bool, bool) {
         self.phrase.clear();
         let mirror = self.live.service_ref().mirror();
         let Some(accessible_object) = focus_to_announce(
@@ -87,16 +97,12 @@ impl ReaderLoop {
         );
         let panel =
             super::overview::panel_en(mirror, &self.ancestors_current[..length], self.bus.as_str());
-        let presentation = AncestorPresentation {
-            overview: panel,
-            announced_overview: self.announcement.overview.announced(),
-            include_child_count: true,
-        };
+        let presentation = AncestorPresentation::of(panel, self.announcement.overview.announced());
         let language = self.voice.language();
         if !is_role_window(accessible_object.role)
             && let chain = &self.ancestors_current[..length]
             && let Some(said) =
-                write_window_title(&mut self.phrase, window, chain, mirror, language)
+                write_window_title(&mut self.phrase, focus.window, chain, mirror, language)
         {
             self.announcement.titled = Some(said);
         }
@@ -114,7 +120,8 @@ impl ReaderLoop {
         }
         self.ancestors_current_long = length;
         let name = super::overview::name_of_focus(panel, &accessible_object, language);
-        write_name_and_role(&mut self.phrase, name, &accessible_object, language)
+        let object = (&accessible_object, focus.same_text);
+        write_name_and_role(&mut self.phrase, name, object, language)
     }
 
     // The ancestors that were said when only the title of their window was known.
@@ -138,9 +145,13 @@ impl ReaderLoop {
 fn write_name_and_role(
     phrase: &mut TextFixed<CAPACITY_TEXT>,
     name: Option<&str>,
-    object: &domain::AccessibleObject<'_>,
+    (object, same_text): (&domain::AccessibleObject<'_>, bool),
     language: SessionLanguage,
 ) -> (bool, bool) {
+    // the text of the paragraph comes instead
+    if same_text && object.role == Role::Paragraph {
+        return (true, true);
+    }
     if super::relations::is_unnamed_row(object) {
         return (false, false);
     }
@@ -191,6 +202,17 @@ pub(super) struct AncestorPresentation {
     pub overview: Option<ObjectId>,
     pub announced_overview: Option<ObjectId>,
     pub include_child_count: bool,
+}
+
+impl AncestorPresentation {
+    // The way to a new focus tells how many children each container has.
+    const fn of(overview: Option<ObjectId>, announced_overview: Option<ObjectId>) -> Self {
+        Self {
+            overview,
+            announced_overview,
+            include_child_count: true,
+        }
+    }
 }
 
 /// writes the new ancestors that the domain rule says to announce, each with its name and role, and

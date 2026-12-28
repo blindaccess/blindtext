@@ -4,7 +4,7 @@ set -eu
 [ "$#" -eq 2 ] || { printf 'uso: pipewire-tracking-tests.sh binario_absoluto destino_libre_absoluto\n' >&2; exit 2; }
 case "$1:$2" in /*:/*) ;; *) printf 'error: se requieren rutas absolutas\n' >&2; exit 2;; esac
 [ -x "$1" ] && [ ! -e "$2" ] || { printf 'error: binario no ejecutable o destino ocupado\n' >&2; exit 2; }
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 name_prefix=${BLINDTEXT_PIPEWIRE_PREFIX:-$HOME/.local/opt/blindtext-pipewire-1.6.11}
 [ -d "$name_prefix/lib/spa-0.2" ] && [ -f "$name_prefix/share/pipewire/pipewire.conf" ] || exit 2
 (

@@ -10,6 +10,8 @@ These have been confirmed on Debian. Check here before assuming a reader bug.
 - Firefox does not publish the page's text objects in its cache. To check an object the mirror does not know, load it with the non-blocking focus batch (`start_batch_focus`).
 - The text of a web container has one U+FFFC per embedded object. Resolve each one with `Hypertext.GetLink` and `GetObject` (`start_link_object`). Chromium also counts loose text as children, so the child index does not match.
 - Chromium publishes `role="suggestion"`, `<ins>` and `<del>` as a section and puts the ARIA role in `xml-roles`. The mirror turns them into suggestion, inserted text and deleted text.
+- LibreOffice Writer has an object for each paragraph, also inside a cell, and the focus goes there with the cursor. It sends the end of the old place with the offset `-1`. When a dialog closes it gives the focus only to the root pane, until the cursor moves.
+- After a letter is typed, Thunderbird tells a new selection and still answers for a few milliseconds that nothing is selected, that its range is empty or that its paragraph has nothing selected. An answer without the change that was told is asked again (`selection_text/pending.rs`).
 - LibreOffice Writer sends about 843 KB in `GetItems`. The session buffer is 1 MiB (decision 0104).
 
 ## GTK and others
@@ -19,12 +21,17 @@ These have been confirmed on Debian. Check here before assuming a reader bug.
 - GTK4 answers `NOT_SUPPORTED` to `Component.GrabFocus` and to `Text.SetCaretOffset` in a TextView.
 - at-spi2-atk answers `TableCell.GetRowColumnSpan` with the signature `(iiii)`, without the boolean.
 - The cells of a GTK3 TreeView are transient and do not stay in the mirror.
+- A Wayland compositor tells the active group of the keyboard only to the window that has the focus. The reader's own keyboard starts in the first group there, and follows the keys that change it. On X11 the server tells it.
+- Firefox does not announce a `role="status"` that is added with its text already inside. Chromium does.
 - GNOME on Wayland only sends window Activate and Deactivate. Raise, Lower, uUshade, mouse and modifier events need X11 (probe).
 - Chromium exposes the text of list items and table cells in both the parent and its direct static-text children. Flat review takes the parent text once.
 - After Firefox inserts a node, its index can match an older sibling's cached index. A complete `GetChildren` reply restores the sibling order before the Collection fallback runs.
 - Firefox can leave the loaded web root stale in the mirror. Refresh its states before discovering the page summary.
 - Chromium can send `LoadComplete` for a new document before its focus and root are known to the mirror.
 - While a page loads, Firefox answers `GetAttributes` without the ones of ARIA, such as `current` or `haspopup`, and sends no event when it has them. They are asked again the first time that an object has the focus (`gecko.rs`).
+- Firefox may enter the desktop some milliseconds before it serves its cache, and answers `GetItems` with `UnknownMethod`. It is asked again (`deferred_cache.rs`). Without its cache the reader does not know that it is Firefox.
+- Firefox computes positions from the first time that somebody asks for one. For about a millisecond `GetExtents` answers `-1, -1, -1, -1` and `GetStringAtOffset` gives several blocks as one line. The review insists (`awakening.rs`).
+- Firefox tells `SelectionChanged` in its tab list some 5 ms before it creates a new tab, and `GetSelectedChild` answers the null object until then. The owner is asked again (`choice.rs`).
 - Firefox and Chromium can rebuild AT-SPI object paths on history return. Firefox exposes the address as `Document.GetAttributeValue("DocURL")`, and Chromium uses `"URI"`.
 - Chromium can expose an iframe document's title at its embedded object marker. Flat review announces the title with the frame boundary when the frame has children.
 - Firefox returned `;;` in the localized action-name field of a roleless tile. Chromium returned empty labels. Both published `click` through `Action.GetName`.

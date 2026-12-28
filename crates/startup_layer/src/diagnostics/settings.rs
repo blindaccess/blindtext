@@ -14,7 +14,7 @@ use std::time::Duration;
 use application_layer::{
     BackupSettings, ResultRestoration, SettingsAccessibility, SettingsSession,
 };
-use domain::{KeySetting, RequestSettings};
+use domain::{KeySetting, ReasonOmission, RequestSettings};
 use infrastructure_system::{AutostartOrcaXdg, ExecutorProcess, SettingsGsettings};
 use messages::settings as texts;
 
@@ -64,13 +64,14 @@ fn print_output(
     )
 }
 
-/// one line per key with its current value and the stage at which it is read.
-fn print_values(adapters: &Adapters, value_format: Format, stage: &str) -> io::Result<()> {
+/// one line per key with its current value and the stage at which it is read. tells whether every
+/// one could be read.
+fn print_values(adapters: &Adapters, value_format: Format, stage: &str) -> io::Result<bool> {
+    let mut is_whole = true;
     for keycode in KEYS {
-        let input_value = adapters
-            .settings
-            .read_from(keycode)
-            .map_or_else(|_| Data::from(texts::WITHOUT_VALUE), Data::from);
+        let read = adapters.settings.read_from(keycode);
+        is_whole &= read.is_ok();
+        let input_value = read.map_or_else(|_| Data::from(texts::WITHOUT_VALUE), Data::from);
         print_output(
             &mut io::stdout(),
             value_format,
@@ -83,7 +84,7 @@ fn print_values(adapters: &Adapters, value_format: Format, stage: &str) -> io::R
             ],
         )?;
     }
-    Ok(())
+    Ok(is_whole)
 }
 
 /// Applies what was asked, tells it, does the work that needs it and gives each key its value
@@ -150,6 +151,12 @@ fn print_changes(
     Ok(())
 }
 
+// Tell whether no requested setting was left out because it could not be read.
+fn could_read(reserve: &BackupSettings) -> bool {
+    let mut skipped = reserve.skipped_items.iter();
+    !skipped.any(|(_, reason_code)| *reason_code == ReasonOmission::NoCouldRead)
+}
+
 // The first setting that could not go back, once all of them were tried.
 fn first_failure(restored: &[(KeySetting, ResultRestoration)]) -> Outcome {
     let failure = restored.iter().find_map(|(_, outcome)| match outcome {
@@ -195,7 +202,7 @@ pub fn execute(options: &AccessibilitySettingsOptions) -> Outcome {
         Format::TextContent
     };
     let adapters = Adapters::of_environment();
-    print_values(&adapters, value_format, "antes")?;
+    let mut is_whole = print_values(&adapters, value_format, "antes")?;
     let command_request = RequestSettings {
         toolkit: options.toolkit,
         screen_reader: options.screen_reader,
@@ -205,21 +212,24 @@ pub fn execute(options: &AccessibilitySettingsOptions) -> Outcome {
     let mut has_changes = false;
     with_settings(&adapters, request, value_format, |reserve| {
         has_changes = !reserve.changes.is_empty();
+        is_whole &= could_read(reserve);
         if has_changes {
-            print_values(&adapters, value_format, "durante")?;
+            is_whole &= print_values(&adapters, value_format, "durante")?;
             thread::sleep(Duration::from_secs(options.seconds));
         }
         Ok(())
     })?;
     if has_changes && !options.preserve_state {
-        print_values(&adapters, value_format, "despues")?;
+        is_whole &= print_values(&adapters, value_format, "despues")?;
     }
-    Ok(())
+    is_whole
+        .then_some(())
+        .ok_or_else(|| texts::UNREADABLE_SETTINGS.into())
 }
 
 #[cfg(test)]
 mod tests {
-    use domain::{ChangeSetting, ReasonOmission};
+    use domain::ChangeSetting;
 
     use super::*;
 
@@ -261,6 +271,13 @@ mod tests {
         print_changes(&mut written, &reserve, format).unwrap();
         print_restored(&mut written, &restored, format).unwrap();
         assert_eq!(String::from_utf8(written).unwrap().lines().count(), 3);
+        // what could not be read was not activated, but what was already active is well
+        assert!(!could_read(&reserve));
+        let active = BackupSettings {
+            skipped_items: vec![(keycode, ReasonOmission::AlreadyActive)],
+            ..reserve
+        };
+        assert!(could_read(&active));
         // a key that did not go back is told as an error too
         assert!(first_failure(&restored).is_ok());
         let failure = ResultRestoration::Failure(application_layer::ErrorSettings::Failure);

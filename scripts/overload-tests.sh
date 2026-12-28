@@ -14,8 +14,8 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
-root=$(CDPATH= cd -- "$directory_script/.." && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
+root=$(CDPATH='' cd -- "$directory_script/.." && pwd) || exit 2
 binary="$root/target/debug/blindtext"
 directory=
 loading=0
@@ -41,6 +41,7 @@ if [ -z "$directory" ]; then
   erase=$directory
 fi
 clean_up() {
+  # shellcheck disable=SC2086 # several processes
   [ -z "$pids" ] || kill $pids 2>/dev/null
   [ -z "$erase" ] || rm -rf "$erase"
 }
@@ -50,6 +51,8 @@ mkdir -p "$directory" || exit 2
 
 # value of a field of the closing line.
 input_value() { printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -1; }
+
+fail_operation() { echo "error: $1" >&2; exit 1; }
 
 # runs the bench and leaves a summary: focus events, utterances, last utterance, discards and, per
 # cause, the core lag and the latency from event to first audible frame; causes with lag greater
@@ -88,10 +91,12 @@ test_operation() {
         printf "%s: causas_%s=%d atraso_medio_ms=%.1f atraso_max_ms=%.1f audibles=%d latencia_audible_media_ms=%.1f\n", e, k, n[k], ma[k] / n[k], mx[k], m[k], (m[k] ? l[k] / m[k] : 0)
     }' "$output_result"
   echo "$accessible_label: focos=$focuses dichos=$sayings ultimo_dicho=$last_said segundos_dichos=$seconds descartes_sobrecarga=$drops rechazadas=$declined_items"
+  [ "$focuses" = "$events" ] || fail_operation "$accessible_label recibió $focuses focos de $events"
+  # a phrase that was only prepared is silence for the user
+  grep -Eq "^marca: .*nombre=primer_cuadro_audible causa=$last_said( |\$)" "$output_result" ||
+    fail_operation "$accessible_label: el último foco no llegó a sonar"
   R_FOCUSES=$focuses; R_SAYINGS=$sayings; R_LAST=$last_said; R_DISCARDED=$drops
 }
-
-fail_operation() { echo "error: $1" >&2; exit 1; }
 
 # 1. Without overload the counter stays at zero and all focus events are spoken.
 test_operation sin-carga frio 40 100 ""
@@ -133,6 +138,7 @@ if [ "$loading" -gt 0 ]; then
   for pid in $pids; do
     kill -0 "$pid" 2>/dev/null || fail_operation "una carga terminó antes que la medición"
   done
+  # shellcheck disable=SC2086 # several processes
   kill $pids 2>/dev/null
   pids=
   [ "$R_LAST" = "$R_FOCUSES" ] || fail_operation "con carga de CPU el último foco no se dijo"

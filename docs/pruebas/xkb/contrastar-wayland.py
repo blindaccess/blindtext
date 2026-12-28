@@ -2,12 +2,13 @@
 """Contraste de mapa Wayland y XKB con GDK, solo dentro del lanzador privado."""
 import hashlib
 import os
-from pathlib import Path
 import re
 import selectors
 import subprocess
 import tempfile
 import time
+from pathlib import Path
+
 from gi.repository import Gio, GLib
 
 BASE = Path(__file__).resolve().parent
@@ -85,7 +86,7 @@ def ensayar_layout(layout, esperado, gtk, propietario, sesion, directorio):
     inyectar(propietario, sesion, 39, False)
     patron = rb'^(press|release)\s+hw_code=(\d+)\s+keyval=(\d+)\s+state=0x([0-9a-f]+)\s+name=(\S+)'
     def filas_prueba(datos):
-        return [f for f in re.findall(patron,datos,re.M) if int(f[2]) not in (65307,65513,65289)]
+        return [f for f in re.findall(patron,datos,re.MULTILINE) if int(f[2]) not in (65307,65513,65289)]
     salida = esperar_salida(gtk, lambda b:len(filas_prueba(b)) >= 2)
     filas = filas_prueba(salida)
     assert len(filas) == 2, salida

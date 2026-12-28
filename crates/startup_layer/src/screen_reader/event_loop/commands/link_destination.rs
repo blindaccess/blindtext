@@ -2,6 +2,7 @@
 
 use std::error::Error;
 use std::fmt::Write as _;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use domain::{ObjectId, Role, TextFixed};
 use infrastructure_atspi::input_event::ReferenceObject;
@@ -14,14 +15,16 @@ use messages::speak_focus::MAXIMUM_BYTES_NAME;
 use super::super::ReaderLoop;
 use super::super::relations::Destination;
 
-/// how many ancestors of the focus are checked looking for the link.
-const LINK_DEPTH: usize = 3;
+/// No real page is this deep; it only bounds the way up.
+const DEEPEST: usize = 64;
 
 /// the destination requested from the bus and the link's name, while it arrives.
 pub(in super::super) struct LinkRequest {
     request: RequestUri,
     uri: TextFixed<1024>,
     object_name: TextFixed<MAXIMUM_BYTES_NAME>,
+    /// The mark of the whole name, which may not fit in the other one.
+    name_mark: u64,
     /// The focus and the link whose address was asked.
     asked: Option<(ObjectId, ObjectId)>,
     /// The link changed its name while it was asked, so this is the second question.
@@ -35,6 +38,7 @@ impl LinkRequest {
             request: RequestUri::new_item(),
             uri: TextFixed::new_item(),
             object_name: TextFixed::new_item(),
+            name_mark: 0,
             asked: None,
             is_retry: false,
             cause: None,
@@ -58,18 +62,22 @@ enum Around {
     Unknown,
 }
 
-/// the focus or one of its first ancestors, if it is a link.
+/// The focus or one of its ancestors in the page, if it is a link.
 fn link_around(mirror: &Mirror, focus: ObjectId) -> Around {
     let mut current = focus;
-    for _ in 0..=LINK_DEPTH {
+    for _ in 0..DEEPEST {
         let Some(view) = mirror.accessible_object(current) else {
-            return Around::Nothing;
+            return Around::Unknown;
         };
         if view.obsolete(option_flags::OBSOLETE_ROLE) {
             return Around::Unknown;
         }
         if view.role == Role::Link {
             return Around::Link(current);
+        }
+        // a page is never inside a link
+        if view.role == Role::DocumentWeb {
+            return Around::Nothing;
         }
         if view.obsolete(option_flags::OBSOLETE_PARENT) {
             return Around::Unknown;
@@ -79,7 +87,7 @@ fn link_around(mirror: &Mirror, focus: ObjectId) -> Around {
         };
         current = parent;
     }
-    Around::Nothing
+    Around::Unknown
 }
 
 // The name of a link as it is said.
@@ -89,6 +97,15 @@ fn name_of(mirror: &Mirror, link: ObjectId) -> TextFixed<MAXIMUM_BYTES_NAME> {
     let current = view.and_then(|view| view.as_domain().object_name);
     let _ = name.write_str(current.unwrap_or_default());
     name
+}
+
+// The mark of the whole name of a link.
+fn mark_of(mirror: &Mirror, link: ObjectId) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    let view = mirror.accessible_object(link);
+    view.and_then(|view| view.as_domain().object_name)
+        .hash(&mut hasher);
+    hasher.finish()
 }
 
 impl ReaderLoop {
@@ -109,10 +126,10 @@ impl ReaderLoop {
     fn ask_link_destination(&mut self, cause: u32) -> Result<(), Box<dyn Error>> {
         let (focus, link) = match self.link_of_focus() {
             Some((focus, Around::Link(link))) => (focus, link),
-            Some((_, Around::Unknown)) => {
+            Some((_, Around::Unknown)) | None => {
                 return self.say_command_notice(CommandNotice::Unavailable);
             }
-            Some((_, Around::Nothing)) | None => {
+            Some((_, Around::Nothing)) => {
                 self.phrase.clear();
                 // the fixed buffer never returns an error
                 let _ = write_link_destination(&mut self.phrase, None, self.voice.language());
@@ -123,6 +140,7 @@ impl ReaderLoop {
         let mirror = service.mirror();
         let pending = &mut self.commands.link;
         pending.object_name = name_of(mirror, link);
+        pending.name_mark = mark_of(mirror, link);
         // The beginning of a path that does not fit would be another object.
         let source = mirror.reference(link).and_then(|(sender, file_path)| {
             Destination::desde(ReferenceObject { sender, file_path })
@@ -171,8 +189,8 @@ impl ReaderLoop {
             }
         };
         // The page may have put another link in the same object meanwhile.
-        let link = asked.map(|(_, link)| name_of(self.live.service_ref().mirror(), link));
-        if link.is_none_or(|name| name.as_str() != pending.object_name.as_str()) {
+        let mark = asked.map(|(_, link)| mark_of(self.live.service_ref().mirror(), link));
+        if mark != Some(pending.name_mark) {
             let is_retry = std::mem::replace(&mut pending.is_retry, true);
             pending.cause = None;
             if is_retry {
@@ -240,5 +258,45 @@ mod test_suite {
         let (mut changed, _, text) = page();
         declare_old(&mut changed, BUS, "/link", "accessible-role");
         assert_eq!(link_around(&changed, text), Around::Unknown);
+    }
+
+    // Two long names that only differ at their end are not the same link.
+    #[test]
+    fn the_end_of_a_long_name_counts() {
+        let marks = ["A", "B"].map(|end| {
+            let (mut mirror, link, _) = page();
+            let name = "x".repeat(400) + end;
+            let mut object = mirror.edit(BUS, "/link").unwrap();
+            object.index_card(&name, "", 0, Some((BUS, "/page")));
+            (mark_of(&mirror, link), name_of(&mirror, link))
+        });
+        assert_eq!(marks[0].1.as_str(), marks[1].1.as_str());
+        assert_ne!(marks[0].0, marks[1].0);
+    }
+
+    // However deep the text is, the answer is the link or that there is none, never a guess.
+    #[test]
+    fn a_link_is_found_at_any_depth() {
+        let (mut mirror, link, _) = page();
+        let mut add = |path: &str, parent: &str, role: Role| {
+            let mut object = mirror.edit(BUS, path).unwrap();
+            object.index_card("", "", 0, Some((BUS, parent)));
+            object.role(role.input_value());
+            object.states(StateSet::default());
+            object.interfaces(Interfaces::default());
+        };
+        add("/page", "/window", Role::DocumentWeb);
+        add("/apart", "/page", Role::Section);
+        let mut parents = ["/link/text".to_owned(), "/apart".to_owned()];
+        for depth in 0..12 {
+            for parent in &mut parents {
+                let path = format!("{parent}/{depth}");
+                add(&path, parent, Role::Section);
+                *parent = path;
+            }
+        }
+        let [inside, apart] = parents.map(|path| mirror.id_de(BUS, &path).unwrap());
+        assert_eq!(link_around(&mirror, inside), Around::Link(link));
+        assert_eq!(link_around(&mirror, apart), Around::Nothing);
     }
 }

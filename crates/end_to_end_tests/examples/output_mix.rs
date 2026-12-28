@@ -34,6 +34,8 @@ mod linux {
     static ALLOCATOR: AllocatorCounter = AllocatorCounter;
 
     struct Shared {
+        /// The stream is linked. Until then nothing is taken nor traced.
+        enabled: AtomicBool,
         request_silence: AtomicBool,
         applied: AtomicBool,
         index_silence: AtomicUsize,
@@ -52,6 +54,7 @@ mod linux {
     impl Shared {
         fn new_item() -> Self {
             Self {
+                enabled: AtomicBool::new(false),
                 request_silence: AtomicBool::new(false),
                 applied: AtomicBool::new(false),
                 index_silence: AtomicUsize::new(usize::MAX),
@@ -79,29 +82,40 @@ mod linux {
         measurement: MeasurementCallback,
     }
 
+    impl ReceiverMix {
+        // Silence the voice once it has been asked, and tell whether it could be done.
+        fn silence_voice(&mut self, cursor: usize) -> bool {
+            let shared = &self.shared_value;
+            if !shared.request_silence.load(Ordering::Acquire)
+                || shared.applied.load(Ordering::Relaxed)
+            {
+                return true;
+            }
+            let (voice, sounds) = (self.channel_speech_silenciado, self.channel_sounds_active);
+            if self.processor.establish_channels(voice, sounds).is_err() {
+                return false;
+            }
+            shared.index_silence.store(cursor, Ordering::Relaxed);
+            shared.applied.store(true, Ordering::Release);
+            true
+        }
+    }
+
     impl ProcessAudio for ReceiverMix {
         fn execute_processing(&mut self, output_result: &mut [f32]) {
             let mut _guard_measurement = self.measurement.guard_unwind();
+            if !self.shared_value.enabled.load(Ordering::Acquire) {
+                output_result.fill(0.0);
+                return;
+            }
             _guard_measurement = self
                 .measurement
                 .before_of_process(&self.shared_value.measuring, self.cycle == 1);
             let cursor = self.shared_value.cursor.load(Ordering::Relaxed);
-            if self.shared_value.request_silence.load(Ordering::Acquire)
-                && !self.shared_value.applied.load(Ordering::Relaxed)
-            {
-                if self
-                    .processor
-                    .establish_channels(self.channel_speech_silenciado, self.channel_sounds_active)
-                    .is_err()
-                {
-                    self.shared_value.error.store(true, Ordering::Relaxed);
-                    output_result.fill(0.0);
-                    return;
-                }
-                self.shared_value
-                    .index_silence
-                    .store(cursor, Ordering::Relaxed);
-                self.shared_value.applied.store(true, Ordering::Release);
+            if !self.silence_voice(cursor) {
+                self.shared_value.error.store(true, Ordering::Relaxed);
+                output_result.fill(0.0);
+                return;
             }
 
             let summary = if let Ok(summary) = self.processor.execute_processing(output_result) {
@@ -275,6 +289,22 @@ mod linux {
         Ok(())
     }
 
+    // Stop if the callback or the stream has failed.
+    fn check_running(
+        audio_stream: &StreamOutput<ReceiverMix>,
+        shared_value: &Shared,
+    ) -> Result<(), std::io::Error> {
+        if shared_value.error.load(Ordering::Acquire) {
+            return Err(std::io::Error::other("audio.error_callback_mezcla"));
+        }
+        match audio_stream.current_status() {
+            StateOutput::Error | StateOutput::ClosedItem => {
+                Err(std::io::Error::other("audio.flujo_mezcla_detendido"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn wait_silence_and_end(
         audio_stream: &StreamOutput<ReceiverMix>,
         gate: &Path,
@@ -283,18 +313,12 @@ mod linux {
         let upper_bound = Instant::now() + Duration::from_secs(8);
         let mut callbacks_observed = None;
         loop {
-            if shared_value.error.load(Ordering::Acquire) {
-                return Err(std::io::Error::other("audio.error_callback_mezcla").into());
-            }
-            if matches!(
-                audio_stream.current_status(),
-                StateOutput::Error | StateOutput::ClosedItem
-            ) {
-                return Err(std::io::Error::other("audio.flujo_mezcla_detendido").into());
-            }
+            check_running(audio_stream, shared_value)?;
+            let is_linked = gate.is_file();
+            shared_value.enabled.store(is_linked, Ordering::Release);
             let callbacks = shared_value.callbacks.load(Ordering::Acquire);
             if callbacks_observed.is_none()
-                && gate.is_file()
+                && is_linked
                 && shared_value.cursor.load(Ordering::Acquire) >= 512
             {
                 callbacks_observed = Some(callbacks);

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Reuses the review window and checks the traversal without moving its cursor.
 code=$(cd "$1" && pwd)
@@ -105,7 +107,8 @@ from sys import argv
 output = Path(argv[1])
 assert (output / "review.estado").read_text().strip() == "0"
 screen = (output / "review.screen").read_text()
-assert "foco protegido cursor 0" in screen, screen
+places = [int(line.split()[-1]) for line in screen.splitlines() if "cursor" in line]
+before = places[:screen[:screen.index("foco protegido")].count("cursor")]
 assert "atajo entregado a la aplicación" not in screen, screen
 speech = (output / "review.speech").read_text()
 assert "clave privada de ensayo" not in speech, speech
@@ -123,8 +126,12 @@ expected = [
     "Línea vacía.",
     "Revisión plana desactivada.",
 ]
-if os.environ["BLINDTEXT_REVIEW_TEST"] == "focus":
-    assert "cursor 5" in screen and "cursor 6" in screen, screen
+if os.environ["BLINDTEXT_REVIEW_TEST"] != "focus":
+    # reading moves no cursor, not even for a moment
+    assert before and not any(places), screen
+else:
+    moved = [place for place, last in zip(places, [0, *places]) if place != last]
+    assert moved[:2] == [5, 6], screen
     expected = [
         "Revisión plana activada. luna sol",
         "sol",

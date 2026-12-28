@@ -1,9 +1,8 @@
 //! Test resources that identify and use exclusively our own uinput keyboards.
-#![allow(dead_code)] // Cada sonda usa un subconjunto de las operaciones compartidas.
+#![allow(dead_code, unused_imports)] // Cada sonda usa un subconjunto de las operaciones compartidas.
 use ffi_linux::{
     CaptureInput, ConfigurationKeyboardVirtual, DeviceInput, Errno, ErrorReadingInput,
-    EventInputRaw, InterestSocket, KeyboardVirtual, ResultEmptyingVirtual, StateKeyVirtual,
-    wait_socket,
+    EventInputRaw, InterestSocket, KeyboardVirtual, wait_socket,
 };
 use std::{
     error::Error,
@@ -11,6 +10,11 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+
+#[path = "transmit_key.rs"]
+mod transmit_key;
+pub(crate) use transmit_key::transmit_message;
+
 pub type Outcome<T> = Result<T, Box<dyn Error>>;
 
 pub fn make(object_name: &str, codes: &[u16]) -> Outcome<KeyboardVirtual> {
@@ -58,21 +62,6 @@ pub fn wait_removal(file_path: &Path) -> Outcome<()> {
         std::thread::sleep(Duration::from_millis(10));
     }
     Err(failure("prueba.dispositivo_no_retirado").into())
-}
-
-pub fn transmit_message(
-    keyboard: &mut KeyboardVirtual,
-    source_code: u16,
-    current_status: StateKeyVirtual,
-) -> Outcome<()> {
-    keyboard.enqueue_key(source_code, current_status)?;
-    for _ in 0..32 {
-        if keyboard.empty_pending()? == ResultEmptyingVirtual::CompleteItem {
-            return Ok(());
-        }
-        std::thread::yield_now();
-    }
-    Err(failure("prueba.salida_no_completada").into())
 }
 
 pub fn receive<const N: usize>(capture: &mut CaptureInput) -> Outcome<[EventInputRaw; N]> {

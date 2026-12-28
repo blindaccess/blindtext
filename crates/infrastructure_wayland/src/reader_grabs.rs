@@ -29,6 +29,16 @@ impl ReaderGrabs {
     }
 }
 
+/// Every reader key again, from both lists.
+#[cfg(any(test, target_os = "linux"))]
+pub(crate) fn every_reader_key(modifiers: &[u32], keystrokes: &[(u32, u32)]) -> Vec<u32> {
+    let has_keypad = keystrokes
+        .iter()
+        .any(|(symbol, _)| *symbol == KEYPAD_INSERT);
+    let keypad = has_keypad.then_some(KEYPAD_INSERT);
+    modifiers.iter().copied().chain(keypad).collect()
+}
+
 #[cfg(test)]
 mod test_suite {
     use super::*;
@@ -40,6 +50,9 @@ mod test_suite {
         assert_eq!(grabs.keystrokes.len(), 8);
         assert!(grabs.keystrokes.contains(&(KEYPAD_INSERT, 0)));
         assert!(grabs.keystrokes.contains(&(KEYPAD_INSERT, 0x13)));
+        // a held movement goes on with any of them
+        let every = every_reader_key(&grabs.modifiers, &grabs.keystrokes);
+        assert_eq!(every, [0xFFE5, 0xFF63, KEYPAD_INSERT]);
     }
 
     #[test]
@@ -47,5 +60,6 @@ mod test_suite {
         let grabs = ReaderGrabs::from_symbols(&[0xFFE5]);
         assert_eq!(grabs.modifiers, [0xFFE5]);
         assert_eq!(grabs.keystrokes, []);
+        assert_eq!(every_reader_key(&grabs.modifiers, &[]), [0xFFE5]);
     }
 }

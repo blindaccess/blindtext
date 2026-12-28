@@ -89,6 +89,8 @@ impl ReaderLoop {
             }
         }
         self.commands.cause = self.origin_state.of_source(self.indicator.now_ns());
-        self.say_response_command(self.commands.cause)
+        self.say_response_command(self.commands.cause)?;
+        self.add_line_of_paragraph();
+        Ok(())
     }
 }

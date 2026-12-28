@@ -6,11 +6,13 @@ use infrastructure_atspi::mirror::{Mirror, sibling_previous, table::option_flags
 use infrastructure_atspi::service::{RequestStream, ServiceMirror, StateStream};
 use messages::language::SessionLanguage;
 
-use super::relations::Destination;
+use super::relations::{Destination, RelationsSpoken};
 
 pub(super) struct LabelInverse {
     request: RequestStream,
     candidate_option: Option<Destination>,
+    /// The object whose label before it is of another one.
+    denied: Option<ObjectId>,
 }
 
 impl LabelInverse {
@@ -18,6 +20,7 @@ impl LabelInverse {
         Self {
             request: RequestStream::new_item(),
             candidate_option: None,
+            denied: None,
         }
     }
 
@@ -60,6 +63,11 @@ impl LabelInverse {
                 let current_item = origin_state.and_then(|id| label_previous(service.mirror(), id));
                 (current_item.as_ref() == Some(&candidate_option)).then_some(candidate_option)
             }
+            Some(Ok(StateStream::WithoutStream)) => {
+                self.denied = origin_state;
+                self.cancel(service);
+                None
+            }
             _ => {
                 self.cancel(service);
                 None
@@ -71,6 +79,11 @@ impl LabelInverse {
         if self.candidate_option.take().is_some() {
             service.cancel_stream(&mut self.request);
         }
+    }
+
+    // Tell whether the label before this object said that it is of another one.
+    pub(super) fn denies(&self, id: ObjectId) -> bool {
+        self.denied == Some(id)
     }
 
     pub(super) const fn pending(&self) -> bool {
@@ -94,18 +107,22 @@ pub(super) fn label_previous(mirror: &Mirror, id: ObjectId) -> Option<Destinatio
 
 /// the name that «where am I» says: the object's, or, if it has none, its labels'.
 pub(super) fn spoken_name<'a>(
-    mirror: &'a Mirror,
+    (mirror, relations): (&'a Mirror, &'a RelationsSpoken),
     panel: Option<ObjectId>,
     accessible_object: &AccessibleObject<'a>,
     language: SessionLanguage,
 ) -> Option<&'a str> {
     super::overview::name_of_focus(panel, accessible_object, language)
-        .or_else(|| label_in_mirror(mirror, accessible_object.id))
+        .or_else(|| relations.name_of(accessible_object.id))
+        .or_else(|| {
+            let is_foreign = relations.denies_label(accessible_object.id);
+            label_in_mirror(mirror, accessible_object.id, is_foreign)
+        })
 }
 
 /// the name the object's labels give it, if the mirror knows them: the `LabelledBy` relation or, if
-/// there is none, the label that precedes it.
-fn label_in_mirror(mirror: &Mirror, id: ObjectId) -> Option<&str> {
+/// there is none, the label that precedes it, unless it is of another object.
+fn label_in_mirror(mirror: &Mirror, id: ObjectId, is_foreign: bool) -> Option<&str> {
     let named = |bus: &str, file_path: &str| {
         mirror
             .id_de(bus, file_path)
@@ -127,5 +144,6 @@ fn label_in_mirror(mirror: &Mirror, id: ObjectId) -> Option<&str> {
     if let Some(relation) = related {
         return named(relation.bus, relation.file_path);
     }
-    label_previous(mirror, id).and_then(|label| named(label.bus.as_str(), label.file_path.as_str()))
+    let previous = (!is_foreign).then(|| label_previous(mirror, id)).flatten();
+    previous.and_then(|label| named(label.bus.as_str(), label.file_path.as_str()))
 }

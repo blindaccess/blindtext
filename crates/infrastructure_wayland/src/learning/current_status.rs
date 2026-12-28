@@ -12,6 +12,8 @@ use super::{CauseLearning, DecisionLearning, StateLearning};
 
 const ESCAPE: u32 = 0xff1b;
 const INTERVAL_RENEWAL: Duration = Duration::from_secs(1);
+/// A key that is still down so long after Escape has lost its release.
+const LONGEST_RELEASE: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub(super) struct CycleLearning {
@@ -19,6 +21,8 @@ pub(super) struct CycleLearning {
     pub(super) presses: Pressures,
     pub(super) release_scheduled: bool,
     pub(super) renew: Option<Instant>,
+    /// When the capture ends although some key seems to be down.
+    release_by: Option<Instant>,
 }
 
 impl CycleLearning {
@@ -28,6 +32,7 @@ impl CycleLearning {
             presses: Pressures::default(),
             release_scheduled: false,
             renew: None,
+            release_by: None,
         }
     }
 
@@ -37,6 +42,7 @@ impl CycleLearning {
         }
         self.current_status = StateLearning::Requesting;
         self.release_scheduled = false;
+        self.release_by = None;
         Ok(())
     }
 
@@ -77,6 +83,19 @@ impl CycleLearning {
             .execute_processing(input_event)
             .map_err(CauseLearning::Modifiers)?;
         Ok(self.decide(input_event, new_instance, solved_state.reader_command))
+    }
+
+    // Forget the keys whose release has not come a while after Escape, and tell whether it was so.
+    pub(super) fn forget_lost_releases(&mut self, now: Instant) -> bool {
+        if self.current_status != StateLearning::Exiting || self.presses.in_idle() {
+            return false;
+        }
+        let limit = *self.release_by.get_or_insert(now + LONGEST_RELEASE);
+        let is_lost = now >= limit;
+        if is_lost {
+            self.presses.restart_service();
+        }
+        is_lost
     }
 
     pub(super) fn must_release(&self) -> bool {

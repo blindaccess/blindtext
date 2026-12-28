@@ -44,6 +44,23 @@ fn error_de(file_path: &Path, cause: &std::io::Error) -> ErrorSources {
     }
 }
 
+fn is_rust(file_path: &Path) -> bool {
+    file_path.extension().is_some_and(|ext| ext == "rs")
+}
+
+/// the kind of an entry. cargo compiles what a link names, and nothing here would read it.
+fn kind_of(entry: &fs::DirEntry) -> Result<fs::FileType, ErrorSources> {
+    let file_path = entry.path();
+    let kind = entry
+        .file_type()
+        .map_err(|cause| error_de(&file_path, &cause))?;
+    if kind.is_symlink() && (is_rust(&file_path) || file_path.is_dir()) {
+        let cause = std::io::Error::other("a link is not covered by these tests");
+        return Err(error_de(&file_path, &cause));
+    }
+    Ok(kind)
+}
+
 /// collects all the `.rs` files under `carpeta`, recursively. A folder that does not exist is not
 /// an error.
 fn traverse(folder: &Path, located_state: &mut Vec<PathBuf>) -> Result<(), ErrorSources> {
@@ -55,12 +72,10 @@ fn traverse(folder: &Path, located_state: &mut Vec<PathBuf>) -> Result<(), Error
     for input_entry in entries {
         let input_entry = input_entry.map_err(|cause| error_de(folder, &cause))?;
         let file_path = input_entry.path();
-        let value_type = input_entry
-            .file_type()
-            .map_err(|cause| error_de(&file_path, &cause))?;
+        let value_type = kind_of(&input_entry)?;
         if value_type.is_dir() {
             traverse(&file_path, located_state)?;
-        } else if value_type.is_file() && file_path.extension().is_some_and(|ext| ext == "rs") {
+        } else if value_type.is_file() && is_rust(&file_path) {
             located_state.push(file_path);
         }
     }

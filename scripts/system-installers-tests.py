@@ -1,22 +1,23 @@
 """Check the installers that change the session or the login screen, with substitute programs."""
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-
+import unittest.mock
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEBIAN = ROOT / "project_data/debian"
 GREETER = ROOT / "project_data/greeter"
 PLASMA = ROOT / "project_data/plasma/plasma-session.sh"
 # The programs of the system that the scripts use. Any other one is missing for them.
-TOOLS = ("cat", "chmod", "cksum", "cmp", "cp", "cut", "dirname", "env", "flock", "grep", "id", "install", "ln",
-         "mkdir", "mktemp", "mv", "nohup", "python3", "rm", "rmdir", "sed", "sh", "sort", "touch", "tr")
+TOOLS = ("cat", "chmod", "cksum", "cmp", "cp", "cut", "dirname", "env", "flock", "grep", "id", "install",
+         "ln", "mkdir", "mktemp", "mv", "nohup", "python3", "rm", "rmdir", "sed", "sh", "sha256sum", "sort", "touch",
+         "tr")
 
 
 # Read a tree of files as names and contents.
@@ -737,7 +738,7 @@ class PackageTests(ScriptTests):
     # Prepare the files that the package takes, and another package from before.
     def setUp(self):
         super().setUp()
-        for tool in ("du", "gzip", "tar"):
+        for tool in ("diff", "du", "gzip", "tar"):
             (self.programs / tool).symlink_to(shutil.which(tool))
         self.program("uname", '[ "$1" = -s ] && echo Linux || echo x86_64')
         self.root = self.home / "root"
@@ -769,7 +770,19 @@ class PackageTests(ScriptTests):
         self.build(0)
         self.assertEqual((self.output / self.name / "blindtext").read_text(), "new")
         self.assertNotEqual((self.output / f"{self.name}.tar.gz").read_bytes(), b"old")
-        self.assertEqual(len(list(self.output.iterdir())), 2)
+        # nobody knows what the first folder was, and the second one is the package as it was made
+        kept = self.output / f"{self.name}.changed.1"
+        self.assertEqual((kept / "blindtext").read_text(), "old")
+        self.build(0)
+        self.assertEqual(len(list(self.output.iterdir())), 3)
+
+    # What somebody added to the folder of a package is not lost with it.
+    def test_a_folder_with_changes_is_kept(self) -> None:
+        self.build(0)
+        self.write(self.output / self.name / "notes.txt", "mine")
+        self.assertIn("tenía cambios", self.build(0))
+        self.assertEqual((self.output / f"{self.name}.changed.2/notes.txt").read_text(), "mine")
+        self.assertFalse((self.output / self.name / "notes.txt").exists())
 
     # Whatever fails, the package from before is whole and nothing else is left.
     def test_a_package_that_fails_leaves_the_one_before(self):
@@ -957,17 +970,104 @@ class ServiceScriptTests(ScriptTests):
         self.program("uname", "echo Linux")
         unit = self.home / ".config/systemd/user/blindtext.service"
         binary = self.home / ".local/bin/blindtext"
+        source, source_unit = self.home / "built/blindtext", self.home / "built/unit"
+        self.write(source, "reader", mode=0o755)
+        self.write(source_unit, "unit")
+        options = ("--binario", str(source), "--unidad", str(source_unit))
         for failing, status, remains in (("disable", 1, True), ("daemon-reload", 1, False), ("none", 0, False)):
-            self.write(unit, "unit")
-            self.write(binary, "reader")
+            self.program("systemctl", "exit 0")
+            self.run_script(script, *options, status=0)
             self.program("systemctl", f'[ "$2" != {failing} ]')
             with self.subTest(failing=failing):
                 output = self.run_script(script, "--desinstalar", status=status)
                 self.assertEqual("listo" in output, status == 0)
                 self.assertEqual((unit.exists(), binary.exists()), (remains, remains))
-        self.write(unit, "unit")
+        self.run_script(script, *options, status=0)
         self.program("rm", "exit 1")
         self.assertIn("no se pudieron borrar", self.run_script(script, "--desinstalar", status=1))
+
+    # The package uses the same places, and its reader is not of this script.
+    def test_the_reader_of_the_package_stays(self) -> None:
+        script = ROOT / "scripts/install-service.sh"
+        self.program("uname", "echo Linux")
+        self.program("systemctl", "exit 0")
+        binary = self.home / ".local/bin/blindtext"
+        self.write(binary, "of the package", mode=0o755)
+        self.assertIn("no se borró nada", self.run_script(script, "--desinstalar", status=1))
+        self.assertEqual(binary.read_text(), "of the package")
+
+    # Whatever step fails, an update leaves both files as they were.
+    def test_an_update_that_fails_changes_nothing(self) -> None:
+        script = ROOT / "scripts/install-service.sh"
+        self.program("uname", "echo Linux")
+        unit = self.home / ".config/systemd/user/blindtext.service"
+        binary = self.home / ".local/bin/blindtext"
+        source, source_unit = self.home / "built/blindtext", self.home / "built/unit"
+        self.write(source, "new", mode=0o755)
+        self.write(source_unit, "new")
+        options = ("--binario", str(source), "--unidad", str(source_unit))
+        for failing in ("enable", "daemon-reload", "install"):
+            self.write(binary, "old", mode=0o755)
+            self.write(unit, "old")
+            self.program("systemctl", f'[ "$2" != {failing} ]')
+            if failing == "install":
+                self.fail_program("install", 2)
+            with self.subTest(failing=failing):
+                self.run_script(script, *options, status=1)
+                self.assertEqual((binary.read_text(), unit.read_text()), ("old", "old"))
+                left = [*binary.parent.iterdir(), *unit.parent.iterdir()]
+                self.assertEqual(len(left), 2)
+
+    # Prepare an account with an old reader, and give the script with its options.
+    def prepare_update(self) -> tuple[Path, Path, tuple[Path | str, ...]]:
+        self.program("uname", "echo Linux")
+        self.program("systemctl", "exit 0")
+        unit = self.home / ".config/systemd/user/blindtext.service"
+        binary = self.home / ".local/bin/blindtext"
+        self.write(binary, "old", mode=0o755)
+        self.write(unit, "old")
+        self.write(self.home / "built/blindtext", "new", mode=0o755)
+        self.write(self.home / "built/unit", "new")
+        built = self.home / "built"
+        options = ("--binario", str(built / "blindtext"), "--unidad", str(built / "unit"))
+        return binary, unit, (ROOT / "scripts/install-service.sh", *options)
+
+    # A signal between both files does not leave one of each version.
+    def test_an_update_that_is_interrupted_goes_back(self) -> None:
+        binary, unit, command = self.prepare_update()
+        self.program("mv", f"""{shutil.which("mv")} "$@"
+[ -e "$HOME/sent" ] || {{ : >"$HOME/sent"; kill -TERM "$PPID"; }}""")
+        self.assertIn("quedó lo que había antes", self.run_script(*command, status=143))
+        self.assertEqual((binary.read_text(), unit.read_text()), ("old", "old"))
+        self.assertEqual(len([*binary.parent.iterdir(), *unit.parent.iterdir()]), 2)
+
+    # A file that cannot go back is told, and its copy is not removed.
+    def test_a_copy_that_cannot_go_back_stays(self) -> None:
+        binary, _, command = self.prepare_update()
+        self.program("systemctl", '[ "$2" != enable ]')
+        self.program("mv", f"""case "$*" in *blindtext.old.*) exit 1 ;; esac
+{shutil.which("mv")} "$@" || exit 1""")
+        output = self.run_script(*command, status=1)
+        self.assertNotIn("quedó lo que había antes", output)
+        [copy] = binary.parent.glob("blindtext.old.*")
+        self.assertEqual(copy.read_text(), "old")
+        self.assertIn(str(copy), output)
+
+    # The sum of one file says nothing of the other one.
+    def test_half_a_record_removes_nothing(self) -> None:
+        binary, unit, command = self.prepare_update()
+        self.program("sha256sum", f"""case "$1" in
+  --check) exec {shutil.which("sha256sum")} "$@" ;;
+  *) {shutil.which("sha256sum")} -- "$2"; exit 1 ;;
+esac""")
+        self.assertIn("aviso", self.run_script(*command, status=0))
+        record = self.home / ".local/state/blindtext/service-files"
+        self.assertFalse(record.exists())
+        line = subprocess.check_output(["sha256sum", "--", binary], text=True)
+        self.write(record, line)
+        self.write(unit, "mine")
+        self.assertIn("no se borró nada", self.run_script(command[0], "--desinstalar", status=1))
+        self.assertEqual((binary.read_text(), unit.read_text()), ("new", "mine"))
 
 
 class LoginInstallerTests(ScriptTests):
@@ -1056,28 +1156,35 @@ class LoginStopTests(ScriptTests):
         ready.unlink(missing_ok=True)
         wrapper = subprocess.Popen(["sh", *command], cwd=self.folder, start_new_session=True,
                                    env={"HOME": str(self.home), "PATH": str(self.programs), **environment})
-        self.addCleanup(subprocess.run, ["pkill", "-KILL", "-s", str(wrapper.pid)], check=False)
-        self.addCleanup(wrapper.wait)
+        self.addCleanup(self.end_session, wrapper)
         for _ in range(200):
             if ready.exists():
                 break
             time.sleep(0.05)
-        self.assertTrue(ready.exists(), "the reader did not start")
+        if not ready.exists():
+            self.end_session(wrapper)
+            self.fail("the reader did not start")
         time.sleep(wait)
         start = time.monotonic()
         wrapper.terminate()
         self.assertEqual(wrapper.wait(timeout=10), 0)
         return time.monotonic() - start, self.left(wrapper.pid)
 
+    # Kill everything in the session of a login screen before waiting for it.
+    def end_session(self, wrapper: subprocess.Popen) -> None:
+        subprocess.run(["pkill", "-KILL", "-s", str(wrapper.pid)], check=False)
+        wrapper.wait(timeout=10)
+
     # What stays of a session. The last nap of a reader that was killed is given its time.
     def left(self, session):
         for _ in range(20):
-            running = subprocess.run(["pgrep", "-a", "-s", str(session)], check=False,
-                                     capture_output=True, text=True).stdout
-            if not running:
-                break
+            found = subprocess.run(["pgrep", "-a", "-s", str(session)], check=False,
+                                   capture_output=True, text=True)
+            if found.returncode == 1:
+                return ""
+            self.assertEqual(found.returncode, 0, found.stderr)
             time.sleep(0.05)
-        return running
+        return found.stdout
 
     # A reader that ends does not leave anything waiting, and the login goes on at once.
     def test_a_reader_that_ends_holds_nothing(self):
@@ -1127,9 +1234,18 @@ class LoginStopTests(ScriptTests):
 
     # The checks of this class notice a login screen that starts no reader, or leaves it there.
     def test_a_login_screen_that_fails_is_noticed(self):
-        self.write(self.folder / "mute.sh", "exec sleep 60\n")
+        # it does not end when it is asked to either, and nothing of it stays
+        self.write(self.folder / "mute.sh", '''trap "" TERM
+echo "$$" >"$HOME/mute"
+while :; do sleep 0.2; done
+''')
         with self.assertRaisesRegex(AssertionError, "the reader did not start"):
             self.stop(': >"$HOME/ready"', "mute.sh")
+        self.assertEqual(self.left(int((self.home / "mute").read_text())), "")
+        failure = subprocess.CompletedProcess([], 2, "", "bad question")
+        with (unittest.mock.patch.object(subprocess, "run", return_value=failure),
+              self.assertRaisesRegex(AssertionError, "bad question")):
+            self.left(1)
         self.write(self.folder / "leaving.sh", './blindtext &\ntrap "exit 0" TERM\nwait\n')
         _, left = self.stop('trap "" TERM; : >"$HOME/ready"; while :; do sleep 0.2; done', "leaving.sh")
         self.assertIn("blindtext", left)

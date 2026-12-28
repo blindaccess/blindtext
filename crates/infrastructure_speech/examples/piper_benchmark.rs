@@ -47,6 +47,10 @@ mod execution;
 mod model;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "support/regular_file.rs"]
+mod regular_file;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn main() -> std::process::ExitCode {
     if let Err(error) = execution::execute() {
         eprintln!("Error del banco Piper. {error}");

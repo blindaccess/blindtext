@@ -69,8 +69,21 @@ to be installed. It was measured with `es_MX-ald-medium`.
 
 ## Licences
 
-- The code of eSpeak NG, RHVoice and Piper is free. Each project has its licence, and each voice its own.
-- Mateo is published with Unlicense, according to [its repository](https://github.com/RHVoice/mateo-spa).
-- Daniela was trained with [OpenSLR SLR61](https://www.openslr.org/61/), under CC BY-SA 4.0. Her
-  [licence note](../../project_data/debian/daniela/LICENCIA-DANIELA.txt) tells what is still to be confirmed.
-- ONNX Runtime has the MIT licence.
+This is what each project says. It is not legal advice.
+
+- **eSpeak NG** and **Piper**: GPL 3 or later, like BlindText.
+- **RHVoice**: LGPL 2.1 or later, and its HTS engine, GPL 2 or later. Both are compatible with GPL 3.
+- **ONNX Runtime**: MIT. Its notice and those of third parties travel with the library.
+- **Mateo**: [Unlicense](https://github.com/RHVoice/mateo-spa), so it can be used and shared without asking. Its authors
+  ask not to use it to deceive or for harmful messages, and say that a screen reader may speak any text. Mateo Cedillo
+  recorded it, with Sergey Parshakov, Sound Guard and Zvonimir Ztanecic.
+- **Daniela**: **she is not published with BlindText.** Her recordings are from
+  [OpenSLR SLR61](https://www.openslr.org/61/), by Google, under CC BY-SA 4.0, which is no problem. But she was trained from
+  a Lessac voice, whose [terms](https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html) are only
+  for research and do not allow sharing the material. The
+  [licence note](../../project_data/debian/daniela/LICENCIA-DANIELA.txt) has the links.
+- **Another voice of Piper**: read its `MODEL_CARD`, and also which voice it came from. Piper has a
+  [licensing guide](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md) and a
+  [list of voices without that limit](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md). In Spanish
+  there are `es_ES-davefx-medium`, `es_ES-carlfm-medium` and `es_ES-sharvard-medium`. BlindText has not been tried with them
+  yet. `es_MX-ald-medium` is not in that list, because Piper does not know whether its speaker agreed.

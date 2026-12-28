@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # The access to the keyboard that a reader needs in the desktops that do not give the keys to readers.
 keyboard_rule=/etc/udev/rules.d/90-blindtext-input.rules
 state_keyboard="$HOME/.config/blindtext/keyboard-access"

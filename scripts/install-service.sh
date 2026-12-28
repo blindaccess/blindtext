@@ -15,8 +15,8 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
-root=$(CDPATH= cd -- "$directory_script/.." && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
+root=$(CDPATH='' cd -- "$directory_script/.." && pwd) || exit 2
 binary="$root/target/release/blindtext"
 unit="$root/project_data/systemd/blindtext.service"
 uninstall=0
@@ -45,9 +45,25 @@ administrator() {
   XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user "$@"
 }
 
+# Sums of the files as this script left them. Without them nobody knows whose files they are: the
+# installer of the package uses the same places.
+installed_files="${XDG_STATE_HOME:-$HOME/.local/state}/blindtext/service-files"
+
+# Tell whether the record is of both files, and both are as it says.
+are_ours() {
+  recorded=$(sed 's/^[^ ]* [ *]//' "$installed_files" 2>/dev/null) || return 1
+  [ "$recorded" = "$destination_binary
+$destination_unit" ] && sha256sum --check --status -- "$installed_files" 2>/dev/null
+}
+
 if [ "$uninstall" -eq 1 ]; then
+  if ! are_ours; then
+    echo "error: estos archivos no los dejó este instalador, o cambiaron; no se borró nada" >&2
+    echo "si instalaste el paquete, usá su desinstalar.sh" >&2
+    exit 1
+  fi
   # A reader that goes on running needs its files.
-  if [ -e "$destination_unit" ] && ! administrator disable --now blindtext.service 2>/dev/null; then
+  if ! administrator disable --now blindtext.service 2>/dev/null; then
     echo "error: no se pudo apagar el servicio; no se borró nada" >&2
     exit 1
   fi
@@ -56,6 +72,7 @@ if [ "$uninstall" -eq 1 ]; then
     echo "error: el servicio quedó apagado, pero no se pudieron borrar sus archivos" >&2
     exit 1
   fi
+  rm -f -- "$installed_files"
   administrator daemon-reload 2>/dev/null || {
     echo "error: los archivos se borraron, pero el gestor de la sesión no se recargó" >&2
     exit 1
@@ -71,10 +88,60 @@ if [ "$recompile" -eq 1 ]; then
 fi
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo o usá --recompilar" >&2; exit 2; }
 
-mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user" || exit 1
-install -m 755 "$binary" "$destination_binary" || exit 1
-install -m 644 "$unit" "$destination_unit" || exit 1
-administrator daemon-reload || { echo "error: no hay gestor de sesión de systemd para el usuario" >&2; exit 1; }
-administrator enable --now blindtext.service || exit 1
+mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user" "${installed_files%/*}" || exit 1
+# Both copies are ready before any file changes, and the ones from before stay until the end.
+suffix=$$
+is_updating=0
+is_kept=0
+
+# Leave each file as it was before, or without it. A copy that cannot go back to its place stays.
+restore_files() {
+  is_updating=0
+  for file_item in "$destination_binary" "$destination_unit"; do
+    if [ ! -e "$file_item.old.$suffix" ]; then
+      rm -f -- "$file_item" || is_kept=1
+    elif ! mv -f -- "$file_item.old.$suffix" "$file_item"; then
+      is_kept=1
+      echo "error: no se pudo devolver $file_item; el de antes quedó en $file_item.old.$suffix" >&2
+    fi
+  done
+  administrator daemon-reload 2>/dev/null
+  if [ "$is_kept" -eq 0 ]; then
+    echo "error: $1; quedó lo que había antes" >&2
+  else
+    echo "error: $1; la vuelta atrás quedó a medias" >&2
+  fi
+}
+
+# Whatever ends the script, an update that did not end goes back before the copies are removed.
+clean_up() {
+  trap '' HUP INT TERM
+  [ "$is_updating" -eq 0 ] || restore_files "la actualización no terminó"
+  rm -f -- "$destination_binary.new.$suffix" "$destination_unit.new.$suffix" "$installed_files.new.$suffix"
+  [ "$is_kept" -eq 1 ] || rm -f -- "$destination_binary.old.$suffix" "$destination_unit.old.$suffix"
+}
+
+give_up() {
+  restore_files "$1"
+  exit 1
+}
+trap clean_up EXIT
+trap 'exit 143' HUP INT TERM
+install -m 755 "$binary" "$destination_binary.new.$suffix" || exit 1
+install -m 644 "$unit" "$destination_unit.new.$suffix" || exit 1
+for file_item in "$destination_binary" "$destination_unit"; do
+  [ ! -e "$file_item" ] || cp -p -- "$file_item" "$file_item.old.$suffix" || exit 1
+done
+
+is_updating=1
+mv -f -- "$destination_binary.new.$suffix" "$destination_binary" || give_up "no se pudo copiar el lector"
+mv -f -- "$destination_unit.new.$suffix" "$destination_unit" || give_up "no se pudo copiar la unidad"
+administrator daemon-reload || give_up "no hay gestor de sesión de systemd para el usuario"
+administrator enable --now blindtext.service || give_up "el servicio no se pudo habilitar"
+is_updating=0
+# The record of one file alone would let the uninstaller remove both.
+sha256sum -- "$destination_binary" "$destination_unit" >"$installed_files.new.$suffix" &&
+  mv -f -- "$installed_files.new.$suffix" "$installed_files" ||
+  echo "aviso: no se pudo anotar qué archivos son de este instalador" >&2
 echo "listo: blindtext.service habilitado y andando; el binario quedó en $destination_binary"
 echo "para desinstalarlo: scripts/install-service.sh --desinstalar"

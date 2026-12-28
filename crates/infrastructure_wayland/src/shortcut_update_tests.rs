@@ -901,9 +901,13 @@ fn renew_then_release_cancels_timeout_without_closing_connection() {
     monitor.handle_control(Instant::now(), TIMEOUT).unwrap();
     let serial = read_capture(&mut peer, true);
     respond_and_confirm_control(&mut monitor, &mut peer, serial, 1);
-    let prior_state = monitor.guard.deadline.load(Ordering::Acquire);
+    // the deadline is near, and the renewal has to move it away
+    let near = monitor.guard.origin_state.elapsed() + Duration::from_secs(1);
+    let near = u64::try_from(near.as_nanos()).unwrap();
+    monitor.guard.deadline.store(near, Ordering::Release);
     monitor.renew_capture_total().unwrap();
-    assert!(monitor.guard.deadline.load(Ordering::Acquire) >= prior_state);
+    let far = near + u64::try_from(Duration::from_secs(2).as_nanos()).unwrap();
+    assert!(monitor.guard.deadline.load(Ordering::Acquire) >= far);
     monitor.schedule_capture_total(false).unwrap();
     monitor.handle_control(Instant::now(), TIMEOUT).unwrap();
     let serial = read_capture(&mut peer, false);

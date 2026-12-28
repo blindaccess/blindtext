@@ -23,12 +23,17 @@ case "$*" in
     */blindtext-autostart.desktop)
         if [ -e "$HOME/broken" ]; then
             # the new program was already in its place
-            cmp -s "$HOME/.local/bin/blindtext" "$HOME/worked" || touch "$HOME/reached"
+            for new in /tmp/bundle/blindtext /tmp/bundle/blindtext-generico; do
+                [ -x "$HOME/.local/bin/blindtext" ] && cmp -s "$HOME/.local/bin/blindtext" "$new" &&
+                    touch "$HOME/reached"
+            done
             exit 1
         fi ;;
 esac
 exec /usr/bin/install "$@"
 SH
+# A computer with Cinnamon asks for the keyboard, and nothing of this one has to change.
+printf '#!/bin/sh\nexit 0\n' >"$scratch/bin/sudo"
 chmod +x "$scratch/bin/"*
 bwrap --unshare-net --die-with-parent --clearenv --ro-bind / / --dev /dev --proc /proc \
     --tmpfs /tmp --bind "$scratch/home" "$HOME" --ro-bind "$bundle" /tmp/bundle \
@@ -45,7 +50,7 @@ bwrap --unshare-net --die-with-parent --clearenv --ro-bind / / --dev /dev --proc
     if /tmp/bundle/instalar.sh </dev/null >"$HOME/update.log"; then echo "the update did not fail"; exit 1; fi
     tail -3 "$HOME/update.log"
     [[ -e $HOME/reached ]] || { echo "the update failed before copying the program"; exit 1; }
-    [[ $(cat "$installed") == "the version that worked" ]]
+    cmp "$installed" "$HOME/worked"
     [[ $(cat "$HOME/service") == active ]]
     [[ -f $XDG_CONFIG_HOME/autostart/blindtext-autostart.desktop ]]
     echo "The version that worked came back, and it still starts with the session."

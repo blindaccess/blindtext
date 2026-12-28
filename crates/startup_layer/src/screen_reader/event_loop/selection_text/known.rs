@@ -3,9 +3,13 @@
 use std::time::{Duration, Instant};
 
 use domain::ObjectId;
+use infrastructure_atspi::mirror::Mirror;
 
 use super::super::ReaderLoop;
-use super::{Disambiguation, SelectionText};
+use super::{
+    Disambiguation, SelectionText,
+    document_value::{allows_document, selection_in_editor},
+};
 
 /// How long after its selection the cursor can come. They usually take a tenth of a millisecond.
 const LATE_CURSOR: Duration = Duration::from_millis(50);
@@ -33,6 +37,18 @@ impl SelectionText {
         let is_late =
             before.is_some_and(|hour| moved.saturating_duration_since(hour) < LATE_CURSOR);
         selected.is_none() && (is_late || self.is_known(focus))
+    }
+
+    // Take the time of a selection that came before the focus. If it is of the focus, the application
+    // has told a change, and an answer without it is not the last one.
+    fn take_early(&mut self, mirror: &Mirror, focus: Option<ObjectId>) -> Option<Instant> {
+        let (owner, hour) = self.early.take()?;
+        self.start_with_focus();
+        self.is_told |= owner.zip(focus).is_some_and(|(owner, focus)| {
+            let owner = owner.reference();
+            selection_in_editor(mirror, focus, mirror.id_de(owner.sender, owner.file_path))
+        });
+        Some(hour)
     }
 
     // Tell whether the focus had a selection the last time that it was asked.
@@ -73,8 +89,27 @@ impl ReaderLoop {
 
     // Ask for the selection that came before the focus was known.
     pub(in super::super) fn ask_early_selection(&mut self) {
-        if let Some(hour) = self.announcement.selection.early.take() {
+        let focus = self.focus_current();
+        let mirror = self.live.service_ref().mirror();
+        if let Some(hour) = self.announcement.selection.take_early(mirror, focus) {
             self.request_selection_in_focus(hour);
+        }
+    }
+
+    // Leave what was selected in another focus. The document around both keeps its own.
+    pub(super) fn prepare_selection(&mut self, navigation_target: ObjectId) {
+        if self.announcement.selection.accessible_object != Some(navigation_target) {
+            let mirror = self.live.service_ref().mirror();
+            let document_value =
+                self.announcement
+                    .selection
+                    .document_value
+                    .filter(|active_state| {
+                        allows_document(mirror, navigation_target, active_state.accessible_object)
+                    });
+            self.discard_selection_text();
+            self.announcement.selection.accessible_object = Some(navigation_target);
+            self.announcement.selection.document_value = document_value;
         }
     }
 
@@ -90,7 +125,34 @@ impl ReaderLoop {
 
 #[cfg(test)]
 mod test_suite {
+    use domain::Role;
+    use infrastructure_atspi::input_event::ReferenceObject;
+
+    use super::super::super::{relations::Destination, test_events::mirror_with};
+    use super::super::Pending;
     use super::*;
+
+    // Thunderbird may tell its selection before the reader knows the focus, and answer that there is
+    // none for a moment. Nothing else would ask again.
+    #[test]
+    fn a_selection_before_its_focus_is_insisted_on() {
+        const BUS: &str = ":1.7";
+        let mirror = mirror_with(BUS, "/body", "", Role::DocumentWeb);
+        let focus = mirror.id_de(BUS, "/body");
+        for (file_path, is_told) in [("/body", true), ("/other", false)] {
+            let mut selection = SelectionText::new_instance();
+            let now = Instant::now();
+            let owner = ReferenceObject {
+                sender: BUS,
+                file_path,
+            };
+            selection.early = Some((Destination::desde(owner), now));
+            assert_eq!(selection.take_early(&mirror, focus), Some(now));
+            assert!(selection.early.is_none());
+            selection.note_unchanged(Pending::in_focus(now, 0), now);
+            assert_eq!(selection.deadline().is_some(), is_told, "{file_path}");
+        }
+    }
 
     // The answer to a selection is only certain once its cursor has moved too.
     #[test]

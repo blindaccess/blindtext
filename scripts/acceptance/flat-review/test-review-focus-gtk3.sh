@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Exchange the review point and the GTK3 focus in both directions.
 code=$(cd "$1" && pwd)

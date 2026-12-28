@@ -3,7 +3,7 @@
 import struct
 import unittest
 
-from pcm_tracking import ErrorCapture, MAX_BYTES, analyze_pcm
+from pcm_tracking import MAX_BYTES, ErrorCapture, analyze_pcm
 
 PHASES = ((0.0625, 0.125), (0.25, 0.375), (0.5, 0.625))
 

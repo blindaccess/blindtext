@@ -1,3 +1,4 @@
+mod awakening;
 mod clipping;
 mod geometry;
 mod long_line;
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use domain::{RangeText, TextFixed};
 
+pub(super) use self::awakening::Awakening;
 use self::clipping::LineClipping;
 use self::protocol::{Container, bounded, displacement, range_extent, range_line};
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
@@ -68,6 +70,7 @@ pub struct RequestReview {
     chromium: bool,
     without_geometry: bool,
     scope: ReviewScope,
+    pub(super) awakening: Awakening,
 }
 
 impl RequestReview {
@@ -91,6 +94,7 @@ impl RequestReview {
             chromium: false,
             without_geometry: false,
             scope: ReviewScope::Window,
+            awakening: Awakening::default(),
         }
     }
 

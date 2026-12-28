@@ -25,7 +25,7 @@ impl ModelProbe {
         if policy != PolicyMemoryOrt::Normal {
             return Err("la política de memoria requiere un grafo .ort".into());
         }
-        Ok(Self::Onnx(std::fs::read(file_path)?))
+        Ok(Self::Onnx(super::regular_file::read(file_path)?))
     }
 
     // The model in memory, for a device that takes it whole.

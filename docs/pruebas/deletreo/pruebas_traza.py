@@ -1,7 +1,8 @@
 import json
 import unittest
-import comprobar_traza as c
+
 import comprobar_fallo as f
+import comprobar_traza as c
 
 
 def preparacion():

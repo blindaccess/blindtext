@@ -832,14 +832,6 @@
     },
     {
       "regla": "complejidad",
-      "archivo": "crates/pruebas_arquitectura/src/politica_unsafe.rs",
-      "sujeto": "::atributos_internos@1",
-      "medida": 11,
-      "tope": 10,
-      "linea": 64
-    },
-    {
-      "regla": "complejidad",
       "archivo": "crates/pruebas_arquitectura/src/violaciones.rs",
       "sujeto": "impl Violacion as fmt :: Display::fmt@1",
       "medida": 13,
@@ -1309,28 +1301,6 @@
       "medida": 17,
       "tope": 10,
       "linea": 635
-    },
-    {
-      "regla": "duplicacion",
-      "archivo": "crates/end_to_end_tests/examples/grouping_monitor.rs",
-      "sujeto": "::read_pair@1:6b45684a87d14c23821657d6ea4a771ced53c334b49df17d175d546ac5eb5d01",
-      "medida": 2,
-      "tope": 1,
-      "linea": 261,
-      "excepcion": true,
-      "motivo": "Renombrado mecánico al inglés: nombres más largos sin cambio de lógica",
-      "decision": "docs/decisiones/0103-topes-del-renombrado-al-ingles.md"
-    },
-    {
-      "regla": "duplicacion",
-      "archivo": "crates/end_to_end_tests/examples/monitor_total.rs",
-      "sujeto": "::read_pair@1:6b45684a87d14c23821657d6ea4a771ced53c334b49df17d175d546ac5eb5d01",
-      "medida": 2,
-      "tope": 1,
-      "linea": 210,
-      "excepcion": true,
-      "motivo": "Renombrado mecánico al inglés: nombres más largos sin cambio de lógica",
-      "decision": "docs/decisiones/0103-topes-del-renombrado-al-ingles.md"
     },
     {
       "regla": "duplicacion",
@@ -2492,17 +2462,6 @@
     },
     {
       "regla": "lineas_funcion",
-      "archivo": "crates/end_to_end_tests/examples/grouping_monitor.rs",
-      "sujeto": "::reject_without_change@1",
-      "medida": 63,
-      "tope": 50,
-      "linea": 140,
-      "excepcion": true,
-      "motivo": "Renombrado mecánico al inglés: nombres más largos sin cambio de lógica",
-      "decision": "docs/decisiones/0103-topes-del-renombrado-al-ingles.md"
-    },
-    {
-      "regla": "lineas_funcion",
       "archivo": "crates/end_to_end_tests/examples/monitor_captures.rs",
       "sujeto": "::main@1",
       "medida": 84,
@@ -2951,14 +2910,6 @@
       "excepcion": true,
       "motivo": "Renombrado mecánico al inglés: nombres más largos sin cambio de lógica",
       "decision": "docs/decisiones/0103-topes-del-renombrado-al-ingles.md"
-    },
-    {
-      "regla": "lineas_funcion",
-      "archivo": "crates/ffi_espeak/src/linux.rs",
-      "sujeto": "pruebas::comprobar_teclas@1",
-      "medida": 51,
-      "tope": 50,
-      "linea": 1006
     },
     {
       "regla": "lineas_funcion",

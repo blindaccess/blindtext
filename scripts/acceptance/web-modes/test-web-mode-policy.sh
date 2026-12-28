@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Opens a document with links and an editable region in the private session.
 code=$(cd "$1" && pwd)
@@ -84,7 +86,8 @@ from sys import argv
 
 said = [line.split("\t", 1)[1] for line in Path(argv[1]).read_text().splitlines()]
 assert "La corriente baja despacio." in said, said
-assert [phrase for phrase in said if phrase.startswith("Modo ")] == [
+# the notice of the debug mode is not a change of mode
+assert [phrase for phrase in said if phrase in ("Modo navegación.", "Modo foco.")] == [
     "Modo navegación.", "Modo foco.",
 ], said
 assert any("Texto abxc. Flechas de la página 0, 1, 1, 1." in phrase for phrase in said), said

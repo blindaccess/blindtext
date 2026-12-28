@@ -21,8 +21,9 @@ destination_unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/blindtext.servi
 destination_autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/blindtext-autostart.desktop"
 state_orca="$HOME/.config/blindtext/orca-antes"
 state_toolkit="$HOME/.config/blindtext/toolkit-antes"
-directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 . "$directory/orca-sesion.sh" || exit 2
+# shellcheck source=../plasma/plasma-session.sh
 . "$directory/plasma-session.sh" || exit 2
 . "$directory/own-keyboard.sh" || exit 2
 . "$directory/cinnamon-menu.sh" || exit 2

@@ -299,13 +299,8 @@ impl ReaderLoop {
         let Some(list) = self.commands.structure.list.as_mut() else {
             return Ok(());
         };
-        if list.revision
-            != self
-                .live
-                .service_ref()
-                .mirror()
-                .collection_revision(list.document)
-        {
+        let mirror = self.live.service_ref().mirror();
+        if list.revision != mirror.collection_revision(list.document) {
             self.commands.structure.list = None;
             self.cancel_structural_visit();
             return self.announce_audit_state(structural_list_closed(self.voice.language()), cause);
@@ -318,6 +313,13 @@ impl ReaderLoop {
         let object = list.objects[list.selected];
         let position = list.position();
         self.say_structural_item(object, position, cause)
+    }
+
+    // Tell whether the elements of the page are still those of the list.
+    fn is_structural_list_current(&self) -> bool {
+        let mirror = self.live.service_ref().mirror();
+        let list = self.commands.structure.list.as_ref();
+        list.is_some_and(|list| list.revision == mirror.collection_revision(list.document))
     }
 
     // Move the cursor before querying the selected link.

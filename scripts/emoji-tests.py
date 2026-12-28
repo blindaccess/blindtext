@@ -5,10 +5,10 @@ import contextlib
 import importlib.util
 import io
 import json
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 PATH_GENERATOR = Path(__file__).with_name("generate-emojis.py")
 SPECIFICATION = importlib.util.spec_from_file_location("generar_emojis", PATH_GENERATOR)

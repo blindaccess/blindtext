@@ -32,6 +32,8 @@ mod linux {
     #[derive(Default)]
     struct Counters {
         enabled: AtomicBool,
+        /// The voice has been cut, so what waited goes on.
+        cut_done: AtomicBool,
         callbacks: AtomicU64,
         samples: AtomicU64,
         unacceptable: AtomicBool,
@@ -69,8 +71,11 @@ mod linux {
     impl ProcessAudio for ReceiverFade {
         fn execute_processing(&mut self, output_result: &mut [f32]) {
             let mut _guard_measurement = self.measurement.guard_unwind();
-            // The link may take a while: keep samples and measure only active callbacks.
-            if !self.counters.enabled.load(Ordering::Acquire) {
+            // The link may take a while: keep samples and measure only active callbacks. After the
+            // first one, the samples also wait for the cut, however late the control thread asks it.
+            let waits_for_cut =
+                self.cursor_trace >= 512 && !self.counters.cut_done.load(Ordering::Acquire);
+            if waits_for_cut || !self.counters.enabled.load(Ordering::Acquire) {
                 output_result.fill(0.0);
                 return;
             }
@@ -259,6 +264,7 @@ mod linux {
                     return Err(std::io::Error::other("audio.muestras_nuevas_incompletas").into());
                 }
                 let callbacks_to_the_cut = counters.callbacks.load(Ordering::Acquire);
+                counters.cut_done.store(true, Ordering::Release);
                 wait_trace_final(
                     audio_stream,
                     counters,
@@ -428,30 +434,39 @@ mod linux {
     }
     #[cfg(test)]
     mod test_suite {
-        use super::{StateOutput, analyze_trace, evaluate_end};
+        use super::{
+            Arc, AudioOutput, Counters, MeasurementCallback, Ordering, ProcessAudio,
+            ProcessorAudio, ReceiverFade, StateOutput, Trace, analyze_trace, create_stream_audio,
+            evaluate_end, thread,
+        };
+
+        // The receiver of the second cycle, which has reserved everything by then.
+        fn receiver_of(
+            processor: ProcessorAudio<64>,
+            counters: &Arc<Counters>,
+            trace: &Arc<Trace>,
+        ) -> ReceiverFade {
+            ReceiverFade {
+                processor,
+                counters: Arc::clone(counters),
+                trace: Arc::clone(trace),
+                cursor_trace: 0,
+                thread_control: thread::current().id(),
+                cycle: 2,
+                measurement: MeasurementCallback::default(),
+            }
+        }
 
         #[test]
         fn late_link_preserves_samples_without_starting_measurement()
         -> Result<(), Box<dyn std::error::Error>> {
-            use super::{
-                Arc, AudioOutput, Counters, MeasurementCallback, Ordering, ProcessAudio,
-                ReceiverFade, Trace, create_stream_audio, thread,
-            };
             let (control, mut producer, processor) = create_stream_audio::<64>(2)?;
             let mark = control.current_item().ok_or("marca ausente")?;
             producer.prepare_generation(&mark)?;
             assert_eq!(producer.author(&[0.0625; 64])?, 64);
             let counters = Arc::new(Counters::default());
             let trace = Arc::new(Trace::new_instance());
-            let mut receiver = ReceiverFade {
-                processor,
-                counters: Arc::clone(&counters),
-                trace: Arc::clone(&trace),
-                cursor_trace: 0,
-                thread_control: thread::current().id(),
-                cycle: 2,
-                measurement: MeasurementCallback::default(),
-            };
+            let mut receiver = receiver_of(processor, &counters, &trace);
             let mut output_result = [1.0; 512];
             for _ in 0..8 {
                 receiver.execute_processing(&mut output_result);
@@ -462,9 +477,15 @@ mod linux {
             counters.enabled.store(true, Ordering::Release);
             receiver.execute_processing(&mut output_result);
             assert_eq!(output_result[..64], [0.0625; 64]);
+            // the samples wait for the cut, and so does the measurement
+            receiver.execute_processing(&mut output_result);
+            assert_eq!(output_result, [0.0; 512]);
+            assert_eq!(counters.callbacks.load(Ordering::Acquire), 1);
+            counters.cut_done.store(true, Ordering::Release);
             for _ in 0..3 {
                 receiver.execute_processing(&mut output_result);
             }
+            assert_eq!(counters.callbacks.load(Ordering::Acquire), 4);
             assert!(
                 counters
                     .measurement

@@ -1,7 +1,6 @@
 //! Bounded load of keys and lendable pronunciations, without depending on messages.
 
 use std::collections::TryReserveError;
-use std::fs::File;
 use std::io::{self, Read};
 use std::ops::Range;
 use std::path::Path;
@@ -44,7 +43,7 @@ impl DataDictionary {
     /// # Errors
     /// Propagates invalid reading, encoding, limits or format. Do not use from audio.
     pub fn load_data(file_path: &Path) -> Result<Self, ErrorLoadDictionary> {
-        let file_item = File::open(file_path).map_err(ErrorLoadDictionary::Io)?;
+        let file_item = ffi_linux::open_regular(file_path).map_err(ErrorLoadDictionary::Io)?;
         let mut reading = file_item.take((MAX_FILE as u64) + 1);
         let mut bytes = Vec::new();
         bytes

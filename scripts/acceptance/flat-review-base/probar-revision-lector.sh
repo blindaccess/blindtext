@@ -1,4 +1,6 @@
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 codigo=$(cd "$1" && pwd)
 salida=$(cd "$2" && pwd)

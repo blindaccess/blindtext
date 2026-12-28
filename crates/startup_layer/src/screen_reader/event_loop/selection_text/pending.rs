@@ -20,7 +20,7 @@ pub(super) struct Pending {
     pub hour: Instant,
     pub change_event: Option<ChangeSelectionText>,
     pub document_value: Option<ObjectId>,
-    /// Times that the application gave an empty range for a selection that it has.
+    /// Times that the application answered without the change that it had told.
     pub attempts: u8,
 }
 
@@ -36,12 +36,11 @@ impl Pending {
     }
 
     // The question about the text of a selection that changed.
-    pub(super) const fn with_change(hour: Instant, change_event: ChangeSelectionText) -> Self {
+    pub(super) const fn with_change(self, change_event: ChangeSelectionText) -> Self {
         Self {
-            hour,
             change_event: Some(change_event),
             document_value: None,
-            attempts: 0,
+            ..self
         }
     }
 }
@@ -77,6 +76,15 @@ impl SelectionText {
         if failed.change_event.is_none() && failed.attempts < MAXIMUM_ATTEMPTS {
             let next = Pending::in_focus(failed.hour, failed.attempts + 1);
             self.again = Some((now + FIRST_RETRY * (1 << failed.attempts), next));
+        }
+    }
+
+    // The answer is the same as before. If a change was told, the application is not ready yet:
+    // Thunderbird still answers for a moment as if nothing was selected.
+    pub(super) fn note_unchanged(&mut self, answered: Pending, now: Instant) {
+        if self.is_told {
+            self.ask_again(Pending::in_focus(answered.hour, answered.attempts), now);
+            self.is_told = self.again.is_some();
         }
     }
 
@@ -194,9 +202,26 @@ mod test_suite {
         }
         assert_eq!(waits, [3, 6, 12, 24]);
         let range = domain::RangeText::new_item(2, 5, 5).unwrap();
-        pending = Pending::in_focus(now, 0);
-        pending.change_event = Some(domain::ChangeSelectionText::entre(None, Some(range)));
+        pending = Pending::in_focus(now, 0)
+            .with_change(domain::ChangeSelectionText::entre(None, Some(range)));
         selection.ask_again(pending, now);
         assert!(selection.deadline().is_none());
+    }
+
+    // The question is repeated only after a change that was told, and not for ever.
+    #[test]
+    fn an_answer_without_the_told_change_is_asked_again() {
+        let mut selection = SelectionText::new_instance();
+        let now = Instant::now();
+        let mut answered = Pending::in_focus(now, 0);
+        selection.note_unchanged(answered, now);
+        assert!(selection.deadline().is_none());
+        selection.is_told = true;
+        for _ in 0..MAXIMUM_ATTEMPTS {
+            selection.note_unchanged(answered, now);
+            answered = selection.again.take().unwrap().1;
+        }
+        selection.note_unchanged(answered, now);
+        assert!(selection.deadline().is_none() && !selection.is_told);
     }
 }

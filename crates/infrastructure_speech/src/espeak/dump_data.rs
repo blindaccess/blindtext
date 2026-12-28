@@ -8,8 +8,9 @@
 //! allocations on the voice path. If the buffer fills up, dumping stops and this is noted.
 
 use std::env;
+use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ffi_linux::{check_replaceable, replace_private};
 
@@ -75,6 +76,11 @@ impl Dump {
 
     /// Writes the PCM and the index; the worker calls it when finished.
     pub(super) fn shut(self) -> io::Result<()> {
+        self.publish(replace_private)
+    }
+
+    // Put both files in their places with this way of replacing one.
+    fn publish(self, replace: impl Fn(&Path, &[u8]) -> io::Result<()>) -> io::Result<()> {
         // Both places are looked at before any of them changes. A file with another name keeps its
         // contents, because the new ones go in a file of their own.
         let pcm = self.destination.with_extension("pcm");
@@ -87,8 +93,14 @@ impl Dump {
         }
         let mut spoken_text = Vec::new();
         self.write_index(&mut spoken_text)?;
-        replace_private(&pcm, &bytes)?;
-        replace_private(&index, &spoken_text)
+        // an index of other samples would tell the wrong places
+        if let Err(error) = fs::remove_file(&index)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error);
+        }
+        replace(&pcm, &bytes)?;
+        replace(&index, &spoken_text)
     }
 
     // Say where the samples of each order are.
@@ -112,7 +124,6 @@ impl Dump {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
@@ -165,6 +176,28 @@ mod tests {
             let mode = fs::metadata(&place).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    // If the new samples cannot be written, no index of the ones before stays beside them.
+    #[test]
+    fn an_old_index_does_not_stay_with_new_samples() {
+        let folder = tempfile::tempdir().unwrap();
+        let base = folder.path().join("voice");
+        dump_in(base.clone()).shut().unwrap();
+        let index = base.with_extension("txt");
+        let pcm = base.with_extension("pcm");
+        let before = fs::read(&pcm).unwrap();
+        let mut dump = dump_in(base);
+        dump.push_block(9, &[0.25]);
+        let failed = dump.publish(|path, bytes| {
+            if path.extension().is_some_and(|name| name == "txt") {
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+            replace_private(path, bytes)
+        });
+        assert!(failed.is_err());
+        assert_ne!(fs::read(&pcm).unwrap(), before);
+        assert!(!index.exists());
     }
 
     // A pipe without a reader does not hold the end of the reader, nor empties the other file.

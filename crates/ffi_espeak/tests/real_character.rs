@@ -40,8 +40,13 @@ fn characters_and_cancellation_reuse_cycle() {
             .unwrap(),
         ResultSynthesis::StoppedPerReceiver
     );
-    assert_eq!(
-        engine.synthesize_character('a', |_| true, &cancel).unwrap(),
-        ResultSynthesis::Finished
-    );
+    // after the cancelled ones the voice sounds again
+    let mut has_signal = false;
+    let receive = |block: &[i16]| {
+        has_signal |= block.iter().any(|sample| *sample != 0);
+        true
+    };
+    let outcome = engine.synthesize_character('a', receive, &cancel).unwrap();
+    assert_eq!(outcome, ResultSynthesis::Finished);
+    assert!(has_signal);
 }

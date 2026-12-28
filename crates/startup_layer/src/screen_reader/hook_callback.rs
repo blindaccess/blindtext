@@ -3,6 +3,8 @@
 //! The real reader prints nothing: it uses [`GanchoLector`], which only says "Lector activo". The
 //! diagnostic uses its own hook to print the lines and the report on closing.
 
+use std::time::Instant;
+
 use concurrency::ReaderMarks;
 use ffi_pipewire::{ErrorStream, TimeOutput};
 use infrastructure_atspi::access_path::SummaryDeregistration;
@@ -131,19 +133,28 @@ impl Hook for HookReader {
 
     fn shut(&mut self, project_data: ShutdownData<'_, '_, '_>) -> Outcome {
         // f11.021 test: with `BLINDTEXT_REGISTRAR_DICHOS` set, what was said is dumped to that
-        // file, one line per phrase with its cause; off by default.
+        // file, one line per phrase with its cause; off by default. Another file beside it has the
+        // monotonic time of each phrase, to compare it with the steps of the test.
         if let Some(file_path) = std::env::var_os("BLINDTEXT_REGISTRAR_DICHOS") {
             use std::io::Write as _;
             let mut sayings = Vec::new();
+            let mut times = Vec::new();
+            let (now, now_ns) = (Instant::now(), ffi_linux::monotonic_micros() * 1_000);
             for declared_value in project_data.journal.sayings() {
                 writeln!(
                     sayings,
                     "{}\t{}",
                     declared_value.cause, declared_value.phrase
                 )?;
+                let before = now.saturating_duration_since(declared_value.at).as_nanos();
+                let at_ns = now_ns - i128::try_from(before).unwrap_or(0);
+                writeln!(times, "{at_ns}\t{}", declared_value.phrase)?;
             }
             // Whatever is in its place, the end of the reader never waits for it.
             ffi_linux::replace_private(std::path::Path::new(&file_path), &sayings)?;
+            let mut beside = file_path;
+            beside.push(".times");
+            ffi_linux::replace_private(std::path::Path::new(&beside), &times)?;
         }
         Ok(())
     }

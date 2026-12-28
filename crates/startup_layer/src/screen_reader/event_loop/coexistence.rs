@@ -12,6 +12,7 @@ use infrastructure_wayland::{ErrorMonitorKeyboard, ErrorStartInput};
 use messages::screen_reader::ReaderAnnouncement;
 
 use super::ReaderLoop;
+use super::source_items::unsaid::Scope;
 
 mod edit_clipboard;
 mod read_clipboard;
@@ -190,7 +191,7 @@ impl ReaderLoop {
         if !self.coexistence.as_mut().is_some_and(untold) {
             return Ok(());
         }
-        self.queue_notice(self.missing_shortcuts())
+        self.queue_notice(Scope::Keyboard, self.missing_shortcuts())
     }
 
     // Tell that the reader's own keyboard could not take any, so no key will reach the reader.
@@ -201,9 +202,7 @@ impl ReaderLoop {
         if !self.coexistence.as_mut().is_some_and(without) {
             return Ok(());
         }
-        let notice = self.missing_shortcuts();
-        self.journal.note(0, notice);
-        self.queue_notice(notice)
+        self.queue_notice(Scope::Keyboard, self.missing_shortcuts())
     }
 
     // Say why the reader has no shortcuts.
@@ -246,9 +245,7 @@ impl ReaderLoop {
         if !self.voice.unmute() {
             return Ok(());
         }
-        let notice = self.missing_shortcuts();
-        self.journal.note(0, notice);
-        self.queue_notice(notice)
+        self.queue_notice(Scope::Keyboard, self.missing_shortcuts())
     }
 
     /// the monitor is free: it is requested again and, if obtained, says hello.
@@ -270,6 +267,7 @@ impl ReaderLoop {
         // Each key wakes this thread, as in the first opening.
         input_entry.client.register_consumer(std::thread::current());
         self.input_entry = Some(input_entry.client);
+        self.announcement.unsaid.leave(Scope::Keyboard);
         self.origin_state.replace_keys(keycaps);
         // The release of a reader key may have been lost with the previous service.
         if let Some(shortcuts) = self.commands.shortcuts.as_mut() {

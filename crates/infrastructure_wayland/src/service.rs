@@ -328,7 +328,7 @@ where
     V::Error: Send + 'static,
     A::Error: Send + 'static,
 {
-    let repeater = Repeater::prepare(modifiers, configuration_repetition)?;
+    let repeater = Repeater::prepare_every(modifiers, keystrokes, configuration_repetition)?;
     open_service_exact(
         configuration,
         modifiers,
@@ -983,31 +983,17 @@ mod test_suite {
             events: consumer,
             shared_value: Arc::clone(&shared_value),
         };
-        let prepared_item = Arc::new(std::sync::Barrier::new(2));
-        let barrier = Arc::clone(&prepared_item);
         let work = Arc::clone(&shared_value);
         let threadlet = thread::spawn(move || {
             let mut wait_period = WaitEpoll::new_item().unwrap();
             wait_period.add_to_end(&work.notice_stop, 3, false).unwrap();
-            barrier.wait();
-            while !work.stoppage.load(Ordering::Acquire) {
-                wait_period.wait_until_ready(None).unwrap();
-            }
-            work.exit_notice.wake().unwrap();
+            // the notice stays, so it does not matter which one of both comes first
+            let limit = Some(Duration::from_secs(2));
+            let woken = wait_period.wait_until_ready(limit).unwrap();
+            !woken.is_empty() && work.stoppage.load(Ordering::Acquire)
         });
-        prepared_item.wait();
         drop(client);
-        let term = ffi_linux::wait_socket(
-            &shared_value.exit_notice,
-            ffi_linux::InterestSocket::Reading,
-            Instant::now() + Duration::from_secs(2),
-        )
-        .is_ok();
-        if !term {
-            shared_value.halt().unwrap();
-        }
-        threadlet.join().unwrap();
-        assert!(term, "Drop no despertó al trabajador");
+        assert!(threadlet.join().unwrap(), "Drop no despertó al trabajador");
     }
 
     struct MarkDrop {

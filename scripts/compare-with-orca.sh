@@ -17,13 +17,12 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 . "$directory_script/lib/session_processes.sh" || exit 2
-root=$(CDPATH= cd -- "$directory_script/.." && pwd) || exit 2
+root=$(CDPATH='' cd -- "$directory_script/.." && pwd) || exit 2
 output_result=
 binary="$root/target/release/blindtext"
 orca="$HOME/.local/opt/blindtext/bin/orca"
-secret="paridad"
 interval_ms=3500
 prefix_atspi=${BLINDTEXT_PREFIJO_ATSPI:-$HOME/.local/opt/blindtext}
 prefix_pipewire=${BLINDTEXT_PIPEWIRE_PREFIX:-$HOME/.local/opt/blindtext-pipewire-1.6.11}
@@ -47,10 +46,10 @@ done
 [ -n "$output_result" ] || { echo "error: falta --salida PREFIJO" >&2; exit 2; }
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
 [ -x "$orca" ] || { echo "error: falta orca en $orca" >&2; exit 2; }
-binary=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
-orca=$(CDPATH= cd -- "$(dirname -- "$orca")" && pwd)/$(basename -- "$orca")
+binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
+orca=$(CDPATH='' cd -- "$(dirname -- "$orca")" && pwd)/$(basename -- "$orca")
 mkdir -p "$(dirname -- "$output_result")" || exit 2
-output_result=$(CDPATH= cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
+output_result=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
 
 if [ "$internal" -eq 0 ]; then
   PATH="$prefix_pipewire/bin:$PATH"

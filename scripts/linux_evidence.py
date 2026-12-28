@@ -6,17 +6,17 @@ scripts/verify_project.sh --json ejecutado con éxito. El manifiesto evita reuti
 por accidente un resultado para otro árbol, incluso si solo cambió un comentario.
 """
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
 import platform
 import re
 import stat
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
 
 GATES = ('formato', 'clippy', 'arquitectura', 'pruebas', 'audit', 'deny', 'duplicación',
               'latencia')

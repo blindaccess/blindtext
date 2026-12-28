@@ -5,7 +5,6 @@ import os
 import stat
 from pathlib import Path
 
-
 BYTES_BLOCK = 1024 * 1024
 
 

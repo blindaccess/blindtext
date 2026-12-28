@@ -3,11 +3,12 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
+import stat
+from pathlib import Path
+from typing import BinaryIO
 
 from openvino_devices import openvino_devices
-
 
 VOICE_NAME = "es_AR-daniela-high"
 CPU_THREADS = 2
@@ -24,11 +25,20 @@ def voice_model_files(voice):
     )
 
 
+# Open a file without waiting. A pipe without a writer would hold the check of the voice for ever.
+def open_regular(path: Path) -> BinaryIO:
+    stream = os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), "rb")
+    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        stream.close()
+        raise ValueError(f"{path.name} is not a regular file")
+    return stream
+
+
 # Identify model and runtime revisions by content, independently of path names.
 def file_identity(paths):
     digests = []
     for path in paths:
-        with path.open("rb") as stream:
+        with open_regular(path) as stream:
             digests.append(hashlib.file_digest(stream, "sha256").hexdigest())
     return hashlib.sha256("\n".join(digests).encode()).hexdigest()
 

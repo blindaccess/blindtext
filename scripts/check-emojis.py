@@ -4,10 +4,10 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
 import sys
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 LIMIT_FILE = 16 * 1024 * 1024
 STATES = {"fully-qualified", "minimally-qualified", "unqualified", "component"}

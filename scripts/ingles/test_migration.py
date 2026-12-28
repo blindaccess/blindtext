@@ -8,7 +8,13 @@ from aplicar import apply_edits, lexical_edits, plan
 from cli_contracts import cli_spans, read_cli_contracts
 from dbus_contracts import dbus_spans, keyboard_member_spans, read_dbus_contracts
 from glossary import problems, read_glossary
-from paths import internal_path_references, internal_reference_spans, move_with_parent, path_map, path_spans
+from paths import (
+    internal_path_references,
+    internal_reference_spans,
+    move_with_parent,
+    path_map,
+    path_spans,
+)
 
 
 class MigrationTests(unittest.TestCase):
@@ -64,8 +70,8 @@ struct Error { file: String }
         )
 
     def test_python_renames_expressions_without_touching_text(self):
-        source = 'texto = "El texto"\nprint(f"Se lee el texto: {texto}")\n'.encode()
-        expected = 'text = "El texto"\nprint(f"Se lee el texto: {text}")\n'.encode()
+        source = b'texto = "El texto"\nprint(f"Se lee el texto: {texto}")\n'
+        expected = b'text = "El texto"\nprint(f"Se lee el texto: {text}")\n'
         self.assertEqual(apply_edits(source, lexical_edits('python', source, {'texto': 'text'})), expected)
 
     def test_rust_preserves_serde_key_and_updates_callable(self):

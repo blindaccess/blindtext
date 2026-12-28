@@ -40,7 +40,9 @@ fn a_bar_that_restarts_for_each_file_does_not_speak_without_end() {
     let updates: Vec<_> = (0..40)
         .map(|second| (second, 1, if second % 2 == 0 { 0.0 } else { 100.0 }))
         .collect();
-    assert!(said(&updates).len() <= 8);
+    let phrases = said(&updates);
+    assert_eq!(phrases.first(), Some(&(0, 1, 0)));
+    assert!(phrases.len() <= 8);
 }
 
 #[test]
@@ -49,6 +51,7 @@ fn many_bars_together_leave_two_seconds_between_phrases() {
         .flat_map(|second| (1..=20).map(move |bar| (second, bar, f64::from(bar) + 1.0)))
         .collect();
     let phrases = said(&updates);
+    assert!(phrases.len() >= 2);
     assert!(phrases.windows(2).all(|pair| pair[1].0 - pair[0].0 >= 2));
 }
 

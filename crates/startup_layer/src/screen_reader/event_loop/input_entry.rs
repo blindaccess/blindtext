@@ -160,11 +160,13 @@ impl ReaderLoop {
             .dead_key
             .observe(input_event.input_event, reader_command.is_some());
         self.cancel_read_clipboard();
+        self.note_key_after_copy();
         self.cancel_object_move();
         self.cancel_table_navigation();
         self.cancel_activation_lookup();
         self.cancel_attributes_character();
         self.cancel_answers();
+        self.leave_line_of_answer();
         self.cancel_echo_of_fragment();
         self.commands.loading.cancel_load_reading();
         self.pause_say_all();

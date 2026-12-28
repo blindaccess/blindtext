@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Identify the supported release from os-release.
 package_release() {
   case "${ID:-}:${VERSION_ID:-}" in

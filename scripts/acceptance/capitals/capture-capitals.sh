@@ -29,5 +29,7 @@ WRAPPER
 chmod +x "$wrapper"
 timeout -k 10s 200s "$code/scripts/measure-external-focus.sh" --sujeto blindtext --escenario corte \
     --eventos 4 --tecla-corte ff53 --binario "$wrapper" --aplicacion "$application" \
-    --salida "$output/run" > "$output/run.log" 2>&1 || echo "focus run exited with $?" >> "$output/run.log"
+    --salida "$output/run" > "$output/run.log" 2>&1 || { tail -5 "$output/run.log"; exit 1; }
 grep -o 'frase=.*' "$output/run.interno"
+# The other styles have no tone, and are only listened to.
+[ "$style" != tono ] || python3 -I "$code/scripts/acceptance/capitals/judge-capitals.py" "$output/run"

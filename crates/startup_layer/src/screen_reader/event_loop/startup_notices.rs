@@ -4,6 +4,7 @@ use infrastructure_speech::ErrorEngineSpeech;
 
 use messages::screen_reader::ReaderAnnouncement;
 
+use super::source_items::unsaid::Scope;
 use super::{Coexistence, ReaderLoop};
 use crate::screen_reader::{Outcome, assembly::take_device_left, reader_start::ReaderLaunch};
 
@@ -18,13 +19,11 @@ impl ReaderLoop {
             eprintln!("{notice} {error}");
         }
         if self.counters.input_failed != 0 && launch != ReaderLaunch::Diagnostic {
-            let notice = self.missing_shortcuts();
-            self.queue_notice(notice)?;
-            self.journal.note(0, notice);
+            self.queue_notice(Scope::Keyboard, self.missing_shortcuts())?;
         }
         if self.journal.recording() {
             let notice = messages::diagnostics::recording_notice(self.voice.language());
-            self.queue_notice(notice)?;
+            self.queue_notice(Scope::Reader, notice)?;
         }
         // Offer a browser restart only after enabling accessibility.
         if self
@@ -34,8 +33,7 @@ impl ReaderLoop {
             && infrastructure_system::chromium_running()
         {
             let notice = messages::web::browser_restart(self.voice.language());
-            self.queue_notice(notice)?;
-            self.journal.note(0, notice);
+            self.queue_notice(Scope::Reader, notice)?;
         }
         Ok(())
     }
@@ -47,9 +45,7 @@ impl ReaderLoop {
             return Ok(());
         }
         let notice = ReaderAnnouncement::AudioWithoutRealtime.text(self.voice.language());
-        self.queue_notice(notice)?;
-        self.journal.note(0, notice);
-        Ok(())
+        self.queue_notice(Scope::Reader, notice)
     }
 
     // Tell that Daniela left her device, because her voice becomes slower from then on.
@@ -59,16 +55,21 @@ impl ReaderLoop {
         }
         let notice = messages::screen_reader::daniela_device_failed(self.voice.language());
         eprintln!("{notice}");
-        self.queue_notice(notice)?;
-        self.journal.note(0, notice);
-        Ok(())
+        self.queue_notice(Scope::Reader, notice)
     }
 
-    // Queue a notice of the reader; a full queue drops the notice instead of ending the reader.
-    pub(super) fn queue_notice(&mut self, notice: &str) -> Outcome {
+    // Queue a notice of the reader, or keep it while there is no room or the last answer waits.
+    pub(super) fn queue_notice(&mut self, scope: Scope, notice: &str) -> Outcome {
+        if self.announcement.refused.is_some() {
+            self.keep_unsaid_notice(scope, notice);
+            return Ok(());
+        }
         match self.voice.keep_going(notice) {
-            Err(ErrorEngineSpeech::QueueFull) => self.counters.rejections_queue += 1,
-            outcome => outcome?,
+            Err(ErrorEngineSpeech::QueueFull) => self.keep_unsaid_notice(scope, notice),
+            outcome => {
+                outcome?;
+                self.journal.note(0, notice);
+            }
         }
         Ok(())
     }

@@ -52,6 +52,13 @@ pub enum ReaderControlAction {
     ReloadPreferences,
 }
 
+impl ReaderControlAction {
+    // Tell whether nothing that comes later will be done.
+    const fn ends_the_reader(&self) -> bool {
+        matches!(self, Self::Quit | Self::ReloadPreferences)
+    }
+}
+
 // Hold each command until the caller's acknowledgement has left the socket queue.
 pub(super) struct ReaderControl {
     commands: Producer<ReaderControlAction>,
@@ -59,6 +66,8 @@ pub(super) struct ReaderControl {
     waiting: VecDeque<(usize, ReaderControlAction)>,
     /// Acknowledgements in the socket queue.
     queued: usize,
+    /// The reader has been told to end, so it will do nothing else.
+    ending: bool,
     reader_thread: Thread,
 }
 
@@ -69,6 +78,7 @@ impl ReaderControl {
             commands,
             waiting: VecDeque::with_capacity(CONTROL_CAPACITY),
             queued: 0,
+            ending: false,
             reader_thread,
         }
     }
@@ -106,7 +116,8 @@ impl MethodResponder for ReaderControl {
         };
         let (reply, action) = select_reply(call);
         let action = action.filter(|_| {
-            !self.commands.consumer_closed()
+            !self.ending
+                && !self.commands.consumer_closed()
                 && self.commands.occupancy() + self.waiting.len() < CONTROL_CAPACITY
         });
         let reply = match reply {
@@ -114,6 +125,9 @@ impl MethodResponder for ReaderControl {
             response => response,
         };
         let length = write_reply(output, serial, header.fixed.serial, sender, reply)?;
+        self.ending |= action
+            .as_ref()
+            .is_some_and(ReaderControlAction::ends_the_reader);
         // A caller that wants no answer gets none, so its command only waits for the others.
         let is_silent = header.fixed.option_flags.includes(Flags::WITHOUT_RESPONSE);
         self.queued += usize::from(!is_silent);
@@ -247,4 +261,50 @@ fn write_reply(
         ControlReply::Error(_) | ControlReply::Empty => {}
     }
     writer.complete().map(<[u8]>::len)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use concurrency::create_ring;
+
+    use super::*;
+
+    // Write a call without arguments, as the bus delivers it.
+    fn call(member: &str) -> Vec<u8> {
+        let path = b"/ar/blindtext/Reader";
+        let interface = ControlObject::Reader.interface();
+        let fields = DataFields {
+            sender: Some(StringValue::of_text(":1.5")),
+            ..DataFields::call_method(
+                Some(READER_NAME),
+                DirectoryPath::new_instance(path).unwrap(),
+                interface,
+                member,
+                MethodSignature::new_instance(b"").unwrap(),
+            )
+        };
+        let mut buffer = vec![0; 1024];
+        let message =
+            WriterMessage::call_method(&mut buffer, OrderBytes::Small, 9, &fields).unwrap();
+        message.complete().unwrap().to_vec()
+    }
+
+    // Nothing is accepted after an order that ends the reader, because nobody will do it.
+    #[test]
+    fn nothing_is_accepted_after_the_end() {
+        for first in ["Quit", "ReloadPreferences"] {
+            let (commands, _reader) = create_ring(CONTROL_CAPACITY).unwrap();
+            let mut control = ReaderControl::new(commands, std::thread::current());
+            let accepted = [first, "Quit", "ReloadPreferences"].map(|member| {
+                let bytes = call(member);
+                let message = MessageText::decode_message(&bytes).unwrap();
+                let mut output = [0; 1024];
+                let length = control.reply(&message, &mut output, 1).unwrap();
+                let answer = MessageText::decode_message(&output[..length]).unwrap();
+                answer.message_body().read_boolean().unwrap()
+            });
+            assert_eq!(accepted, [true, false, false]);
+        }
+    }
 }

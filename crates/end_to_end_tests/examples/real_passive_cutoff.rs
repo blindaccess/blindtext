@@ -6,6 +6,10 @@
 static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[path = "support/cancelled_voice.rs"]
+mod cancelled_voice;
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod linux {
     use application_layer::{AudioOutput, CutSpeech, SpeechEngine};
     use domain::PolicyCutoffKeyboard::{AnyKeystroke, OnlyControl};
@@ -82,10 +86,7 @@ mod linux {
                         .all(|demonstration| demonstration.to_bits() == 0),
                 "pasivo.audio_no_cortado",
             )?;
-            require(
-                self.engine.synthesize(&mut [0.0; 256])?.samples == 0,
-                "pasivo.voz_no_cancelada",
-            )
+            crate::cancelled_voice::check_cancelled(&mut self.engine)
         }
         fn policy(
             &mut self,

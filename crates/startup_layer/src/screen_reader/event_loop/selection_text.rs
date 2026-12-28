@@ -11,7 +11,9 @@ use infrastructure_atspi::service::{
 };
 use messages::selection_text::{write_fragments, write_selection_change, write_selection_document};
 
-use super::{CAPACITY_REFERENCE, ReaderLoop, reverberation::focus_allows_reading};
+use super::{
+    CAPACITY_REFERENCE, ReaderLoop, relations::Destination, reverberation::focus_allows_reading,
+};
 use crate::screen_reader::stages::Stage;
 
 mod completion;
@@ -51,12 +53,14 @@ pub(super) struct SelectionText {
     /// The focus has just been announced, so its selection is new for the user.
     new_focus: bool,
     /// A selection that came before the mirror knew the focus.
-    early: Option<Instant>,
+    early: Option<(Option<Destination>, Instant)>,
     /// A selection that this batch brought.
     in_batch: Option<Instant>,
     /// A selection whose cursor has not moved yet.
     before_cursor: Option<Instant>,
-    /// When to ask again after an empty range.
+    /// The application told a change that no answer has shown yet.
+    is_told: bool,
+    /// When to ask again after an answer without the change.
     again: Option<(Instant, Pending)>,
     request: RequestSelectionText,
     spoken_text: TextFixed<CAPACITY_FRAGMENT>,
@@ -84,6 +88,7 @@ impl SelectionText {
             early: None,
             in_batch: None,
             before_cursor: None,
+            is_told: false,
             again: None,
             request: RequestSelectionText::new_item(),
             spoken_text: TextFixed::new_item(),
@@ -120,7 +125,9 @@ impl ReaderLoop {
         };
         self.announcement.selection.in_batch = Some(hour);
         let Some(navigation_target) = focus else {
-            self.announcement.selection.early = Some(hour);
+            let last = self.selections_of_the_batch().last();
+            let last = last.map(|(owner, hour)| (Destination::desde(owner), hour));
+            self.announcement.selection.early = last;
             return;
         };
         self.announcement.selection.start_with_focus();
@@ -131,6 +138,7 @@ impl ReaderLoop {
             return;
         }
         if let Some(hour) = in_focus {
+            self.announcement.selection.is_told = true;
             self.request_selection_in_focus(hour);
         }
     }
@@ -175,22 +183,6 @@ impl ReaderLoop {
             }
         }
         (in_document, in_focus)
-    }
-
-    fn prepare_selection(&mut self, navigation_target: ObjectId) {
-        if self.announcement.selection.accessible_object != Some(navigation_target) {
-            let mirror = self.live.service_ref().mirror();
-            let document_value =
-                self.announcement
-                    .selection
-                    .document_value
-                    .filter(|active_state| {
-                        allows_document(mirror, navigation_target, active_state.accessible_object)
-                    });
-            self.discard_selection_text();
-            self.announcement.selection.accessible_object = Some(navigation_target);
-            self.announcement.selection.document_value = document_value;
-        }
     }
 
     fn request_selection_document(
@@ -292,17 +284,17 @@ impl ReaderLoop {
                 self.resolve_selection_document(pending, outcome)
             }
             StateSelectionText::Quantity(0) => {
-                self.resolve_selection(Disambiguation::NoSelection, pending.hour)
+                self.resolve_selection(Disambiguation::NoSelection, pending)
             }
             StateSelectionText::Quantity(1) => {
                 self.request_first_range(pending);
                 Ok(())
             }
             StateSelectionText::Quantity(quantity) => {
-                self.resolve_selection(Disambiguation::Various(quantity), pending.hour)
+                self.resolve_selection(Disambiguation::Various(quantity), pending)
             }
             StateSelectionText::ValueRange(range_extent) => {
-                self.resolve_selection(Disambiguation::ValueRange(range_extent), pending.hour)
+                self.resolve_selection(Disambiguation::ValueRange(range_extent), pending)
             }
             StateSelectionText::Content => self.say_selection_read(pending),
             StateSelectionText::Unsuccessful => self.failure_selection(pending),
@@ -349,6 +341,7 @@ impl ReaderLoop {
 
     // A field selects its text as it takes the focus: that goes after its name.
     fn say_selection(&mut self, hour: Instant, notice: Notice) -> Result<(), Box<dyn Error>> {
+        self.announcement.selection.is_told = false;
         let delivered_value = self.indicator.nanos_de(hour);
         if self.follows_last_answer(delivered_value) {
             self.write_selection(notice)?;

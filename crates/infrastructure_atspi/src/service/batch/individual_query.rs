@@ -9,7 +9,7 @@ use crate::batch::{ArgumentsBatch, Query};
 use crate::input_event::ReferenceObject;
 use crate::mirror::Question;
 use crate::service::{ErrorService, ServiceMirror, connections::DirectConnectionId};
-use crate::session::{BatchInFlight, RequestBatch};
+use crate::session::{BatchInFlight, ErrorSession, RequestBatch};
 
 use super::requests::session_for;
 
@@ -98,6 +98,17 @@ pub(super) fn method_of(search_query: Query) -> MethodIndividual<'static> {
     }
 }
 
+impl ErrorService {
+    /// Whether a question was not sent only because too many others wait for their answer.
+    #[must_use]
+    pub const fn lacks_room(&self) -> bool {
+        matches!(
+            self,
+            Self::Session(ErrorSession::WithoutResponse(EndRequest::Denied))
+        )
+    }
+}
+
 impl ServiceMirror {
     // Ask for something that the mirror will keep, so the events that come meanwhile are noted.
     pub(super) fn start_kept_individual(
@@ -170,9 +181,8 @@ impl ServiceMirror {
             return Err(crate::mirror::ErrorMirror::ApplicationUnknown.into());
         }
         let straight = self.id_direct(bus).filter(|_| !request.wide_reply);
-        let session = session_for(&mut self.bus, &mut self.direct_routes, straight).ok_or(
-            crate::session::ErrorSession::WithoutResponse(EndRequest::ClosedState),
-        )?;
+        let session = session_for(&mut self.bus, &mut self.direct_routes, straight)
+            .ok_or(ErrorSession::WithoutResponse(EndRequest::ClosedState))?;
         let requests = [RequestBatch {
             destination: Some(bus),
             file_path: accessible_object.file_path.as_bytes(),
@@ -182,7 +192,7 @@ impl ServiceMirror {
         }];
         session.open_batch(&mut request.batch, &requests, deadline)?;
         if request.batch.delivered_items() == 0 {
-            return Err(crate::session::ErrorSession::WithoutResponse(EndRequest::Denied).into());
+            return Err(ErrorSession::WithoutResponse(EndRequest::Denied).into());
         }
         request.straight = straight;
         request.upper_bound = Instant::now() + deadline;

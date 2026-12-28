@@ -34,12 +34,14 @@ el monitor del sumidero con este flujo. Ver docs/mediciones/2026-11-16-orca-foco
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import select
 import signal
 import subprocess
 import sys
 import time
+from array import array
 from collections import Counter
 
 FREQUENCY = 48000
@@ -47,6 +49,8 @@ CHANNELS = 2
 BYTES_PER_SAMPLE = 4  # f32
 BYTES_PER_FRAME = CHANNELS * BYTES_PER_SAMPLE
 NS_PER_SECOND = 1_000_000_000
+# The bytes of a sample of -0.0.
+NEGATIVE_ZERO = array("f", [-0.0]).tobytes()
 FRAME_IN_ZERO = b"\0" * BYTES_PER_FRAME
 
 
@@ -69,6 +73,16 @@ def blocks_of_reading(data: bytes, ns: int, size: int):
         places = first_and_last_with_signal(audio_chunk)
         if places is not None:
             yield origin + frames_ns(first_frame), len(audio_chunk) // BYTES_PER_FRAME, *places
+
+
+def without_negative_zeros(data: bytes) -> bytes:
+    """El cero negativo no suena, aunque tenga un bit. Lo que no es un número finito no es audio."""
+    samples = array("f", data)
+    if not math.isfinite(math.fsum(map(abs, samples))):
+        raise ValueError("la captura tiene muestras que no son finitas")
+    if NEGATIVE_ZERO not in data:
+        return data
+    return array("f", (sample or 0.0 for sample in samples)).tobytes()
 
 
 def first_and_last_with_signal(block_segment: bytes):
@@ -155,7 +169,7 @@ def main() -> int:
                 break
             data = remainder + data
             usable = len(data) - len(data) % BYTES_PER_FRAME
-            data, remainder = data[:usable], data[usable:]
+            data, remainder = without_negative_zeros(data[:usable]), data[usable:]
             pictures = len(data) // BYTES_PER_FRAME
             readings += 1
             frames_totals += pictures
@@ -180,6 +194,10 @@ def main() -> int:
             f"tamanos={dict(sizes)}\n"
         )
     if spans is not None:
+        # the sound that was there when the recording ended has a beginning
+        if state_segments["inicio"] is not None:
+            first, last = state_segments["inicio"], state_segments["fin"]
+            spans.write(f"tramo ns_inicio={first} ns_fin={last} incompleto=1\n")
         spans.close()
     if raw_bytes is not None:
         raw_bytes.close()

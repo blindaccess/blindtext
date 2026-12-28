@@ -1,7 +1,7 @@
 #!/bin/sh
 # double-tap and repeat test in kwin, with private bus and socket; does not touch host input.
 set -u
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 . "$directory_script/lib/session-isolated.sh"
 binary=
 output_result=
@@ -89,6 +89,7 @@ cc -std=c11 -Wall -Wextra -Werror -I"$XDG_RUNTIME_DIR" "$directory_script/suppor
 KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 setpriv --no-new-privs kwin_wayland --virtual --width 1024 --height 768 --socket blindtext-kwin >"$XDG_RUNTIME_DIR/kwin.log" 2>&1 &
 BLINDTEXT_KWIN_PID=$!
 export BLINDTEXT_KWIN_PID
+# shellcheck disable=SC2329 # the trap calls it
 clear_kwin() {
   kill "$BLINDTEXT_KWIN_PID" 2>/dev/null || true
   rounds=0

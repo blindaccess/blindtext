@@ -1,6 +1,7 @@
 address-bar-firefox|reader/check-address-bar.sh|firefox insert
 mail-plain|mail/test-mail.sh|insert @READER@ /usr/bin/thunderbird plain
 mail-html|mail/test-mail.sh|insert @READER@ /usr/bin/thunderbird html
+mail-selection|mail/test-mail.sh|insert @READER@ /usr/bin/thunderbird selection
 mail-spelling|mail/test-mail.sh|insert @READER@ /usr/bin/thunderbird spelling
 web-lines-firefox|web-lines/test-web-document-lines.sh|insert firefox lines
 web-lines-chromium|web-lines/test-web-document-lines.sh|insert chromium lines
@@ -34,7 +35,8 @@ selection-changed|selection/test-selection-changed.sh|insert
 ancestor-focus|gtk-focus/test-ancestor-focus.sh|insert
 information-bar|information-bar/test-information-bar.sh|insert
 popup|gtk-popup/test-popup.sh|insert
-password-cell|cell-password/capture.sh|insert
+writer-paragraphs|writer-paragraphs/test-writer-paragraphs.sh|insert
+writer-tab|writer-tables/capture-tab.sh|insert
 password|password/capture.sh|insert
 address-bar-chromium|reader/check-address-bar.sh|chromium insert
 page-reading-firefox|reader/check-page-reading.sh|firefox
@@ -56,3 +58,5 @@ growing-text-chromium|reader/check-growing-text.sh|chromium insert
 alerts-firefox|alerts/check-alerts.sh|insert firefox
 alerts-chromium|alerts/check-alerts.sh|caps chromium
 pause-note|reader/check-pause.sh|chromium insert "" ff50 ff63+ff54 = ffe3 = = ffe3 = = = = = = = = = =
+tabs-firefox|reader/check-address-bar.sh|firefox insert "" ffe3+6c ffe3+74 ffe3+74 ffe3+ff09 ffe3+ff09 ffe3+ff09 ffe3+74
+tabs-chromium|reader/check-address-bar.sh|chromium insert "" ffe3+6c ffe3+74 ffe3+74 ffe3+ff09 ffe3+ff09 ffe3+ff09 ffe3+74

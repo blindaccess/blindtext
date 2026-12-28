@@ -21,6 +21,8 @@ enum Step {
     Silenced,
     Waiting,
     PressedAgain,
+    /// The first phrase waits for room in the voice, and the rest goes after it.
+    Following,
 }
 
 impl Step {
@@ -29,6 +31,7 @@ impl Step {
         match (self, pressed) {
             (Self::Silenced, false) => Self::Waiting,
             (Self::Waiting, true) => Self::PressedAgain,
+            (Self::Following, true) => Self::Silenced,
             (step, _) => step,
         }
     }
@@ -140,16 +143,33 @@ impl ReaderLoop {
         let Some(held) = self.commands.held.take() else {
             return Ok(());
         };
-        let mut phrases = held.phrases.iter();
+        let mut phrases = held.phrases.into_iter();
         if let Some(first) = phrases.next() {
             self.phrase.clear();
-            let _ = self.phrase.write_str(first);
+            let _ = self.phrase.write_str(&first);
             self.commands.cause = self.origin_state.of_source(self.indicator.now_ns());
             self.say_response_command(self.commands.cause)?;
         }
-        for phrase in phrases {
+        self.commands.held = Some(HeldSpeech {
+            phrases: phrases.collect(),
+            step: Step::Following,
+            ..held
+        });
+        self.follow_resumed_speech()
+    }
+
+    // Say the rest once the voice has taken the first phrase, or something newer replaced it.
+    pub(in super::super) fn follow_resumed_speech(&mut self) -> Result<(), Box<dyn Error>> {
+        let is_next = |held: &mut HeldSpeech| held.step == Step::Following;
+        if self.announcement.refused.is_some() {
+            return Ok(());
+        }
+        let Some(held) = self.commands.held.take_if(is_next) else {
+            return Ok(());
+        };
+        for phrase in held.phrases {
             // what does not fit in the voice waits for its turn
-            self.speak_in(Scope::Anywhere, phrase, ClassAnnouncement::Notification)?;
+            self.speak_in(Scope::Anywhere, &phrase, ClassAnnouncement::Notification)?;
         }
         match held.reading {
             Reading::None => {}
@@ -184,6 +204,9 @@ mod test_suite {
             step = step.after(pressed);
             assert_eq!(step, expected);
         }
+        // while the rest waits for the first phrase, a release changes nothing and a press silences
+        assert_eq!(Step::Following.after(false), Step::Following);
+        assert_eq!(Step::Following.after(true), Step::Silenced);
     }
 
     // A reading gives its lines again, and what somebody else said is kept.

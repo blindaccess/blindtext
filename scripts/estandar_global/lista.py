@@ -2,9 +2,24 @@
 """Operaciones explícitas del trinquete: congelar, achicar o aceptar una excepción."""
 import argparse
 import sys
-from comun import (CONFIGURACION, LISTA, PROTOCOLO, REGLAS, Salteada, analizar, cargar, clave,
-                   fuentes_actuales, fuentes_head, git, guardar, migration_subject_aliases,
-                   pair_with_frozen, raiz_repositorio)
+
+from comun import (
+    CONFIGURACION,
+    LISTA,
+    PROTOCOLO,
+    REGLAS,
+    Salteada,
+    analizar,
+    cargar,
+    clave,
+    fuentes_actuales,
+    fuentes_head,
+    git,
+    guardar,
+    migration_subject_aliases,
+    pair_with_frozen,
+    raiz_repositorio,
+)
 
 
 def congelar(raiz):

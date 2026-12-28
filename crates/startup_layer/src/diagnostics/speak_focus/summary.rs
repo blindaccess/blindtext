@@ -199,7 +199,7 @@ fn print_reservations(output_result: &mut Output<'_>, counters: &Counters) -> io
 }
 
 /// the run's counters printed in the closing line.
-fn fields_end(counters: &Counters) -> [(&'static str, u64); 23] {
+fn fields_end(counters: &Counters) -> [(&'static str, u64); 24] {
     [
         ("focos", u64::from(counters.focuses)),
         ("reemplazados", u64::from(counters.replaced)),
@@ -227,6 +227,7 @@ fn fields_end(counters: &Counters) -> [(&'static str, u64); 23] {
         ("cortes_tecla", u64::from(counters.cuts_key)),
         ("cortes_fallidos", u64::from(counters.cuts_failed)),
         ("textos_cortados", u64::from(counters.texts_cut)),
+        ("textos_fallidos", u64::from(counters.texts_failed)),
         ("entrada_fallida", u64::from(counters.input_failed)),
         ("entrada_fin", u64::from(counters.input_end)),
         ("ecos_dichos", u64::from(counters.echoes_sayings)),

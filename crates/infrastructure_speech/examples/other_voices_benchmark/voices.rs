@@ -1,7 +1,6 @@
 //! Run the graphs of each voice.
 
 use std::error::Error;
-use std::fs;
 use std::num::NonZeroU8;
 use std::path::Path;
 
@@ -231,14 +230,14 @@ fn tokens(path: &Path) -> Outcome<Vec<i64>> {
 }
 
 fn integers(path: &Path) -> Outcome<Vec<i64>> {
-    let bytes = fs::read(path)?;
+    let bytes = super::regular_file::read(path)?;
     let (values, rest) = bytes.as_chunks::<8>();
     whole(rest)?;
     Ok(values.iter().copied().map(i64::from_le_bytes).collect())
 }
 
 fn reals(path: &Path) -> Outcome<Vec<f32>> {
-    let bytes = fs::read(path)?;
+    let bytes = super::regular_file::read(path)?;
     let (values, rest) = bytes.as_chunks::<4>();
     whole(rest)?;
     Ok(values.iter().copied().map(f32::from_le_bytes).collect())

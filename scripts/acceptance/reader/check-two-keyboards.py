@@ -9,13 +9,13 @@ and goes to the terminal 3 and back. At the end it leaves the machine on the ter
 import fcntl
 import glob
 import os
-from pathlib import Path
 import pwd
 import shutil
 import struct
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 USER, UNIT, HOME_TERMINAL, OTHER_TERMINAL = "blindtext", f"two-keyboards-{os.getpid()}", 2, 3
 PROMPTS = [f"{name}@tty{HOME_TERMINAL}.service" for name in ("getty", "autovt")]
@@ -23,7 +23,7 @@ WINDOW = Path(__file__).resolve().parents[1] / "compositors/key-window.py"
 EV_SYN, EV_KEY = 0, 1
 CTRL, SHIFT, INSERT = 29, 42, 110
 LETTERS = {"a": 30, "s": 31, "d": 32, "t": 20, "x": 45, "y": 21}
-VT_ACTIVATE, VT_WAITACTIVE, EVIOCGRAB = 0x5606, 0x5607, 0x40044590
+VT_ACTIVATE, EVIOCGRAB = 0x5606, 0x40044590
 
 
 def request(number, size=4):
@@ -90,10 +90,18 @@ def wait_for(condition, seconds, what):
         time.sleep(0.05)
 
 
+# Go to a terminal. It is asked again, because a session that ends may lose the first time.
 def show_terminal(number):
-    with open("/dev/tty0", "wb", buffering=0) as terminal:
+    active = Path("/sys/class/tty/tty0/active")
+
+    def is_shown() -> bool:
+        if active.read_text(encoding="ascii").strip() == f"tty{number}":
+            return True
         fcntl.ioctl(terminal, VT_ACTIVATE, number)
-        fcntl.ioctl(terminal, VT_WAITACTIVE, number)
+        return False
+
+    with open("/dev/tty0", "wb", buffering=0) as terminal:
+        wait_for(is_shown, 10, f"the terminal {number}")
 
 
 GRANTED = []
@@ -129,6 +137,22 @@ def sessions_there():
     return [line.split()[0] for line in sessions.stdout.splitlines() if f"tty{HOME_TERMINAL}" in line.split()]
 
 
+# Remember the session that our unit opened, by the process that leads it.
+def remember_session() -> None:
+    def leads(session: str) -> bool:
+        shown = subprocess.run(["loginctl", "show-session", session, "-p", "Leader", "--value"],
+                               check=False, capture_output=True, text=True)
+        unit = subprocess.run(["systemctl", "show", UNIT, "-p", "MainPID", "--value"], check=False,
+                              capture_output=True, text=True)
+        return shown.stdout.strip() not in ("", "0") and shown.stdout == unit.stdout
+
+    def is_there() -> bool:
+        SESSIONS[:] = [session for session in sessions_there() if leads(session)]
+        return bool(SESSIONS)
+
+    wait_for(is_there, 10, "the session of the test")
+
+
 # Never take a terminal or a unit that somebody else uses.
 def refuse_busy_terminal():
     is_active = subprocess.run(["systemctl", "is-active", "--quiet", UNIT], check=False).returncode == 0
@@ -161,10 +185,11 @@ exec dbus-run-session -- sway --config {config} >{output}/sway.log 2>&1
                     "-p", f"TTYPath={terminal}", "-p", "StandardInput=tty", "-p", "TTYReset=yes",
                     "-E", "XDG_SEAT=seat0", "-E", f"XDG_VTNR={HOME_TERMINAL}",
                     "-E", "XDG_SESSION_TYPE=wayland", "-E", "XDG_SESSION_CLASS=user", str(session)], check=True)
+    remember_session()
     show_terminal(HOME_TERMINAL)
 
 
-OPENED, MASKED = [], []
+OPENED, MASKED, SESSIONS = [], [], []
 
 
 # Keep the login prompts away from the terminal, and remember the ones that were not masked before.
@@ -184,16 +209,35 @@ def own_copy(reader, output):
 # End the session of the user, whose programs outlive the unit that started it. Before it was opened
 # there is only the access to take back.
 def close_session():
-    if not OPENED:
-        take_back_permissions()
-        return
+    steps = [take_back_permissions]
+    if OPENED:
+        steps = [stop_session, unmask_prompts, lambda: show_terminal(1), take_back_permissions]
+    do_all(steps)
+
+
+# Take every step although another one fails, and tell what failed.
+def do_all(steps: list) -> None:
+    failed = []
+    for step in steps:
+        try:
+            step()
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - the other steps must run
+            failed.append(str(error))
+    if failed:
+        raise SystemExit("; ".join(failed))
+
+
+# Only the session of our unit ends, because somebody else may be on that terminal by now.
+def stop_session() -> None:
     subprocess.run(["systemctl", "stop", UNIT], check=False, stderr=subprocess.DEVNULL)
-    for session in sessions_there():
-        subprocess.run(["systemctl", "kill", "-s", "KILL", f"session-{session}.scope"], check=False)
+    for session in SESSIONS:
+        subprocess.run(["systemctl", "kill", "-s", "KILL", f"session-{session}.scope"], check=False,
+                       stderr=subprocess.DEVNULL)
+
+
+def unmask_prompts() -> None:
     if MASKED:
         subprocess.run(["systemctl", "unmask", "--quiet", "--runtime", *MASKED], check=False)
-    show_terminal(1)
-    take_back_permissions()
 
 
 def main():

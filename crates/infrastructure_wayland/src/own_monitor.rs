@@ -45,6 +45,8 @@ pub enum ErrorOwnMonitor {
     Layout(#[from] ErrorXkb),
     #[error("own_monitor.name_taken")]
     NameTaken,
+    #[error("own_monitor.rule_refused")]
+    RuleRefused,
     #[error("own_monitor.bus_closed")]
     BusClosed,
     #[error("own_monitor.reader_too_slow")]
@@ -95,7 +97,10 @@ impl<'a> OwnMonitor<'a> {
         limit: Instant,
     ) -> Result<Self, ErrorOwnMonitor> {
         let mut display = Display::open(limit)?;
-        let layout = Layout::new(display.take_layout().unwrap_or_default(), locks)?;
+        let mut layout = Layout::new(display.take_layout().unwrap_or_default(), locks)?;
+        if let Some(group) = display.take_group() {
+            let _ = layout.follow_group(group);
+        }
         let mut monitor = Self {
             bus: Bus::open(address, storage)?,
             display,
@@ -155,6 +160,9 @@ impl<'a> OwnMonitor<'a> {
         if let Some(text) = self.display.take_layout() {
             let _ = self.layout.replace(text);
         }
+        if let Some(group) = self.display.take_group() {
+            let _ = self.layout.follow_group(group);
+        }
         Ok(())
     }
 
@@ -178,6 +186,9 @@ impl<'a> OwnMonitor<'a> {
             }
             return Ok(false);
         }
+        if self.lets_pass(physical) {
+            return Ok(true);
+        }
         let verdict = self.grabs.classify(key, self.display.delay());
         if verdict.notified {
             self.bus.send_key(key, found)?;
@@ -188,6 +199,15 @@ impl<'a> OwnMonitor<'a> {
             self.layout.apply(physical.code, physical.pressed);
         }
         Ok(!verdict.taken)
+    }
+
+    // Let a new key pass unread: until the layout of a new keyboard comes nobody knows its meaning.
+    fn lets_pass(&mut self, physical: PhysicalKey) -> bool {
+        let is_unknown = physical.pressed && !self.display.has_keyboard();
+        if is_unknown {
+            self.layout.apply(physical.code, true);
+        }
+        is_unknown
     }
 
     /// The locks that the applications see.

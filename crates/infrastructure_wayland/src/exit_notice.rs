@@ -33,9 +33,14 @@ impl NoticeOutput {
 
     /// Signals the always-on descriptor and also wakes the registered thread, if there is one.
     pub(crate) fn wake(&self) -> io::Result<()> {
+        self.wake_with(Thread::unpark)
+    }
+
+    // Signal the descriptor, and wake the registered thread in the given way.
+    fn wake_with(&self, unpark: impl FnOnce(&Thread)) -> io::Result<()> {
         self.alarm.wake().map_err(io::Error::from)?;
         if let Some(threadlet) = self.consumer.get() {
-            threadlet.unpark();
+            unpark(threadlet);
         }
         Ok(())
     }
@@ -56,20 +61,19 @@ impl AsFd for NoticeOutput {
 #[allow(clippy::unwrap_used)]
 mod test_suite {
     use std::thread;
-    use std::time::{Duration, Instant};
 
     use super::*;
 
+    // Each notice signals the descriptor and wakes the registered thread, and no other one.
     #[test]
     fn notice_wakes_registered_thread_from_wait() {
         let notice = NoticeOutput::new_item().unwrap();
+        let mut woken = Vec::new();
+        notice.wake_with(|thread| woken.push(thread.id())).unwrap();
+        assert!(notice.consume().unwrap() && woken.is_empty());
         notice.register_consumer(thread::current());
-        notice.wake().unwrap();
-        let beginning = Instant::now();
-        thread::park_timeout(Duration::from_secs(2));
-        assert!(
-            beginning.elapsed() < Duration::from_secs(1),
-            "el aviso no despertó al hilo registrado"
-        );
+        notice.wake_with(|thread| woken.push(thread.id())).unwrap();
+        assert!(notice.consume().unwrap());
+        assert_eq!(woken, [thread::current().id()]);
     }
 }

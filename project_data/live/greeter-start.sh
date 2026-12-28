@@ -29,7 +29,7 @@ stop_reader() {
 trap stop_reader HUP INT TERM
 
 # Keep one direct reader until the session disables it or it fails.
-directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
 "$directory/blindtext" --compatibilidad orca &
 reader_pid=$!
 if wait "$reader_pid"; then

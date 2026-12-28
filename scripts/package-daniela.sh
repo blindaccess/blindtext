@@ -11,7 +11,7 @@
 # default ~/.local/share/blindtext/voces/es_AR-daniela-high. --salida, by default ~/paquetes.
 # --flat-decoder uses a decoder as it is instead of converting the one of --voz.
 set -u
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 2
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd) || exit 2
 ort="$HOME/ort-1.31.1"
 voice="$HOME/.local/share/blindtext/voces/es_AR-daniela-high"
 output_result="$HOME/paquetes"

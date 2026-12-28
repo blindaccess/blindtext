@@ -65,6 +65,12 @@ pub fn write_character_in(
     }
 }
 
+/// The name of a character that has no sign nor sound, such as Escape inside a text.
+#[must_use]
+pub const fn control_character(language: SessionLanguage) -> &'static str {
+    language.text("carácter de control", "control character")
+}
+
 /// The character that stands for an object inside a text.
 pub(crate) const OBJECT: char = '\u{fffc}';
 

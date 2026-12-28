@@ -1,16 +1,17 @@
 #!/usr/bin/python3
 """Enlaza un único stream propio en el grafo privado y conserva dos series completas."""
 from __future__ import annotations
+
 import dataclasses
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
-from first_pcm import analyze_preparation
+from first_pcm import analyze_preparation, read_from
 
 
 @dataclass(frozen=True)
@@ -159,6 +160,8 @@ def sequence_set(binary, destination, item_index):
             duration_ns = analyze_preparation(
                 (destination / f"serie-{item_index}.log").read_text(encoding="utf-8")
             )
+            # a series counts once its orders are there, and not because the probe ended well
+            records = read_from(csv)
             (destination / f"preparacion-{item_index}.json").write_text(
                 json.dumps(
                     {
@@ -174,6 +177,7 @@ def sequence_set(binary, destination, item_index):
             (destination / f"grafo-{item_index}.json").write_text(
                 json.dumps(dataclasses.asdict(selection), indent=2) + "\n"
             )
+            return records[0].frequency_hz
         finally:
             if child.poll() is None:
                 child.terminate()
@@ -191,8 +195,9 @@ def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     destination = Path(sys.argv[2])
     destination.mkdir()
-    for item_index in (1, 2):
-        sequence_set(binary, destination, item_index)
+    frequencies = {sequence_set(binary, destination, item_index) for item_index in (1, 2)}
+    if len(frequencies) != 1:
+        raise RuntimeError("las dos series tienen frecuencias distintas")
     print("dos series completas de primer PCM, con enlaces activos y cierre de cada stream")
 
 

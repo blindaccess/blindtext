@@ -4,10 +4,10 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tarfile
+from pathlib import Path, PurePosixPath
 
 PROTOCOLO = 1
 LISTA = Path('docs/estandar/congelado.json')

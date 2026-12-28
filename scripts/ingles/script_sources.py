@@ -4,7 +4,6 @@ from pathlib import Path
 
 from inventory import identifier_spans, parser, tracked_sources, walk
 
-
 REFLECTION = {b'getattr', b'hasattr', b'setattr', b'delattr'}
 PATCHERS = {b'patch', b'mock.patch', b'unittest.mock.patch'}
 PATCH_OBJECTS = {b'patch.object', b'mock.patch.object', b'unittest.mock.patch.object'}

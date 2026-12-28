@@ -4,7 +4,6 @@ from pathlib import Path
 
 from inventory import parser, walk
 
-
 CONTRACTS = Path(__file__).with_name('cli-contracts.csv')
 CLI_SOURCES = (
     Path('crates/startup_layer/src/orden.rs'),

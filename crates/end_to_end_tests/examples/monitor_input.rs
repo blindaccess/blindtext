@@ -11,6 +11,10 @@ mod keyboard_common;
 mod protocol_cutoff;
 
 #[cfg(target_os = "linux")]
+#[path = "support/cancelled_voice.rs"]
+mod cancelled_voice;
+
+#[cfg(target_os = "linux")]
 #[global_allocator]
 static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
@@ -233,10 +237,7 @@ mod linux {
             {
                 return Err(keyboard_common::failure("entrada.pcm_no_descartado").into());
             }
-            let mut voice = [0.0; 256];
-            if self.engine.synthesize(&mut voice)?.samples != 0 {
-                return Err(keyboard_common::failure("entrada.voz_no_cancelada").into());
-            }
+            crate::cancelled_voice::check_cancelled(&mut self.engine)?;
             self.effect_verified = true;
             Ok(())
         }

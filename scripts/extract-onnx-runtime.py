@@ -10,7 +10,6 @@ from pathlib import Path
 from lib.pinned_wheel import ErrorWheel, IdentityWheel, prepare_wheel
 from lib.verified_copy import ErrorFileVerified
 
-
 VERSION = "1.31.1"
 WHEELS = {
     f"onnxruntime-{VERSION}-cp313-cp313-manylinux_2_28_aarch64.whl": IdentityWheel(

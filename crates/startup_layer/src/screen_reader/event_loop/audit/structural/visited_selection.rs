@@ -66,12 +66,11 @@ impl ReaderLoop {
             .advance_visited_link(&mut selection.request)
         {
             selection.pending = None;
-            self.write_structural_selection(
-                pending.link,
-                pending.position,
-                pending.cause,
-                visited,
-            )?;
+            // a page that has changed may have other links before this one
+            let position = pending
+                .position
+                .filter(|_| self.is_structural_list_current());
+            self.write_structural_selection(pending.link, position, pending.cause, visited)?;
         }
         Ok(())
     }

@@ -14,7 +14,7 @@ esac
   printf 'error: el binario de prueba no es ejecutable\n' >&2
   exit 2
 }
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 name_prefix=${BLINDTEXT_PIPEWIRE_PREFIX:-$HOME/.local/opt/blindtext-pipewire-1.6.11}
 [ -d "$name_prefix/lib/spa-0.2" ] && [ -f "$name_prefix/share/pipewire/pipewire.conf" ] || {
   printf 'error: falta prefijo privado pipewire 1.6.11\n' >&2

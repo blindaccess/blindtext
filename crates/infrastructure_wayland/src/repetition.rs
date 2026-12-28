@@ -6,6 +6,8 @@ use thiserror::Error;
 
 use crate::keyboard::EventKeyboard;
 use crate::modifiers::{AssignmentModifier, ErrorModifiersVirtual, ModifiersVirtual};
+#[cfg(target_os = "linux")]
+use crate::reader_grabs::every_reader_key;
 
 const MAXIMUM_KEYS: usize = 32;
 
@@ -52,13 +54,35 @@ pub enum ErrorRepetition {
 struct Pressure {
     source_code: u16,
     local: bool,
+    /// When the key was pressed.
+    since: Instant,
+}
+
+impl Pressure {
+    const fn new(source_code: u16, local: bool, since: Instant) -> Self {
+        Self {
+            source_code,
+            local,
+            since,
+        }
+    }
+
+    // Tell whether the release of a key that the reader repeats must have been lost.
+    fn is_overdue(&self, now: Instant) -> bool {
+        self.local && now.saturating_duration_since(self.since) >= LONGEST_REPETITION
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 struct RepetitionActive {
     input_event: EventKeyboard,
     expiry: Instant,
+    /// When the key was pressed.
+    since: Instant,
 }
+
+/// Nobody holds a key so long: its release is lost, and each repetition would cut the voice.
+const LONGEST_REPETITION: Duration = Duration::from_secs(20);
 
 /// Keeps up to 32 configured presses and a single active repetition. Any event from another key
 /// cancels that repetition until a new physical press.
@@ -125,6 +149,18 @@ impl Repeater {
         })
     }
 
+    /// The same with the reader keys of both lists of the compositor.
+    /// # Errors
+    /// Those of `prepare`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn prepare_every(
+        modifiers: &[u32],
+        keystrokes: &[(u32, u32)],
+        configuration: ConfigurationRepetition<'_>,
+    ) -> Result<Self, ErrorRepetition> {
+        Self::prepare(&every_reader_key(modifiers, keystrokes), configuration)
+    }
+
     /// Processes after the physical cut; false omits only a native press already handled.
     /// Duplicates keep the delay and never re-arm a repetition cancelled by another key. Releases
     /// are paired by code even if the keysym changes.
@@ -148,13 +184,12 @@ impl Repeater {
         if input_event.source_code == 0 && (is_modifier || self.is_listed(input_event.symbol)) {
             return Err(ErrorRepetition::CodeAbsent);
         }
+        self.drop_overdue(currently);
         let item_index = self.presses.iter().position(|pressure| {
             pressure.is_some_and(|pressure| pressure.source_code == input_event.source_code)
         });
         if input_event.released_resource {
-            if let Some(item_index) = item_index {
-                self.presses[item_index] = None;
-            }
+            self.forget_press(input_event.source_code);
             return Ok(true);
         }
         if let Some(item_index) = item_index {
@@ -168,6 +203,7 @@ impl Repeater {
             Some(RepetitionActive {
                 input_event,
                 expiry: add_timeout(currently, self.wait_delay)?,
+                since: currently,
             })
         } else {
             None
@@ -177,10 +213,7 @@ impl Repeater {
                 greatest: MAXIMUM_KEYS,
             });
         };
-        *pressure = Some(Pressure {
-            source_code: input_event.source_code,
-            local,
-        });
+        *pressure = Some(Pressure::new(input_event.source_code, local, currently));
         self.active = active;
         Ok(true)
     }
@@ -239,11 +272,31 @@ impl Repeater {
         if currently < active.expiry {
             return Ok(None);
         }
+        if currently.saturating_duration_since(active.since) >= LONGEST_REPETITION {
+            self.forget_press(active.input_event.source_code);
+            return Ok(None);
+        }
         self.active = Some(RepetitionActive {
             input_event: active.input_event,
             expiry: add_timeout(currently, self.interval)?,
+            since: active.since,
         });
         Ok(Some(active.input_event))
+    }
+
+    // Take as released the keys whose release was lost, also when they no longer repeat.
+    fn drop_overdue(&mut self, now: Instant) {
+        for pressure in &mut self.presses {
+            pressure.take_if(|pressure| pressure.is_overdue(now));
+        }
+    }
+
+    // Take a key as released, so that its next press counts as a new one.
+    fn forget_press(&mut self, source_code: u16) {
+        self.active = None;
+        for pressure in &mut self.presses {
+            pressure.take_if(|pressure| pressure.source_code == source_code);
+        }
     }
 }
 
@@ -419,6 +472,35 @@ mod test_suite {
         assert_eq!(repeater.reiterate(expiry.unwrap()), Ok(Some(key_button)));
     }
 
+    // An arrow whose release was lost would cut the voice for ever.
+    #[test]
+    fn a_key_without_release_ends_by_itself() {
+        let mut repeater = prepare();
+        let start = Instant::now();
+        let letter = input_event(97, 30, false);
+        repeater
+            .execute_processing(input_event(INSERT, 118, false), start)
+            .unwrap();
+        repeater.execute_processing(letter, start).unwrap();
+        let end = start + LONGEST_REPETITION;
+        assert_eq!(repeater.reiterate(end), Ok(None));
+        assert!(repeater.next_expiration().is_none());
+        // the next press is a new one
+        assert_eq!(repeater.execute_processing(letter, end), Ok(true));
+        let again = repeater.next_expiration().unwrap();
+        assert_eq!(repeater.reiterate(again), Ok(Some(letter)));
+        // also when the reader key was released before, which ends the repetition
+        repeater
+            .execute_processing(input_event(INSERT, 118, true), again)
+            .unwrap();
+        let later = end + LONGEST_REPETITION;
+        repeater
+            .execute_processing(input_event(INSERT, 118, false), later)
+            .unwrap();
+        assert_eq!(repeater.execute_processing(letter, later), Ok(true));
+        assert!(repeater.next_expiration().is_some());
+    }
+
     #[test]
     fn delay_fires_once_from_now_without_bursting() {
         let mut repeater = prepare();
@@ -429,7 +511,7 @@ mod test_suite {
         repeater
             .execute_processing(input_event(97, 30, false), startup_state)
             .unwrap();
-        let late = startup_state + Duration::from_secs(20);
+        let late = startup_state + Duration::from_secs(19);
         assert_eq!(
             repeater.reiterate(late),
             Ok(Some(input_event(97, 30, false)))

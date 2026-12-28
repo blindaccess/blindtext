@@ -64,6 +64,11 @@ impl<const N: usize> TextFixed<N> {
         self.trimmed
     }
 
+    /// Note that some of the text is missing, as when it comes from another one that was cut.
+    pub const fn note_missing(&mut self) {
+        self.trimmed = true;
+    }
+
     /// Take out the last word of a text that did not fit, unless it is the only one. More can be
     /// written after it.
     pub fn drop_cut_word(&mut self) {

@@ -16,8 +16,8 @@ pub struct ConfigurationEspeak {
     /// delivers about 39 ms of silence before the first consonant); the rest of the audio, interior
     /// zeros included, stays intact. See `RecorteSilencioInicial`.
     pub trim_silence_initial: bool,
-    /// In the voice thread, omits the exactly-zero samples at the end of each synthesis (eSpeak
-    /// delivers about 301 ms) and keeps only the minimum pause `pausa_final`; the signal is not
+    /// In the voice thread, omits the exactly-zero samples at the end of each synthesis
+    /// and keeps only the minimum pause `pausa_final`; the signal is not
     /// touched. See `RecorteSilencioFinal`.
     pub trim_silence_final: bool,
     /// Minimum silent pause kept at the end of each synthesis.

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Start the modal fixture with the requested browser and reader key.
 code=$(cd "$1" && pwd)

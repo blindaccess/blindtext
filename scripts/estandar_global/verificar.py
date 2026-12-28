@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 """Verifica sin modificar la lista: códigos 0 aprobada, 1 fallida, 2 salteada."""
 import argparse
-import json
 import sys
-from comun import (Salteada, analizar, cargar, comparar, fuentes_actuales, imprimir,
-                   migration_subject_aliases, raiz_repositorio)
+
+from comun import (
+    Salteada,
+    analizar,
+    cargar,
+    comparar,
+    fuentes_actuales,
+    imprimir,
+    migration_subject_aliases,
+    raiz_repositorio,
+)
 
 
 def ejecutar(argumentos):

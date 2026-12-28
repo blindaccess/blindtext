@@ -15,7 +15,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 . "$directory_script/lib/session-isolated.sh"
 
 scenario=suelta
@@ -153,6 +153,7 @@ case "$scenario" in
     sleep 5
     kill -0 "$screen_reader" 2>/dev/null || { echo "error: el lector murió antes de tiempo" >&2; exit 1; }
     echo "blindtext corriendo: $(account_owner)" | tee -a "$registration"
+    released_ns=$(python3 -c 'import time; print(time.monotonic_ns())')
     kill -TERM "$owner_pid" 2>/dev/null
     wait "$owner_pid" 2>/dev/null
     sleep 5
@@ -160,9 +161,15 @@ case "$scenario" in
     echo "tras soltar: $tras" | tee -a "$registration"
     case_reader=$(kill -0 "$screen_reader" 2>/dev/null && echo vivo || echo muerto)
     echo "lector: $case_reader" | tee -a "$registration"
-    # The new owner must be a bus connection, not the stand-in process (which is gone).
-    case "$tras" in
-      "(':"*) outcome=ok ;;
+    # The new owner is this reader, and it says so: a silent one would leave the user without help.
+    owner=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+      --method org.freedesktop.DBus.GetConnectionUnixProcessID org.gnome.Orca.KeyboardMonitor 2>/dev/null |
+      grep -oE '[0-9]+,' | tr -d ,)
+    greeted=$(python3 "$directory_script/correlate-phrase.py" "$output_result.pcm" "Lector activo." \
+      --desde-ns "$released_ns" --hasta-ns "$(python3 -c 'import time; print(time.monotonic_ns())')" --umbral 0.4)
+    echo "dueño: $owner de $screen_reader; saludo: $greeted" | tee -a "$registration"
+    case "$greeted" in
+      inicio_ns=*) [ "$owner" = "$screen_reader" ] && [ "$case_reader" = vivo ] && outcome=ok ;;
     esac
     ;;
   orca-aparece)

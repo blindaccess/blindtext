@@ -42,7 +42,7 @@ mod linux {
             "botón excluido, otro teclado conservado al retirar uno, acceso sin captura y cierre sin fuga de FD comprobados"
         );
         println!(
-            "solo uinput propios; no activa captura, no emite teclas, no acredita hotplug productivo del lector ni latencia"
+            "solo uinput propios; el monitor no activa captura y el control la toma un instante en su propio teclado; no emite teclas, no acredita hotplug productivo del lector ni latencia"
         );
         Ok(())
     }

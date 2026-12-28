@@ -1,19 +1,18 @@
 """Install a qualified Daniela voice and save its preference."""
 
 import argparse
-from contextlib import ExitStack
 import fcntl
 import os
-from pathlib import Path
 import shutil
 import stat
 import subprocess
-from tempfile import TemporaryDirectory
 import tomllib
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 from piper_profile_metadata import CPU_THREADS, VOICE_NAME, file_identity, machine_identity
-
 
 VOICE_CHECK = "blindtext-voice-check.service"
 

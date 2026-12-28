@@ -40,6 +40,10 @@ pub(in super::super) enum Scope {
     Window(ObjectId),
     /// The switcher of the desktop, while it is open.
     Switcher,
+    /// A notice of the reader about itself, which is said only once. No key silences it.
+    Reader,
+    /// That the shortcuts do not work, until the keyboard comes back.
+    Keyboard,
 }
 
 /// Where the user is now.
@@ -56,6 +60,11 @@ impl Scope {
         sender.hash(&mut hasher);
         Self::Application(hasher.finish())
     }
+
+    // Tell whether the notice still matters after another key.
+    const fn outlives_a_key(self) -> bool {
+        matches!(self, Self::Reader | Self::Keyboard)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +75,13 @@ struct Unsaid {
     key: Option<u32>,
     scope: Scope,
     since: Instant,
+}
+
+impl Unsaid {
+    // Tell whether no later key has silenced it.
+    fn is_current(&self, key: Option<u32>) -> bool {
+        self.key == key || self.scope.outlives_a_key()
+    }
 }
 
 impl Default for UnsaidAnnouncements {
@@ -140,7 +156,14 @@ impl UnsaidAnnouncements {
     // one or in none.
     fn stay_in(&mut self, here: Here, now: Instant) {
         let is_here = |scope, since| match (scope, here.place) {
-            (Scope::Anywhere | Scope::Window(_) | Scope::Switcher, _) => true,
+            (
+                Scope::Anywhere
+                | Scope::Window(_)
+                | Scope::Switcher
+                | Scope::Reader
+                | Scope::Keyboard,
+                _,
+            ) => true,
             (Scope::Object(object), _) => here.focus == Some(object),
             (Scope::Page(_), WebPlace::Unknown) => {
                 now.saturating_duration_since(since) < LONGEST_HOLD
@@ -180,7 +203,7 @@ impl UnsaidAnnouncements {
 
     // Take the first one that can be said now. What a page says waits until the page is known.
     fn take_next(&mut self, key: Option<u32>, place: WebPlace) -> Option<Unsaid> {
-        self.waiting.retain(|unsaid| unsaid.key == key);
+        self.waiting.retain(|unsaid| unsaid.is_current(key));
         let is_held =
             |unsaid: &Unsaid| matches!((unsaid.scope, place), (Scope::Page(_), WebPlace::Unknown));
         let index = self.waiting.iter().position(|unsaid| !is_held(unsaid))?;
@@ -189,7 +212,7 @@ impl UnsaidAnnouncements {
 
     // Look at the next one, after forgetting those that a later key has silenced.
     fn next(&mut self, key: Option<u32>) -> Option<Unsaid> {
-        self.waiting.retain(|unsaid| unsaid.key == key);
+        self.waiting.retain(|unsaid| unsaid.is_current(key));
         self.waiting.front().copied()
     }
 }
@@ -220,8 +243,9 @@ impl ReaderLoop {
         let key = self.origin_state.last_key().map(|key| key.cause);
         let unsaid = &mut self.announcement.unsaid;
         let class_kind = unsaid.paced(class_kind, Instant::now(), key);
-        // An earlier announcement still waits, so this one goes after it.
-        let waits = priority_of(class_kind) == Priority::Enqueue && unsaid.next(key).is_some();
+        // An earlier announcement still waits, or an answer does, so this one goes after it.
+        let waits = priority_of(class_kind) == Priority::Enqueue
+            && (unsaid.next(key).is_some() || self.announcement.refused.is_some());
         let cause = self.origin_state.of_source(self.indicator.now_ns());
         let taken = !waits && self.send_announcement(phrase, class_kind, cause)?;
         let unsaid = &mut self.announcement.unsaid;
@@ -241,6 +265,15 @@ impl ReaderLoop {
         } else {
             ClassAnnouncement::Notice
         };
+        self.keep_unsaid_as(class_kind, scope, phrase);
+    }
+
+    /// Keeps a notice of the reader, which goes after what is being said.
+    pub(in super::super) fn keep_unsaid_notice(&mut self, scope: Scope, phrase: &str) {
+        self.keep_unsaid_as(ClassAnnouncement::AnnouncementPolite, scope, phrase);
+    }
+
+    fn keep_unsaid_as(&mut self, class_kind: ClassAnnouncement, scope: Scope, phrase: &str) {
         let key = self.origin_state.last_key().map(|key| key.cause);
         let unsaid = &mut self.announcement.unsaid;
         let is_kept = unsaid.keep(phrase, class_kind, (key, scope));
@@ -255,7 +288,8 @@ impl ReaderLoop {
 
     /// Give the voice what it had no room for.
     pub(super) fn advance_unsaid(&mut self) -> Result<(), Box<dyn Error>> {
-        if self.announcement.unsaid.waiting.is_empty() {
+        // the last answer goes first
+        if self.announcement.unsaid.waiting.is_empty() || self.announcement.refused.is_some() {
             return Ok(());
         }
         let key = self.origin_state.last_key().map(|key| key.cause);
@@ -283,7 +317,7 @@ impl ReaderLoop {
     // Leave what the pages of a lost connection wanted to say.
     pub(super) fn discard_unsaid_of_pages(&mut self) {
         let waiting = &mut self.announcement.unsaid.waiting;
-        waiting.retain(|unsaid| unsaid.scope == Scope::Anywhere);
+        waiting.retain(|unsaid| unsaid.scope == Scope::Anywhere || unsaid.scope.outlives_a_key());
     }
 
     // Tell whether the voice took the phrase; only a full queue leaves it for later.
@@ -344,6 +378,28 @@ mod test_suite {
         assert_eq!(unsaid.paced(urgent, soon, Some(2)), urgent);
         let later = start + Duration::from_secs(3);
         assert_eq!(unsaid.paced(urgent, later, Some(2)), urgent);
+    }
+
+    // The only notice that the shortcuts do not work outlives a key, until the keyboard comes back.
+    #[test]
+    fn a_notice_of_the_reader_is_not_silenced_by_a_key() {
+        let mut unsaid = UnsaidAnnouncements::default();
+        let polite = ClassAnnouncement::AnnouncementPolite;
+        for (phrase, scope) in [
+            ("Page.", Scope::Anywhere),
+            ("No shortcuts.", Scope::Keyboard),
+            ("No real time.", Scope::Reader),
+        ] {
+            assert!(unsaid.keep(phrase, polite, (Some(1), scope)));
+        }
+        assert_eq!(
+            unsaid.next(Some(2)).unwrap().phrase.as_str(),
+            "No shortcuts."
+        );
+        unsaid.leave(Scope::Keyboard);
+        let next = unsaid.take_next(Some(3), WebPlace::Outside).unwrap();
+        assert_eq!(next.phrase.as_str(), "No real time.");
+        assert!(!unsaid.is_waiting());
     }
 
     // With a full voice the urgent one waits too, before the others, and the next one follows it.

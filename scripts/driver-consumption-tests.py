@@ -3,13 +3,14 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import re
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
-from proc_cpu import StatProcess, analyze_stat, delta_cpu, MAX_STAT_BYTES
+
+from proc_cpu import MAX_STAT_BYTES, StatProcess, analyze_stat, delta_cpu
 
 PATH_SCRIPT = Path(sys.argv.pop(1)) if len(sys.argv)>1 else Path(__file__).with_name('pipewire-output-tests.sh')
 MAIN = PATH_SCRIPT.read_text().split("<<'PY'\n",1)[1].split('\nPY\n',1)[0]

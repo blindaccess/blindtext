@@ -132,8 +132,10 @@ pub(super) fn labor(
         Ordering::Release,
         Ordering::Relaxed,
     );
-    if let Some(dump_data) = outputs.dump_data.take() {
-        let _ = dump_data.shut();
+    if let Some(dump_data) = outputs.dump_data.take()
+        && let Err(error) = dump_data.shut()
+    {
+        eprintln!("espeak.volcado: {error}");
     }
 }
 

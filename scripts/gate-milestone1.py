@@ -27,6 +27,9 @@ SCENARIOS = ("corte", "eco", "flecha")
 
 def is_measured(subject) -> bool:
     """Cifras con muestras, finitas y en orden."""
+    # the marks inside one reader are not the sound that is heard from the other one
+    if subject.get("fuente") == "marcas_internas":
+        return False
     count, p50, p95 = (subject.get(name) for name in ("n", "p50_ms", "p95_ms"))
     return (type(count) is int and count > 0
             and all(type(value) in (int, float) and math.isfinite(value) for value in (p50, p95))

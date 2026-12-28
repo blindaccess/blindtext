@@ -25,7 +25,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 directory=${1:-}
 [ -n "$directory" ] || { sed -n '2,23p' "$0"; exit 2; }
 shift || true
@@ -65,10 +65,12 @@ case "$directory" in
 esac
 mkdir -p "$directory" || exit 2
 # The dot keeps the newlines of the folders above, and only the one of `pwd` goes away.
-directory=$(CDPATH= cd -- "$directory" && pwd && printf .) || exit 2
+directory=$(CDPATH='' cd -- "$directory" && pwd && printf .) || exit 2
 directory=${directory%"$newline".}
 case "$directory" in
   '' | *"$newline"*) echo "error: la ruta del directorio tiene un salto de línea" >&2; exit 2 ;;
+  # The analysis separates the series of a reader with commas.
+  *,*) echo "error: la carpeta no puede tener comas: $directory" >&2; exit 2 ;;
 esac
 
 # Each pair starts with the reader that ended the one before.
@@ -133,7 +135,7 @@ for scenario in $scenarios; do
     echo "error: fallaron series de $scenario" >&2
     exit 1
   }
-  groups=
+  set --
   for subject in orca blindtext; do
     prefixes=
     number=1
@@ -143,11 +145,11 @@ for scenario in $scenarios; do
       prefixes="${prefixes:+$prefixes,}$name_prefix"
       number=$((number + 1))
     done
-    groups="$groups $subject=$prefixes"
+    set -- "$@" "$subject=$prefixes"
   done
-  # shellcheck disable=SC2086 # the options and the ETIQUETA=PREFIJOS groups are split by words
+  # shellcheck disable=SC2086 # the options are split by words
   python3 "$directory_script/analyze-external-measurement.py" --escenario "$scenario_harness" \
-    ${calibration:+--calibracion-ms "$calibration"} $correlation $groups \
+    ${calibration:+--calibracion-ms "$calibration"} $correlation "$@" \
     >"$directory/analisis-$scenario.txt" 2>&1 || {
     echo "error: falló el análisis de $scenario" >&2
     cat "$directory/analisis-$scenario.txt" >&2
@@ -155,7 +157,7 @@ for scenario in $scenarios; do
   }
   # shellcheck disable=SC2086
   python3 "$directory_script/analyze-external-measurement.py" --escenario "$scenario_harness" --json \
-    ${calibration:+--calibracion-ms "$calibration"} $correlation $groups >"$measured/analisis.json" &&
+    ${calibration:+--calibracion-ms "$calibration"} $correlation "$@" >"$measured/analisis.json" &&
     mv -f -- "$measured/analisis.json" "$directory/$scenario.json" || {
     echo "error: falló el análisis de $scenario" >&2
     exit 1

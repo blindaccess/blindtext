@@ -4,7 +4,7 @@
 # Usage: login-reader.sh COMMAND [ARGUMENT...]   run a greetd greeter with speech
 #        login-reader.sh --watch-sddm            follow each SDDM greeter
 set -u
-directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
 reader_pid=
 greeter_pid=
 child_pid=
@@ -50,6 +50,7 @@ stop_reader() {
 }
 
 # Forward the login manager's stop request to both processes.
+# shellcheck disable=SC2329 # the trap calls it
 stop_all() {
   trap '' HUP INT TERM
   if [ -n "$greeter_pid" ]; then

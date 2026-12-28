@@ -5,11 +5,11 @@ import argparse
 import hashlib
 import json
 import re
-from pathlib import Path
 import subprocess
 import sys
 import unicodedata
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 COMMIT_CLDR = "96e54b273d2da4ec6fbad350ba19ff23fa24a588"
 PROVENANCE = "recursos/unicode/procedencia-emojis.json"

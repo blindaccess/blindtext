@@ -29,6 +29,8 @@ pub enum ActionNotice {
     Failed,
     /// The object offers other actions now, so none was performed.
     Changed,
+    /// The action before has not ended.
+    Busy,
 }
 
 /// Writes the error or the shortcut to open the list.
@@ -52,6 +54,10 @@ pub fn write_action_notice(
         ActionNotice::Changed => language.text(
             "Las acciones cambiaron. Elegí otra vez.",
             "The actions have changed. Choose again.",
+        ),
+        ActionNotice::Busy => language.text(
+            "La acción anterior no terminó.",
+            "The action before has not ended.",
         ),
     };
     destination.write_str(text)

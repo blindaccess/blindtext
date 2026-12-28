@@ -487,7 +487,7 @@ mod test_suite {
     #[test]
     fn rejects_empty_types_and_reservations_over_budget() {
         assert!(matches!(
-            create_ring::<()>(usize::MAX - 1),
+            create_ring::<()>(1),
             Err(ErrorCreationRing::CapacityExcessive)
         ));
         assert!(matches!(

@@ -1,7 +1,11 @@
 //! Reloads Cache.GetItems without waiting for the application in signal dispatch.
+//!
+//! An application may enter the desktop some milliseconds before it serves its cache: Firefox does
+//! it in some of its starts. Its refusal is not final, so it is asked some more times. Without its
+//! cache the reader would not even know the name of the application.
 
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use infrastructure_dbus::{EndRequest, ErrorLoop, MessageText};
 
@@ -16,10 +20,47 @@ use crate::session::{BYTES_MESSAGE_SESSION, ErrorSession, RequestBatch, RequestL
 use super::{ErrorService, ReportLoad, ServiceMirror};
 
 const PATH_CACHE: &[u8] = b"/org/a11y/atspi/cache";
+/// The wait before asking again an application that did not serve its cache, four times longer each
+/// time.
+const FIRST_RETRY: Duration = Duration::from_millis(50);
+const MAXIMUM_REFUSALS: u8 = 4;
 
 struct Reload {
     bus: String,
     retry: bool,
+    /// Times that the application did not know the question.
+    refusals: u8,
+    due: Instant,
+}
+
+impl Reload {
+    fn now(bus: &str) -> Self {
+        Self {
+            bus: bus.to_owned(),
+            retry: false,
+            refusals: 0,
+            due: Instant::now(),
+        }
+    }
+
+    // The same question for later, unless it has been refused too many times.
+    fn after_refusal(self) -> Option<Self> {
+        (self.refusals < MAXIMUM_REFUSALS).then(|| Self {
+            due: Instant::now() + FIRST_RETRY * 4_u32.pow(u32::from(self.refusals)),
+            refusals: self.refusals + 1,
+            ..self
+        })
+    }
+}
+
+// Tell whether the application answered that it does not serve its cache, at least for now.
+fn is_refusal(error: &ErrorSession) -> bool {
+    let ErrorSession::ErrorRemote(name) = error else {
+        return false;
+    };
+    ["UnknownMethod", "UnknownObject", "UnknownInterface"]
+        .iter()
+        .any(|refusal| name.ends_with(refusal))
 }
 
 struct ReloadInProgress {
@@ -57,15 +98,29 @@ impl CacheDeferred {
     }
 
     fn schedule(&mut self, reload: Reload) {
-        if self.pending_items.len() < self.greatest
-            && !self
-                .pending_items
-                .iter()
-                .any(|another_item| another_item.bus == reload.bus)
-        {
+        let mut waiting = self.pending_items.iter_mut();
+        if let Some(same) = waiting.find(|other| other.bus == reload.bus) {
+            same.due = same.due.min(reload.due);
+        } else if self.pending_items.len() < self.greatest {
             self.pending_items.push_back(reload);
-            std::thread::current().unpark();
+        } else {
+            return;
         }
+        std::thread::current().unpark();
+    }
+
+    // When to ask again, while no answer is on its way.
+    fn retry_at(&self) -> Option<Instant> {
+        let waiting = self.pending_items.iter().map(|reload| reload.due);
+        waiting.min().filter(|_| self.course.is_none())
+    }
+
+    // The place of the first reload whose time has come.
+    fn next_due(&self) -> Option<usize> {
+        let now = Instant::now();
+        self.pending_items
+            .iter()
+            .position(|reload| reload.due <= now)
     }
 }
 
@@ -90,15 +145,17 @@ impl ServiceMirror {
             |output_writer| request.call_arguments.author(output_writer),
             |correspondence| read_cache(&mut self.mirror, bus, startup_state, correspondence),
         );
+        if response.as_ref().is_err_and(is_refusal)
+            && let Some(reload) = Reload::now(bus).after_refusal()
+        {
+            self.deferred_cache.schedule(reload);
+        }
         self.finish_load_cache(bus, response)
     }
 
     pub(super) fn schedule_reload_cache(&mut self, bus: &str) {
         if !self.omitted_item(bus) {
-            self.deferred_cache.schedule(Reload {
-                bus: bus.to_owned(),
-                retry: false,
-            });
+            self.deferred_cache.schedule(Reload::now(bus));
         }
     }
 
@@ -129,8 +186,13 @@ impl ServiceMirror {
         }
     }
 
+    /// When the reader must wake to ask for a cache that was refused.
+    pub(crate) fn cache_retry_at(&self) -> Option<Instant> {
+        self.deferred_cache.retry_at()
+    }
+
     pub(crate) fn advance_cache_deferred(&mut self) {
-        if self.deferred_cache.course.is_some() || !self.deferred_cache.pending_items.is_empty() {
+        if self.deferred_cache.course.is_some() || self.deferred_cache.next_due().is_some() {
             self.measure_maintenance(super::HandlerService::Reload, Self::advance_reload);
         }
     }
@@ -140,7 +202,9 @@ impl ServiceMirror {
             self.collect_reload_cache();
             return;
         }
-        let Some(reload) = self.deferred_cache.pending_items.pop_front() else {
+        let next = self.deferred_cache.next_due();
+        let Some(reload) = next.and_then(|place| self.deferred_cache.pending_items.remove(place))
+        else {
             return;
         };
         if self.omitted_item(&reload.bus) {
@@ -202,6 +266,11 @@ impl ServiceMirror {
         let reload = course.reload;
         match response {
             Ok(Some(report)) => self.register_reload_cache(&reload.bus, Ok(report)),
+            Err(error) if is_refusal(&error) && reload.refusals < MAXIMUM_REFUSALS => {
+                if let Some(reload) = reload.after_refusal() {
+                    self.deferred_cache.schedule(reload);
+                }
+            }
             Err(error) => self.register_reload_cache(&reload.bus, Err(error)),
             Ok(None) if !reload.retry => self.deferred_cache.schedule(Reload {
                 retry: true,
@@ -220,6 +289,7 @@ impl ServiceMirror {
 
     fn register_reload_cache(&mut self, bus: &str, response: Result<ReportLoad, ErrorSession>) {
         if self.finish_load_cache(bus, response).is_ok() {
+            self.without_cache.retain(|other| other != bus);
             self.note_name_if_missing(bus);
         } else {
             self.remember_without_cache(bus);
@@ -287,4 +357,30 @@ fn read_cache(
         value_format,
         duration: startup_state.elapsed(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The first refusal is asked again after its own wait, and not when something else happens.
+    #[test]
+    fn a_refused_cache_has_its_own_time() {
+        let mut deferred = CacheDeferred::new_item(4);
+        assert_eq!(deferred.retry_at(), None);
+        let start = Instant::now();
+        let mut reload = Reload::now(":1.7");
+        for wait in [50, 200, 800, 3_200] {
+            reload = reload.after_refusal().unwrap();
+            let waited = reload.due.duration_since(start).as_millis();
+            assert!((wait..wait + 50).contains(&waited), "{waited}");
+        }
+        assert!(reload.after_refusal().is_none());
+        deferred.schedule(Reload::now(":1.8").after_refusal().unwrap());
+        let due = deferred.retry_at().unwrap();
+        assert!(due > start && deferred.next_due().is_none());
+        // the application tells that it is ready before that
+        deferred.schedule(Reload::now(":1.8"));
+        assert!(deferred.retry_at().unwrap() < due && deferred.next_due().is_some());
+    }
 }

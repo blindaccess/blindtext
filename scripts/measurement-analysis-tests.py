@@ -4,15 +4,14 @@
 import io
 import json
 import os
-from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
 import runpy
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))

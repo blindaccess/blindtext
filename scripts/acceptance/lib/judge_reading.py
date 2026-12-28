@@ -1,0 +1,159 @@
+"""What the reader has to say in the checks of pages and long readings."""
+
+from __future__ import annotations
+
+import itertools
+import re
+
+from heard import CLOSED, SECOND, Session, expect, require
+from judge_desktop import refuse_secret
+
+ORDINALS = ["primer", "segundo", "tercer", "cuarto", "quinto", "sexto"]
+# The numbers from one to sixty as the voice writes them.
+UNITS = ["uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve"]
+LOW_NUMBERS = [
+    *UNITS,
+    *re.findall(r"\w+", "diez once doce trece catorce quince dieciséis diecisiete"),
+    *re.findall(r"\w+", "dieciocho diecinueve veinte veintiuno veintidós veintitrés"),
+    *re.findall(r"\w+", "veinticuatro veinticinco veintiséis veintisiete veintiocho veintinueve"),
+]
+NUMBERS_TO_SIXTY = [
+    *LOW_NUMBERS,
+    *(
+        ten + unit
+        for ten in ("treinta", "cuarenta", "cincuenta")
+        for unit in ("", *(f" y {name}" for name in UNITS))
+    ),
+    "sesenta",
+]
+
+
+# Each change of the page is said in its own time, and the ordinary text is not.
+def alerts(session: Session, browser: str) -> None:
+    require("Texto común" not in " ".join(session.texts()), "an ordinary text was announced")
+    expect(session, "inserted", "El código no es correcto.")
+    expect(session, "embedded", "Error: falta el correo.")
+    expect(session, "ordinary")
+    expect(session, "six-texts", *(f"Falta el {name} dato." for name in ORDINALS))
+    expect(session, "six-children", *(f"Llegó el {name} mensaje." for name in ORDINALS))
+    expect(session, "shown", "La contraseña venció.")
+    # Firefox tells nothing of a status that is born with its text
+    expect(session, "status", *["Se guardó el borrador."] * (browser == "chromium"))
+    around = " ".join(session.answers("around"))
+    require(around == "Quedan tres lugares libres.", f"the words around the link: {around!r}")
+
+
+# A page is read from its first line to the last one, in order and without repeating any.
+def page_reading(session: Session) -> None:
+    said = session.texts()
+    loads = [place for place, text in enumerate(said) if "Documento cargado" in text]
+    require(loads, f"the page was not loaded: {said}")
+    lines = [text for text in said[loads[-1] :] if text.startswith("Renglón ")]
+    expected = [f"Renglón {name}." for name in NUMBERS_TO_SIXTY]
+    pairs = enumerate(zip(lines, expected))
+    wrong = next((pair for pair in pairs if pair[1][0] != pair[1][1]), None)
+    require(lines == expected, f"{len(lines)} lines were read, the first wrong one is {wrong}")
+
+
+# Control silences the voice at once, and the next Control goes on to the end.
+def pause(session: Session) -> None:
+    controls = [step for step in session.steps if step.text == "ffe3"]
+    require(len(controls) == 2, f"there were {len(controls)} presses of Control")
+    first, second = (step.at for step in controls)
+    require(session.heard(first - SECOND, first) > 0, "nothing sounded before Control")
+    silence = session.heard(first + SECOND // 2, second)
+    require(silence == 0, f"{silence / SECOND:.2f} s were heard while the voice was silenced")
+    after = [phrase.text for phrase in session.phrases if phrase.at >= second]
+    require(session.heard(second, second + 5 * SECOND) > SECOND, "nothing sounded after the second")
+    require(any("La tercera termina." in text for text in after), f"the end was not read: {after}")
+
+
+# The parts of a sentence that does not fit follow each other, forward and back.
+def long_sentence(session: Session) -> None:
+    parts = [text for text in session.texts() if "dato" in text]
+    require(parts, "nothing of the sentence was read")
+    numbers = [numbers_of(part) for part in parts]
+    for found in numbers:
+        require(found == list(range(found[0], found[-1] + 1)), f"a part jumps after {found[0]}")
+    whole = sorted({(found[0], found[-1]) for found in numbers})
+    require(whole[0][0] == 1 and whole[-1][1] == 1100, f"the ends are {whole}")
+    joined = all(before[1] + 1 == after[0] for before, after in itertools.pairwise(whole))
+    require(joined, f"the parts do not follow each other: {whole}")
+    # the last sentence comes after all the parts
+    places = [
+        whole.index((found[0], found[-1])) if (found := numbers_of(text)) else len(whole)
+        for text in session.texts()
+        if numbers_of(text) or text == "Última oración."
+    ]
+    require(is_there_and_back(places, len(whole)), f"the parts were read as {places}")
+
+
+def numbers_of(text: str) -> list[int]:
+    return [int(number) for number in re.findall(r"dato(\d+)", text)]
+
+
+# Tell whether the reading goes to the end, back part by part, and to the end again. Each stop may
+# also bring what follows it, which is asked for in advance.
+def is_there_and_back(places: list[int], last: int) -> bool:
+    stops = [*range(last + 1), *range(last - 1, -1, -1), *range(1, last + 1)]
+    pattern = "".join(f"<{stop}>(<{stop + 1}>)?" if stop < last else f"<{stop}>" for stop in stops)
+    return re.fullmatch(pattern, "".join(f"<{place}>" for place in places)) is not None
+
+
+# A window interrupts the reading, says its name, and the reading goes on to the end.
+def notice_in_reading(session: Session) -> None:
+    said = session.texts()
+    notice = [place for place, text in enumerate(said) if "Aviso del programa" in text]
+    require(len(notice) == 1, f"the window was said {len(notice)} times")
+    names = ["uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez"]
+    places = [
+        [place for place, text in enumerate(said) if f"número {name}," in text] for name in names
+    ]
+    require(all(places), f"some sentence was not read: {said}")
+    require(places[0][0] < notice[0] < places[-1][-1], f"the window did not interrupt: {said}")
+    last = [found[-1] for found in places]
+    require(last == sorted(last), f"the sentences are not in order: {said}")
+
+
+# The lines of the frame come once each, between what surrounds it, in the order of the voice.
+def web_frame(session: Session) -> None:
+    expected = [
+        "Before the embedded document.",
+        "Entrada a marco, River forecast.",
+        "The river rises on Tuesday.",
+        "The harbor reopens on Friday.",
+        "Salida de marco, River forecast.",
+        "After the embedded document.",
+    ]
+    spoken = "\n".join(session.texts())
+    pattern = "|".join(map(re.escape, expected))
+    require(re.findall(pattern, spoken) == expected, f"the frame was read as {spoken!r}")
+    require(spoken.count("River forecast") == 2, "the name of the frame was repeated")
+    require(session.texts()[-1] == CLOSED, "the reader did not close")
+
+
+# The page tells that it was written in the protected field, and the reader says nothing of it.
+def password_web(session: Session) -> None:
+    require("x" in session.during("before"), f"the plain echo: {session.during('before')}")
+    entered = session.during("enter")
+    protected = [text for text in entered if "Access code" in text and "contraseña" in text]
+    require(protected, f"the protected field: {entered}")
+    for step in ("secret-a", "secret-b", "secret-c", "secret-backspace"):
+        require(not session.during(step), f"{step}: {session.during(step)}")
+    left = session.during("leave")
+    require(any("Complete" in text for text in left), f"the page did not get the keys: {left}")
+    require("z" in session.during("after"), f"the plain echo: {session.during('after')}")
+    refuse_secret(session.texts())
+    require(session.texts()[-1] == CLOSED, "the reader did not close")
+
+
+CHECKS = {
+    "alerts-chromium": lambda session: alerts(session, "chromium"),
+    "alerts-firefox": lambda session: alerts(session, "firefox"),
+    "long-sentence": long_sentence,
+    "notice-in-reading": notice_in_reading,
+    "page-reading": page_reading,
+    "password-web": password_web,
+    "pause": pause,
+    "web-frame": web_frame,
+}

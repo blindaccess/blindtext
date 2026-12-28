@@ -34,6 +34,9 @@ def execute():
     if data["salteadas"]:
         print("pruebas: salteada; hay casos no ejecutados en este sistema")
         return 2
+    if not data["aprobadas"]:
+        print("pruebas: fallida; no corrió ninguna prueba")
+        return 1
     return 0
 
 

@@ -59,32 +59,43 @@ fn read_lints(tokens: &[Token], startup_state: usize) -> Vec<String> {
     lints
 }
 
-/// inner attributes `#![...]` that are outside any brace, that is, those of the file itself. Those
-/// of a `mod x { #![...] }` are not counted.
+/// inner attributes `#![...]` of the file itself. they come before everything else, so what looks
+/// like one later, as in a macro or in a `mod x { #![...] }`, does not protect the file.
 #[must_use]
 pub fn attributes_internal(tokens: &[Token]) -> Vec<AttributeInternal> {
     let mut attributes = Vec::new();
-    let mut depth = 0_usize;
-    for (i, token) in tokens.iter().enumerate() {
-        if token.is_symbol('{') {
-            depth += 1;
-        } else if token.is_symbol('}') {
-            depth = depth.saturating_sub(1);
-        } else if depth == 0
-            && token.is_symbol('#')
-            && let [bang, corchete, tier, parentheses, ..] = &tokens[i + 1..]
-            && bang.is_symbol('!')
-            && corchete.is_symbol('[')
-            && parentheses.is_symbol('(')
+    let mut start = 0;
+    while let [hash, bang, bracket, ..] = &tokens[start..]
+        && hash.is_symbol('#')
+        && bang.is_symbol('!')
+        && bracket.is_symbol('[')
+    {
+        if let Some([tier, parenthesis]) = tokens.get(start + 3..start + 5)
+            && parenthesis.is_symbol('(')
             && let Element::Word(tier) = &tier.element
         {
             attributes.push(AttributeInternal {
                 tier: tier.clone(),
-                lints: read_lints(tokens, i + 5),
+                lints: read_lints(tokens, start + 5),
             });
         }
+        start = end_of_attribute(tokens, start + 3);
     }
     attributes
+}
+
+/// the place after the bracket that closes an attribute, whose contents begin here.
+fn end_of_attribute(tokens: &[Token], contents: usize) -> usize {
+    let mut depth = 1_usize;
+    let mut place = contents;
+    while depth > 0
+        && let Some(token) = tokens.get(place)
+    {
+        depth += usize::from(token.is_symbol('['));
+        depth -= usize::from(token.is_symbol(']'));
+        place += 1;
+    }
+    place
 }
 
 /// attributes each root must have, depending on whether it may or may not have `unsafe`.
@@ -344,6 +355,19 @@ mod test_suite {
     fn module_attribute_does_not_count_as_crate_attribute() {
         let source_code = "mod interno {\n    #![forbid(unsafe_code)]\n}\n";
         assert_eq!(messages("domain", &[root(source_code)]).len(), 1);
+    }
+
+    // The words of a macro protect nothing, whatever its brackets are.
+    #[test]
+    fn an_attribute_inside_a_macro_is_not_counted() {
+        for source in [
+            "pub const A: &str = stringify!(#![forbid(unsafe_code)]);",
+            "pub const A: &str = stringify![#![forbid(unsafe_code)]];",
+        ] {
+            assert_eq!(messages("domain", &[root(source)]).len(), 1);
+        }
+        let header = "#![doc = \"a[0]\"]\n#![cfg_attr(test, allow(x))]\n#![forbid(unsafe_code)]\n";
+        assert_eq!(messages("domain", &[root(header)]).len(), 0);
     }
 
     #[test]

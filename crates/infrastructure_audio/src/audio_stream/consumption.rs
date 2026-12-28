@@ -32,7 +32,8 @@ pub struct ProcessorAudio<const N: usize> {
     /// zero, late callbacks are not counted.
     frequency: u32,
     /// monotonic time of the previous callback, to measure the interval between callbacks.
-    previous: Option<Instant>,
+    /// When the last block was asked, and its frames.
+    previous: Option<(Instant, usize)>,
     /// the generation changed in this call; it resets at the start of each one.
     generation_changed: bool,
     /// the callback has already published its thread's policy; only it writes it.
@@ -112,6 +113,10 @@ impl<const N: usize> ProcessorAudio<N> {
         }
         self.observed = self.control.generation_current();
         self.fade.mute_audio();
+        // another thread will ask for the blocks, with a policy of its own
+        self.policy_read = false;
+        self.control.0.policy.store(0, Ordering::Relaxed);
+        self.previous = None;
         if cutoff.is_ok() {
             Ok(dropped_items)
         } else {
@@ -284,16 +289,12 @@ impl<const N: usize> ProcessorAudio<N> {
         if self.control.0.rested.swap(false, Ordering::Relaxed) {
             self.previous = None;
         }
-        if let Some(previous) = self.previous
-            && interval_late(
-                begun.saturating_duration_since(previous),
-                pictures,
-                self.frequency,
-            )
-        {
-            self.control.0.late_items.fetch_add(1, Ordering::Relaxed);
-        }
-        self.previous = Some(begun);
+        let is_late = is_block_late(self.previous, begun, self.frequency);
+        self.control
+            .0
+            .late_items
+            .fetch_add(u64::from(is_late), Ordering::Relaxed);
+        self.previous = Some((begun, pictures));
         let pending = self.control.0.phrase_pending.load(Ordering::Relaxed);
         if classify_padding(there_was_silence, pending, disconnected) == Padding::Subrun {
             self.control.0.subruns.fetch_add(1, Ordering::Relaxed);
@@ -347,6 +348,13 @@ const fn classify_padding(
 /// one and a half times, as an exact fraction: the cut is judged without floating point.
 const NUMERATOR_LATE: u128 = 3;
 const DENOMINATOR_LATE: u128 = 2;
+
+/// tells whether a block ended much later than its own frames, whatever the next one asks.
+fn is_block_late(previous: Option<(Instant, usize)>, now: Instant, frequency: u32) -> bool {
+    previous.is_some_and(|(begun, frames)| {
+        interval_late(now.saturating_duration_since(begun), frames, frequency)
+    })
+}
 
 /// `true` if `intervalo` exceeds one and a half times the period of the quantum the graph has just
 /// requested: `cuadros` samples at `frecuencia`. with a zero frequency or zero frames, it cannot be
@@ -409,6 +417,16 @@ mod test_suite {
     #[test]
     fn callback_that_fills_output_has_no_padding() {
         assert_eq!(classify_padding(false, true, false), Padding::ExpectedValue);
+    }
+
+    // Each block lasts what it asked for, not what the next one asks.
+    #[test]
+    fn a_change_of_period_is_not_a_delay() {
+        let start = Instant::now();
+        let after = start + Duration::from_millis(20);
+        assert!(!is_block_late(Some((start, 960)), after, 48_000));
+        assert!(is_block_late(Some((start, 240)), after, 48_000));
+        assert!(!is_block_late(None, after, 48_000));
     }
 
     #[test]

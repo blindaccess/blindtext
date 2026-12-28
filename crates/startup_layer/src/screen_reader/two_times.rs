@@ -121,6 +121,10 @@ mod test_suite {
         let mut two = TwoTimes::new_item();
         two.on_focus(5);
         two.batch_started(4);
+        assert_eq!(two.pending, None);
+        two.batch_started(5);
+        two.batch_started(4);
+        assert_eq!(two.pending, Some(5));
         assert!(!two.second_time(4));
         assert!(two.second_time(5));
     }

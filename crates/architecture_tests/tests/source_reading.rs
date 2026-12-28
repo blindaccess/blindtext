@@ -203,3 +203,23 @@ fn cargo_reports_optional_dependencies_and_custom_targets() {
             .any(|a| a.file_path == "domain/compilacion/inicio.rs" && !a.is_root)
     );
 }
+
+// Cargo compiles the file that a link names, and these tests would not read it.
+#[cfg(unix)]
+#[test]
+fn a_linked_module_is_an_error() {
+    let base = folder_of_test("fuentes_enlace");
+    let crate_a = base.join("crates/a");
+    author(&crate_a.join("src/lib.rs"), "pub fn f() {}");
+    author(&base.join("apart.rs"), "unsafe fn hidden() {}");
+    author(&crate_a.join("tests/case.rs"), "mod aux;");
+    fs::create_dir_all(crate_a.join("tests/case")).unwrap_or_else(|error| panic!("{error}"));
+    std::os::unix::fs::symlink(base.join("apart.rs"), crate_a.join("tests/case/aux.rs"))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let node = NodeCrate {
+        directory: Some(crate_a),
+        ..NodeCrate::default()
+    };
+    let error = read_sources(&base, &node).err();
+    assert!(error.is_some_and(|error| error.file_path.ends_with("aux.rs")));
+}

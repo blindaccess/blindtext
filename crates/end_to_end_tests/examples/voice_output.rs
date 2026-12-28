@@ -51,6 +51,28 @@ mod linux {
     struct StateReading<'a> {
         counters: &'a Counters,
         alerts: u64,
+        /// The last order that the engine could not say whole.
+        failed: Option<u64>,
+    }
+
+    impl<'a> StateReading<'a> {
+        const fn new(counters: &'a Counters) -> Self {
+            Self {
+                counters,
+                alerts: 0,
+                failed: None,
+            }
+        }
+
+        // The samples of a whole phrase. One that failed counts as nothing, because the totals of its
+        // beginning match too.
+        fn whole(&self, engine: &Espeak, samples: u64) -> u64 {
+            if self.failed == Some(engine.last_order()) {
+                0
+            } else {
+                samples
+            }
+        }
     }
 
     struct ProcessorMeasured {
@@ -262,10 +284,7 @@ mod linux {
         wait_gate(&audio_stream, &gate, upper_bound)?;
         let mut pending = PcmPending::new_item();
         let control_speech = engine.control();
-        let mut reading = StateReading {
-            counters: &counters,
-            alerts: 0,
-        };
+        let mut reading = StateReading::new(&counters);
         let cutoff = if test_cutoff {
             Some(cut_speech_and_confirm(
                 engine,
@@ -313,7 +332,7 @@ mod linux {
         drop(producer);
         validate_after_of_shutdown(
             &counters,
-            synthesized,
+            reading.whole(engine, synthesized),
             accepted_items,
             processed_items,
             base,
@@ -530,6 +549,11 @@ mod linux {
                 | ErrorEngineSpeech::FailureSetting { .. }),
             ) => {
                 current_status.alerts = current_status.alerts.saturating_add(1);
+                if let ErrorEngineSpeech::AnnouncementDiscarded { id }
+                | ErrorEngineSpeech::AnnouncementFailed { id, .. } = &error
+                {
+                    current_status.failed = Some(*id);
+                }
                 eprintln!("aviso recuperable de voz: {error:?}");
                 Ok(ChunkSpeech {
                     samples: 0,
@@ -748,10 +772,7 @@ mod linux {
             use ffi_espeak::ErrorEspeak;
 
             let counters = Counters::default();
-            let mut current_status = StateReading {
-                counters: &counters,
-                alerts: 0,
-            };
+            let mut current_status = StateReading::new(&counters);
             let faults = [
                 ErrorEngineSpeech::AnnouncementDiscarded { id: 3 },
                 ErrorEngineSpeech::AnnouncementFailed {

@@ -13,7 +13,6 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-
 MAIN = runpy.run_path(str(Path(__file__).with_name("install-openvino.py")))["main"]
 SETTINGS = MAIN.__globals__
 RUNTIME = b"runtime"

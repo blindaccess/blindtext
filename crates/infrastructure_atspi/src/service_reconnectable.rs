@@ -198,10 +198,13 @@ impl<P: FnMut() -> BusEnvironment> ServiceReconnectable<P> {
         let upper_bound = match self.current_status {
             // lost: wake in time for the next attempt
             BusState::Lost => upper_bound.min(self.next_attempt.max(Instant::now())),
-            BusState::Connected => self
-                .service
-                .registration_retry_at()
-                .map_or(upper_bound, |retry| upper_bound.min(retry)),
+            BusState::Connected => [
+                self.service.registration_retry_at(),
+                self.service.cache_retry_at(),
+            ]
+            .into_iter()
+            .flatten()
+            .fold(upper_bound, Instant::min),
         };
         self.receiver.wait_until_ready(upper_bound);
     }

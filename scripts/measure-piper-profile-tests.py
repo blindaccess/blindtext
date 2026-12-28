@@ -2,13 +2,12 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
-
+from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("measure-piper-profile.py")
 METADATA = '''\

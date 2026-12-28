@@ -4,77 +4,13 @@
 import json
 import os
 import re
-from pathlib import Path
 import shutil
 import signal
 import subprocess
 import sys
-import tempfile
-import time
 import unittest
 
-
-ROOT = Path(__file__).resolve().parent.parent
-SCRIPTS = ROOT / "scripts"
-SLEEP = shutil.which("sleep")
-LINUX = unittest.skipUnless(sys.platform == "linux", "these scripts only run on Linux")
-# A program of a desktop that opens its socket and stays.
-DESKTOP = f"""{sys.executable} -c 'import os, socket
-socket.socket(socket.AF_UNIX).bind(os.environ["XDG_RUNTIME_DIR"] + "/wayland-0")'
-exec {SLEEP} 60"""
-
-
-class ScriptTests(unittest.TestCase):
-    # Prepare a folder for copies of scripts, and another one for the substitutes.
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.folder = Path(temporary.name).resolve()
-        self.programs = self.folder / "bin"
-        self.scripts = self.folder / "scripts"
-        self.home = self.folder / "home"
-        for folder in (self.programs, self.scripts / "lib", self.home):
-            folder.mkdir(parents=True)
-        self.binary = self.program("blindtext", "exit 0")
-
-    def write(self, path, body):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.unlink(missing_ok=True)
-        path.write_text(f"#!/bin/sh\n{body}\n")
-        path.chmod(0o755)
-        return path
-
-    def program(self, name, body):
-        return self.write(self.programs / name, body)
-
-    # The waits of the scripts are for real programs.
-    def shorten_waits(self):
-        self.program("sleep", f"exec {SLEEP} 0.01")
-
-    def copy(self, *names):
-        for name in names:
-            shutil.copy(SCRIPTS / name, self.scripts / name)
-
-    def start(self, script, *arguments, shell="sh", **environment):
-        return subprocess.run(
-            [shell, str(self.scripts / script), *map(str, arguments)], cwd=self.folder, check=False,
-            capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
-            env=os.environ | {"PATH": f"{self.programs}:{os.environ['PATH']}", "HOME": str(self.home),
-                              "TMPDIR": str(self.folder)} | environment)
-
-    def run_script(self, script, *arguments, status, **options):
-        result = self.start(script, *arguments, **options)
-        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
-        return result.stdout + result.stderr
-
-    def assert_gone(self, process):
-        for _ in range(100):
-            try:
-                os.kill(process, 0)
-            except ProcessLookupError:
-                return
-            time.sleep(0.02)
-        self.fail(f"process {process} goes on")
+from lib.script_tests import DESKTOP, LINUX, ROOT, SCRIPTS, SLEEP, ScriptTests
 
 
 class RepositoryTests(ScriptTests):
@@ -90,6 +26,9 @@ class RepositoryTests(ScriptTests):
     def git(self, *arguments):
         subprocess.run(["git", "-C", str(self.folder), *arguments], check=True, capture_output=True)
 
+    def raise_version(self, status: int) -> str:
+        return self.run_script("version.sh", "punto", status=status, shell="bash")
+
     # The version is written in both files or in none.
     def test_a_version_changes_both_files_or_none(self):
         self.copy("version.sh")
@@ -104,10 +43,37 @@ class RepositoryTests(ScriptTests):
             manifest.write_text(text)
             (self.folder / "VERSION").write_text("1.08.05\n")
             with self.subTest(text=text):
-                self.run_script("version.sh", "punto", status=status, shell="bash")
+                self.raise_version(status=status)
                 self.assertEqual((self.folder / "VERSION").read_text(), "1.08.06\n" if status == 0 else "1.08.05\n")
                 self.assertEqual(manifest.read_text(), text.replace("1.8.5", "1.8.6", 1) if status == 0 else text)
                 self.assertEqual(list(self.folder.glob("Cargo.toml.*")), [])
+
+    # A copy that was cut never takes the place of the manifest.
+    def test_a_cut_copy_does_not_replace_the_manifest(self) -> None:
+        self.copy("version.sh")
+        manifest = self.folder / "Cargo.toml"
+        manifest.write_text('[workspace.package]\nversion = "1.8.5"\n')
+        before = manifest.read_text()
+        self.program("cp", 'for last; do :; done\nprintf x >"$last"\nexit 1')
+        self.raise_version(status=1)
+        self.assertEqual(manifest.read_text(), before)
+        self.assertEqual((self.folder / "VERSION").read_text(), "1.08.05\n")
+        self.assertEqual(list(self.folder.glob("*.before.*")), [])
+
+    # Whatever file cannot be published, both keep what they had.
+    def test_a_version_that_cannot_be_published_changes_nothing(self):
+        self.copy("version.sh")
+        manifest, version = self.folder / "Cargo.toml", self.folder / "VERSION"
+        manifest.write_text('[workspace.package]\nversion = "1.8.5"\n')
+        before = manifest.read_text(), version.read_text()
+        for failing in ("Cargo.toml", "VERSION"):
+            self.program("mv", f'''for last; do :; done
+case "$last:$*" in *before*) ;; */{failing}:*) exit 1 ;; esac
+exec {shutil.which("mv")} "$@"''')
+            with self.subTest(failing=failing):
+                self.raise_version(status=1)
+                self.assertEqual((manifest.read_text(), version.read_text()), before)
+                self.assertEqual(sorted(path.name for path in self.folder.glob("*.*.*")), [])
 
 
 @LINUX
@@ -136,9 +102,9 @@ class FocusSeriesTests(ScriptTests):
     def test_every_load_runs_through_the_measurement(self):
         self.copy("overload-tests.sh")
         self.shorten_waits()
-        (self.home / "calm").write_text(self.series([39, 40], [], 40))
-        (self.home / "late").write_text(self.series([39, 40], [], 40, dropped=1))
-        (self.home / "few").write_text(self.series([2, 3], [], 3))
+        (self.home / "calm").write_text(self.series([39, 40], [40], 40))
+        (self.home / "late").write_text(self.series([39, 40], [40], 40, dropped=1))
+        (self.home / "few").write_text(self.series([2, 3], [3], 3))
         self.write(self.scripts / "synthetic-benchmark.sh", '''case "$*" in
   *sin-carga.txt*) name=whole ;;
   *pausa-caliente.txt*) name=late ;;
@@ -146,12 +112,17 @@ class FocusSeriesTests(ScriptTests):
   *) name=calm ;;
 esac
 cp "$HOME/$name" "$2"''')
-        (self.home / "whole").write_text(self.series(range(1, 41), [], 40))
+        (self.home / "whole").write_text(self.series(range(1, 41), [40], 40))
         for body, status in (('shift 2\nexec "$@"', 0), ("exit 1", 1),
                              ('shift 2\n[ "$1" = true ] || : >"$5"', 1), ('shift 2\n[ "$1" = true ]', 1)):
             self.program("taskset", body)
             with self.subTest(body=body):
                 self.run_script("overload-tests.sh", "--carga", 2, "--binario", self.binary, status=status)
+        # a last focus that was only prepared, or a burst that did not arrive whole, is a failure
+        for heard, focuses in ((39, 40), (40, 39)):
+            (self.home / "whole").write_text(self.series(range(1, focuses + 1), [heard], focuses))
+            with self.subTest(heard=heard, focuses=focuses):
+                self.run_script("overload-tests.sh", "--binario", self.binary, status=1)
 
     # The keys that raise the generation have a goal, and the sound after the cut has to be there.
     def test_a_cut_needs_its_frame_and_its_goal(self):
@@ -260,6 +231,27 @@ echo notes >"$2.notas"''')
                         script, "--binario", self.binary, "--salida", output, status=2,
                         BLINDTEXT_PRUEBA_CAPTURA="repeticion"))
                     self.assertEqual(self.binary.read_bytes(), before)
+
+    # A launcher that leaves its session open fails the test, which then stops what stayed.
+    def test_a_group_left_by_its_launcher_is_stopped(self) -> None:
+        self.copy("session-cleanup-tests.sh", "lib/session-isolated.sh")
+        helper = self.scripts / "lib/session-isolated.sh"
+        helper.write_text(helper.read_text() + "\nsession_isolated_clear() { exit $?; }\n")
+        canary = subprocess.Popen([SLEEP, "60"], start_new_session=True)
+        self.addCleanup(canary.wait)
+        self.addCleanup(canary.kill)
+        result = self.start("session-cleanup-tests.sh")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        left = re.search(r"en el grupo (\d+)", result.stderr)
+        self.assertIsNotNone(left, result.stderr)
+        command = ["ps", "-eo", "pgid=,stat="]
+        listed = subprocess.run(command, check=True, capture_output=True, text=True)
+        running = [line for line in listed.stdout.splitlines()
+                   if line.split()[0] == left[1] and not line.split()[1].startswith("Z")]
+        if running:
+            os.killpg(int(left[1]), signal.SIGKILL)
+        self.assertEqual(running, [])
+        self.assertIsNone(canary.poll())
 
     # What must not be announced makes the test of the private audio fail.
     def test_the_audio_test_notices_a_forbidden_text(self):
@@ -394,6 +386,20 @@ print(json.dumps({"escenario": sys.argv[2], "sujetos": subjects}))
         self.run_script("measure-milestone1.sh", f"{results}\n", "--binario", self.binary,
                         "--escenarios", "corte eco12 flecha", status=2, SPEED="5")
         self.assertEqual({file.read_text() for file in files}, {"kept"})
+
+    # A folder that the analysis cannot take is refused before anything is deleted or measured.
+    def test_a_folder_with_a_comma_keeps_its_reports(self) -> None:
+        self.prepare()
+        self.write(self.scripts / "measure-external-focus-series.sh", ': >"$HOME/ran"\nexit 1')
+        results = self.folder / "datos,enero"
+        results.mkdir()
+        files = [results / name for name in ("eco.json", "corte.json", "analisis-corte.txt")]
+        for file in files:
+            file.write_text("kept")
+        self.run_script("measure-milestone1.sh", results, "--binario", self.binary,
+                        "--escenarios", "corte", status=2)
+        self.assertEqual([file.read_text() for file in files], ["kept"] * 3)
+        self.assertFalse((self.home / "ran").exists())
 
     def test_a_series_that_cannot_be_measured_is_a_failure(self):
         self.copy("measure-speak-focus-series.sh")

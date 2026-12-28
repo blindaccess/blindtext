@@ -250,6 +250,7 @@ pub(super) mod test_suite {
             partial: false,
             in_progress: false,
             rereads: 0,
+            awakening: super::super::Awakening::default(),
         }
     }
 

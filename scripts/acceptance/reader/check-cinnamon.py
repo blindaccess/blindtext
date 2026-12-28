@@ -12,17 +12,19 @@ the window and what the reader said at each step.
 import glob
 import importlib.util
 import os
-from pathlib import Path
 import pwd
 import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("two_keyboards", HERE / "check-two-keyboards.py")
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
+# The installer gives Cinnamon this extension, without which its menu says nothing.
+EXTENSION = HERE.parents[2] / "project_data/cinnamon/blindtext-menu@blindtext"
 SUPER, ALT, TAB, ESCAPE, DOWN, UP, ENTER, D = 125, 56, 15, 1, 108, 103, 28, 32
 
 # Xorg only takes a file of this folder, so its name is a new one each time.
@@ -41,8 +43,10 @@ EndSection
 SESSION = """#!/bin/sh
 export XDG_CURRENT_DESKTOP=X-Cinnamon XDG_SESSION_DESKTOP=cinnamon DESKTOP_SESSION=cinnamon LIBGL_ALWAYS_SOFTWARE=1
 export XDG_CONFIG_HOME={output}/config XDG_CACHE_HOME={output}/cache XDG_DATA_HOME={output}/data
+export GSETTINGS_BACKEND=keyfile
 gsettings set org.cinnamon.desktop.interface toolkit-accessibility true
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
+gsettings set org.cinnamon enabled-extensions "['{extension}']"
 sh -c 'BLINDTEXT_REGISTRAR_DICHOS={output}/reader.speech {reader} 2>{output}/reader.log' &
 sh -c 'sleep 14; exec python3 {output}/key-window.py {output}/keys.log 2>{output}/window.log' &
 exec cinnamon-session --session cinnamon >{output}/cinnamon.log 2>&1
@@ -54,13 +58,14 @@ def open_session(reader, output):
         base.OPENED.append(SCREEN)
         screen.write(SCREEN_TEXT)
     session = output / "session.sh"
-    session.write_text(SESSION.format(output=output, reader=reader))
+    session.write_text(SESSION.format(output=output, reader=reader, extension=EXTENSION.name))
+    shutil.copytree(EXTENSION, output / "data/cinnamon/extensions" / EXTENSION.name)
     start = output / "start.sh"
     start.write_text(f"#!/bin/sh\nexec dbus-run-session -- xinit {session} -- :7 vt{base.HOME_TERMINAL} "
                      f"-keeptty -nolisten tcp -config {SCREEN.name} >{output}/xorg.log 2>&1\n")
     shutil.copy(base.WINDOW, output / "key-window.py")
     owner = pwd.getpwnam(base.USER)
-    for path in (output, *output.iterdir()):
+    for path in (output, *output.rglob("*")):
         os.chown(path, owner.pw_uid, owner.pw_gid)
         path.chmod(0o755)
     base.mask_prompts()
@@ -68,7 +73,24 @@ def open_session(reader, output):
                     "-p", f"TTYPath=/dev/tty{base.HOME_TERMINAL}", "-p", "StandardInput=tty", "-p", "TTYReset=yes",
                     "-E", "XDG_SEAT=seat0", "-E", f"XDG_VTNR={base.HOME_TERMINAL}", "-E", "XDG_SESSION_TYPE=x11",
                     "-E", "XDG_SESSION_CLASS=user", str(start)], check=True)
+    base.remember_session()
     base.show_terminal(base.HOME_TERMINAL)
+
+
+# The steps that need an answer. The escape and the desktop may have nothing to say.
+ANSWERED = {"letter a", "title", "where am I", "menu", "search t", "down", "change window"}
+
+
+# Tell the steps after which nothing was said until the next one.
+def silent_steps(times: Path, marks: list[tuple[str, int]]) -> list[str]:
+    if not times.exists():
+        return [name for name, _ in marks] or ["the whole session"]
+    said = [int(line.partition("\t")[0]) for line in times.read_text(encoding="utf-8").splitlines()]
+    ends = [at for _, at in marks[1:]] + [float("inf")]
+    missing = ANSWERED - {name for name, _ in marks}
+    silent = [name for (name, start), end in zip(marks, ends)
+              if name in ANSWERED and not any(start <= at < end for at in said)]
+    return silent + sorted(missing)
 
 
 def main():
@@ -107,16 +129,16 @@ def main():
         base.wait_for((output / "reader.speech").exists, 10, "what the reader said")
         time.sleep(0.5)
     finally:
-        base.close_session()
-        if SCREEN in base.OPENED:
-            SCREEN.unlink(missing_ok=True)
+        owned = [lambda: SCREEN.unlink(missing_ok=True)] if SCREEN in base.OPENED else []
+        base.do_all([base.close_session, *owned])
         print("keys:", " ".join(log.read_text().split()) if log.exists() else "none")
         print("steps:", [name for name, _ in marks])
         speech = output / "reader.speech"
         said = speech.read_text().splitlines() if speech.exists() else []
         print("\n".join(said) or "no speech")
-    # the greeting and the window are two, and each step says something
-    return 0 if len(said) > len(marks) // 2 + 2 else 1
+    silent = silent_steps(Path(f"{speech}.times"), marks)
+    print("silent steps:", silent or "none")
+    return 1 if silent else 0
 
 
 if __name__ == "__main__":

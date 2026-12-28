@@ -1,7 +1,7 @@
 #!/bin/sh
 # Seed the decoder campaign with the recorded GTK, Firefox and Chromium messages.
 set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 corpus=${1:-$root/fuzz/corpus/dbus_decoder}
 mkdir -p -- "$corpus"
 for provider in gtk4 firefox chromium; do

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Run the category fixture on a local HTTP server in the browser session.
 code=$(cd "$1" && pwd)

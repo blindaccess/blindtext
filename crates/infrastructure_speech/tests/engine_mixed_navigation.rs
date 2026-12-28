@@ -1,6 +1,7 @@
 //! Navigation with its own neural voice, with the real Piper models.
 //!
-//! `BLINDTEXT_NAVIGATION_VOICE` names the folder of the voice; without it nothing runs.
+//! `BLINDTEXT_NAVIGATION_VOICE` names the folder of the voice. It only runs when it is asked for:
+//! `cargo test -p infrastructure_speech --features voices_by_hand --test engine_mixed_navigation`.
 
 #[cfg(target_os = "linux")]
 mod mixed_support;
@@ -51,9 +52,8 @@ mod linux {
 
     #[test]
     fn navigation_speaks_with_its_own_neural_voice() {
-        let Some(folder) = std::env::var_os("BLINDTEXT_NAVIGATION_VOICE").map(PathBuf::from) else {
-            return;
-        };
+        let folder = std::env::var_os("BLINDTEXT_NAVIGATION_VOICE").map(PathBuf::from);
+        let folder = folder.expect("BLINDTEXT_NAVIGATION_VOICE has to name a voice");
         let models = models().expect("the reading voice is missing");
         let name = folder.file_name().unwrap().to_str().unwrap();
         let navigation = models_of(models.library.clone(), &folder, name)

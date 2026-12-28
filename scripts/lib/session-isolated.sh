@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Functions shared by launchers of isolated Wayland compositors. Loaded with source; not run on its
 # own.
 

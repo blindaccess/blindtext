@@ -48,7 +48,7 @@ impl Traversal {
     fn pump(&mut self) -> Outcome<()> {
         if let Transport::Reinjected(engine) = &mut self.transport {
             let upper_bound = Instant::now() + TIMEOUT;
-            for _ in 0..1024 {
+            loop {
                 if engine.move_ahead()? == ProgressReinjection::WithoutData {
                     return Ok(());
                 }

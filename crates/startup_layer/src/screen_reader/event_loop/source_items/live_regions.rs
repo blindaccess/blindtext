@@ -9,9 +9,12 @@ use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::navigation_target::{WebPlace, web_document};
 use infrastructure_atspi::service::ServiceMirror;
+use messages::clipboard::text_shortened;
 use messages::command_notice::CommandNotice;
+use messages::language::SessionLanguage;
 
 use super::super::ReaderLoop;
+use super::super::cut_text::write_or_notice;
 use super::super::descendant::ancestor_check;
 use super::unsaid::Scope;
 
@@ -52,6 +55,8 @@ pub(in super::super) struct LiveRegions {
     silences: Silences,
     history: [Option<Notice>; HISTORY_LENGTH],
     cursor: usize,
+    /// What the last notice took the place of: the oldest one, and the place of the user.
+    replaced: (Option<Notice>, usize),
 }
 
 impl Default for LiveRegions {
@@ -67,6 +72,7 @@ impl Default for LiveRegions {
             silences: Silences::default(),
             history: Default::default(),
             cursor: 0,
+            replaced: (None, 0),
         }
     }
 }
@@ -79,6 +85,16 @@ struct Notice {
     text: Phrase,
     when: Instant,
     key: Option<u32>,
+}
+
+// The words as they are said: a text that is not whole tells it at its end.
+fn said_text(text: &Phrase, language: SessionLanguage) -> Phrase {
+    let mut said = Phrase::new_item();
+    let words = (text.as_str().trim(), text.trimmed());
+    let notice = text_shortened(language).trim_start_matches(". ");
+    // the fixed buffer never returns an error
+    let _ = write_or_notice(&mut said, words, notice, Phrase::write_str);
+    said
 }
 
 impl LiveRegions {
@@ -124,7 +140,7 @@ impl LiveRegions {
             return false;
         }
         self.history.rotate_right(1);
-        self.history[0] = Some(notice);
+        self.replaced = (self.history[0].replace(notice), self.cursor);
         self.cursor = 0;
         true
     }
@@ -155,8 +171,7 @@ impl LiveRegions {
     // Note that a phrase was taken. One that nobody took may come again.
     fn settle(&mut self, mirror: &Mirror, ready: &ReadyRegion, is_taken: bool) {
         if !is_taken {
-            self.history[0] = None;
-            self.history.rotate_left(1);
+            self.forget_last();
             return;
         }
         if ready.part == ready.region
@@ -165,6 +180,13 @@ impl LiveRegions {
             self.rewrites
                 .note_said(ReferenceObject { sender, file_path });
         }
+    }
+
+    // Leave the history as it was before the last notice.
+    fn forget_last(&mut self) {
+        self.history[0] = self.replaced.0.take();
+        self.history.rotate_left(1);
+        self.cursor = self.replaced.1;
     }
 
     // Mantiene el historial y los pedidos ligados al documento activo. The changes that wait to know
@@ -186,6 +208,7 @@ impl LiveRegions {
     fn forget_history(&mut self) {
         self.history = std::array::from_fn(|_| None);
         self.cursor = 0;
+        self.replaced = (None, 0);
     }
 
     // Discards the requests and erases the saved phrases.
@@ -210,7 +233,7 @@ impl LiveRegions {
     }
 
     // Goes through the saved utterances from the most recent.
-    fn read(&mut self, movement: LiveRegionNavigation) -> Option<&str> {
+    fn read(&mut self, movement: LiveRegionNavigation) -> Option<&Phrase> {
         let index = match movement {
             LiveRegionNavigation::Previous => self.cursor.saturating_add(1),
             LiveRegionNavigation::Next => self.cursor.checked_sub(1)?,
@@ -218,7 +241,7 @@ impl LiveRegions {
         };
         let notice = self.history.get(index)?.as_ref()?;
         self.cursor = index;
-        Some(notice.text.as_str().trim())
+        Some(&notice.text)
     }
 }
 
@@ -277,8 +300,8 @@ impl ReaderLoop {
             let regions = &mut self.announcement.live_regions;
             if regions.admit(mirror, document, (&ready, key)) {
                 let class = ready.politeness.announcement();
-                let text = ready.text.as_str().trim();
-                let is_taken = self.speak_in(Scope::Page(document), text, class)?;
+                let text = said_text(&ready.text, self.voice.language());
+                let is_taken = self.speak_in(Scope::Page(document), text.as_str(), class)?;
                 let mirror = self.live.service_ref().mirror();
                 let regions = &mut self.announcement.live_regions;
                 regions.settle(mirror, &ready, is_taken);
@@ -318,14 +341,12 @@ impl ReaderLoop {
         }
         self.follow_live_page(Instant::now());
         self.phrase.clear();
-        let text = self
-            .announcement
-            .live_regions
-            .read(movement)
-            .unwrap_or_else(|| {
-                messages::screen_reader::live_region_history_boundary(self.voice.language())
-            });
-        self.phrase.write_str(text)?;
+        let language = self.voice.language();
+        let boundary = messages::screen_reader::live_region_history_boundary(language);
+        let text = self.announcement.live_regions.read(movement);
+        let text = text.map(|text| said_text(text, language));
+        self.phrase
+            .write_str(text.as_ref().map_or(boundary, Phrase::as_str))?;
         let cause = self.origin_state.of_source(self.indicator.now_ns());
         self.say_response_command(cause)
     }
@@ -357,6 +378,19 @@ mod test_suite {
             when,
             key: None,
         }
+    }
+
+    // A long change says that it is cut, now and when it is asked again.
+    #[test]
+    fn a_long_change_tells_that_it_is_cut() {
+        let long = "palabra ".repeat(130) + "no";
+        let mut text = phrase(&long);
+        text.drop_cut_word();
+        let said = said_text(&text, SessionLanguage::Spanish);
+        assert!(!said.trimmed());
+        assert!(said.as_str().ends_with("palabra. Texto recortado."));
+        let whole = said_text(&phrase(" Listo.\n"), SessionLanguage::Spanish);
+        assert_eq!(whole.as_str(), "Listo.");
     }
 
     // No object of these tests contains another.
@@ -405,6 +439,35 @@ mod test_suite {
         assert!(regions.remember(added(log, second, "hello."), holds));
     }
 
+    // A notice that nobody took leaves the nine ones before, and the user where they were.
+    #[test]
+    fn a_refused_notice_changes_nothing() {
+        let mut regions = LiveRegions::default();
+        let source = ObjectId::new_item(3).unwrap();
+        let start = Instant::now();
+        for index in 0..u64::try_from(HISTORY_LENGTH).unwrap() {
+            let when = start + Duration::from_secs(index);
+            assert!(regions.remember(notice(source, &format!("{index}."), when), apart));
+        }
+        regions.cursor = 4;
+        let later = start + Duration::from_secs(60);
+        assert!(regions.remember(notice(source, "Other.", later), apart));
+        assert_eq!(regions.cursor, 0);
+        regions.forget_last();
+        assert_eq!(regions.cursor, 4);
+        let texts: Vec<_> = regions.history.iter().flatten().collect();
+        let texts: Vec<_> = texts.iter().map(|notice| notice.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["8.", "7.", "6.", "5.", "4.", "3.", "2.", "1.", "0."]
+        );
+    }
+
+    // The words of a phrase of the history.
+    fn read(regions: &mut LiveRegions, movement: LiveRegionNavigation) -> Option<&str> {
+        regions.read(movement).map(Phrase::as_str)
+    }
+
     // Keep different sources and later repetitions audible.
     #[test]
     fn repeated_delivery_from_same_source_is_said_once() {
@@ -438,13 +501,28 @@ mod test_suite {
             let when = start + Duration::from_secs(u64::try_from(index).unwrap());
             assert!(regions.remember(notice(source, text, when), apart));
         }
-        assert_eq!(regions.read(LiveRegionNavigation::Last), Some("Tres."));
-        assert_eq!(regions.read(LiveRegionNavigation::Previous), Some("Dos."));
-        assert_eq!(regions.read(LiveRegionNavigation::Previous), Some("Uno."));
-        assert_eq!(regions.read(LiveRegionNavigation::Previous), None);
-        assert_eq!(regions.read(LiveRegionNavigation::Next), Some("Dos."));
-        assert_eq!(regions.read(LiveRegionNavigation::Next), Some("Tres."));
-        assert_eq!(regions.read(LiveRegionNavigation::Next), None);
-        assert_eq!(regions.read(LiveRegionNavigation::Previous), Some("Dos."));
+        assert_eq!(
+            read(&mut regions, LiveRegionNavigation::Last),
+            Some("Tres.")
+        );
+        assert_eq!(
+            read(&mut regions, LiveRegionNavigation::Previous),
+            Some("Dos.")
+        );
+        assert_eq!(
+            read(&mut regions, LiveRegionNavigation::Previous),
+            Some("Uno.")
+        );
+        assert_eq!(read(&mut regions, LiveRegionNavigation::Previous), None);
+        assert_eq!(read(&mut regions, LiveRegionNavigation::Next), Some("Dos."));
+        assert_eq!(
+            read(&mut regions, LiveRegionNavigation::Next),
+            Some("Tres.")
+        );
+        assert_eq!(read(&mut regions, LiveRegionNavigation::Next), None);
+        assert_eq!(
+            read(&mut regions, LiveRegionNavigation::Previous),
+            Some("Dos.")
+        );
     }
 }

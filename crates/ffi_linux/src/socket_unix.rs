@@ -123,6 +123,12 @@ impl SocketUnix {
         }
     }
 
+    /// Gives the descriptor, which stays non-blocking.
+    #[must_use]
+    pub fn into_descriptor(self) -> OwnedFd {
+        self.descriptor
+    }
+
     /// Lends the descriptor to integrate with `poll`, `epoll` or another consumer.
     #[must_use]
     pub fn as_fd(&self) -> BorrowedFd<'_> {

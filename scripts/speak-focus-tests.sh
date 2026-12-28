@@ -29,7 +29,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 events=20
 output_result=
 binary=
@@ -37,7 +37,7 @@ prefix_atspi=
 prefix_pipewire=${BLINDTEXT_PIPEWIRE_PREFIX:-$HOME/.local/opt/blindtext-pipewire-1.6.11}
 internal=0
 cpu_idle=0
-interval_ms=500
+interval_ms=${INTERVALO_MS:-500}
 activate_each_ms=0
 options_extra=
 key_in_mark=
@@ -75,12 +75,22 @@ case "$interval_ms" in '' | *[!0-9]*) echo "error: --intervalo-ms pide un entero
 case "$activate_each_ms" in '' | *[!0-9]*) echo "error: --activar-cada-ms pide un entero" >&2; exit 2 ;; esac
 case "$type_ms" in '' | *[!0-9]*) echo "error: --teclear-ms pide un entero" >&2; exit 2 ;; esac
 case "$min_quantum" in '' | *[!0-9]*) [ -z "$min_quantum" ] || { echo "error: --min-quantum pide un entero" >&2; exit 2; } ;; esac
+# `timeout 0` would never end, and an interval of zero has no events.
+[ "$interval_ms" -gt 0 ] || { echo "error: --intervalo-ms pide al menos 1" >&2; exit 2; }
+case "$seconds_app" in *[1-9]* | '') ;; *) echo "error: --segundos pide al menos 1" >&2; exit 2 ;; esac
 case "$seconds_app" in '' | *[!0-9]*) [ -z "$seconds_app" ] || { echo "error: --segundos pide un entero" >&2; exit 2; } ;; esac
 [ -n "$binary" ] || binary="$directory_script/../target/debug/blindtext"
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
 [ -n "$output_result" ] || output_result=$PWD/hablar-foco-salida.txt
-output_absolute=$(CDPATH= cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
-binary_absolute=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
+# A folder that is not there must not leave the name alone, which would be a file of the root.
+output_folder=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd) || exit 2
+output_absolute=$output_folder/$(basename -- "$output_result")
+binary_folder=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd) || exit 2
+binary_absolute=$binary_folder/$(basename -- "$binary")
+# Opening an output empties it, so none can be the program under any name.
+for file_item in "$output_absolute" "$output_absolute.notas" "$output_absolute.errores"; do
+  [ ! "$file_item" -ef "$binary_absolute" ] || { echo "error: $file_item es el binario" >&2; exit 2; }
+done
 
 if [ "$internal" -eq 0 ]; then
   [ -d "$prefix_pipewire/lib/spa-0.2" ] || { echo "error: falta el prefijo de pipewire $prefix_pipewire" >&2; exit 2; }
@@ -116,6 +126,7 @@ fi
 
 # From here it runs inside the session bus and the PipeWire of audio-null.sh.
 groups=
+# shellcheck disable=SC2329 # the trap calls it
 clean_up() {
   trap '' HUP INT TERM
   for object_group in $groups; do
@@ -132,6 +143,7 @@ trap 'exit 143' HUP INT TERM
 export XDG_CURRENT_DESKTOP=GNOME GDK_BACKEND=wayland
 unset DISPLAY
 mkdir -p "$XDG_RUNTIME_DIR/gtk"
+: >"$output_result.notas" || exit 1
 gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>>"$output_result.notas"
 
 setsid gnome-shell --headless --wayland --no-x11 --virtual-monitor 1280x720 >"$XDG_RUNTIME_DIR/gnome-shell.log" 2>&1 &
@@ -167,7 +179,8 @@ screen_reader=$!
 groups="$groups $screen_reader"
 anticipated=0
 until grep -q '^listo:' "$output_result" 2>/dev/null; do
-  kill -0 "$screen_reader" 2>/dev/null || { echo "error: hablar-foco terminó antes de estar listo" >&2; cat "$output_result.errores" >&2; exit 1; }
+  # it may have been ready and ended since the last look
+  kill -0 "$screen_reader" 2>/dev/null || grep -q '^listo:' "$output_result" || { echo "error: hablar-foco terminó antes de estar listo" >&2; cat "$output_result.errores" >&2; exit 1; }
   [ "$anticipated" -lt 300 ] || { echo "error: hablar-foco no estuvo listo en 30 segundos" >&2; exit 1; }
   sleep 0.1
   anticipated=$((anticipated + 1))
@@ -191,25 +204,31 @@ if [ "$cpu_idle" -gt 0 ]; then
   echo "cpu_ocioso: ticks=$((after - before)) segundos=$cpu_idle clk_tck=$(getconf CLK_TCK)" >>"$output_result.notas"
 fi
 
-# the app moves focus every half second; it lasts just long enough for the requested events, unless
-# the script requests another duration with --segundos.
-seconds=${seconds_app:-$(( events / 2 + 8 ))}
+# the app moves focus once in each interval; it lasts just long enough for the requested events,
+# unless the script requests another duration with --segundos.
+INTERVALO_MS=$interval_ms
+export INTERVALO_MS
+seconds=${seconds_app:-$(( (events * interval_ms + 999) / 1000 + 8 ))}
 if [ -n "$application_command" ]; then
-  setsid timeout "$seconds" sh -c "$application_command" >"$XDG_RUNTIME_DIR/gtk4.log" 2>&1 &
+  setsid timeout -v -k 2 "$seconds" sh -c "$application_command" >"$XDG_RUNTIME_DIR/gtk4.log" 2>&1 &
 else
-  setsid timeout "$seconds" python3 "$directory_script/test-application-gtk.py" 4 "$seconds" >"$XDG_RUNTIME_DIR/gtk4.log" 2>&1 &
+  setsid timeout -v -k 2 "$seconds" python3 "$directory_script/test-application-gtk.py" 4 "$seconds" >"$XDG_RUNTIME_DIR/gtk4.log" 2>&1 &
 fi
 application_layer=$!
 start_series=$(date +%s.%N)
-ticks_start=$(ticks_process "$screen_reader")
+ticks_start=$(ticks_process "$screen_reader" 2>/dev/null)
 # the command ends on its own after saying the requested events: a sampling keeps the last reading.
-sampling="$output_result.ticks"
+sampling="$XDG_RUNTIME_DIR/muestra.ticks"
+rm -f -- "$sampling" "$sampling.nuevo"
 (
   while kill -0 "$screen_reader" 2>/dev/null; do
-    echo "$(ticks_process "$screen_reader") $(date +%s.%N)" >"$sampling.nuevo" 2>/dev/null && mv "$sampling.nuevo" "$sampling"
+    # the reader may end between the question and the reading, and then there is no sample
+    ticks=$(ticks_process "$screen_reader" 2>/dev/null)
+    [ -z "$ticks" ] || { echo "$ticks $(date +%s.%N)" >"$sampling.nuevo" && mv "$sampling.nuevo" "$sampling"; }
     sleep 0.25
   done
 ) &
+sampler=$!
 groups="$groups $application_layer"
 # with the window already open, the virtual keyboard activates it if the compositor did not.
 sleep 2
@@ -249,12 +268,42 @@ fi
 # if the app ends before the requested events, an orderly close is requested (it prints the
 # summary).
 wait "$application_layer"
+status_app=$?
 sleep 2
 kill -TERM "$screen_reader" 2>/dev/null
-wait "$screen_reader"
-current_status=$?
-sleep 0.5
-if [ -s "$sampling" ]; then
+anticipated=0
+while kill -0 "$screen_reader" 2>/dev/null && [ "$anticipated" -lt 150 ]; do
+  sleep 0.1
+  anticipated=$((anticipated + 1))
+done
+if kill -0 "$screen_reader" 2>/dev/null; then
+  echo "error: hablar-foco no terminó cuando se le pidió" >&2
+  /bin/kill -KILL -- "-$screen_reader" 2>/dev/null
+  wait "$screen_reader"
+  current_status=1
+else
+  wait "$screen_reader"
+  current_status=$?
+fi
+wait "$sampler"
+# An application without an end of its own finishes at the end of its time, which timeout tells. It may
+# also end with that same number by itself.
+[ "$status_app" -ne 124 ] || ! grep -q '^timeout: .*TERM' "$XDG_RUNTIME_DIR/gtk4.log" || status_app=0
+case "$status_app" in
+  0) ;;
+  *) echo "error: la aplicación terminó con estado $status_app" >&2; [ "$current_status" -ne 0 ] || current_status=1 ;;
+esac
+# Only the test application with its own duration has time for every event.
+needed=1
+[ -n "$seconds_app$application_command" ] || needed=$events
+focuses=$(sed -n 's/^hablar_foco_fin:.* focos=\([0-9][0-9]*\).*/\1/p' "$output_result" | tail -1)
+[ "${focuses:-0}" -ge "$needed" ] || {
+  echo "error: llegaron ${focuses:-0} focos y hacían falta $needed" >&2
+  [ "$current_status" -ne 0 ] || current_status=1
+}
+if [ -z "$ticks_start" ] || [ ! -s "$sampling" ]; then
+  echo "cpu_serie: sin medición" >>"$output_result.notas"
+else
   echo "cpu_serie: ticks=$(LC_ALL=C awk -v inicio="$ticks_start" '{ print $1 - inicio }' "$sampling") segundos=$(LC_ALL=C awk -v inicio="$start_series" '{ printf "%.1f", $2 - inicio }' "$sampling") clk_tck=$(getconf CLK_TCK)" >>"$output_result.notas"
 fi
 for registration in gnome-shell gtk4; do

@@ -63,7 +63,7 @@ fn is_composite_or_invalid(token: &str) -> bool {
         .trim_end_matches(['º', 'ª'])
         .bytes()
         .all(|byte| byte.is_ascii_digit())
-        || token.contains(['@', '/', '\\'])
+        || (token.len() > 1 && token.contains(['@', '/', '\\']))
         || (token.bytes().any(|byte| byte.is_ascii_digit())
             && token
                 .chars()

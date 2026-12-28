@@ -12,7 +12,9 @@ rápido. Se usa a diario sin ver la pantalla, así que todo cambio se prueba esc
   `rust-clean`, con las excepciones de [decisiones](docs/decisiones.md).
 - `unsafe` solo en `concurrency` y en los crates `ffi_*`. Sin runtime asíncrono. Solo 64 bits.
 - En el camino rápido no se reserva memoria, no se bloquea y no se escriben registros.
-- La deuda congelada de `docs/estandar/congelado.json` solo se achica.
+- La deuda congelada de `docs/estandar/congelado.json` y `docs/estandar/frozen-scripts.txt` solo se achica.
+- Los scripts pasan `python3 -B scripts/check-scripts.py`. Un script viejo no se reformatea sin ver quién lo lee
+  como texto ([0134](docs/decisiones/0134-shell-and-python-have-a-gate.md)).
 - Ninguna cifra de rendimiento sin su medición en [docs/mediciones](docs/mediciones/README.md).
 - El código de Orca se lee y no se copia.
 - El repositorio es para publicar: sin direcciones, usuarios, nombres de equipos ni notas de trabajo. Lo

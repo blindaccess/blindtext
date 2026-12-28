@@ -204,6 +204,9 @@ impl RegionChange {
             };
             write!(words, "{space}{part}").ok()?;
         }
+        if self.text.trimmed() {
+            words.note_missing();
+        }
         (!words.is_empty()).then_some(words)
     }
 }

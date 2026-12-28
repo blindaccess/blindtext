@@ -94,7 +94,8 @@ def steps(fifo, file_item, interval_ms):
 PY
 
 timeout -k 10s 120s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/selection" >"$output/selection.log" 2>&1 || true
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/selection" >"$output/selection.log" 2>&1
+grep -Fxq 0 "$output/selection.estado"
 
 # Prints what the reader said, in order.
 cut -f2 "$output/selection.speech"

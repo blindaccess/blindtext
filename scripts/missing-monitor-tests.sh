@@ -29,19 +29,20 @@ done
 
 [ -n "$binary" ] || error "falta --binario RUTA"
 [ -x "$binary" ] && [ -f "$binary" ] || error "el binario no existe o no es ejecutable: $binary"
-binary=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary") || error "no se pudo resolver el binario"
+binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary") || error "no se pudo resolver el binario"
 
 python=$(command -v python3 2>/dev/null || true)
 [ -n "$python" ] || error "falta python3"
-python=$(CDPATH= cd -- "$(dirname -- "$python")" && pwd)/$(basename -- "$python") || error "no se pudo resolver python3"
+python=$(CDPATH='' cd -- "$(dirname -- "$python")" && pwd)/$(basename -- "$python") || error "no se pudo resolver python3"
 command -v timeout >/dev/null 2>&1 || error "falta timeout"
 
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || error "no se pudo resolver el directorio del script"
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || error "no se pudo resolver el directorio del script"
 script_python=$script_dir/probe-monitor-missing.py
 [ -f "$script_python" ] || error "falta probe-monitor-missing.py junto al lanzador"
 
 lib_session=$script_dir/lib/session-isolated.sh
 [ -r "$lib_session" ] || error "no se encontró scripts/lib/session-isolated.sh"
+# shellcheck source=lib/session-isolated.sh
 . "$lib_session"
 
 session_isolated_prepare monitor-teclado

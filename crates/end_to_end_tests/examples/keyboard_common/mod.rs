@@ -77,9 +77,23 @@ pub fn validate_event(
 }
 
 pub fn wait_marker(runtime: &std::path::Path, object_name: &str) -> Result<(), std::io::Error> {
+    wait_marker_with(runtime, object_name, || Ok(()))
+}
+
+/// The same, with some work each second, as the renewal of a capture.
+pub fn wait_marker_with(
+    runtime: &std::path::Path,
+    object_name: &str,
+    mut each_second: impl FnMut() -> Result<(), std::io::Error>,
+) -> Result<(), std::io::Error> {
+    let mut next = Instant::now();
     let indicator = runtime.join(object_name);
     let upper_bound = Instant::now() + Duration::from_secs(8);
     while Instant::now() < upper_bound {
+        if Instant::now() >= next {
+            each_second()?;
+            next += Duration::from_secs(1);
+        }
         if indicator.is_file() {
             return Ok(());
         }

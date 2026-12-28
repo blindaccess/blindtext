@@ -1,8 +1,8 @@
-from pathlib import Path
 import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 if not __debug__:
     sys.exit('These checks are assertions: run them without optimization.')
@@ -136,5 +136,6 @@ assert git(main, 'rev-parse', 'HEAD') == git(agent, 'rev-parse', 'v1.01.36^{comm
 assert not git(main, 'status', '--porcelain')
 print('camino normal aprobado')
 import shutil
+
 shutil.rmtree(ROOT)
 print('12 escenarios aprobados; repositorios aislados eliminados')

@@ -52,5 +52,5 @@ cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS" >"$output/banner.spoken"
 grep -Fxq 'Lector cerrado.' "$output/banner.spoken"
 cat "$output/banner.spoken"
 if [[ ${4:-verify} == verify ]]; then
-    test "$(grep -Ec '(^|, )Cambios guardados$' "$output/banner.spoken")" -eq 2
+    python3 -I "$worktree/scripts/acceptance/lib/judge.py" information-bar "$BLINDTEXT_REGISTRAR_DICHOS" "$output/banner"
 fi

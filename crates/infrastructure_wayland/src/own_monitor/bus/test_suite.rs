@@ -122,7 +122,9 @@ fn a_malformed_or_oversized_call_changes_nothing() {
         "SetKeyGrabs",
         Some((vec![1; GRAB_LIMIT + 1], vec![])),
     );
-    for bytes in [without_lists, oversized] {
+    let grab = call(OWNER, "GrabKeyboard", Some((vec![1], vec![])));
+    let watch = call(OWNER, "WatchKeyboard", Some((vec![], vec![])));
+    for bytes in [without_lists, oversized, grab, watch] {
         assert_eq!(answer(&bytes, &mut request, Some(OWNER)), INVALID);
     }
     let unknown = call(OWNER, "Other", None);
@@ -156,4 +158,35 @@ fn the_reader_reads_the_key_that_the_service_writes() {
         fields.destination.map(StringValue::bytes),
         Some(OWNER.as_bytes())
     );
+}
+
+// Without the notices about its reader the service must not say that it is ready.
+#[test]
+fn a_refused_rule_ends_the_opening() {
+    let refused = |serial| {
+        let fields = DataFields {
+            serial_response: Some(serial),
+            name_error: Some(StringValue::of_text(
+                "org.freedesktop.DBus.Error.LimitsExceeded",
+            )),
+            ..DataFields::default()
+        };
+        let mut buffer = [0; 512];
+        let kind = TypeMessage::Error;
+        let flags = Flags::default();
+        let writer =
+            WriterMessage::new_item(&mut buffer, OrderBytes::Small, kind, flags, 9, &fields);
+        writer.unwrap().complete().unwrap().to_vec()
+    };
+    let read = |serial| {
+        let bytes = refused(serial);
+        let message = MessageText::decode_message(&bytes).unwrap();
+        read_answer(&message, &mut None, &mut false)
+    };
+    assert!(matches!(
+        read(RULE_SERIAL),
+        Err(ErrorOwnMonitor::RuleRefused)
+    ));
+    // nobody has the name of the reader yet, which is not a failure
+    assert!(read(OWNER_SERIAL).is_ok());
 }

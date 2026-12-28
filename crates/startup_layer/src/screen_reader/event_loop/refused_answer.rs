@@ -58,9 +58,13 @@ impl ReaderLoop {
         }
         self.phrase.clear();
         let _ = self.phrase.write_str(&answer.phrase);
-        match answer.text {
+        // the only answer that can wait in a sleeping application is the one that tells that it sleeps
+        let sleeping = std::mem::take(&mut self.voice.silence.sleeping);
+        let outcome = match answer.text {
             Some((granularity, place)) => self.say_asked_text(answer.cause, granularity, place),
             None => self.say_after_cut(answer.cause),
-        }
+        };
+        self.voice.silence.sleeping = sleeping;
+        outcome
     }
 }

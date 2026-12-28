@@ -48,7 +48,14 @@ impl ServiceMirror {
             request.read_without_geometry();
             return Ok(());
         }
-        if let Some(extents) = id.and_then(|id| self.mirror.extents(id)) {
+        let label = self.label_of(reference.sender);
+        request
+            .awakening
+            .note_toolkit(label.and_then(|label| label.toolkit()));
+        let known = id.and_then(|id| self.mirror.extents(id));
+        if let Some(extents) =
+            known.filter(|extents| !request.awakening.awaits_position(request.scope, *extents))
+        {
             self.review_with_bounds(request, extents);
             return Ok(());
         }
@@ -70,6 +77,11 @@ impl ServiceMirror {
     ) -> Result<(), ErrorService> {
         match self.advance_individual(&mut request.search_query, read_extents)? {
             EndIndividual::InProgress => {}
+            EndIndividual::Response(Some(extents))
+                if request.awakening.awaits_position(request.scope, extents) =>
+            {
+                request.step = Step::Container;
+            }
             EndIndividual::Response(Some(extents)) => {
                 if source.is_some_and(|source| !self.mirror.store_extents(source, extents)) {
                     request.step = Step::Container;

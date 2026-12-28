@@ -23,7 +23,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 output_result=
 reader_command=lector
 operation_mode=pasos
@@ -69,9 +69,9 @@ if [ -z "$binary" ]; then
   binary="$directory_script/../target/release/blindtext"
 fi
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
-binary=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
+binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
 mkdir -p "$(dirname -- "$output_result")" || exit 2
-output_result=$(CDPATH= cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
+output_result=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
 
 if [ "$internal" -eq 0 ]; then
   PATH="$prefix_pipewire/bin:$PATH"
@@ -236,6 +236,7 @@ case "$operation_mode" in
   valor-gtk3 | valor-gtk4)
     [ "$reader_command" = lector ] || { echo "error: los valores se comprueban con el lector"; exit 2; }
     BLINDTEXT_REGISTRAR_DICHOS="$output_result.dichos"
+    rm -f -- "$output_result.dichos"
     export BLINDTEXT_REGISTRAR_DICHOS
     ;;
 esac
@@ -318,6 +319,9 @@ case "$operation_mode" in
     wait "$screen_reader" || exit 1
     kill -TERM "$recorder" 2>/dev/null
     wait "$recorder" 2>/dev/null
+    # each value is said in its own step while the slider has the focus, and the last one is not
+    python3 -I "$directory_script/acceptance/lib/judge.py" value-slider \
+      "$output_result.dichos" "$output_result" || exit 1
     echo "listo: pasos en $output_result.pasos, dichos en $output_result.dichos, audio en $output_result.pcm"
     exit 0
     ;;

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Opens the case of suggestions, insertions and deletions in a real browser.
 code=$(cd "$1" && pwd)

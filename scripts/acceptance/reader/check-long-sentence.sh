@@ -68,3 +68,4 @@ timeout -k 10s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector insert \
 [ "$measured" -eq 0 ] || { tail -3 "$lab/live.log"; exit "$measured"; }
 # Only the ends of each phrase, which are thousands of characters long.
 awk -F '\t' '{ text = $2; if (length(text) > 60) text = substr(text, 1, 28) " … " substr(text, length(text) - 28); print $1 "\t" length($2) "\t" text }' "$BLINDTEXT_REGISTRAR_DICHOS"
+python3 -I "$code/scripts/acceptance/lib/judge.py" long-sentence "$BLINDTEXT_REGISTRAR_DICHOS" "$lab/live"

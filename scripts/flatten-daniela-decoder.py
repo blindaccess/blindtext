@@ -7,8 +7,8 @@ It reads the few protobuf messages that it needs, without the onnx package.
 
 import argparse
 import hashlib
-from pathlib import Path
 import tempfile
+from pathlib import Path
 
 # The decoder that split-daniela.py publishes and the result of this rewrite.
 SPLIT_SHA = "66d1d491a2539911c4ba7fef1c68a8acb58d185e88f2d69481a44d49b397c87a"

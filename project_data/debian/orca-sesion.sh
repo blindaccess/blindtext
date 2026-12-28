@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 orca_autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/orca-autostart.desktop"
 backup_orca="$orca_autostart.blindtext-antes"
 state_cinnamon="$HOME/.config/blindtext/cinnamon-antes"

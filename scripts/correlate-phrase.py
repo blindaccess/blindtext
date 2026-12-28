@@ -24,8 +24,7 @@ import argparse
 import sys
 
 import numpy as np
-
-from correlation import FREQUENCY_GRAPH, correlation, time_start, read_raw, synthesize
+from correlation import FREQUENCY_GRAPH, correlation, read_raw, synthesize, time_start
 
 
 def main() -> int:

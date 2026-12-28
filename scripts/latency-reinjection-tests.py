@@ -1,9 +1,9 @@
 import csv
 import io
+import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
-import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
 import reinjection_latency as l

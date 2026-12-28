@@ -1,5 +1,7 @@
 //! Remember speech activity without retaining text outside explicit captures.
 
+use std::time::Instant;
+
 use super::reader_start::ReaderLaunch;
 use messages::speak_focus::CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS;
 
@@ -10,6 +12,8 @@ pub const SLOTS_LOG: usize = 1024;
 #[derive(Debug)]
 pub struct Said {
     pub cause: u32,
+    /// When the voice took it.
+    pub at: Instant,
     pub phrase: String,
 }
 
@@ -56,6 +60,7 @@ impl Log {
         let slots = (0..SLOTS_LOG)
             .map(|_| Said {
                 cause: 0,
+                at: Instant::now(),
                 phrase: String::with_capacity(CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS),
             })
             .collect();
@@ -78,6 +83,7 @@ impl Log {
             return;
         };
         slot_index.cause = cause;
+        slot_index.at = Instant::now();
         slot_index.phrase.clear();
         slot_index.phrase.push_str(phrase);
         self.consumed += 1;

@@ -22,6 +22,8 @@ import argparse
 import sys
 import time
 
+from fifo_orders import send_order
+
 SYMBOL_CONTROL = 0xFFE3
 SYMBOL_DOWN = 0xFF54
 SYMBOL_TAB = 0xFF09
@@ -36,8 +38,7 @@ SETTINGS = {
 
 
 def dispatch_request(fifo: str, order: str) -> None:
-    with open(fifo, "w", encoding="utf-8") as file_item:
-        file_item.write(order + "\n")
+    send_order(fifo, order)
 
 
 def main() -> int:

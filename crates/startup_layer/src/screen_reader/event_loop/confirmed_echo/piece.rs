@@ -50,7 +50,16 @@ struct Query {
     source: Destination,
     cause: u32,
     displacement: i32,
+    /// The place after the last separator that came behind the piece.
+    end: i32,
     unit: Unit,
+}
+
+impl Query {
+    // Tell whether a separator at this place comes right behind the ones of this query.
+    fn goes_on(&self, source: &Destination, place: i32) -> bool {
+        self.source == *source && self.end == place
+    }
 }
 
 pub(in crate::screen_reader::event_loop) struct EchoOfFragment {
@@ -88,6 +97,14 @@ impl ReaderLoop {
         let Some(navigation_target) = self.focus_for_echo_of_fragment(&source) else {
             return;
         };
+        // the space after a comma ends the same word, which is still on its way
+        let end = reverberation.item_position.saturating_add(1);
+        if let Some(query) = &mut self.confirmed_echo.piece.search_query
+            && query.goes_on(&source, reverberation.item_position)
+        {
+            query.end = end;
+            return;
+        }
         self.cancel_echo_of_fragment();
         let piece = &mut self.confirmed_echo.piece;
         let initialized = self.live.service().start_text(
@@ -103,6 +120,7 @@ impl ReaderLoop {
                 source,
                 cause: reverberation.cause,
                 displacement,
+                end,
                 unit,
             });
         }
@@ -199,6 +217,24 @@ mod test_suite {
             Some("niño")
         );
         assert!(read_fragment("niño ", (10, 15), 14, Unit::Word).is_none());
+    }
+
+    // The comma of "hola, " asks for the word, and its space must not leave it without an answer.
+    #[test]
+    fn separators_in_a_row_keep_the_same_word() {
+        let query = Query {
+            navigation_target: ObjectId::new_item(1).unwrap(),
+            source: Destination::new_item(),
+            cause: 1,
+            displacement: 3,
+            end: 5,
+            unit: Unit::Word,
+        };
+        assert!(query.goes_on(&Destination::new_item(), 5));
+        assert!(!query.goes_on(&Destination::new_item(), 9));
+        let mut other = Destination::new_item();
+        std::fmt::Write::write_str(&mut other.bus, ":1.7").unwrap();
+        assert!(!query.goes_on(&other, 5));
     }
 
     #[test]

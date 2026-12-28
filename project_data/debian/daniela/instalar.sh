@@ -3,7 +3,7 @@
 # the user's folder, and leaves the preference `voz = "daniela"`. It does not ask for a password nor
 # touch the system. Run from the unzipped folder, with the everyday user.
 set -u
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
 [ "$(id -u)" -ne 0 ] || { echo "Corré el instalador con tu usuario, no como root."; exit 1; }
 blindtext="$HOME/.local/bin/blindtext"
 [ -x "$blindtext" ] || { echo "Primero instalá blindtext con su propio paquete; después, este."; exit 1; }

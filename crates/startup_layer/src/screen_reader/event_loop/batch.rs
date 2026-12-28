@@ -169,7 +169,8 @@ impl ReaderLoop {
 
     fn finish_batch(&mut self, mut pending: PendingBatch) -> Result<(), Box<dyn Error>> {
         self.synchronize_states_sayings();
-        pending.declared_value.parts.hides_states = self.focus_has_old_states();
+        self.meet_focus(&mut pending);
+        pending.declared_value.parts.hides_states |= self.focus_has_old_states();
         self.correct_remembered_window();
         if !pending.only_error && self.announcement.index_card.without_changes() {
             self.remember_token_of_focus();
@@ -295,7 +296,7 @@ impl ReaderLoop {
     fn note_continuation(&mut self, pending: &PendingBatch, there_is_relation: bool) {
         self.counters.seconds_sayings += 1;
         self.mark_second_said();
-        self.waiting_continuation = Some(pending.cause);
+        self.waiting_continuation = Some((pending.cause, self.voice.last_order()));
         self.continuation_per_mark = false;
         self.indicator
             .mark_number(StageContinuation::Enqueued.number(), pending.cause);

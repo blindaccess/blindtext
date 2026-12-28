@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/pruebas-audio-nulo.XXXXXXXX")
 trap 'rm -rf "$temporary"' 0 HUP INT TERM
 mkdir "$temporary/bin"

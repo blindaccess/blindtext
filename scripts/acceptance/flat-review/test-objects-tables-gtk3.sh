@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Walk GTK3 objects and table cells with the object navigator.
 code=$(cd "$1" && pwd)

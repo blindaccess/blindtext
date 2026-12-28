@@ -2,14 +2,13 @@
 
 import argparse
 import csv
-from dataclasses import dataclass
 import json
-from pathlib import Path
 import re
+from dataclasses import dataclass
+from pathlib import Path
 
 from hardware_profile import format_hardware_profile, is_identifier, read_hardware_metadata
 from sample_statistics import percentile_range_nearest
-
 
 BENCHMARK_FIELDS = [
     "perfil", "repeticion", "fonemas", "frecuencia_hz", "muestras",

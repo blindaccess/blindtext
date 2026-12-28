@@ -118,14 +118,26 @@ fn start_after_cutoff(engine: &mut Espeak) {
 }
 
 fn priorities(engine: &mut Espeak) {
-    launch(engine, &"a".repeat(64), Priority::Enqueue);
+    // the same letters always take the same samples, so the total tells which ones sounded
+    launch(engine, "b", Priority::Enqueue);
+    let letter = consume(engine);
+    launch(engine, &"a".repeat(32), Priority::Enqueue);
+    wait_first_pcm(engine);
+    let series = consume(engine);
+    assert!(letter > 0 && series > letter * 4);
+    launch(engine, &"a".repeat(32), Priority::Enqueue);
     wait_first_pcm(engine);
     launch(engine, "b", Priority::Interrupt);
-    assert!(consume(engine) > 0);
+    let interrupted = consume(engine);
+    assert!(interrupted >= letter / 2 && interrupted < letter * 2);
     launch(engine, &"a".repeat(32), Priority::Enqueue);
     wait_first_pcm(engine);
     launch(engine, "b", Priority::Replace);
-    assert!(consume(engine) > 0);
+    let replaced = consume(engine);
+    assert!(
+        replaced >= series + letter / 2,
+        "{replaced} {series} {letter}"
+    );
     engine.launch("voz posterior", Priority::Enqueue).unwrap();
     assert!(consume(engine) > 0);
 }

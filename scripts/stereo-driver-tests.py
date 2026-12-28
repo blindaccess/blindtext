@@ -3,7 +3,6 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import signal
 import struct
 import subprocess
@@ -11,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 PATH_SCRIPT = Path(sys.argv.pop(1)) if len(sys.argv) > 1 else Path(__file__).with_name('pipewire-output-tests.sh')

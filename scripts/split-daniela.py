@@ -14,8 +14,8 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from lib.verified_copy import ErrorFileVerified, verified_copy
 from lib.publish_directory import publish_directory
+from lib.verified_copy import ErrorFileVerified, verified_copy
 
 if TYPE_CHECKING:
     import onnx

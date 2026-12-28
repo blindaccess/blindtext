@@ -24,8 +24,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-
-from correlation import FREQUENCY_GRAPH, correlation, time_start, read_raw, synthesize
+from correlation import FREQUENCY_GRAPH, correlation, read_raw, synthesize, time_start
 
 
 def read_steps(file_path: str) -> list[tuple[int, str]]:

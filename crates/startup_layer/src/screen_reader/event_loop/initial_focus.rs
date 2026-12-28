@@ -8,6 +8,7 @@ use domain::TextFixed;
 use infrastructure_atspi::service::{FocusSearchReply, RequestFocusSearch};
 use messages::command_notice::CommandNotice;
 
+use super::source_items::unsaid::Scope;
 use super::{CAPACITY_REFERENCE, ReaderLoop};
 
 /// Applications waiting for a search and the one being searched.
@@ -46,8 +47,7 @@ impl ReaderLoop {
             return Ok(());
         }
         let notice = CommandNotice::UnknownFocus.text(self.voice.language());
-        self.journal.note(0, notice);
-        self.queue_notice(notice)
+        self.queue_notice(Scope::of_application(self.bus.as_str()), notice)
     }
 
     // Go on with the search. Tells whether the active window did not answer.

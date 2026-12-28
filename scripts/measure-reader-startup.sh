@@ -21,7 +21,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 output_result=
 binary=
 repetitions=3
@@ -53,9 +53,9 @@ if [ -z "$binary" ]; then
   binary="$directory_script/../target/release/blindtext"
 fi
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
-binary=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
+binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
 mkdir -p "$(dirname -- "$output_result")" || exit 2
-output_result=$(CDPATH= cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
+output_result=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
 
 if [ "$internal" -eq 0 ]; then
   PATH="$prefix_pipewire/bin:$PATH"
@@ -169,13 +169,20 @@ import sys
 
 base, repetitions, wait_interval_ms, directory = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 greeting_state = []
+failed = []
 for number in range(1, repetitions + 1):
     name_prefix = f"{base}-{number}"
     try:
         exec_ns = int(open(name_prefix + ".exec", encoding="utf-8").read().strip())
     except (OSError, ValueError):
         print(f"repeticion {number}: sin hora de exec")
+        failed.append(number)
         continue
+    with open(name_prefix + ".estado", encoding="utf-8") as file_item:
+        status = file_item.read().strip()
+    if status != "0":
+        print(f"repeticion {number}: el lector cerró con {status}")
+        failed.append(number)
     first_entry = None
     try:
         for text_line in open(name_prefix + ".tramos", encoding="utf-8"):
@@ -187,6 +194,7 @@ for number in range(1, repetitions + 1):
         pass
     if first_entry is None:
         print(f"repeticion {number}: el sumidero quedó en silencio")
+        failed.append(number)
         continue
     first_ms = (first_entry - exec_ns) / 1e6
     output_result = subprocess.run(
@@ -204,9 +212,12 @@ for number in range(1, repetitions + 1):
               f"saludo_ms={greeting_ms:.2f} correlacion={data_fields['correlacion']}")
     else:
         print(f"repeticion {number}: primera_muestra_ms={first_ms:.2f} sin_correlacion ({spoken_text})")
+        failed.append(number)
 if greeting_state:
     greeting_state.sort()
     print(f"saludo_ms mediana={greeting_state[len(greeting_state) // 2]:.2f}")
 with open(f"{base}-{repetitions}.hilos", encoding="utf-8") as file_item:
     print("hilos: " + " ".join(file_item.read().split()))
+if failed:
+    sys.exit(f"error: fallaron las repeticiones {sorted(set(failed))}")
 PY

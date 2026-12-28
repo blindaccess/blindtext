@@ -13,7 +13,6 @@ from __future__ import annotations
 import sys
 
 import numpy as np
-
 from correlation import FREQUENCY_GRAPH, correlation
 
 SAMPLES = 5 * FREQUENCY_GRAPH  # cinco segundos de audio sintético

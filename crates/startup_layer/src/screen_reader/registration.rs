@@ -32,8 +32,11 @@ impl RecordLatency for RecordInRing {
 
 #[cfg(test)]
 mod test_suite {
+    use std::cell::RefCell;
+    use std::hint::black_box;
+
     use super::*;
-    use concurrency::create_marks;
+    use concurrency::{ReaderMarks, create_marks};
 
     #[test]
     fn port_marks_reach_ring_in_order_with_their_causes() {
@@ -74,11 +77,12 @@ mod test_suite {
     const BATCHES_IN_DEBUGGING: usize = 20;
 
     /// A series of `tandas` batches: the average cost per mark of each, in hundredths of a
-    /// nanosecond. Between batches it empties the ring untimed, as the reader would.
+    /// nanosecond. Between batches it empties the ring untimed, as the reader would, and every mark
+    /// has to be there.
     fn series_of_costs(
         batches: usize,
         mut stamp: impl FnMut(u32),
-        clear_out: &mut dyn FnMut(),
+        collect: &mut dyn FnMut() -> usize,
     ) -> Vec<u64> {
         use std::time::Instant;
         let mut sequence_set = Vec::with_capacity(batches);
@@ -89,9 +93,14 @@ mod test_suite {
             }
             let total = u64::try_from(startup_state.elapsed().as_nanos()).unwrap_or(u64::MAX);
             sequence_set.push(total * 100 / u64::from(MARKS_PER_BATCH));
-            clear_out();
+            assert_eq!(collect(), MARKS_PER_BATCH as usize, "a mark was lost");
         }
         sequence_set
+    }
+
+    // Empty a ring, and count what it had.
+    fn collect_marks(reader: &RefCell<ReaderMarks>) -> usize {
+        reader.borrow_mut().pending_items().map(black_box).count()
     }
 
     /// Writes the percentiles of a series in hundredths of a nanosecond as `n,nn`.
@@ -117,17 +126,10 @@ mod test_suite {
     #[test]
     fn one_mark_per_port_cost() {
         use super::super::stages::{Marker, Stage};
-        use std::cell::RefCell;
-        use std::hint::black_box;
         use std::time::Instant;
         let (output_writer, screen_reader) = create_marks(4096).unwrap();
         let registration = RefCell::new(RecordInRing::new_item(output_writer));
         let screen_reader = RefCell::new(screen_reader);
-        let mut clear_out = || {
-            screen_reader.borrow_mut().pending_items().for_each(|mark| {
-                black_box(mark);
-            });
-        };
         let batches = if cfg!(debug_assertions) {
             BATCHES_IN_DEBUGGING
         } else {
@@ -140,7 +142,7 @@ mod test_suite {
                     .borrow_mut()
                     .stamp(1, black_box(i), u64::from(i));
             },
-            &mut clear_out,
+            &mut || collect_marks(&screen_reader),
         );
         explain("puerto RegistroLatencia", port);
         let (output_writer, screen_reader) = create_marks(4096).unwrap();
@@ -149,11 +151,6 @@ mod test_suite {
             Instant::now(),
         ));
         let screen_reader = RefCell::new(screen_reader);
-        let mut clear_out = || {
-            screen_reader.borrow_mut().pending_items().for_each(|mark| {
-                black_box(mark);
-            });
-        };
         let complete_item = series_of_costs(
             batches,
             |i| {
@@ -161,7 +158,7 @@ mod test_suite {
                     .borrow_mut()
                     .stamp(Stage::OrderTOSpeech, black_box(i));
             },
-            &mut clear_out,
+            &mut || collect_marks(&screen_reader),
         );
         explain("marcador con reloj", complete_item);
     }

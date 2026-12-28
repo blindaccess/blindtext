@@ -89,17 +89,8 @@ timeout -k 15s 150 "$lab/measure-text.sh" --binario "${READER:-$code/target/debu
 measured=$?
 printf 'status %s\n' "$measured"
 [ "$measured" -eq 0 ] || exit "$measured"
-[ -e "$BLINDTEXT_REGISTRAR_DICHOS" ] || exit 0
+# The private run asks for no capture. With one, its absence is a failure.
+[ -n "${BLINDTEXT_REGISTRAR_DICHOS:-}" ] || exit 0
 
-# The letters of the plain entry are said, and none of the password.
-python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
-from pathlib import Path
-import sys
-
-said = [line.partition("\t")[2].strip() for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()]
-letters = [phrase for phrase in said if len(phrase) == 1]
-if letters != ["x", "y", "z"]:
-    raise SystemExit(f"the letters that were said are {letters}")
-if any("borr" in phrase.lower() for phrase in said):
-    raise SystemExit("the deletion in the password was said")
-PY
+# The letters of the plain entry are said, and nothing of the password.
+python3 -I "$code/scripts/acceptance/lib/judge.py" password-gtk "$BLINDTEXT_REGISTRAR_DICHOS" "$output/password"

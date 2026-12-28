@@ -85,3 +85,4 @@ timeout -k 10s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector insert --
 [ "$measured" -eq 0 ] || { tail -3 "$lab/live.log"; exit "$measured"; }
 { grep -c piper "$lab/live.hilos" || true; } | sed 's/^/threads of the neural voice: /'
 cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"
+python3 -I "$code/scripts/acceptance/lib/judge.py" notice-in-reading "$BLINDTEXT_REGISTRAR_DICHOS" "$lab/live"

@@ -1,5 +1,5 @@
-import unittest
 import re
+import unittest
 
 from pipewire_time import analyze_times
 

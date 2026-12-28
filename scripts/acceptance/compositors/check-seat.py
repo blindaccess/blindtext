@@ -11,6 +11,17 @@ from pathlib import Path
 import pexpect
 
 
+# The password may not be said whole until the end, nor letter by letter between the two probes.
+def refuse_password(said: str, password: str) -> None:
+    lines = [line.rpartition("\t")[2].strip().lower() for line in said.splitlines()]
+    probes = ("check before lock", "check after unlock")
+    found = ([i for i, line in enumerate(lines) if probe in line] for probe in probes)
+    start, end = (places[0] if places else None for places in found)
+    letters = [line for line in lines[start:end] if len(line) == 1 and line in password]
+    if letters or any(re.search(rf"\b{password}\b", line) for line in lines):
+        raise SystemExit(f"the password was heard: {letters or said}")
+
+
 class LiveSeat:
     """Drive the real guest through its serial console and virtual keyboard."""
 
@@ -134,13 +145,13 @@ class LiveSeat:
         before = sayings.index("Check before lock")
         after = sayings.index("Check after unlock")
         assert before < sayings.index("password field, editable") < after
-        assert not re.search(r"\blive\b", sayings, re.IGNORECASE)
+        refuse_password(sayings, "live")
         print(f"Profile passed: {profile}", flush=True)
 
-    # Power off the test guest and release the virtual hardware.
+    # Power off the guest. The system waits a minute and a half for a session that does not end.
     def power_off(self):
         self.guest.sendline("sudo poweroff")
-        if self.guest.expect([pexpect.EOF, "press ENTER to continue:"], timeout=40) == 1:
+        if self.guest.expect([pexpect.EOF, "press ENTER to continue:"], timeout=120) == 1:
             self.guest.sendline("")
             self.guest.expect(pexpect.EOF, timeout=30)
 

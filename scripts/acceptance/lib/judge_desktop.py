@@ -1,0 +1,321 @@
+"""What the reader has to say in the checks of the desktop and of GTK."""
+
+from __future__ import annotations
+
+import re
+import sys
+from itertools import pairwise
+
+from heard import CLOSED, SECOND, Session, Wrong, expect, require
+
+# Ctrl+T and Ctrl+Tab.
+TAB_KEYS = {"ffe3+74", "ffe3+ff09"}
+SWITCHED = ("Editor de prueba", "Calculadora de prueba")
+# The document of the Writer check, which has a blank paragraph and one of two lines.
+LONG_LINE = "La tarde larga " + "sigue despacio por el camino del río " * 4 + "hasta el final."
+WRITER_PARAGRAPHS = ["El primer día.", "Horizonte claro.", "", LONG_LINE, "Última nota."]
+
+
+# Each Tab names one application while Alt is down, and the two take turns.
+def app_switcher(session: Session) -> None:
+    named = []
+    for step in ("tab-1", "tab-2", "tab-3"):
+        found = [text for text in session.during(step) if text in SWITCHED]
+        require(len(found) == 1, f"{step}: {found}")
+        named += found
+    require(named[0] == named[2] != named[1], f"the applications are {named}")
+
+
+# A claim that is not true says nothing of the panel, and the real focus does, once.
+def ancestor_focus(session: Session) -> None:
+    panel = "Grupo de edición, panel"
+    expect(session, "show-alert", "Guardado sin errores")
+    claimed = session.during("parent-claim")
+    require(not any(panel in text for text in claimed), f"the panel had no focus: {claimed}")
+    described = session.during("describe-focus")
+    require(any("Título de la nota" in text for text in described), f"the focus: {described}")
+    grabbed = [text for text in session.during("parent-grab") if text.endswith(panel)]
+    require(len(grabbed) == 1, f"the panel took the focus: {session.during('parent-grab')}")
+
+
+# The bar speaks each time that it appears, and not when it goes away.
+def information_bar(session: Session) -> None:
+    for step, times in (("show", 1), ("hide", 0), ("show-again", 1)):
+        said = [text for text in session.during(step) if text.endswith("Cambios guardados")]
+        require(len(said) == times, f"{step}: {session.during(step)}")
+
+
+# Each change of a control, and the dialog at the end of the path.
+def states(session: Session) -> None:
+    said = session.texts()
+    position = 0
+    for phrase in ("editable", "Volumen, control deslizante", "vertical", "horizontal"):
+        require(phrase in said[position:], f"{phrase!r} is missing after {said[:position]}")
+        position = said.index(phrase, position) + 1
+    dialog = session.during("modal")
+    require(any("Aviso, diálogo, modal" in text for text in dialog), f"the dialog: {dialog}")
+
+
+# The notice comes while the text is read, and the reading goes on after it.
+def notification(session: Session) -> None:
+    start, _ = session.span("say-all")
+    shown, _ = session.span("notify")
+    first = [phrase for phrase in session.phrases if "El tren sale a las ocho," in phrase.text]
+    notices = [phrase for phrase in session.phrases if "Descarga terminada" in phrase.text]
+    require(first and start <= first[0].at, "the reading did not begin")
+    require(notices and "El archivo está listo" in notices[0].text, f"the notice: {notices}")
+    require(notices[0].at - shown < 4 * SECOND, "the notice came late")
+    require(any("El regreso tarda cuatro horas." in text for text in session.texts()), "the end")
+    # the first line alone takes about eight seconds, and the notice comes at its beginning
+    after = session.heard(notices[0].at, notices[0].at + 30 * SECOND)
+    require(after > 8 * SECOND, f"only {after / SECOND:.1f} s were heard after the notice")
+
+
+# Every window is heard whole, with its own title. The silence in the middle does not count.
+def windows(session: Session) -> list[str]:
+    taps = [step for step in session.steps if step.text.startswith("tap-")]
+    require(len(taps) == 6, f"there were {len(taps)} windows")
+    titles = []
+    for tap in taps:
+        end = tap.at + 4 * SECOND
+        said = [phrase.text for phrase in session.phrases if tap.at <= phrase.at < end]
+        named = [text for text in said if ", ventana. Campo largo de " in text]
+        require(named, f"{tap.text}: {said}")
+        titles.append(named[-1].partition(",")[0])
+        require(f"Campo largo de {titles[-1]}" in named[-1], f"{tap.text}: {named[-1]}")
+        sound = session.heard(tap.at, end) / SECOND
+        require(sound > 2, f"{tap.text}: only {sound:.2f} s were heard")
+        opened = tap.text.removeprefix("tap-")
+        require(opened.isdigit() or opened == titles[-1], f"{tap.text} said {titles[-1]}")
+    print("windows:", " ".join(titles))
+    return titles
+
+
+# Two windows take turns, and a window alone comes back each time.
+def windows_switch(session: Session) -> None:
+    titles = windows(session)
+    turns = all(before != after for before, after in pairwise(titles))
+    require(turns and set(titles) == {"Agenda", "Cartas"}, f"the windows are {titles}")
+
+
+# The letters of the plain entry are said. In the protected one nothing is, however long it is.
+def password_gtk(session: Session) -> None:
+    letters = [text.strip() for text in session.texts() if len(text.strip()) == 1]
+    require(letters == ["x", "y", "z"], f"the letters that were said are {letters}")
+    entered = session.during("to-password")
+    require(any("Clave, campo de contraseña" in text for text in entered), f"the focus: {entered}")
+    for step in ("secret-a", "secret-b", "secret-c", "secret-backspace"):
+        require(not session.during(step), f"{step}: {session.during(step)}")
+    refuse_secret(session.texts())
+
+
+# No phrase has the letters of the secret, together nor apart from other words.
+def refuse_secret(said: list[str]) -> None:
+    for text in said:
+        words = text.lower().replace(",", " ").split()
+        require(not {"ab", "abc", "bc"} & set(words), f"the secret was said: {text!r}")
+        spelled = "".join(word for word in words if len(word) == 1)
+        require("ab" not in spelled, f"the secret was spelled: {text!r}")
+
+
+# The caret of Writer goes to the next cell with Tab and comes back with Shift+Tab.
+def writer_tab(session: Session) -> None:
+    for step, cell in (("cell-next", "Horizonte"), ("cell-back", "Puente combinado")):
+        said = session.during(step)
+        require(any(cell in text for text in said), f"{step}: {said}")
+
+
+# Each paragraph of Writer is another object, and the arrows read them as one text.
+def writer_paragraphs(session: Session) -> None:
+    second = "Horizonte claro."
+    first_line, wrapped, last_line = writer_lines(session)
+    for step, text in (
+        ("down-second", second),
+        ("down-blank", "en blanco"),
+        ("down-long", first_line),
+        ("down-wrapped", wrapped),
+        ("up-long", first_line),
+        ("up-blank", "en blanco"),
+        ("up-second", second),
+        ("end", "en blanco"),
+        ("right-next", "en blanco"),
+        ("left-back", "en blanco"),
+        ("enter", "en blanco"),
+        ("letter", "x"),
+        ("backspace", "x"),
+        ("join", second),
+        ("first", "El primer día."),
+        ("last", "Última nota."),
+        ("up-again", last_line),
+    ):
+        said = [phrase.strip() for phrase in session.answers(step)]
+        require(said == [text], f"{step}: {text!r} was expected and not {said}")
+    # "where am I" says the role and then the line of the cursor
+    where = " ".join(session.during("where"))
+    require("párrafo" in where.partition("hasta el final.")[0], f"where am I: {where}")
+    lines = [phrase.strip() for phrase in session.during("where")]
+    require(last_line in lines, f"where am I has no line: {where}")
+    selected = session.during("select")
+    require("Seleccionado, Última nota." in selected, f"the selection: {selected}")
+    # the text is read as soon as the focus comes to the document
+    require("El primer día." in session.during("take-focus"), "the first paragraph was not read")
+
+
+# The lines of the long paragraph as they were said: together they are the paragraph.
+def writer_lines(session: Session) -> list[str]:
+    said = [" ".join(session.answers(step)) for step in ("down-long", "down-wrapped", "up-again")]
+    first, wrapped, last = (line.split() for line in said)
+    words = LONG_LINE.split()
+    two_lines = first + wrapped == words and last == wrapped
+    three_lines = first + wrapped + last == words
+    whole = first and wrapped and last and (two_lines or three_lines)
+    require(whole, f"these are not the lines of the paragraph: {said}")
+    return [line.strip() for line in said]
+
+
+# The bus goes away and comes back, and then the reader speaks again.
+def lost_bus(session: Session) -> None:
+    require("antes" in session.during("ask-antes"), "nothing was said before the cut")
+    require("después" in session.during("ask-después"), "nothing was said after the cut")
+    used = session.during("use-c")
+    require("c" in used and any("Notas" in text for text in used), f"after the cut: {used}")
+
+
+# Orca comes and goes, and the reader speaks again when it is alone.
+def orca_leaves(session: Session) -> None:
+    require("a" in session.during("use-a"), f"before Orca: {session.during('use-a')}")
+    used = session.during("use-b")
+    require("b" in used and any("Notas" in text for text in used), f"after Orca: {used}")
+
+
+# With an Orca from the beginning there is only one voice, until it leaves. The capture also has
+# what the reader would have said, so the sound tells it.
+def orca_first(session: Session) -> None:
+    start, _ = session.span("use-a")
+    beside = session.heard(start, start + 3 * SECOND)
+    require(beside == 0, f"the reader sounded over Orca for {beside / SECOND:.2f} s")
+    used = session.during("use-b")
+    require("b" in used and any("Notas" in text for text in used), f"after Orca: {used}")
+
+
+# Each change of tab says the title of the tab that it goes to, while the bar keeps the focus.
+def tabs_of_browser(session: Session) -> None:
+    # the Chromium of Debian opens its search page in a new tab, and names it when it comes back
+    returned = {"New Tab", "DuckDuckGo Private Search Engine"}
+    tabs, current = [{"Paseo"}], 0
+    for step, following in pairwise([*session.steps, None]):
+        if step.text == "ffe3+74":
+            tabs.append(returned)
+            current, titles = len(tabs) - 1, {"New Tab"}
+        elif step.text == "ffe3+ff09":
+            current = (current + 1) % len(tabs)
+            titles = tabs[current]
+        else:
+            continue
+        end = following.at if following else step.at + 2 * SECOND
+        said = [phrase.text for phrase in session.phrases if step.at <= phrase.at < end]
+        require(titles.intersection(said), f"{step.text}: {sorted(titles)} is not in {said}")
+
+
+# Each key of the address bar has its echo, after the bar has said that it has the focus.
+def address_bar(session: Session) -> None:
+    keys = [step.text for step in session.steps if step.text != "texto-ventana"]
+    require(keys, "no key was pressed")
+    said = [phrase.text for phrase in session.phrases if phrase.at >= session.span(keys[0])[0]]
+    require([text for text in said if text != CLOSED], "the reader said nothing after the keys")
+    if keys[0] != "ffe3+6c":
+        return
+    entered = session.during("ffe3+6c")
+    named = ("Search or enter address", "Address and search bar")
+    require(any(name in text for name in named for text in entered), f"the bar: {entered}")
+    # some letters bring a proposal, so the echo is one of the phrases of its key
+    letters = [key for key in keys if len(key) == 2]
+    if TAB_KEYS.intersection(keys):
+        tabs_of_browser(session)
+        return
+    require(letters, "no letter was typed")
+    echo_of_each_press(session)
+
+
+# The echo of each press is looked for before the next key, also when the letter repeats.
+def echo_of_each_press(session: Session) -> None:
+    silent = []
+    for step, following in pairwise([*session.steps, None]):
+        if len(step.text) != 2:
+            continue
+        end = following.at if following else sys.maxsize
+        letter = "punto" if step.text == "2e" else chr(int(step.text, 16))
+        said = [phrase.text for phrase in session.phrases if step.at <= phrase.at < end]
+        if letter not in said:
+            silent.append(f"{letter}: {said}")
+    require(not silent, f"keys without echo: {silent}")
+
+
+# Only what happened after the keys counts: a menu that is silent has said nothing since then.
+def slow_menu(session: Session) -> None:
+    keys = [step for step in session.steps if step.text.startswith("key-")]
+    require(keys, "no key was pressed")
+    start = keys[0].at
+    said = [phrase for phrase in session.phrases if phrase.at >= start]
+    answered = [phrase.text for phrase in said if phrase.text != CLOSED]
+    require(len(answered) >= 4, f"the menu answered with {answered}")
+
+
+# Each turn says its selection and then how much leaves it: with the letter d and without it.
+def mail_selection(session: Session) -> None:
+    pattern = re.compile(r"(Seleccionado, abcd?|[34] caracteres fuera de la selección)$")
+    said = [found[1] for text in session.texts() if (found := pattern.search(text))]
+    turns = [
+        "Seleccionado, abcd",
+        "4 caracteres fuera de la selección",
+        "Seleccionado, abc",
+        "3 caracteres fuera de la selección",
+    ] * 20
+    wrong = next((place for place, pair in enumerate(zip(said, turns)) if pair[0] != pair[1]), None)
+    require(said == turns, f"{len(said)} of {len(turns)} phrases, the first wrong one is {wrong}")
+
+
+# Each value is said in its own step while the slider has the focus, and the last one is not.
+def value_slider(session: Session) -> None:
+    marks = [(step.at, step.text.partition(" ")[0]) for step in session.steps]
+    names = [name for _, name in marks]
+    # the application writes its step just after the change, so the voice may be a little before
+    early = SECOND // 2
+    for value in ("12.75", "37.5", "81.25"):
+        require(f"valor-{value}" in names, f"the step valor-{value} never came")
+        place = names.index(f"valor-{value}")
+        start = marks[place][0] - early
+        end = marks[place + 1][0] - early if place + 1 < len(marks) else sys.maxsize
+        said = [phrase.text for phrase in session.phrases if start <= phrase.at < end]
+        pattern = rf"(?<!\d){value.replace('.', '[.,]')}(?!\d)"
+        require(any(re.search(pattern, text) for text in said), f"{value} was not said: {said}")
+    require("pierde-foco" in names, "the step pierde-foco never came")
+    lost = marks[names.index("pierde-foco")][0] - early
+    after = [phrase.text for phrase in session.phrases if phrase.at >= lost]
+    # a point or a comma is part of the number only between two digits
+    unfocused = r"(?<!\d)(?<!\d[.,])25(?!\d|[.,]\d)"
+    heard = [text for text in after if re.search(unfocused, text)]
+    require(not heard, f"the value of a control without focus was said: {heard}")
+
+
+CHECKS = {
+    "writer-paragraphs": writer_paragraphs,
+    "address-bar": address_bar,
+    "ancestor-focus": ancestor_focus,
+    "app-switcher": app_switcher,
+    "information-bar": information_bar,
+    "lost-bus": lost_bus,
+    "mail-selection": mail_selection,
+    "notification": notification,
+    "orca-first": orca_first,
+    "orca-leaves": orca_leaves,
+    "password-gtk": password_gtk,
+    "slow-menu": slow_menu,
+    "states": states,
+    "value-slider": value_slider,
+    "windows-open": windows,
+    "windows-single": windows,
+    "windows-switch": windows_switch,
+    "writer-tab": writer_tab,
+}
+__all__ = ["CHECKS", "Wrong", "refuse_secret"]

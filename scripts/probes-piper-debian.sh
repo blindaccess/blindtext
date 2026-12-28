@@ -52,7 +52,7 @@ if [ "$#" -eq 3 ]; then
   [ -d "$headers" ] || error_input "Se esperaba un directorio de cabeceras en $headers."
 fi
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 abi=crates/ffi_onnxruntime/abi
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-piper.XXXXXXXX")

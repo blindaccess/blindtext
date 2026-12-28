@@ -15,7 +15,6 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
-
 FILE = Path(__file__).with_name("extract-onnx-runtime.py")
 INPUT = runpy.run_path(str(FILE))["main"]
 SETTINGS = INPUT.__globals__

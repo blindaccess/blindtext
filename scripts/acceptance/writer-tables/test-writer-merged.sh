@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Checks two merged cells in a real Writer table.
 code=$(cd "$1" && pwd)
@@ -40,13 +42,24 @@ body = '''        table = documento.createInstance("com.sun.star.text.TextTable"
             table.getCellByName(name).String = content
         for first, last in (("A1", "B1"), ("A2", "A3")):
             selection = table.createCursorByCellName(first)
-            assert selection.gotoCellByName(last, True)
-            assert selection.mergeRange()
+            if not selection.gotoCellByName(last, True) or not selection.mergeRange():
+                raise SystemExit(f"the cells {first} and {last} were not merged")
         controlador = documento.CurrentController
         controller_cursor = controlador.getViewCursor()
         controller_cursor.gotoRange(table.getCellByName("A1").getStart(), False)'''
 assert fixture.count(anchor) == 1
 fixture = fixture.replace(anchor, body)
+# The window is shown with its table, because Writer may not tell the cells of a later one.
+opening = '"private:factory/swriter", "_blank", 0, ())'
+assert fixture.count(opening) == 1
+fixture = fixture.replace(opening, '''"private:factory/swriter", "_blank", 0, (hidden,))''')
+load = "        documento = escritorio.loadComponentFromURL"
+fixture = fixture.replace(load, '''        hidden = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
+        hidden.Name, hidden.Value = "Hidden", True
+''' + load)
+focus = "        controlador.Frame.ComponentWindow.setFocus()"
+assert fixture.count(focus) == 1
+fixture = fixture.replace(focus, "        controlador.Frame.ContainerWindow.setVisible(True)\n" + focus)
 idle = "        while True:\n            time.sleep(1)"
 assert fixture.count(idle) == 1
 fixture = fixture.replace(idle, '''        focus_request = Path(os.environ["XDG_RUNTIME_DIR"]) / "focus-writer-table"
@@ -77,8 +90,10 @@ steps = '''def steps(fifo, file_item, interval_ms):
     transmit_message(fifo, f"tecla {ESCAPE:X}")
     wait_until_ready(450)
     note(file_item, "take-focus")
-    request.touch()
-    wait_until_ready(450)
+    # Writer may still be opening its window the first time.
+    for _ in range(3):
+        request.touch()
+        wait_until_ready(600)
     with_reader(fifo, 0xFFBE)
     wait_until_ready(900)
     for name, symbol in (

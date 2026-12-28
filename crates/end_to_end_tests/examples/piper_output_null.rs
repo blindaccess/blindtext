@@ -394,13 +394,19 @@ mod linux {
             }
             let wait_until_ready =
                 || check_stream(&self.audio_stream, &self.observation, upper_bound);
+            // only what PipeWire takes gives more time
+            let mut before = self.observation.copied_items.load(Ordering::Acquire);
+            upper_bound.set(Instant::now() + TIMEOUT_WITHOUT_PROGRESS);
             let copied_items = loop {
                 wait_until_ready()?;
                 let copied_items = self.observation.copied_items.load(Ordering::Acquire);
                 if copied_items >= accepted_items {
                     break copied_items;
                 }
-                upper_bound.set(Instant::now() + TIMEOUT_WITHOUT_PROGRESS);
+                if copied_items > before {
+                    before = copied_items;
+                    upper_bound.set(Instant::now() + TIMEOUT_WITHOUT_PROGRESS);
+                }
                 thread::sleep(PAUSE);
             };
             if copied_items != accepted_items
@@ -410,8 +416,8 @@ mod linux {
             }
             // Ensures that the last copy is already in a buffer delivered to PipeWire.
             let provided = self.audio_stream.provided();
+            upper_bound.set(Instant::now() + TIMEOUT_WITHOUT_PROGRESS);
             while self.audio_stream.provided() == provided {
-                upper_bound.set(Instant::now() + TIMEOUT_WITHOUT_PROGRESS);
                 wait_until_ready()?;
                 thread::sleep(PAUSE);
             }

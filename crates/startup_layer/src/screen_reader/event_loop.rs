@@ -147,7 +147,8 @@ pub struct ReaderLoop {
     origin_state: Origin,
     waiting_pcm: Option<u32>,
     /// the cause whose continuation is already in the engine and has not yet written its first pcm.
-    waiting_continuation: Option<u32>,
+    /// The cause of a continuation and its order, until it sounds.
+    waiting_continuation: Option<(u32, u64)>,
     /// the voice has already delivered the next order: the ring still has to accept a sample.
     continuation_per_mark: bool,
     /// since the last order there was a turn with the audio ring out of room.

@@ -13,6 +13,12 @@ impl Clock {
         self.with(|marks| marks.push(Instant::now()));
     }
 
+    /// Records a cut at a given instant, for the tests of what counts.
+    #[allow(dead_code, reason = "only the tests choose the instant")]
+    pub(crate) fn stamp_at(&self, instant: Instant) {
+        self.with(|marks| marks.push(instant));
+    }
+
     pub(crate) fn count(&self) -> usize {
         self.with(|marks| marks.len())
     }
@@ -37,8 +43,18 @@ pub(crate) struct Waits {
     pub(crate) silence: Duration,
 }
 
+/// Something else keeps cutting if the silence takes longer than this.
+const LONGEST_NOISE: Duration = Duration::from_secs(2);
+
+// The cuts of a press, if both came between it and its limit, however late anybody looks.
+fn in_time(sent: Instant, cuts: (Instant, Instant), answer: Duration) -> Option<[Instant; 3]> {
+    let is_in_time = |cut: Instant| cut >= sent && cut.duration_since(sent) <= answer;
+    (is_in_time(cuts.0) && is_in_time(cuts.1)).then_some([sent, cuts.0, cuts.1])
+}
+
 /// Presses once, and gives when it did and when each clock got its cut. There is nothing if one of
-/// them did not get it in time. It only ends in silence, so the next press gets nothing of this one.
+/// them did not get it in time, or if another key goes on cutting. It only ends in silence, so the
+/// next press gets nothing of this one.
 pub(crate) fn trial<E>(
     clocks: [&Clock; 2],
     waits: &Waits,
@@ -51,9 +67,10 @@ pub(crate) fn trial<E>(
     while cuts().is_none() && sent.elapsed() < waits.answer {
         thread::sleep(Duration::from_millis(1));
     }
-    let answered = cuts().map(|(first, second)| [sent, first, second]);
+    let answered = cuts().and_then(|cuts| in_time(sent, cuts, waits.answer));
     let mut counts = clocks.map(Clock::count);
-    loop {
+    let noise = Instant::now();
+    while noise.elapsed() < LONGEST_NOISE.max(waits.silence * 2) {
         thread::sleep(waits.silence);
         let now = clocks.map(Clock::count);
         if now == counts {
@@ -61,6 +78,7 @@ pub(crate) fn trial<E>(
         }
         counts = now;
     }
+    Ok(None)
 }
 
 /// Presses until one gets no answer in time, and gives the ones that did. The late cut of that one

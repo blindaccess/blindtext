@@ -3,11 +3,11 @@
 
 usage: listen-events.py CODE OUTPUT SECONDS
 """
-from importlib import import_module
-from pathlib import Path
 import os
 import sys
 import time
+from importlib import import_module
+from pathlib import Path
 
 from gi.repository import Gio, GLib
 

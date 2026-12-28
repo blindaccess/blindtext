@@ -13,7 +13,6 @@ from pathlib import Path
 from lib.pinned_wheel import ErrorWheel, IdentityWheel, prepare_wheel
 from lib.verified_copy import ErrorFileVerified
 
-
 VERSION = "1.9.0"
 RUNTIME_VERSION = "1.31.1"
 # SHA-256 of the ONNX Runtime library that was tested with this plugin.

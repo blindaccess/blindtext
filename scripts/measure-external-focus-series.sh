@@ -13,7 +13,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 events=60
 interval=3000
 binary=
@@ -40,12 +40,13 @@ done
 destination=$1
 shift
 mkdir -p "$destination" || exit 2
-destination=$(CDPATH= cd -- "$destination" && pwd)
+destination=$(CDPATH='' cd -- "$destination" && pwd)
+
+. "$directory_script/lib/reserve_prefix.sh" || exit 2
 
 failed=0
 for subject in "$@"; do
-  created_state=$(find "$destination" -maxdepth 1 -name "$subject-*.bloques" | wc -l)
-  name_prefix="$destination/$subject-$((created_state + 1))"
+  name_prefix=$(reserve_prefix "$destination/$subject") || exit 1
   attempt=1
   while [ "$attempt" -le 3 ]; do
     if "$directory_script/measure-external-focus.sh" --sujeto "$subject" --salida "$name_prefix" \

@@ -49,6 +49,8 @@ if interval_ms < 100:
     sys.exit("INTERVALO_MS debe ser al menos 100")
 if version not in ("3", "4"):
     sys.exit("la versión de gtk debe ser 3 o 4")
+if version == "3" and scenario not in ("foco", "corte", "lista"):
+    sys.exit("con gtk 3 solo hay foco, corte y lista")
 gi.require_version("Gtk", version + ".0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
@@ -83,10 +85,13 @@ def build_widgets():
         for number in range(1, 41):
             row_entry = Gtk.ListBoxRow()
             caption = "Elemento " + str(number) + " de la lista de prueba"
-            row_entry.set_child(Gtk.Label(label=caption))
             if version == "4":
+                row_entry.set_child(Gtk.Label(label=caption))
                 row_entry.update_property([Gtk.AccessibleProperty.LABEL], [caption])
-            listing.append(row_entry) if version == "4" else listing.add(row_entry)
+                listing.append(row_entry)
+            else:
+                row_entry.add(Gtk.Label(label=caption))
+                listing.add(row_entry)
         return [listing]
     if scenario == "relaciones":
         accessible_label = Gtk.Label(label="Nombre del archivo")
@@ -137,11 +142,13 @@ def new_window(application_layer, close_application):
     previous = active_window["ventana"]
     active_window["ventana"] = pane
     pane.present()
-    GLib.timeout_add(int(os.environ.get("RETARDO_FOCO_MS", "200")), navigate, button)
+    focus_delay = int(os.environ.get("RETARDO_FOCO_MS", "200"))
+    GLib.timeout_add(focus_delay, navigate, button)
     if previous is not None:
         GLib.timeout_add(50, close_window, previous)
     if step >= seconds * 1000 // interval_ms - 1:
-        close_application()
+        # the last window also gets its focus before the end
+        GLib.timeout_add(max(interval_ms, focus_delay + 100), close_application)
         return False
     return True
 
@@ -401,8 +408,8 @@ if version == "4":
             hyphen_stream(application_layer)
             return
         if scenario == "ventanas":
-            new_window(application_layer, application_layer.quit)
-            GLib.timeout_add(interval_ms, new_window, application_layer, application_layer.quit)
+            if new_window(application_layer, application_layer.quit):
+                GLib.timeout_add(interval_ms, new_window, application_layer, application_layer.quit)
             return
         pane = Gtk.ApplicationWindow(application=application_layer, title="prueba blindtext gtk4")
         pane.set_default_size(300, 150)

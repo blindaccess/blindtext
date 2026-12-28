@@ -1,9 +1,10 @@
 """Exige error intermedio, sufijo omitido, aviso único y recuperación real."""
 
 import json
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
+
 from comprobar_traza import leer_llamada, leer_preparacion
 
 ESPERADO = [

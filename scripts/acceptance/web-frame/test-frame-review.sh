@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Launch the frame fixture with the selected browser.
 code=$(cd "$1" && pwd)
@@ -60,22 +62,5 @@ timeout -k 10s 110s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile
 grep -Fxq 0 "$output/frames.estado"
 
 # Require the frame's lines once each, between the surrounding paragraphs.
-python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
-from pathlib import Path
-import sys
-
-said = [line.split("\t", 1)[1] for line in Path(sys.argv[1]).read_text().splitlines()]
-expected = [
-    "Before the embedded document.",
-    "The river rises on Tuesday.",
-    "The harbor reopens on Friday.",
-    "After the embedded document.",
-]
-observed = [line for phrase in said for line in expected if line in phrase]
-assert observed == expected, said
-assert any("Entrada a marco, River forecast." in phrase for phrase in said), said
-assert any("Salida de marco, River forecast." in phrase for phrase in said), said
-assert all(phrase.count("River forecast") <= 1 for phrase in said), said
-assert said[-1] == "Lector cerrado.", said
-print("\n".join(said))
-PY
+cut -f2- "$BLINDTEXT_REGISTRAR_DICHOS"
+python3 -I "$code/scripts/acceptance/lib/judge.py" web-frame "$BLINDTEXT_REGISTRAR_DICHOS" "$output/frames"

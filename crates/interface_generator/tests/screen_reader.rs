@@ -81,3 +81,41 @@ fn rejects_unnamed_member() {
         Err(ErrorReader::MissingAttribute { .. })
     ));
 }
+
+// What is out of its place would be added to the member before.
+#[test]
+fn a_member_out_of_its_interface_is_refused() {
+    for (xml, name) in [
+        (
+            "<node><interface name=\"a\"><method name=\"A\"/></interface>\
+             <method name=\"B\"><arg type=\"u\"/></method></node>",
+            "method",
+        ),
+        (
+            "<node><interface name=\"a\"><method name=\"A\"/><arg type=\"u\"/></interface></node>",
+            "arg",
+        ),
+        // the method after it would be taken for one of the interface inside
+        (
+            "<node><interface name=\"a\"><interface name=\"b\"/><method name=\"A\"/></interface></node>",
+            "interface",
+        ),
+    ] {
+        let expected = ErrorReader::ElementOutsideOfPlace(name.into());
+        assert_eq!(read_interfaces(xml), Err(expected));
+    }
+}
+
+// A pipe that nobody writes is an error at once, and not a wait.
+#[cfg(unix)]
+#[test]
+fn a_pipe_is_not_an_interface() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("interface_pipe");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    let pipe = folder.join("pipe.xml");
+    let status = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(status.unwrap().success());
+    let error = interface_generator::folder::read_folder(&folder).unwrap_err();
+    assert!(error.to_string().contains("pipe.xml"));
+}

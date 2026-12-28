@@ -205,7 +205,7 @@ impl ServiceMirror {
         };
         let reply = self.query_review(request, method, strip_off)?;
         if request.scope == ReviewScope::Document {
-            store_document_strip(request, view, &reply);
+            request.store_document_strip(view, &reply);
             return Ok(());
         }
         match reply {
@@ -239,23 +239,6 @@ impl ServiceMirror {
             _ => request.incomplete(),
         }
         Ok(())
-    }
-}
-
-// Keeps a web line even though the provider only knows its text.
-fn store_document_strip(
-    request: &mut RequestReview,
-    view: Container,
-    reply: &EndIndividual<Option<StripReview>>,
-) {
-    let geometry = match reply {
-        EndIndividual::InProgress => return,
-        EndIndividual::Response(geometry) => *geometry,
-        EndIndividual::Unsuccessful => None,
-    };
-    if let Some(mut piece) = request.pending.take() {
-        piece.strip_off = geometry;
-        request.next_line(view, piece);
     }
 }
 

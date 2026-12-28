@@ -121,16 +121,13 @@ impl ReaderLoop {
 
     /// Opens the list for the current focus and selects the first action.
     fn say_actions(&mut self) -> Result<(), Box<dyn Error>> {
+        let cause = self.origin_state.of_source(self.indicator.now_ns());
         let pending = &mut self.commands.actions;
-        if matches!(
-            pending.stage,
-            RequestStage::Checking(_) | RequestStage::Executing(_)
-        ) {
-            return Ok(());
+        if !matches!(pending.stage, RequestStage::Idle) {
+            return self.say_action_notice(cause, ActionNotice::Busy);
         }
         pending.selected = 0;
         pending.list.clear();
-        pending.stage = RequestStage::Idle;
         let source = ReferenceObject {
             sender: self.bus.as_str(),
             file_path: self.file_path.as_str(),
@@ -139,7 +136,6 @@ impl ReaderLoop {
             destination,
             generation: self.two_times.current_cause(),
         });
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
         if self
             .live
             .service()
@@ -166,7 +162,7 @@ impl ReaderLoop {
         }
         let pending = &mut self.commands.actions;
         if !matches!(pending.stage, RequestStage::Idle) {
-            return Ok(());
+            return self.say_action_notice(cause, ActionNotice::Busy);
         }
         pending.move_selection(forward);
         let entries = pending.list.entries();
@@ -192,7 +188,7 @@ impl ReaderLoop {
         }
         let pending = &mut self.commands.actions;
         if !matches!(pending.stage, RequestStage::Idle) {
-            return Ok(());
+            return self.say_action_notice(cause, ActionNotice::Busy);
         }
         if pending.list.entries().get(pending.selected).is_none() {
             return self.say_action_list(cause);
@@ -317,7 +313,7 @@ impl ReaderLoop {
     }
 
     /// Warns that the list still needs to be opened or that the provider rejected the action.
-    fn say_action_notice(
+    pub(super) fn say_action_notice(
         &mut self,
         cause: u32,
         notice: ActionNotice,
@@ -336,6 +332,14 @@ impl ReaderLoop {
         if !self.commands.actions.is_superseded {
             return self.say_action_notice(cause, notice);
         }
+        self.say_late_action_failure(notice)
+    }
+
+    // Say a failure after what another key asked.
+    pub(super) fn say_late_action_failure(
+        &mut self,
+        notice: ActionNotice,
+    ) -> Result<(), Box<dyn Error>> {
         let mut phrase = TextFixed::<256>::new_item();
         let _ = write_action_notice(&mut phrase, notice, self.voice.language());
         self.speak_announcement(phrase.as_str(), ClassAnnouncement::AnnouncementPolite)

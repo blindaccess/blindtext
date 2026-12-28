@@ -45,15 +45,6 @@ def open_bus(direction_value: str) -> Gio.DBusConnection:
     )
 
 
-def property(connection, sender, file_path, interface, object_name):
-    response = connection.call_sync(
-        sender, file_path, "org.freedesktop.DBus.Properties", "Get",
-        GLib.Variant("(ss)", (interface, object_name)), GLib.VariantType("(v)"),
-        Gio.DBusCallFlags.NONE, TIMEOUT_MS, None,
-    )
-    return response.unpack()[0]
-
-
 def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__, file=sys.stderr)
@@ -72,16 +63,32 @@ def main() -> int:
         output_result.write(f"evento n={n} ns={ns} remitente={sender} ruta={file_path}\n")
         GLib.timeout_add(DELAY_NAME_MS, ask_name, n, sender, file_path)
 
+    # Ask without waiting: this loop also gives the time to the next focus.
     def ask_name(n, sender, file_path):
-        try:
-            object_name = property(connection, sender, file_path, "org.a11y.atspi.Accessible", "Name")
-            role = connection.call_sync(
-                sender, file_path, "org.a11y.atspi.Accessible", "GetRoleName", None,
-                GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, TIMEOUT_MS, None,
-            ).unpack()[0]
-        except GLib.Error as error:
-            object_name, role = "?", f"error:{error.code}"
-        output_result.write(f"objeto n={n} rol={role.replace(' ', '_')} nombre={object_name!r}\n")
+        answers = {}
+
+        def note(kind: str, result: Gio.AsyncResult) -> None:
+            try:
+                answers[kind] = connection.call_finish(result).unpack()[0]
+            except GLib.Error as error:
+                answers[kind] = None
+                answers["error"] = f"error:{error.code}"
+            if {"name", "role"} <= answers.keys():
+                failed = "error" in answers
+                object_name = "?" if failed else answers["name"]
+                role = answers["error"] if failed else answers["role"]
+                role = role.replace(" ", "_")
+                output_result.write(f"objeto n={n} rol={role} nombre={object_name!r}\n")
+
+        interface = "org.a11y.atspi.Accessible"
+        connection.call(
+            sender, file_path, "org.freedesktop.DBus.Properties", "Get",
+            GLib.Variant("(ss)", (interface, "Name")),
+            GLib.VariantType("(v)"), Gio.DBusCallFlags.NONE, TIMEOUT_MS, None,
+            lambda _connection, result: note("name", result))
+        connection.call(
+            sender, file_path, interface, "GetRoleName", None, GLib.VariantType("(s)"),
+            Gio.DBusCallFlags.NONE, TIMEOUT_MS, None, lambda _connection, result: note("role", result))
         return False
 
     connection.signal_subscribe(

@@ -43,21 +43,23 @@ impl ReaderLoop {
             TextGranularity::Character => match spoken_text.chars().next() {
                 Some(character) => {
                     let (capitals, language) = (self.spoken_text.capitals, self.voice.language());
-                    write_letter(&mut self.phrase, character, capitals, language).is_ok()
+                    let written = write_letter(&mut self.phrase, character, capitals, language);
+                    if self.phrase.is_empty() {
+                        let _ = self.phrase.write_str(messages::control_character(language));
+                    }
+                    written.is_ok()
                 }
                 // The place after the last character: End and the last Right arrow stop there.
                 None => self.write_blank().is_ok(),
             },
+            TextGranularity::Word | TextGranularity::Sentence if spoken_text.trim().is_empty() => {
+                self.write_blank().is_ok()
+            }
             TextGranularity::Word | TextGranularity::Sentence if programming => {
                 write_code_text(&mut self.phrase, spoken_text, self.voice.language()).is_ok()
             }
             TextGranularity::Word | TextGranularity::Sentence => {
-                let lexical_item = spoken_text.trim();
-                if lexical_item.is_empty() {
-                    self.write_blank().is_ok()
-                } else {
-                    self.phrase.write_str(lexical_item).is_ok()
-                }
+                self.phrase.write_str(spoken_text.trim()).is_ok()
             }
             TextGranularity::Line => self.write_line(displacement, programming).is_ok(),
         };

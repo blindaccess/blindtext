@@ -10,10 +10,11 @@ explain() { echo "$1" >&2; }
 [ "$(id -u)" -eq 0 ] || refuse "Hace falta permiso de administrador: corré el instalador con sudo."
 # DESTDIR is the root of another tree, such as the one of the tests.
 root=${DESTDIR:-}
+# shellcheck source=/dev/null
 . "$root/etc/os-release"
 [ "$ID" = debian ] && [ "$VERSION_ID" = 13 ] ||
   refuse "La pantalla de ingreso hablada se instala solo en Debian 13."
-directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 entry=$root/usr/share/gdm/greeter/autostart/orca-autostart.desktop
 backup=$entry.blindtext-distrib
 runtime=$root/usr/local/libexec/blindtext-greeter

@@ -17,6 +17,8 @@ private text.
 - Orca's code may be read but not copied.
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` have to pass.
   Most tests that touch the desktop need Linux.
+- `python3 -B scripts/check-scripts.py` has to pass if you touch a shell or Python script. It needs `shellcheck` and
+  `ruff`.
 - `bash scripts/verify_project.sh` is the whole gate, and the
   [checks with real programs](scripts/acceptance/README.md) say what is heard.
 - Try your change without looking at the screen.

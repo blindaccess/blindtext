@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Prepares the local page and the requested browser over the shared bus.
 code=$(cd "$1" && pwd)

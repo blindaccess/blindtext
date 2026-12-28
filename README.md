@@ -17,7 +17,7 @@
 ## 👋 De qué se trata
 
 Soy un desarrollador junior de Argentina y soy no vidente. Hago BlindText solo, apoyándome en Claude con
-una suscripción de 20 dólares, así que los avances van despacio.
+una suscripción de 20 dólares, así que los avances van despacio. El proyecto empezó el 1 de noviembre de 2026.
 
 No busco competir con nadie. Quiero un lector que ande lo más rápido y fluido que se pueda, para que
 las personas ciegas o con baja visión puedan usar Linux.
@@ -131,4 +131,12 @@ Toda ayuda sirve: código, traducciones y, sobre todo, contar cómo te va usánd
 
 ## 📄 Licencia
 
-[GPL 3 o posterior](LICENSE). Las voces tienen sus propias licencias.
+BlindText es [GPL 3 o posterior](LICENSE). Lo que lo hace hablar tiene su propia licencia:
+
+- **eSpeak NG**: GPL 3 o posterior.
+- **RHVoice**: LGPL 2.1 o posterior, con una parte GPL 2 o posterior. **Mateo**, de Mateo Cedillo: Unlicense.
+- **Piper**: GPL 3 o posterior. **Daniela**, entrenada por larcanio: su base tiene condiciones de investigación, así
+  que BlindText no la incluye.
+- **ONNX Runtime**: MIT.
+
+[Qué pide cada voz](docs/entorno/voces.md#licencias).

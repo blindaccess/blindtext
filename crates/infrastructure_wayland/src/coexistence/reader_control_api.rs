@@ -113,7 +113,7 @@ impl ControlObject {
     }
 
     // Give each object its qualified interface name.
-    fn interface(self) -> &'static str {
+    pub(super) fn interface(self) -> &'static str {
         match self {
             Self::Reader => super::reader_ownership::READER_NAME,
             Self::Speech => "ar.blindtext.Reader.Speech",

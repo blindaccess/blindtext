@@ -158,7 +158,11 @@ class AvailabilityProbe:
         else:
             xml = (
                 '<node><interface name="org.freedesktop.a11y.KeyboardMonitor">'
-                '<method name="WatchKeyboard"/></interface></node>'
+                # without them the bus would refuse these calls before anybody could count them
+                '<method name="WatchKeyboard"/><method name="GrabKeyboard"/>'
+                '<method name="SetKeyGrabs"><arg type="au" direction="in"/>'
+                '<arg type="a(uu)" direction="in"/>'
+                '</method></interface></node>'
             )
         self.node = Gio.DBusNodeInfo.new_for_xml(xml)
         self.registration = self.connection.register_object(

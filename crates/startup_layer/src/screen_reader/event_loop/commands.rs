@@ -165,6 +165,7 @@ impl ReaderLoop {
         &mut self,
         reader_command: ReaderCommand,
     ) -> Result<(), Box<dyn Error>> {
+        self.forget_other_presses(reader_command);
         if let Some(result) = self.execute_table_navigation(reader_command) {
             return result;
         }
@@ -175,6 +176,16 @@ impl ReaderLoop {
             return result;
         }
         self.execute_shortcut(reader_command)
+    }
+
+    // Only two presses in a row of the same command are a double one.
+    fn forget_other_presses(&mut self, command: ReaderCommand) {
+        if !matches!(command, ReaderCommand::SayTheTime) {
+            self.commands.last_time = None;
+        }
+        if !matches!(command, ReaderCommand::WhereIAmBasic) {
+            self.commands.last_where_i_am = None;
+        }
     }
 
     // Dispatch shortcuts after the table, object and review handlers.
@@ -243,7 +254,9 @@ impl ReaderLoop {
             return self.say_command_notice(CommandNotice::NoFocus);
         }
         self.commands.cause = self.origin_state.of_source(self.indicator.now_ns());
-        self.say_response_command(self.commands.cause)
+        self.say_response_command(self.commands.cause)?;
+        self.add_line_of_paragraph();
+        Ok(())
     }
 
     /// assembles in the buffer the full focus with what the mirror knows, without requesting
@@ -281,10 +294,10 @@ impl ReaderLoop {
             return false;
         };
         // the fixed buffer never returns an error
+        let names = (mirror, &self.announcement.relations);
         let _ = write_focus(
             &mut self.phrase,
-            super::inverse_label::spoken_name(mirror, panel, &accessible_object, language)
-                .or_else(|| self.announcement.relations.name_of(id)),
+            super::inverse_label::spoken_name(names, panel, &accessible_object, language),
             accessible_object.role,
             language,
         );

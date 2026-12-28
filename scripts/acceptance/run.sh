@@ -4,6 +4,8 @@
 # PATTERN is a regular expression for the names of checks.txt. With more than two at once the computer
 # falls behind and the results are not reliable.
 set -uo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 newline=$'\n'
 [ "$#" -ge 2 ] || { sed -n '3,5p' "$0"; exit 2; }
 here=$(cd -- "$(dirname -- "$0")" && pwd) || exit 1

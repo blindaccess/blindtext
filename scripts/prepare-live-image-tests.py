@@ -1,12 +1,11 @@
 """Check the live build staging and its reader handoff on the local host."""
 
 import os
-from pathlib import Path
 import select
 import subprocess
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STAGING = ROOT / "scripts/prepare-live-image.sh"

@@ -51,6 +51,7 @@ etiqueta, para `gate-milestone1.py`.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 from collections import defaultdict
@@ -143,7 +144,9 @@ def read_segments(file_path):
     for text_line in open(file_path, encoding="utf-8"):
         if text_line.startswith("tramo "):
             c = dict(re.findall(r"(\w+)=(\S+)", text_line))
-            spans.append((int(c["ns_inicio"]), int(c["ns_fin"])))
+            # An end that the recorder did not confirm never comes.
+            end = math.inf if c.get("incompleto") == "1" else int(c["ns_fin"])
+            spans.append((int(c["ns_inicio"]), end))
     return spans
 
 
@@ -238,9 +241,12 @@ def measure_cutoff_segments(keycaps, spans, blocks, focuses):
         following_items = [navigation_target for navigation_target in focuses if navigation_target > t]
         end_phrase = min(following_items) if following_items else t + WINDOW_CUTOFF_NS
         within = [range_segment for range_segment in spans if range_segment[0] <= t <= range_segment[1]]
+        # A sound that is still there just before the focus was not cut, wherever its span ends.
+        goes_on = any(first < end_phrase and last > max(t, end_phrase - SILENCE_CUTOFF_NS)
+                      for first, last in spans)
         later_items = [range_segment for range_segment in spans if t <= range_segment[1] < end_phrase]
         end_point = None
-        if within and later_items and end_phrase - later_items[-1][1] >= SILENCE_CUTOFF_NS:
+        if within and later_items and not goes_on:
             end_point = within[0][1]
             if end_point <= t:
                 end_point = None
@@ -248,11 +254,12 @@ def measure_cutoff_segments(keycaps, spans, blocks, focuses):
     return results
 
 
-def arrow_internal(name_prefix):
-    """Latencia tecla a primer cuadro audible de la fila nueva según las marcas internas del lector.
+def arrow_internal(name_prefix, greatest: int | None = None):
+    """(latencias, teclas sin audio). Mide de la tecla al primer cuadro audible de la fila.
 
-    Sirve para blindtext en el escenario de flecha: su voz nueva arranca pegada al corte de la
-    anterior, sin silencio, así que el observador externo no puede ver el arranque. Cada tecla que
+    Usa las marcas internas del lector. Sirve para blindtext en el escenario de flecha: su voz
+    nueva arranca pegada al corte de la anterior, sin silencio, así que el observador externo no
+    puede ver el arranque. Cada tecla que
     el hilo de entrada marca (tecla_llegada) se empareja con el cambio de foco que le sigue y su
     primer cuadro audible.
     """
@@ -264,15 +271,18 @@ def arrow_internal(name_prefix):
     keycaps = sorted(v["tecla_llegada"] for v in marks.values() if "tecla_llegada" in v)
     focuses = sorted((v["evento_recibido"], cause) for cause, v in marks.items() if "evento_recibido" in v)
     latencies = []
-    for key_button in keycaps:
+    # The next key of the whole series ends the answer of each one, so no focus serves two.
+    limits = [*keycaps[1:], None]
+    keycaps = keycaps[:greatest]
+    for key_button, limit in zip(keycaps, limits):
         following_items = [(navigation_target, cause) for navigation_target, cause in focuses if navigation_target > key_button]
-        if not following_items:
+        if not following_items or (limit is not None and following_items[0][0] >= limit):
             continue
         _, cause = following_items[0]
         audio = marks[cause].get("primer_cuadro_audible")
         if audio is not None and audio >= key_button:
             latencies.append(audio - key_button)
-    return latencies
+    return latencies, len(keycaps) - len(latencies)
 
 
 def phrases_per_arrow(file_path):
@@ -317,7 +327,7 @@ def measure_correlation(keycaps, pcm, scenario, setting, phrases=None):
     voz de espeak-ng y, si se pidió, los milisegundos de plantilla.
     """
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from correlation import FREQUENCY_GRAPH, correlation, time_start, read_raw, synthesize
+    from correlation import FREQUENCY_GRAPH, correlation, read_raw, synthesize, time_start
 
     voice = setting["voz"]
     startup_state = time_start(pcm, None)
@@ -473,7 +483,9 @@ def analyze_one_series(name_prefix, scenario, greatest, setting=None):
         if scenario == "flecha" and internal_path.exists():
             stated_values = phrases_per_arrow(str(internal_path))
             # The first causes of the session also name rows: the arrows are the last ones.
-            phrases = stated_values[-len(keycaps):] if len(stated_values) >= len(keycaps) else None
+            enough = len(stated_values) >= len(every_key)
+            aligned = stated_values[-len(every_key):] if enough else None
+            phrases = aligned[:len(keycaps)] if aligned else None
         quantified = measure_correlation(keycaps, str(pcm_path), scenario, setting, phrases)
     elif scenario in ("eco", "flecha", "tab") and segments_path.exists():
         quantified = measure_segments(keycaps, read_segments(str(segments_path)), every_key)
@@ -599,14 +611,17 @@ def main(call_arguments):
                 print("  " + line_summary("  diferencia de la latencia", dif_lat))
         subjects[accessible_label] = data_json(all_items, prior_items, without_audio, calibration)
     if internal_label and scenario == "flecha":
-        latencies = []
+        latencies, silent = [], 0
         for name_prefix in dict(groups).get(internal_label, []):
-            latencies += arrow_internal(name_prefix)
-        subjects[internal_label] = data_json(latencies, 0, 0, None)
+            measured, missing = arrow_internal(name_prefix, greatest)
+            latencies += measured
+            silent += missing
+        subjects[internal_label] = data_json(latencies, 0, silent, None)
         subjects[internal_label]["fuente"] = "marcas_internas"
         if not output_json:
             print(f"== {internal_label} (marcas internas: el arranque no deja silencio externo)")
             print(line_summary("  agregado", latencies))
+            print(f"  sin audio después de la tecla: {silent}")
     if output_json:
         print(json.dumps({
             "escenario": scenario,
@@ -627,6 +642,7 @@ def data_json(latencies, discarded_items, without_audio, calibration):
         "p95_ms": range_extent(ms, 95),
         "p99_ms": range_extent(ms, 99),
         "max_ms": max(ms),
+        "min_ms": min(ms),
         "descartados": discarded_items,
         "sin_audio": without_audio,
     }

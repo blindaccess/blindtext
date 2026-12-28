@@ -33,53 +33,69 @@ struct Hold {
     renewed: Instant,
 }
 
-/// The reader key that is down, followed by key code because locks can change its symbol.
+/// The reader keys that are down, followed by key code because locks can change their symbols.
 #[derive(Debug, Default)]
-pub(super) struct HeldKey(Option<Hold>);
+pub(super) struct HeldKey([Option<Hold>; 4]);
 
 impl HeldKey {
     // A keystroke captures at once; a modifier only needs it from its first repetition.
     pub(super) fn observe(&mut self, event: EventKeyboard, kind: Option<KindGrab>, now: Instant) {
-        let Some(hold) = &mut self.0 else {
-            self.0 = kind.filter(|_| event.pressed_key()).map(|kind| Hold {
-                press: event,
+        let is_same = |hold: &Hold| hold.press.source_code == event.source_code;
+        let place = self
+            .0
+            .iter_mut()
+            .find(|hold| hold.as_ref().is_some_and(is_same));
+        match (place, event.pressed_key()) {
+            (Some(place), false) => *place = None,
+            (Some(place), true) => {
+                // Another key says nothing of this one, whose release may be lost.
+                if let Some(hold) = place {
+                    hold.last_event = now;
+                    hold.captures = true;
+                }
+            }
+            (None, true) => self.add(event, kind, now),
+            (None, false) => {}
+        }
+    }
+
+    // Follow one more reader key.
+    fn add(&mut self, press: EventKeyboard, kind: Option<KindGrab>, now: Instant) {
+        let free = self.0.iter_mut().find(|hold| hold.is_none());
+        if let Some((kind, free)) = kind.zip(free) {
+            *free = Some(Hold {
+                press,
                 kind,
                 captures: kind == KindGrab::Keystroke,
                 last_event: now,
                 renewed: now,
             });
-            return;
-        };
-        if hold.press.source_code == event.source_code {
-            // Another key says nothing of this one, whose release may be lost.
-            hold.last_event = now;
-            if event.pressed_key() {
-                hold.captures = true;
-            } else {
-                self.0 = None;
-            }
         }
     }
 
-    pub(super) const fn is_down(&self) -> bool {
-        self.0.is_some()
+    fn holds(&self) -> impl Iterator<Item = &Hold> {
+        self.0.iter().flatten()
+    }
+
+    pub(super) fn is_down(&self) -> bool {
+        self.holds().next().is_some()
     }
 
     pub(super) fn captures(&self) -> bool {
-        self.0.is_some_and(|hold| hold.captures)
+        self.holds().any(|hold| hold.captures)
     }
 
     // The grabbed modifier has to leave the table before its release.
     pub(super) fn removes_modifiers(&self) -> bool {
-        self.0
-            .is_some_and(|hold| hold.captures && hold.kind == KindGrab::Modifier)
+        self.holds()
+            .any(|hold| hold.captures && hold.kind == KindGrab::Modifier)
     }
 
     // The release of a key that has said nothing for too long, for everybody who believes it down.
     pub(super) fn overdue(&self, now: Instant) -> Option<EventKeyboard> {
         let is_late =
-            |hold: &Hold| now.saturating_duration_since(hold.last_event) >= LIMIT_WITHOUT_EVENTS;
-        let press = self.0.filter(is_late)?.press;
+            |hold: &&Hold| now.saturating_duration_since(hold.last_event) >= LIMIT_WITHOUT_EVENTS;
+        let press = self.holds().find(is_late)?.press;
         Some(EventKeyboard {
             released_resource: true,
             ..press
@@ -88,24 +104,23 @@ impl HeldKey {
 
     // Tell whether the capture needs a renewal.
     fn advance(&mut self, now: Instant) -> bool {
-        let Some(hold) = &mut self.0 else {
-            return false;
-        };
-        let due = hold.captures && now.saturating_duration_since(hold.renewed) >= RENEWAL;
-        if due {
-            hold.renewed = now;
+        let mut is_due = false;
+        for hold in self.0.iter_mut().flatten().filter(|hold| hold.captures) {
+            if now.saturating_duration_since(hold.renewed) >= RENEWAL {
+                hold.renewed = now;
+                is_due = true;
+            }
         }
-        due
+        is_due
     }
 
-    // When to look at it again: to renew the capture, or because its release is missing.
+    // When to look at them again: to renew the capture, or because a release is missing.
     fn deadline(&self) -> Option<Instant> {
-        let hold = self.0?;
-        let overdue = hold.last_event.checked_add(LIMIT_WITHOUT_EVENTS);
-        let renewal = hold.renewed.checked_add(RENEWAL);
-        overdue
-            .into_iter()
-            .chain(renewal.filter(|_| hold.captures))
+        let overdue = |hold: &Hold| hold.last_event.checked_add(LIMIT_WITHOUT_EVENTS);
+        let renewal = |hold: &Hold| hold.renewed.checked_add(RENEWAL).filter(|_| hold.captures);
+        self.holds()
+            .flat_map(|hold| [overdue(hold), renewal(hold)])
+            .flatten()
             .min()
     }
 }
@@ -218,5 +233,24 @@ mod test_suite {
         assert!(release.released_resource && release.source_code == 90);
         held.observe(release, Some(KindGrab::Keystroke), late);
         assert!(!held.captures() && held.overdue(late).is_none());
+    }
+
+    // Each reader key has its own release, also when both are down at once.
+    #[test]
+    fn two_reader_keys_are_followed_apart() {
+        let modifier = Some(KindGrab::Modifier);
+        for (first, second) in [(118, 66), (66, 118)] {
+            let now = Instant::now();
+            let mut held = HeldKey::default();
+            held.observe(event(first, false), modifier, now);
+            held.observe(event(second, false), modifier, now);
+            held.observe(event(first, true), modifier, now);
+            assert!(held.is_down());
+            let late = now + LIMIT_WITHOUT_EVENTS;
+            let release = held.overdue(late).unwrap();
+            assert_eq!(release.source_code, second);
+            held.observe(release, modifier, late);
+            assert!(!held.is_down() && held.overdue(late).is_none());
+        }
     }
 }

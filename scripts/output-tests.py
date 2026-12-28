@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Contrato de resultados de las compuertas, sin ejecutar compiladores."""
-import json
 import importlib.util
+import json
 import os
 import subprocess
 import tempfile

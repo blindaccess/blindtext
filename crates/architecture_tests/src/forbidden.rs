@@ -43,7 +43,8 @@ fn is_in(listing: &[&str], object_name: &str) -> bool {
 }
 
 fn is_forbidden_for_layer_internal(object_name: &str) -> bool {
-    is_in(&TECHNOLOGIES_FORBIDDEN, object_name) || object_name.starts_with(PREFIX_FORBIDDEN)
+    is_in(&TECHNOLOGIES_FORBIDDEN, object_name)
+        || normalize(object_name).starts_with(PREFIX_FORBIDDEN)
 }
 
 /// why `alcanzado` is redundant in `origen`, or `None` if it is allowed.
@@ -209,8 +210,14 @@ mod test_suite {
 
     #[test]
     fn external_crate_with_direct_ffi_prefix_fails() {
-        let object_graph = graph_valid().with_dependency("domain", "ffi_externo", Normal);
-        assert_eq!(messages_in(&object_graph, "domain").len(), 1);
+        for name in ["ffi_externo", "ffi-externo", "FFI-externo"] {
+            let direct = graph_valid().with_dependency("domain", name, Normal);
+            assert_eq!(messages_in(&direct, "domain").len(), 1);
+            let through = graph_valid()
+                .with_dependency("domain", "between", Normal)
+                .with_dependency("between", name, Normal);
+            assert_eq!(messages_in(&through, "domain").len(), 1);
+        }
     }
 
     #[test]

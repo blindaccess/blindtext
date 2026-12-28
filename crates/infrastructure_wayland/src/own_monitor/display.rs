@@ -62,6 +62,15 @@ impl Display {
         }
     }
 
+    /// The group that the server uses, if it told another one since the last call. A Wayland
+    /// compositor only tells it to the window that has the keyboard.
+    pub(super) fn take_group(&mut self) -> Option<u32> {
+        match self {
+            Self::Wayland(_) => None,
+            Self::X11(display) => display.take_group(),
+        }
+    }
+
     /// Whether the applications have a keyboard now; an X11 server never takes it away.
     pub(super) fn has_keyboard(&self) -> bool {
         match self {

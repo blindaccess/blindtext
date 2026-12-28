@@ -167,7 +167,7 @@ impl ClientLoop {
             .map_or(Ok(None), |instant| {
                 instant.map(Some).ok_or(ErrorLoop::TimeoutInvalid)
             })?;
-        let (item_index, identifier) = self.emitter.record().ok_or(ErrorLoop::RequestsInFlight)?;
+        let (item_index, identifier) = self.take_slot().ok_or(ErrorLoop::RequestsInFlight)?;
         let Some(mut buffer_data) = self
             .slots
             .get_mut(item_index)
@@ -297,6 +297,15 @@ impl ClientLoop {
             Err(Errno::TIMEDOUT) => Ok(false),
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// Takes a free slot, or the one of an abandoned request that has already ended. Nobody else
+    /// collects those: with all the slots in them, no request could ever be sent again.
+    fn take_slot(&mut self) -> Option<(usize, IdentifierRequest)> {
+        self.emitter.record().or_else(|| {
+            self.collect_if(|_| false, |_| {});
+            self.emitter.record()
+        })
     }
 
     /// The request ended and its result has been processed: the buffer and the slot are free, and

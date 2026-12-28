@@ -40,6 +40,8 @@ import argparse
 import os
 import time
 
+from fifo_orders import send_order
+
 # keysyms of the xkb map
 DOWN = 0xFF54
 UP = 0xFF52
@@ -66,11 +68,7 @@ READER = INSERT
 
 def transmit_message(fifo: str, order: str) -> None:
     """escribe una orden completa en la fifo; el teclado virtual la lee sin bloquear."""
-    descriptor = os.open(fifo, os.O_WRONLY)
-    try:
-        os.write(descriptor, (order + "\n").encode())
-    finally:
-        os.close(descriptor)
+    send_order(fifo, order)
 
 
 def combination(fifo: str, modifier: int, key_button: int) -> None:

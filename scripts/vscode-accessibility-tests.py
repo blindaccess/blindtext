@@ -2,12 +2,11 @@
 """Checks the VS Code accessibility helper on temporary home folders."""
 
 import importlib.util
-import json
 import os
-from pathlib import Path
 import tempfile
 import unittest
 import unittest.mock
+from pathlib import Path
 
 HELPER = Path(__file__).resolve().parents[1] / "project_data" / "debian" / "vscode-accessibility.py"
 SPEC = importlib.util.spec_from_file_location("vscode_accessibility", HELPER)
@@ -167,11 +166,12 @@ class Helper(unittest.TestCase):
             settings = home / ".config" / "Code" / "User" / "settings.json"
             settings.parent.mkdir(parents=True)
             settings.symlink_to(real)
-            self.run_action(home, "enable")
+            self.assertEqual(self.run_action(home, "enable"), 0)
+            self.assertEqual(read_jsonc(real)[helper.SETTINGS_KEY], "on")
             self.assertTrue(settings.is_symlink())
             self.assertIn(b'"a": 1\r\n', real.read_bytes())
             self.assertEqual(real.stat().st_mode & 0o777, 0o600)
-            self.run_action(home, "restore")
+            self.assertEqual(self.run_action(home, "restore"), 0)
             self.assertEqual(real.read_bytes(), b'{\r\n\t"a": 1\r\n}\r\n')
 
     # The editor and its settings are gone, but the file that it shared stays with its old value.

@@ -10,7 +10,6 @@ import grp
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import shutil
@@ -21,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 RULES = Path('/run/udev/rules.d')
 DIRECTORIES = [Path(p) for p in ('/etc/udev/rules.d', '/run/udev/rules.d',
@@ -147,8 +147,15 @@ def validate_cases(cases):
     return outcome + [dict(clase='uinput', ruta=str(path_uinput), nodo='/dev/uinput')]
 
 
+# Read the number of a traced assignment, which may come after the name of its group.
+def assigned_number(assignment: dict[str, str]) -> int:
+    value = assignment['valor']
+    gid = re.search(r'\(([0-9]+)\)$', value)
+    return int(gid[1] if gid else value, 10 if assignment['campo'] == 'GROUP' else 8)
+
+
 def analyze(stdout, stderr, use_case, candidate_option, included, gid_expected):
-    properties = dict(re.findall(r'^\s*([A-Z][A-Z0-9_]*)=(.*)$', stdout, re.M))
+    properties = dict(re.findall(r'^\s*([A-Z][A-Z0-9_]*)=(.*)$', stdout, re.MULTILINE))
     loaded_items = re.findall(r'Reading rules file: (\S+)', stderr)
     require(loaded_items, 'no se registraron reglas cargadas')
     homonymous = [r for r in loaded_items if Path(r).name == candidate_option.name]
@@ -166,13 +173,11 @@ def analyze(stdout, stderr, use_case, candidate_option, included, gid_expected):
     if included and use_case['clase'] != 'raton':
         operation_mode = '0640' if use_case['clase'] == 'teclado' else '0620'
         for data_field, anticipated in (('GROUP', gid_expected), ('MODE', int(operation_mode, 8))):
-            require(any(t['campo'] == data_field for t in own_properties), 'sin asignación propia ' + data_field)
-            last_item = final_items[data_field]
-            require(last_item is not None, 'sin última asignación ' + data_field)
-            input_value = last_item['valor']
-            gid = re.search(r'\(([0-9]+)\)$', input_value)
-            input_value = int(gid[1] if gid else input_value, 10 if data_field == 'GROUP' else 8)
-            require(input_value == anticipated, f'última {data_field} no coincide: {last_item}')
+            own = [t for t in own_properties if t['campo'] == data_field]
+            require(own, 'sin asignación propia ' + data_field)
+            # a later rule must not hide that the candidate asks for something else
+            for origin, assignment in (('propia', own[-1]), ('última', final_items[data_field])):
+                require(assigned_number(assignment) == anticipated, f'{origin} {data_field} no coincide: {assignment}')
     if use_case['clase'] == 'raton':
         require(not own_properties, 'la candidata asignó permisos al ratón')
     return dict(propiedades=properties, cargadas=loaded_items, asignaciones=traces, ultimas=final_items)

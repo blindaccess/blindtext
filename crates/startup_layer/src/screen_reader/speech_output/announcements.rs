@@ -43,6 +43,13 @@ pub(in crate::screen_reader) fn announce(
     Ok(())
 }
 
+impl SpeechOutput {
+    /// The number of the last phrase that the voice took.
+    pub(in crate::screen_reader) fn last_order(&self) -> u64 {
+        self.engine.last_order()
+    }
+}
+
 // A window takes the place of the lines of a reading, which are said again. A notification or the
 // rest of a control would be lost, so the window waits for them.
 const fn precedence_of(class_kind: ClassAnnouncement, waits_for_others: bool) -> Priority {

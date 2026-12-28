@@ -28,6 +28,16 @@ pub fn write_clipboard(
             }
             Ok(())
         }
+        // the text goes on after what was received, so there is something
+        ClipboardText::Available {
+            shortened: true, ..
+        } => {
+            destination.write_str(language.text(
+                "El comienzo del texto copiado está en blanco",
+                "The beginning of the copied text is blank",
+            ))?;
+            destination.write_str(text_shortened(language))
+        }
         ClipboardText::Available { .. } | ClipboardText::Unavailable => {
             destination.write_str(language.text(
                 "No hay texto disponible en el portapapeles.",

@@ -12,12 +12,14 @@ use crate::input_event::ReferenceObject;
 use crate::service::{ErrorService, ServiceMirror};
 
 use super::CAPACITY_REFERENCE;
-use super::hyperlink::copy_path;
+use super::hyperlink::read_path;
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, role_of};
 
 pub enum SelectedChildReply {
     Pending,
     Found,
+    /// The owner answered that nothing is chosen.
+    Nothing,
     Unavailable,
 }
 
@@ -100,29 +102,40 @@ impl ServiceMirror {
         bus: &str,
         path: &mut TextFixed<CAPACITY_REFERENCE>,
     ) -> Result<SelectedChildReply, ErrorService> {
-        // Ignore selections in unrelated web controls.
         if let Some(parent) = request.pending_parent {
-            match self.advance_individual(&mut request.request, role_of)? {
-                EndIndividual::InProgress => return Ok(SelectedChildReply::Pending),
-                EndIndividual::Response(role) if parent.roles.contains(&role) => {
-                    let owner = ReferenceObject {
-                        sender: bus,
-                        file_path: parent.path.as_str(),
-                    };
-                    self.start_selected_child(request, owner, 0)?;
-                    return Ok(SelectedChildReply::Pending);
-                }
-                _ => return Ok(SelectedChildReply::Unavailable),
-            }
+            return self.advance_owner(request, bus, &parent);
         }
         let end = self.advance_individual(&mut request.request, |message| {
-            copy_path(message, bus, path)
+            read_path(message, bus, path)
         })?;
         Ok(match end {
             EndIndividual::InProgress => SelectedChildReply::Pending,
-            EndIndividual::Response(true) => SelectedChildReply::Found,
+            EndIndividual::Response(Some(true)) => SelectedChildReply::Found,
+            EndIndividual::Response(Some(false)) => SelectedChildReply::Nothing,
             _ => SelectedChildReply::Unavailable,
         })
+    }
+
+    // Ask for the choice of an owner once its role has come. Those of unrelated web controls are
+    // ignored.
+    fn advance_owner(
+        &mut self,
+        request: &mut RequestSelectedChild,
+        bus: &str,
+        parent: &AskedOwner,
+    ) -> Result<SelectedChildReply, ErrorService> {
+        match self.advance_individual(&mut request.request, role_of)? {
+            EndIndividual::InProgress => Ok(SelectedChildReply::Pending),
+            EndIndividual::Response(role) if parent.roles.contains(&role) => {
+                let owner = ReferenceObject {
+                    sender: bus,
+                    file_path: parent.path.as_str(),
+                };
+                self.start_selected_child(request, owner, 0)?;
+                Ok(SelectedChildReply::Pending)
+            }
+            _ => Ok(SelectedChildReply::Unavailable),
+        }
     }
 
     /// Cancels the query that another change made stale.

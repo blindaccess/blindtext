@@ -17,6 +17,7 @@ use infrastructure_speech::ErrorEngineSpeech;
 use super::super::overload::is_overload;
 use super::super::stages::Stage;
 use super::batch::Said;
+use super::spoken_text::FirstPart;
 use super::{MAXIMUM_ANCESTORS, WITHOUT_ANCESTOR};
 use messages::speak_focus::FocusParts;
 
@@ -69,6 +70,11 @@ impl super::ReaderLoop {
             is_window: is_role_window(view.role),
             current_state: object_current(view.states) && !minimized,
         })
+    }
+
+    // The window of the focus, once the mirror knows it.
+    pub(super) fn pane_of_focus(&mut self) -> Option<ObjectId> {
+        self.window_and_object().map(|couple| couple.pane)
     }
 
     pub(super) fn focus_current(&self) -> Option<ObjectId> {
@@ -249,6 +255,20 @@ impl super::ReaderLoop {
         Ok(())
     }
 
+    // Note what the user knows of the focus by now.
+    fn remember_said_focus(&mut self, couple: Option<&FocusAnnounced>, annotated: bool) {
+        // only a real announcement counts for not repeating it: a focus with no phrase (no name and
+        // no role) does not change what the user last heard
+        if annotated {
+            self.remember_announcement(couple);
+        }
+        // what has already been said of the object: state changes are announced against this
+        if let Some(couple) = couple.filter(|couple| !couple.is_window) {
+            self.remember_states_sayings(couple.accessible_object);
+        }
+        self.remember_token_of_focus();
+    }
+
     // Announce a focus only when the application is awake.
     fn speak_awake_focus(
         &mut self,
@@ -264,23 +284,22 @@ impl super::ReaderLoop {
         self.note_cut_announcement();
         self.counters.focuses = self.counters.focuses.saturating_add(1);
         let window = self.take_titled_window();
+        let pane = couple.as_ref().map(|couple| couple.pane);
+        let kept_keys = self.leave_paragraph(pane);
+        let same_text = kept_keys.as_ref().is_some_and(|keys| keys.same_text);
         let (cause, overload) = self.open_announcement(delivered_value, filtered, received_bus)?;
         self.announcement.answered_ns = delivered_value;
         self.announcement.selection.meet_focus();
-        let (said_name, said_role) = self.write_first_part(window.as_ref());
+        let (said_name, said_role) = self.write_first_part(FirstPart {
+            window: window.as_ref(),
+            same_text,
+        });
         self.indicator.stamp(Stage::FocusResolved, cause);
         // Only the context was said when the object itself still waits for its content.
-        let annotated = self.say_first_part(cause)? && (said_name || said_role);
-        // only a real announcement counts for not repeating it: a focus with no phrase (no name and
-        // no role) does not change what the user last heard
-        if annotated {
-            self.remember_announcement(couple.as_ref());
-        }
-        // what has already been said of the object: state changes are announced against this
-        if let Some(couple) = couple.as_ref().filter(|couple| !couple.is_window) {
-            self.remember_states_sayings(couple.accessible_object);
-        }
-        self.remember_token_of_focus();
+        let spoken = self.say_first_part(cause)?;
+        let annotated = (spoken || same_text) && (said_name || said_role);
+        self.enter_paragraph(kept_keys);
+        self.remember_said_focus(couple.as_ref(), annotated);
         self.pause_of_test();
         self.start_batch(
             cause,
@@ -288,7 +307,7 @@ impl super::ReaderLoop {
                 parts: FocusParts {
                     name: said_name,
                     role: said_role,
-                    hides_states: false,
+                    hides_states: same_text,
                 },
                 annotated,
             },

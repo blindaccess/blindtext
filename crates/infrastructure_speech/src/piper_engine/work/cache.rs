@@ -119,7 +119,9 @@ impl Cache {
         let Some(keycode) = Self::keycode(order) else {
             return;
         };
-        if !complete_state || self.capture.overflowed || self.capture.pcm.is_empty() {
+        // a word without sound is not kept: the next time it may have it
+        let is_silent = self.capture.pcm.iter().all(|sample| *sample == 0.0);
+        if !complete_state || self.capture.overflowed || is_silent {
             return;
         }
         let input_entry = &mut self.entries[self.following];
@@ -166,6 +168,17 @@ mod test_suite {
                 .begin_operation(&super::test_suite::order(&"x".repeat(TEXT_MAX + 1)))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_word_without_sound_is_asked_again() {
+        let mut cache = Cache::new_instance();
+        let order = order("sí");
+        for (samples, is_kept) in [([0.0, 0.0], false), ([0.0, 0.2], true)] {
+            cache.begin_operation(&order).unwrap().add_to_end(&samples);
+            cache.complete(&order, true);
+            assert_eq!(cache.look_up(&order).is_some(), is_kept);
+        }
     }
 
     #[test]

@@ -22,6 +22,8 @@ pub(in super::super) struct ObjectActivation {
     request: RequestActions,
     actions: ObjectActions,
     stage: ActivationStage,
+    /// Another key came later, and has its own answer.
+    is_superseded: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -33,10 +35,10 @@ enum ActivationStage {
 impl ReaderLoop {
     // Starts an action search for the browser's current point.
     pub(in super::super) fn activate_navigated_object(&mut self) -> Result<(), Box<dyn Error>> {
-        if self.commands.navigation.activation.is_some() {
-            return Ok(());
-        }
         let cause = self.origin_state.of_source(self.indicator.now_ns());
+        if self.commands.navigation.activation.is_some() {
+            return self.say_action_notice(cause, ActionNotice::Busy);
+        }
         let Some(id) = self.commands.navigation.cursor else {
             return self.finish_object_activation(cause, false);
         };
@@ -59,6 +61,7 @@ impl ReaderLoop {
             request,
             actions: ObjectActions::new_item(),
             stage: ActivationStage::Lookup,
+            is_superseded: false,
         }));
         Ok(())
     }
@@ -97,6 +100,10 @@ impl ReaderLoop {
             }
             (ActivationStage::Lookup, Ok(RelatedNameState::Completed)) => {
                 self.execute_resolved_action(operation)
+            }
+            (ActivationStage::Executing, outcome) if operation.is_superseded => {
+                let is_done = matches!(outcome, Ok(RelatedNameState::Completed));
+                self.finish_superseded_activation(is_done)
             }
             (ActivationStage::Executing, Ok(RelatedNameState::Completed)) => {
                 self.finish_object_activation(operation.cause, true)
@@ -140,16 +147,15 @@ impl ReaderLoop {
         Ok(())
     }
 
-    // A new shortcut may cancel the query. An execution already sent is collected.
+    // A new key cancels the query. An execution already sent is collected, but does not cut the
+    // answer of that key.
     pub(in super::super::super) fn cancel_activation_lookup(&mut self) {
-        if self
-            .commands
-            .navigation
-            .activation
-            .as_ref()
-            .is_some_and(|operation| matches!(operation.stage, ActivationStage::Lookup))
-        {
-            self.discard_object_activation();
+        let Some(operation) = self.commands.navigation.activation.as_mut() else {
+            return;
+        };
+        match operation.stage {
+            ActivationStage::Lookup => self.discard_object_activation(),
+            ActivationStage::Executing => operation.is_superseded = true,
         }
     }
 
@@ -158,6 +164,14 @@ impl ReaderLoop {
         if let Some(mut operation) = self.commands.navigation.activation.take() {
             self.live.service().cancel_actions(&mut operation.request);
         }
+    }
+
+    // Tell only a failure, after the answer of the newer key.
+    fn finish_superseded_activation(&mut self, is_done: bool) -> Result<(), Box<dyn Error>> {
+        if is_done {
+            return Ok(());
+        }
+        self.say_late_action_failure(ActionNotice::Failed)
     }
 
     // Announces the result without assuming that a submission was accepted.

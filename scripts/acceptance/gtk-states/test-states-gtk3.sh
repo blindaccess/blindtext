@@ -126,21 +126,11 @@ def steps(fifo, file_item, interval_ms):
 PY
 
 timeout -k 10s 160s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
-    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/states" >"$output/states.log" 2>&1 || true
+    --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/states" >"$output/states.log" 2>&1
+grep -Fxq 0 "$output/states.estado"
 
 # Prints what the reader said, in order.
 cut -f2 "$output/states.speech"
 
-# The slider must announce each new orientation, and the entry its new editable state.
-python3 - "$output/states.speech" <<'PY'
-from sys import argv
-
-said = [line.split("\t", 1)[-1] for line in open(argv[1], encoding="utf-8").read().splitlines()]
-expected = ["editable", "Volumen, control deslizante", "vertical", "horizontal"]
-position = 0
-for phrase in expected:
-    if phrase not in said[position:]:
-        raise SystemExit(f"error: missing «{phrase}» after line {position}")
-    position = said.index(phrase, position) + 1
-print(f"ok: {len(expected)} state changes in order")
-PY
+# The slider must announce each new orientation, the entry its new editable state, and the dialog comes last.
+python3 -I "$code/scripts/acceptance/lib/judge.py" states "$output/states.speech" "$output/states"

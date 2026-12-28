@@ -21,8 +21,8 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
-root=$(CDPATH= cd -- "$directory_script/.." && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
+root=$(CDPATH='' cd -- "$directory_script/.." && pwd) || exit 2
 output_result=
 binary="$root/target/release/blindtext"
 repetitions=12
@@ -48,9 +48,9 @@ done
 [ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
 [ -n "$output_result" ] || { echo "error: falta --salida PREFIJO" >&2; exit 2; }
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
-binary=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
+binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
 mkdir -p "$(dirname -- "$output_result")" || exit 2
-output_result=$(CDPATH= cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
+output_result=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
 
 if [ "$internal" -eq 0 ]; then
   PATH="$prefix_pipewire/bin:$PATH"
@@ -155,7 +155,7 @@ sleep 3
 fifo_keyboard="$XDG_RUNTIME_DIR/teclado.fifo"
 mkfifo "$fifo_keyboard"
 export TECLADO_ORDENES="$fifo_keyboard" TECLADO_EVENTOS="$output_result.teclas"
-for attempt in 1 2 3; do
+for _ in 1 2 3; do
   rm -f "$XDG_RUNTIME_DIR/teclado-virtual.log"
   setsid python3 "$directory_script/gnome-virtual-keyboard.py" \
     >"$XDG_RUNTIME_DIR/teclado-virtual.log" 2>&1 &
@@ -205,6 +205,7 @@ write_unit() {
           DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY LD_LIBRARY_PATH SPA_PLUGIN_DIR PIPEWIRE_MODULE_DIR \
           PIPEWIRE_CONFIG_DIR XDG_DATA_DIRS PATH; do
           eval "variable_value=\${$variable:-}"
+          # shellcheck disable=SC2154 # the line above gives it its value
           printf 'Environment="%s=%s"\n' "$variable" "$variable_value"
         done
         printf 'Environment="BLINDTEXT_PANICO_PRUEBA=%s"\n' "$indicator"

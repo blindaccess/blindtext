@@ -97,6 +97,7 @@ impl ReaderLoop {
             self.announcement.relations.deadline(),
             self.announcement.live_regions.deadline(currently),
             self.announcement.selection.deadline(),
+            self.announcement.selection_change.deadline(),
             self.commands.selection.deadline(),
             self.value_copy.selection.deadline(),
             terminal

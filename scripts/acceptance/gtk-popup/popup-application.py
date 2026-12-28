@@ -1,8 +1,8 @@
 """Expose a GTK3 popover and a native tree in the same window."""
 
 import os
-from pathlib import Path
 import time
+from pathlib import Path
 
 import gi
 

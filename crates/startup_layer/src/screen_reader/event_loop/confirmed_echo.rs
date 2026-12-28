@@ -265,6 +265,11 @@ impl EchoConfirmed {
         self.late = late_letters::LateLetters::default();
     }
 
+    // What was refused before does not count for the letter that is tried now.
+    pub(super) const fn forget_refusal(&mut self) {
+        self.late.refused = None;
+    }
+
     // Keep a letter that the voice had no room for, and tell whether it was so.
     pub(super) fn hold_refused(&mut self, echo: EchoVerified) -> bool {
         self.late.hold_refused(echo)

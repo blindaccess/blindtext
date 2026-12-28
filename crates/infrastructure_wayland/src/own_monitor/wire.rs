@@ -5,12 +5,20 @@ use std::io;
 const HEADER: usize = 8;
 const DISPLAY: u32 = 1;
 pub(super) const REGISTRY: u32 = 2;
-pub(super) const SEAT: u32 = 3;
 const SEAT_INTERFACE: &[u8] = b"wl_seat";
 /// The version that announces the repetition delay.
 pub(super) const SEAT_VERSION: u32 = 4;
 /// The version from which a keyboard can be given back.
 pub(super) const RELEASE_VERSION: u32 = 3;
+
+/// The numbers of the objects in use, which tell what each event is about.
+#[derive(Debug, Default)]
+pub(super) struct Objects {
+    pub(super) seat: Option<u32>,
+    pub(super) keyboard: Option<u32>,
+    /// The seats that went away. Whatever else came from them is old.
+    pub(super) old_seats: Vec<u32>,
+}
 
 /// What the compositor said, already without its framing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +26,10 @@ pub(super) enum Event {
     SeatOffered {
         name: u32,
         version: u32,
+    },
+    /// An object of the compositor went away.
+    Removed {
+        name: u32,
     },
     Capabilities(u32),
     Layout {
@@ -90,10 +102,7 @@ fn message(object: u32, opcode: u32, body: &[u8]) -> Vec<u8> {
 }
 
 /// Reads the first complete event and its length, or nothing if it is still arriving.
-pub(super) fn next_event(
-    bytes: &[u8],
-    keyboard: Option<u32>,
-) -> io::Result<Option<(Event, usize)>> {
+pub(super) fn next_event(bytes: &[u8], objects: &Objects) -> io::Result<Option<(Event, usize)>> {
     let (Some(object), Some(frame)) = (word(bytes, 0), word(bytes, 4)) else {
         return Ok(None);
     };
@@ -104,19 +113,32 @@ pub(super) fn next_event(
     let Some(body) = bytes.get(HEADER..length) else {
         return Ok(None);
     };
-    let event = decode(object, frame & 0xFFFF, body, keyboard)
+    let event = decode(object, frame & 0xFFFF, body, objects)
         .ok_or_else(|| io::Error::other("wayland.invalid_event"))?;
     Ok(Some((event, length)))
 }
 
 /// Interprets one body; `None` means that it is cut short.
-fn decode(object: u32, opcode: u32, body: &[u8], keyboard: Option<u32>) -> Option<Event> {
+fn decode(object: u32, opcode: u32, body: &[u8], objects: &Objects) -> Option<Event> {
     match (object, opcode) {
         (DISPLAY, 0) => Some(Event::Failed),
-        (REGISTRY, 0) => offered(body),
-        (SEAT, 0) => word(body, 0).map(Event::Capabilities),
-        (DISPLAY..=SEAT, _) => Some(Event::Other),
-        (id, _) => decode_keyboard(opcode, body, Some(id) == keyboard),
+        (DISPLAY, _) => Some(Event::Other),
+        (REGISTRY, _) => decode_registry(opcode, body),
+        (id, _) if objects.old_seats.contains(&id) => Some(Event::Other),
+        (id, _) if Some(id) == objects.seat => match opcode {
+            0 => word(body, 0).map(Event::Capabilities),
+            _ => Some(Event::Other),
+        },
+        (id, _) => decode_keyboard(opcode, body, Some(id) == objects.keyboard),
+    }
+}
+
+/// Interprets what the compositor offers or takes away.
+fn decode_registry(opcode: u32, body: &[u8]) -> Option<Event> {
+    match opcode {
+        0 => offered(body),
+        1 => word(body, 0).map(|name| Event::Removed { name }),
+        _ => Some(Event::Other),
     }
 }
 
@@ -196,7 +218,7 @@ mod test_suite {
     fn only_a_seat_is_recognized_among_the_offers() {
         let seat = global(7, b"wl_seat", 9);
         assert_eq!(
-            next_event(&seat, None).unwrap(),
+            next_event(&seat, &Objects::default()).unwrap(),
             Some((
                 Event::SeatOffered {
                     name: 7,
@@ -207,7 +229,7 @@ mod test_suite {
         );
         let other = global(8, b"wl_shm", 1);
         assert_eq!(
-            next_event(&other, None).unwrap(),
+            next_event(&other, &Objects::default()).unwrap(),
             Some((Event::Other, other.len()))
         );
     }
@@ -216,16 +238,46 @@ mod test_suite {
     fn a_partial_event_waits_and_a_broken_one_fails() {
         let seat = global(7, b"wl_seat", 9);
         for length in 0..seat.len() {
-            assert_eq!(next_event(&seat[..length], None).unwrap(), None);
+            assert_eq!(
+                next_event(&seat[..length], &Objects::default()).unwrap(),
+                None
+            );
         }
-        assert!(next_event(&message(DISPLAY, 0, &[])[..], None).is_ok());
+        assert!(next_event(&message(DISPLAY, 0, &[])[..], &Objects::default()).is_ok());
         let mut short = seat.clone();
         short[4..8].copy_from_slice(&(4_u32 << 16).to_ne_bytes());
-        assert!(next_event(&short, None).is_err());
+        assert!(next_event(&short, &Objects::default()).is_err());
         // A length that does not fit in the body is rejected, without reading outside it.
         let mut long = seat;
         long[12..16].copy_from_slice(&u32::MAX.to_ne_bytes());
-        assert!(next_event(&long, None).is_err());
+        assert!(next_event(&long, &Objects::default()).is_err());
+    }
+
+    // The numbers of a connection with this keyboard.
+    fn with_keyboard(keyboard: u32) -> Objects {
+        Objects {
+            seat: Some(3),
+            keyboard: Some(keyboard),
+            old_seats: Vec::new(),
+        }
+    }
+
+    // A seat that went away says nothing more, and it is not taken for a keyboard.
+    #[test]
+    fn an_old_seat_is_not_heard() {
+        let capabilities = |id| message(id, 0, &2_u32.to_ne_bytes());
+        let objects = Objects {
+            seat: Some(6),
+            keyboard: Some(7),
+            old_seats: vec![3],
+        };
+        for (id, expected) in [(3, Event::Other), (6, Event::Capabilities(2))] {
+            let (event, _) = next_event(&capabilities(id), &objects).unwrap().unwrap();
+            assert_eq!(event, expected);
+        }
+        let removed = message(REGISTRY, 1, &9_u32.to_ne_bytes());
+        let (event, _) = next_event(&removed, &objects).unwrap().unwrap();
+        assert_eq!(event, Event::Removed { name: 9 });
     }
 
     #[test]
@@ -238,15 +290,18 @@ mod test_suite {
         };
         for (id, expected) in [(4, Event::OldLayout), (5, layout)] {
             let bytes = message(id, 0, &body);
-            assert_eq!(next_event(&bytes, Some(5)).unwrap(), Some((expected, 16)));
+            assert_eq!(
+                next_event(&bytes, &with_keyboard(5)).unwrap(),
+                Some((expected, 16))
+            );
         }
         let repeat = message(5, 5, &body);
         assert_eq!(
-            next_event(&repeat, Some(5)).unwrap(),
+            next_event(&repeat, &with_keyboard(5)).unwrap(),
             Some((Event::Repeat { delay: 600 }, 16))
         );
         assert_eq!(
-            next_event(&repeat, Some(6)).unwrap(),
+            next_event(&repeat, &with_keyboard(6)).unwrap(),
             Some((Event::Other, 16))
         );
     }

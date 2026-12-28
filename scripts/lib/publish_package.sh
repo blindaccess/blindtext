@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Put a finished package in the place of the one before, or leave that one as it was.
 # STAGING is a folder of OUTPUT with the unpacked files and their archive, both called NAME.
 publish_package() { # STAGING NAME OUTPUT
@@ -6,7 +7,13 @@ publish_package() { # STAGING NAME OUTPUT
     echo "error: $3/$2.tar.gz es una carpeta; no se publicó el paquete" >&2
     return 1
   fi
+  # Two publications at once would mix the folder of one with the archive of the other.
+  if command -v flock >/dev/null 2>&1; then
+    exec 9<"$3" && flock 9 || return 1
+  fi
+  package_is_intact=1
   if [ -e "$3/$2" ]; then
+    is_unpacked_archive "$1" "$2" "$3" || package_is_intact=0
     mv -- "$3/$2" "$1/previous" || {
       echo "error: no se pudo publicar el paquete; quedó el anterior" >&2
       return 1
@@ -15,7 +22,11 @@ publish_package() { # STAGING NAME OUTPUT
   if mv -- "$1/$2" "$3/$2"; then
     # The new archive takes the name of the old one in a single step.
     if mv -f -- "$1/$2.tar.gz" "$3/$2.tar.gz"; then
-      rm -rf -- "$1/previous"
+      if [ "$package_is_intact" -eq 1 ]; then
+        rm -rf -- "$1/previous"
+      else
+        keep_changed_folder "$1/previous" "$3/$2.changed"
+      fi
       return 0
     fi
     mv -- "$3/$2" "$1/$2"
@@ -29,6 +40,23 @@ publish_package() { # STAGING NAME OUTPUT
     echo "error: no se pudo publicar el paquete" >&2
   fi
   return 1
+}
+
+# Tell whether the folder that is there is only what its archive has.
+is_unpacked_archive() { # STAGING NAME OUTPUT
+  [ -f "$3/$2.tar.gz" ] || return 1
+  mkdir "$1/check" || return 1
+  tar -xzf "$3/$2.tar.gz" -C "$1/check" 2>/dev/null && diff -r -- "$1/check/$2" "$3/$2" >/dev/null 2>&1
+  is_same=$?
+  rm -rf -- "$1/check"
+  return "$is_same"
+}
+
+# Somebody changed that folder, so it stays with a name of its own.
+keep_changed_folder() { # FOLDER PLACE
+  number=1
+  while [ -e "$2.$number" ]; do number=$((number + 1)); done
+  mv -- "$1" "$2.$number" && echo "aviso: la carpeta anterior tenía cambios; quedó en $2.$number" >&2
 }
 
 # Remove what was prepared, unless it has the only copy of the package that was there.

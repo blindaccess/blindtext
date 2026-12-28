@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This variable would leave out the assertions of the checks.
+unset PYTHONOPTIMIZE
 
 # Hold Alt and press Tab over two GTK3 windows to hear the GNOME switcher.
 code=$(cd "$1" && pwd)
@@ -134,21 +136,8 @@ PY
 export BLINDTEXT_REGISTRAR_DICHOS="$output/switcher.speech"
 timeout -k 15s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/switcher" \
-    >"$output/switcher.log" 2>&1 || true
+    >"$output/switcher.log" 2>&1
+grep -Fxq 0 "$output/switcher.estado"
+cut -f2- "$output/switcher.speech"
 # Each Tab must identify the application without waiting until Alt is released.
-python3 - "$output" <<'PY_END'
-from pathlib import Path
-from sys import argv
-
-output = Path(argv[1])
-assert (output / "switcher.estado").read_text().strip() == "0"
-lines = (output / "switcher.speech").read_text().splitlines()
-phrases = [line.partition("\t")[2] for line in lines]
-expected = {"Editor de prueba", "Calculadora de prueba"}
-# Startup may announce an application before Alt is pressed.
-picked = [phrase for phrase in phrases if phrase in expected][-3:]
-print("\n".join(phrases))
-assert len(picked) == 3, picked
-assert set(picked) == expected, picked
-assert picked[0] == picked[2] != picked[1], picked
-PY_END
+python3 -I "$code/scripts/acceptance/lib/judge.py" app-switcher "$output/switcher.speech" "$output/switcher"

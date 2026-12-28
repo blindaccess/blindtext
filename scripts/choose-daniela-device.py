@@ -7,16 +7,14 @@ runtime changed since the last time.
 import argparse
 import math
 import os
-from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
+from pathlib import Path
 
 from openvino_devices import PREFERENCES
 from piper_profile_metadata import VOICE_NAME, production_metadata
-
 
 TOOLS = Path(__file__).resolve().parent
 PLUGIN = "openvino/libonnxruntime_providers_openvino_plugin.so"
@@ -60,10 +58,18 @@ def measure(args, output):
 
 # Replace a file completely or not at all.
 def publish(source, destination):
-    temporary = destination.with_suffix(".new")
-    shutil.copyfile(source, temporary)
-    temporary.chmod(0o600)
-    temporary.replace(destination)
+    # a name of its own, which nobody else has nor can link to another file
+    with tempfile.NamedTemporaryFile(
+        dir=destination.parent, prefix=f"{destination.name}.", delete=False
+    ) as copy:
+        temporary = Path(copy.name)
+        try:
+            copy.write(source.read_bytes())
+            copy.close()
+            temporary.replace(destination)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
 
 
 def read_profile(path):

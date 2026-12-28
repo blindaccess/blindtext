@@ -15,7 +15,7 @@ say() {
   printf '%s\n' "$*"
 }
 
-directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 binary="$directory/blindtext"
 unit="$directory/blindtext.service"
 destination_binary="$HOME/.local/bin/blindtext"
@@ -26,6 +26,7 @@ destination_autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/blindtext-aut
 state_orca="$HOME/.config/blindtext/orca-antes"
 state_toolkit="$HOME/.config/blindtext/toolkit-antes"
 . "$directory/orca-sesion.sh" || exit 2
+# shellcheck source=../plasma/plasma-session.sh
 . "$directory/plasma-session.sh" || exit 2
 . "$directory/package-platform.sh" || exit 2
 . "$directory/package-dependencies.sh" || exit 2
@@ -48,6 +49,7 @@ if [ "$(id -u)" -eq 0 ]; then
   exit 1
 fi
 
+# shellcheck source=/dev/null
 . /etc/os-release 2>/dev/null || true
 # Reject a package built for a different distribution before writing files.
 package_target=$(cat "$directory/package-release.txt" 2>/dev/null) || package_target=unknown

@@ -5,7 +5,6 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-
 DIRECTORY = Path(__file__).resolve().parent
 GLOSSARY = DIRECTORY / 'glosario.csv'
 FIELDS = ('español', 'inglés', 'tipo')

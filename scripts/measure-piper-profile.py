@@ -2,16 +2,19 @@
 
 import argparse
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from hardware_profile import PROFILE_IDENTIFIERS, load_hardware_metadata
 from openvino_devices import PREFERENCES
 from piper_profile_metadata import (
-    DECODER_PROFILE, VOICE_NAME, format_metadata, production_metadata, voice_model_files,
+    DECODER_PROFILE,
+    VOICE_NAME,
+    format_metadata,
+    production_metadata,
+    voice_model_files,
 )
-
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 IDLE_SECONDS = 10

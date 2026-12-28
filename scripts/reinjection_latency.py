@@ -1,6 +1,7 @@
 """Valida dos CSV de latencia evdev/uinput y resume sus muestras."""
 
 from __future__ import annotations
+
 import csv
 import io
 import json
@@ -174,7 +175,12 @@ def analyze_series(series: list[tuple[Record, ...]]) -> dict[str, object]:
 def main(call_arguments: list[str]) -> int:
     if len(call_arguments) != 2:
         raise ValueError("uso: reinjection_latency.py serie-1.csv serie-2.csv")
-    outcome = analyze_series([read_from(Path(file_path)) for file_path in call_arguments])
+    first, second = map(Path, call_arguments)
+    series = [read_from(first), read_from(second)]
+    # one measurement given twice is not two processes
+    if first.samefile(second) or series[0] == series[1]:
+        raise ValueError("las dos series son la misma medición")
+    outcome = analyze_series(series)
     print(json.dumps(outcome, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 

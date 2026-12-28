@@ -1,6 +1,7 @@
 """Validación independiente del CSV de primer PCM y percentiles por rango cercano."""
 
 from __future__ import annotations
+
 import csv
 import io
 import json

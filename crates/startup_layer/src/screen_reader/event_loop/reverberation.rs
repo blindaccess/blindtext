@@ -202,6 +202,7 @@ impl ReaderLoop {
             .backlog_clock()
             .unwrap_or_else(Instant::now);
         while let Some(reverberation) = self.confirmed_echo.record(currently) {
+            self.confirmed_echo.forget_refusal();
             self.say_verified_echo(&reverberation)?;
             if self.confirmed_echo.hold_refused(reverberation) {
                 break;
@@ -286,10 +287,12 @@ impl ReaderLoop {
                     self.announcement.answered_ns = arrival_ns;
                 }
             }
-            Err(ErrorEngineSpeech::QueueFull) if follows => self.refuse_letter(),
             Err(ErrorEngineSpeech::QueueFull) => {
-                self.notice_echo.disarm();
-                self.counters.rejections_queue += 1;
+                if !follows {
+                    self.notice_echo.disarm();
+                }
+                self.counters.rejections_queue += u32::from(!follows);
+                self.refuse_letter();
             }
             Err(ErrorEngineSpeech::TextLong | ErrorEngineSpeech::TextWithNul) => {
                 self.notice_echo.disarm();

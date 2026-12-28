@@ -17,7 +17,7 @@
 ## 👋 What this is
 
 I am a junior developer from Argentina, and I am blind. I make BlindText on my own, with the help of Claude
-on a 20 dollar subscription, so progress is slow.
+on a 20 dollar subscription, so progress is slow. The project began on 1 November 2026.
 
 I do not want to compete with anyone. I want a reader that is as fast and smooth as possible, so that
 people who are blind or have low vision can use Linux.
@@ -129,4 +129,12 @@ it works for you.
 
 ## 📄 License
 
-[GPL 3 or later](LICENSE). The voices have licenses of their own.
+BlindText is [GPL 3 or later](LICENSE). What makes it speak has its own license:
+
+- **eSpeak NG**: GPL 3 or later.
+- **RHVoice**: LGPL 2.1 or later, with a part under GPL 2 or later. **Mateo**, by Mateo Cedillo: Unlicense.
+- **Piper**: GPL 3 or later. **Daniela**, trained by larcanio: her base voice has research terms, so BlindText does not
+  include her.
+- **ONNX Runtime**: MIT.
+
+[What each voice asks for](docs/entorno/voices.md#licences).

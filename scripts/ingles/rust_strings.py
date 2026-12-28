@@ -2,7 +2,6 @@ import re
 
 from inventory import parser, walk
 
-
 FORMAT_INPUT = {
     'assert': 1, 'assert_eq': 2, 'assert_ne': 2,
     'bail': 0, 'debug_assert': 1, 'debug_assert_eq': 2, 'debug_assert_ne': 2,

@@ -6,7 +6,6 @@ from pathlib import PurePosixPath
 from cli_contracts import CLI_SOURCES, read_cli_contracts
 from inventory import parser, path_entries, walk
 
-
 PATH_TOKEN = re.compile(rb'(?<![\w./-])(?:\.\.?/)*[\w.-]+(?:/[\w.-]+)*(?![\w./-])')
 PATH_NODES = {
     'rust': {'string_content'},

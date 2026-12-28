@@ -15,7 +15,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 series=3
 keycaps=24
 binary="$directory_script/../target/debug/blindtext"
@@ -37,8 +37,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
-case "$series" in '' | *[!0-9]*) echo "error: --series pide un entero" >&2; exit 2 ;; esac
-case "$keycaps" in '' | *[!0-9]*) echo "error: --teclas pide un entero" >&2; exit 2 ;; esac
+case "$series" in '' | 0* | *[!0-9]*) echo "error: --series pide un entero desde 1" >&2; exit 2 ;; esac
+case "$keycaps" in '' | 0* | *[!0-9]*) echo "error: --teclas pide un entero desde 1" >&2; exit 2 ;; esac
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
 mkdir -p "$directory" || exit 2
 
@@ -126,12 +126,12 @@ ms() {
 echo "eco de carácter: series alternadas de inmediato y confirmado, $keycaps teclas a 12 por segundo"
 echo "serie modo completas p50_ms p95_ms p99_ms ecos_tarde ecos_mirados"
 results="$directory/resultados.txt"
-: >"$results"
+: >"$results" || exit 1
 processing_round=1
 while [ "$processing_round" -le "$series" ]; do
   for operation_mode in inmediato confirmado; do
     text_line=$(a_series "$operation_mode" "$processing_round") || exit 1
-    echo "$text_line" >>"$results"
+    echo "$text_line" >>"$results" || exit 1
     echo "$text_line" | while read -r r m c p50 p95 p99 late inspected; do
       echo "$r $m $c $(ms "$p50") $(ms "$p95") $(ms "$p99") $late $inspected"
     done
@@ -143,6 +143,10 @@ done
 # added up.
 for operation_mode in inmediato confirmado; do
   rows=$(grep " $operation_mode " "$results")
+  [ "$(printf '%s\n' "$rows" | grep -c .)" -eq "$series" ] || {
+    echo "error: faltan series de $operation_mode" >&2
+    exit 1
+  }
   echo "resumen $operation_mode:"
   for table_column in 4 5 6; do
     input_values=$(printf '%s\n' "$rows" | awk -v columna="$table_column" '{ print $columna }' | sort -n)

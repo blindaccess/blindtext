@@ -1,12 +1,11 @@
 //! Record opt-in startup timings on the service manager's monotonic clock.
 
-use std::fs::OpenOptions;
-use std::io::{self, Write as _};
+use std::io::{self, Seek as _, SeekFrom, Write as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ffi_linux::monotonic_micros;
+use ffi_linux::{monotonic_micros, open_private};
 
 // Keep startup-only marks separate from the reader's focus timing rings.
 pub(super) struct StartupTrace {
@@ -47,12 +46,10 @@ impl StartupTrace {
         }
     }
 
-    // Append one record at shutdown after the measured startup is complete.
+    // Append one record at shutdown. A pipe that nobody reads must not hold the reader.
     pub(super) fn finish(&self) -> io::Result<()> {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.file)?;
+        let mut file = open_private(&self.file)?;
+        file.seek(SeekFrom::End(0))?;
         writeln!(
             file,
             "{}\t{}\t{}\t{}",
@@ -78,5 +75,42 @@ impl AudioStartupProbe {
             self.ready.store(time, Ordering::Release);
             self.recorded = true;
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use std::process::Command;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    use super::*;
+
+    fn trace(file: PathBuf) -> StartupTrace {
+        StartupTrace {
+            file,
+            started: 1,
+            voice_ready: 2,
+            bus_connected: 4,
+            audio_ready: Arc::new(AtomicU64::new(3)),
+        }
+    }
+
+    // Each run adds its line, and a pipe without a reader gives an error instead of a wait.
+    #[test]
+    fn the_record_never_holds_the_end_of_the_reader() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("marks");
+        for _ in 0..2 {
+            trace(file.clone()).finish().unwrap();
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), b"1\t2\t3\t4\n1\t2\t3\t4\n");
+        let pipe = folder.path().join("pipe");
+        let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+        assert!(made.success());
+        let (answer, answered) = channel();
+        std::thread::spawn(move || answer.send(trace(pipe).finish().is_err()));
+        assert_eq!(answered.recv_timeout(Duration::from_secs(2)), Ok(true));
     }
 }

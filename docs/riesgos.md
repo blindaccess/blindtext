@@ -72,7 +72,7 @@ ordenados de mayor a menor impacto.
 ## r12: licencias de voces
 
 - qué pasa: cada voz tiene licencia propia. `es_AR-daniela` viene de un dataset cc by-sa 4.0.
-- medida: registro de licencia por voz antes de distribuir.
+- medida: registro de licencia por voz antes de distribuir. daniela no se publica: parte de una voz lessac, solo para investigación. mateo es unlicense.
 
 ## r13: tamaño del trabajo
 

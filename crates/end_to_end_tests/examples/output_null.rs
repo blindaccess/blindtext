@@ -163,7 +163,9 @@ mod linux {
             let mut greatest = 0.0_f32;
             for demonstration in output_result.iter() {
                 let amplitude = demonstration.abs();
-                if !demonstration.is_finite() || amplitude > 0.125 {
+                // without a cut there are no other samples than the ones that were sent
+                let is_strange = self.protocol_cutoff.is_none() && !is_as_sent(*demonstration);
+                if !demonstration.is_finite() || amplitude > 0.125 || is_strange {
                     self.counters.unacceptable.store(true, Ordering::Relaxed);
                 }
                 if amplitude > 0.0 {
@@ -268,7 +270,7 @@ mod linux {
             });
             if gate.is_file()
                 && counters.callbacks.load(Ordering::Acquire) >= 4
-                && counters.no_zero.load(Ordering::Acquire) > 0
+                && counters.no_zero.load(Ordering::Acquire) >= least_sound(protocol_cutoff)
                 && counters
                     .measurement
                     .measurement_finished
@@ -313,6 +315,37 @@ mod linux {
             return Err(std::io::Error::other("audio.gate_preexistente").into());
         }
         Ok(gate)
+    }
+
+    // Tell whether a sample is silence or the one that was sent.
+    fn is_as_sent(sample: f32) -> bool {
+        sample == 0.0 || sample.to_bits() == 0.0625_f32.to_bits()
+    }
+
+    #[cfg(test)]
+    mod test_suite {
+        use super::is_as_sent;
+
+        #[test]
+        fn another_amplitude_or_sign_is_not_what_was_sent() {
+            assert!(is_as_sent(0.0) && is_as_sent(0.0625));
+            assert!(!is_as_sent(0.01) && !is_as_sent(-0.0625));
+        }
+    }
+
+    // Without a cut every sample sounds, with its own value.
+    fn check_sound(test_cutoff: bool, no_zero: u64, greatest: f32) {
+        if test_cutoff {
+            assert!(no_zero > 0 && greatest > 0.0 && greatest <= 0.125);
+        } else {
+            assert_eq!(no_zero, 1024);
+            assert_eq!(greatest.to_bits(), 0.0625_f32.to_bits());
+        }
+    }
+
+    // The samples that have to sound before the end: without a cut, all of them.
+    fn least_sound(protocol_cutoff: Option<&ProtocolCutoff>) -> u64 {
+        if protocol_cutoff.is_some() { 1 } else { 1024 }
     }
 
     fn check_cycle(
@@ -389,9 +422,8 @@ mod linux {
         }
         let no_zero = counters.no_zero.load(Ordering::Acquire);
         let greatest = f32::from_bits(counters.maximum_bits.load(Ordering::Acquire));
-        assert!(no_zero > 0);
         assert!(!counters.unacceptable.load(Ordering::Acquire));
-        assert!(greatest.is_finite() && greatest > 0.0 && greatest <= 0.125);
+        check_sound(test_cutoff, no_zero, greatest);
         let reservations = counters
             .measurement
             .reservations_rust

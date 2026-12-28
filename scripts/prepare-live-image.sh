@@ -2,8 +2,8 @@
 # Stage a speaking GNOME live image using an unpacked Debian reader archive.
 set -eu
 [ "$#" -eq 2 ] || { echo "Usage: $0 PACKAGE_DIRECTORY NEW_BUILD_DIRECTORY" >&2; exit 2; }
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-package=$(CDPATH= cd -- "$1" && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+package=$(CDPATH='' cd -- "$1" && pwd)
 destination=$2
 live_files="$root/project_data/live"
 
@@ -19,7 +19,7 @@ umask 022
 
 # Create a new live-build workspace without changing any existing installation.
 mkdir -- "$destination"
-destination=$(CDPATH= cd -- "$destination" && pwd)
+destination=$(CDPATH='' cd -- "$destination" && pwd)
 config="$destination/config"
 image_root="$config/includes.chroot"
 autostart="$image_root/etc/skel/.config/autostart"
@@ -32,6 +32,7 @@ mkdir -p "$config/package-lists" "$config/hooks/normal" "$autostart" \
 ID=debian
 . "$root/project_data/debian/package-dependencies.sh"
 select_package_dependencies
+# shellcheck disable=SC2086 # one line for each package
 printf '%s\n' linux-image-amd64 live-boot live-config live-config-systemd systemd-sysv \
   gnome-core gdm3 pipewire-audio orca speech-dispatcher speech-dispatcher-espeak-ng espeak-ng $requirements $optional \
   > "$config/package-lists/blindtext.list.chroot"

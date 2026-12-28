@@ -149,18 +149,29 @@ fn kernel_reflects_requested_advice_and_lock() {
     let temporary = Temporary::new_item();
     let file_path = temporary.0.join("pesos.ort");
     fs::write(&file_path, b"pesos de prueba").unwrap();
-    for (policy, vast, blocked_item) in [
+    let measured = [
         (Normal, false, false),
         (PagesLarge, true, false),
         (Blocked, false, true),
         (PagesLargeBlocked, true, true),
-    ] {
-        check_policy_linux(&file_path, policy, vast, blocked_item);
-    }
+    ]
+    .map(|(policy, vast, blocked)| check_policy_linux(&file_path, policy, vast, blocked));
+    assert!(measured[0]);
+    // a kernel that refuses all the others leaves their flags without a test
+    assert!(
+        measured[1..].contains(&true),
+        "no special policy was measured"
+    );
 }
 
+// Compare the flags of the kernel, and tell whether it accepted the policy.
 #[cfg(target_os = "linux")]
-fn check_policy_linux(file_path: &Path, policy: PolicyMemoryOrt, vast: bool, blocked_item: bool) {
+fn check_policy_linux(
+    file_path: &Path,
+    policy: PolicyMemoryOrt,
+    vast: bool,
+    blocked_item: bool,
+) -> bool {
     let model = match ModelOrtMapped::from_file(file_path, policy) {
         Ok(model) => model,
         // If the kernel lacks THP or the process cannot pin memory, the contract is to fail with
@@ -168,7 +179,7 @@ fn check_policy_linux(file_path: &Path, policy: PolicyMemoryOrt, vast: bool, blo
         Err(ErrorMappingOrt::PagesLarge(error))
             if vast && error.raw_os_error() == Some(libc::EINVAL) =>
         {
-            return;
+            return false;
         }
         Err(ErrorMappingOrt::Lock(error))
             if blocked_item
@@ -177,7 +188,7 @@ fn check_policy_linux(file_path: &Path, policy: PolicyMemoryOrt, vast: bool, blo
                     Some(libc::EPERM | libc::ENOMEM | libc::EAGAIN)
                 ) =>
         {
-            return;
+            return false;
         }
         Err(error) => panic!("error inesperado para {policy:?}: {error}"),
     };
@@ -187,6 +198,7 @@ fn check_policy_linux(file_path: &Path, policy: PolicyMemoryOrt, vast: bool, blo
         flags.split_ascii_whitespace().any(|s| s == "lo"),
         blocked_item
     );
+    true
 }
 
 #[test]

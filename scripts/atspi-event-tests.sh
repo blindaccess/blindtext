@@ -14,7 +14,7 @@
 
 set -u
 
-directory_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
+directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 seconds=15
 output_result=
 binary=
@@ -50,8 +50,11 @@ if [ "$internal" -eq 0 ]; then
   mkdir "$base/runtime" && chmod 700 "$base/runtime"
   # The folder of the session is removed at the end, so the output is not there.
   [ -n "$output_result" ] || output_result="$PWD/eventos-atspi-salida.txt"
-  output_absolute=$(CDPATH= cd -- "$(dirname -- "$output_result")" && pwd)/$(basename -- "$output_result")
-  binary_absolute=$(CDPATH= cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
+  # without its folder the name would be one of the root
+  output_folder=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd) || exit 2
+  output_absolute="$output_folder/$(basename -- "$output_result")"
+  binary_folder=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd) || exit 2
+  binary_absolute="$binary_folder/$(basename -- "$binary")"
   if [ -n "$name_prefix" ]; then
     export LD_LIBRARY_PATH="$name_prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export XDG_DATA_DIRS="$name_prefix/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
@@ -70,6 +73,7 @@ fi
 
 # From here it runs inside dbus-run-session.
 groups=
+# shellcheck disable=SC2329 # the trap calls it
 clean_up() {
   trap '' HUP INT TERM
   for object_group in $groups; do

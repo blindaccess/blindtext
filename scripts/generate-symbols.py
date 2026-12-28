@@ -2,10 +2,10 @@
 """Regenerates offline the Spanish names of Unicode symbols that are not emoji, from pinned CLDR."""
 
 import argparse
-from pathlib import Path
 import sys
 import unicodedata
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 ANNOTATIONS = "recursos/unicode/cldr-49/es.xml"
 EMOJI_TEST = "recursos/unicode/emoji-18.0/emoji-test.txt"

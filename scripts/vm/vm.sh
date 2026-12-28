@@ -9,23 +9,23 @@ vm() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$target" "$@"; }
 
 # Leave the same tree in the VM. Anything that is not in it goes to ~/extra-files.
 copy() {
-    [ -z "$(git status --porcelain)" ] || { echo "The tree is not clean."; return 1; }
-    # what somebody left there without saving is not written over
-    vm 'cd ~/blindtext-claude && test -z "$(git status --porcelain)"' ||
-        { echo "The tree of the machine has changes that are not saved."; return 1; }
+    changes=$(git status --porcelain) && [ -z "$changes" ] || { echo "The tree is not clean."; return 1; }
+    tree=$(git rev-parse 'HEAD^{tree}') || return 1
+    # each run has its own folder there, with its lists and its helpers
+    folder=$(vm 'mkdir -p ~/vm-runs && mktemp -d ~/vm-runs/run.XXXXXX') && [ -n "$folder" ] || return 1
     git -c core.quotepath=false ls-files >"$work/tree-files.txt"
-    scp -q -o BatchMode=yes "$work/tree-files.txt" "$tools/tree.sh" "$tools/gate.sh" "$target:" || return 1
+    scp -q -o BatchMode=yes "$work/tree-files.txt" "$tools/tree.sh" "$tools/run-tree.sh" "$tools/gate.sh" \
+        "$target:$folder/" || return 1
     git ls-files -z | COPYFILE_DISABLE=1 tar --no-xattrs --null -T - -cf - 2>/dev/null |
-        vm 'cd ~/blindtext-claude && tar xf -' || return 1
-    vm 'bash ~/tree.sh' >"$work/tree.log"
-    [ "$(tail -1 "$work/tree.log")" = "$(git rev-parse 'HEAD^{tree}')" ] || { cat "$work/tree.log"; echo "The trees differ."; return 1; }
+        vm "flock ~/verificar.cerrojo bash $folder/tree.sh $folder" >"$work/tree.log"
+    [ "$(tail -1 "$work/tree.log")" = "$tree" ] || { cat "$work/tree.log"; echo "The trees differ."; return 1; }
     echo "The VM has this tree."
 }
 
 # Run the Linux tests of the crates that the audit touches.
 tests() {
     copy || return 1
-    vm 'cd ~/blindtext-claude && . ~/.cargo/env && nice cargo test -q --locked --no-fail-fast --workspace' \
+    vm "flock -o ~/verificar.cerrojo bash $folder/run-tree.sh $tree nice cargo test -q --locked --no-fail-fast --workspace" \
         >"$work/tests.log" 2>&1
     status=$?
     grep -vE "unused_dependencies|^$|^running" "$work/tests.log"
@@ -37,8 +37,9 @@ tests() {
 gate() {
     name=$(basename "$1" .json)
     copy || return 1
+    # shellcheck disable=SC2088 # the tilde of the message is only read
     vm "test ! -e ~/$name.log" || { echo "~/$name.log exists in the VM: use another name."; return 1; }
-    vm "setsid nohup bash ~/gate.sh $name >/dev/null 2>&1 </dev/null &"
+    vm "setsid nohup bash $folder/gate.sh $folder $tree $name >/dev/null 2>&1 </dev/null &"
     for _ in $(seq 120); do
         sleep 30
         last=$(vm "tail -1 ~/$name.log" 2>/dev/null)

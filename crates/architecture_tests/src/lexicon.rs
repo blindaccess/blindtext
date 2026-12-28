@@ -40,6 +40,14 @@ fn is_of_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+/// the length of the mark of `r#name`, which is the same word as `name`.
+fn raw_prefix(code: &[char]) -> usize {
+    match code {
+        ['r', '#', next, ..] if is_of_word(*next) => 2,
+        _ => 0,
+    }
+}
+
 /// tokenizes code that has already gone through [`crate::limpiador::limpiar`].
 #[must_use]
 pub fn tokenize(code_clean: &str) -> Vec<Token> {
@@ -55,6 +63,7 @@ pub fn tokenize(code_clean: &str) -> Vec<Token> {
         } else if current_item.is_whitespace() {
             i += 1;
         } else if is_of_word(current_item) {
+            i += raw_prefix(&c[i..]);
             let startup_state = i;
             while i < c.len() && is_of_word(c[i]) {
                 i += 1;
@@ -110,6 +119,13 @@ mod test_suite {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_raw_identifier_is_its_word() {
+        let tokens = tokenize("use r#speech as r;");
+        assert_eq!(tokens[1], lexical_item("speech", 1));
+        assert_eq!(tokens[3], lexical_item("r", 1));
     }
 
     #[test]

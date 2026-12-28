@@ -63,11 +63,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::io::stdout().flush()?;
 
     if operation_mode == OperatingMode::Kill {
-        keyboard_common::wait_marker(&runtime, "permitir-cierre")?;
+        wait_while_captured(&mut monitor, &runtime, "permitir-cierre")?;
         return Ok(());
     }
 
-    keyboard_common::wait_marker(&runtime, "permitir-liberar")?;
+    wait_while_captured(&mut monitor, &runtime, "permitir-liberar")?;
     schedule_capture(&mut monitor, false)?;
     let second_sending = manage(&mut monitor)?;
     if second_sending.sent_items != 2
@@ -204,6 +204,20 @@ fn wait_overflow(
     Err(keyboard_common::failure("teclado.desbordamiento_vencido").into())
 }
 
+// Wait for the script without losing the capture, which ends five seconds after its last renewal.
+#[cfg(target_os = "linux")]
+fn wait_while_captured(
+    monitor: &mut infrastructure_wayland::MonitorKeyboard,
+    runtime: &std::path::Path,
+    marker: &str,
+) -> Result<(), std::io::Error> {
+    keyboard_common::wait_marker_with(runtime, marker, || {
+        monitor
+            .renew_capture_total()
+            .map_err(|_| keyboard_common::failure("teclado.renovacion"))
+    })
+}
+
 #[cfg(target_os = "linux")]
 fn read_pair(
     monitor: &mut infrastructure_wayland::MonitorKeyboard,
@@ -213,7 +227,12 @@ fn read_pair(
     let mut quantity = 0_u8;
     let mut source_code = 0_u16;
     let mut current_status = 0_u32;
+    let mut renewed = std::time::Instant::now();
     while quantity < 2 && std::time::Instant::now() < upper_bound {
+        if renewed.elapsed() >= std::time::Duration::from_secs(1) {
+            monitor.renew_capture_total()?;
+            renewed = std::time::Instant::now();
+        }
         if let Some(input_event) = keyboard_common::next_event_measured(monitor)? {
             if input_event.symbol != symbol {
                 return Err(keyboard_common::failure("teclado.simbolo_no_esperado").into());

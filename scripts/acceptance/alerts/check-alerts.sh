@@ -60,18 +60,5 @@ timeout -k 10s 160s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$lab/live" >"$lab/live.log" 2>&1
 cut -f2- "$BLINDTEXT_REGISTRAR_DICHOS"
 
-# The six texts and the six lines must all be said once, in the order of the page.
-python3 -I - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
-from pathlib import Path
-import sys
-
-said = [line.partition("\t")[2] for line in Path(sys.argv[1]).read_text().splitlines()]
-for start, end in (("Falta el ", " dato."), ("Llegó el ", " mensaje.")):
-    found = [phrase[len(start):-len(end)] for phrase in said if phrase.startswith(start) and phrase.endswith(end)]
-    if found != ["primer", "segundo", "tercer", "cuarto", "quinto", "sexto"]:
-        raise SystemExit(f"wrong order of «{start}»: {found}")
-# The words on both sides of the link belong to one change, so all of them are said.
-places = " ".join(phrase for phrase in said if "Quedan" in phrase or "lugares" in phrase)
-if places.count("Quedan") != 1 or places.count("tres") != 1 or places.count("lugares libres") != 1:
-    raise SystemExit(f"the words around the link: {places!r}")
-PY
+# Every change is said once, in its own step and in the order of the page.
+python3 -I "$code/scripts/acceptance/lib/judge.py" "alerts-$LIVE_BROWSER" "$BLINDTEXT_REGISTRAR_DICHOS" "$lab/live"

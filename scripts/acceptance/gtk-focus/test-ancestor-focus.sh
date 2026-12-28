@@ -64,4 +64,5 @@ if [[ ${4:-verify} == verify ]]; then
     test "$(grep -Fc 'Título de la nota' "$output/focus.spoken")" -ge 2
     test "$(grep -Ec 'Grupo de edición, panel$' "$output/focus.spoken")" -eq 1
     test "$(grep -Fc 'Guardado sin errores' "$output/focus.spoken")" -eq 1
+    python3 -I "$worktree/scripts/acceptance/lib/judge.py" ancestor-focus "$BLINDTEXT_REGISTRAR_DICHOS" "$output/focus"
 fi

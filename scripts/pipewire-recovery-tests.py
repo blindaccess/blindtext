@@ -3,15 +3,14 @@
 import importlib.util
 import json
 import os
-from pathlib import Path
 import re
 import signal
 import struct
 import subprocess
-import sys
 import time
+from pathlib import Path
 
-from pcm_tracking import ErrorCapture, VALUES_PHASE, analyze_pcm
+from pcm_tracking import VALUES_PHASE, ErrorCapture, analyze_pcm
 
 # second pass of the same capture protocol, deadlines and child cleanup.
 file_path = Path(__file__).with_name('pipewire-tracking-tests.py')
@@ -112,15 +111,19 @@ class TrialRecovery(tracking.Trial):
         os.set_blocking(self.child.stdout.fileno(), False)
         self.selector.register(self.child.stdout, tracking.selectors.EVENT_READ)
         require(self.get_line() == f'preparada pid {self.child.pid}', 'protocolo inicial inválido')
+        answered = time.monotonic()
         first_entry = self.sondear()
         require(first_entry['estado'] == 'Esperando' and first_entry['error'] != 'ninguno' and first_entry['resets'] == 0,
                'servidor ausente no conservó el procesador para reintentar')
         # do not consume additional attempts within the spacing.
         immediate = self.sondear()
-        require(immediate['estado'] == 'Esperando' and immediate['error'] == 'ninguno', 'reintento ocupado')
+        # a computer that was busy meanwhile may have reached the time of the next attempt
+        is_late = time.monotonic() - answered >= .25
+        require(immediate['estado'] == 'Esperando' and (is_late or immediate['error'] == 'ninguno'), 'reintento ocupado')
         if self.exhaust:
             time.sleep(self.remaining(.26))
-            require(self.sondear()['estado'] == 'Esperando', 'segundo intento inválido')
+            if immediate['error'] == 'ninguno':
+                require(self.sondear()['estado'] == 'Esperando', 'segundo intento inválido')
             terminal = self.sondear()
             require(terminal['estado'] == 'Terminal' and 'intentos_recuperacion_agotados' in terminal['error'], 'no agotó intentos')
             for _ in range(3):
