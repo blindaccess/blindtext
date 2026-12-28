@@ -5,6 +5,7 @@ use std::error::Error;
 use domain::OperatingMode;
 
 use super::ReaderLoop;
+use super::lock_keys::LockKeys;
 use crate::screen_reader::input_entry::EventOfInput;
 
 impl ReaderLoop {
@@ -12,6 +13,7 @@ impl ReaderLoop {
     #[must_use]
     pub(crate) fn with_key_reader(mut self, key_button: domain::ReaderKey) -> Self {
         self.commands.shortcuts = super::shortcuts::processor_for(key_button).ok();
+        self.commands.lock_keys = LockKeys::starting(key_button, self.current_locks());
         self
     }
 
@@ -72,6 +74,7 @@ impl ReaderLoop {
         if self.adopt_key_cut(input_event)? || input_event.answered {
             self.follow_key(reader_command, input_event)?;
         }
+        self.follow_lock_key(input_event.input_event)?;
         self.dispatch_input_command(reader_command)
     }
 

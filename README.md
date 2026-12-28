@@ -41,10 +41,11 @@ a ir puliendo.
 - Navega páginas en Firefox y Chromium por encabezados, enlaces, campos y tablas.
 - Lee Thunderbird, LibreOffice Writer y VS Code en los casos probados.
 - Control calla la voz, y Control otra vez sigue desde ahí.
-- Voces: [eSpeak NG](https://github.com/espeak-ng/espeak-ng), Mateo de
-  [RHVoice](https://github.com/RHVoice/RHVoice) y Daniela, una voz neuronal argentina de
-  [Piper](https://github.com/OHF-Voice/piper1-gpl) que corre con
-  [ONNX Runtime](https://github.com/microsoft/onnxruntime).
+- Voces: [eSpeak NG](https://github.com/espeak-ng/espeak-ng) y las de
+  [RHVoice](https://github.com/RHVoice/RHVoice) y [Piper](https://github.com/OHF-Voice/piper1-gpl), que corren con
+  [ONNX Runtime](https://github.com/microsoft/onnxruntime). Se bajan, se dejan en la carpeta `BlindText` y se
+  eligen con Insert+0.
+- Habla en la pantalla donde se pone la clave: GDM, SDDM, greetd y Linux Mint.
 - Habla en español y en inglés, con Insert o Bloq Mayús como tecla del lector.
 
 **Escritorios:** GNOME, Plasma y Cinnamon. En Xfce, Sway y Hyprland el lector anda, pero el instalador

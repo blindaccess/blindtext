@@ -18,6 +18,7 @@ Reading and focus
 - Reader+S reads the selection.
 - Reader+P describes size and position.
 - Reader+F reads character attributes.
+- Reader+0 goes to the next voice.
 - Reader+Q closes the reader.
 
 Browse mode
@@ -70,6 +71,7 @@ Announcements
 - Reader+N reads the latest notification.
 - Reader+J and Reader+M read the previous and next notification.
 - Reader+F8 describes keyboard lock states.
+- Caps Lock and Num Lock say whether they are on or off when pressed.
 - Reader+F12 announces the time.
 - Reader+A reports battery state.
 - Reader+U reports CPU and memory use.

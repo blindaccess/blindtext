@@ -2,9 +2,20 @@
 
 use std::fmt::{self, Write};
 
-use domain::{KeyboardLockState, KeyboardLocks};
+use domain::{KeyboardLockState, KeyboardLocks, LockKey};
 
 use crate::language::SessionLanguage;
+
+/// Said as soon as a key changes its lock.
+#[must_use]
+pub const fn lock_changed(key: LockKey, on: bool, language: SessionLanguage) -> &'static str {
+    match (key, on) {
+        (LockKey::Caps, true) => language.text("Bloq Mayús activado.", "Caps Lock on."),
+        (LockKey::Caps, false) => language.text("Bloq Mayús desactivado.", "Caps Lock off."),
+        (LockKey::Num, true) => language.text("Bloq Num activado.", "Num Lock on."),
+        (LockKey::Num, false) => language.text("Bloq Num desactivado.", "Num Lock off."),
+    }
+}
 
 /// Writes the name and state of each lock.
 ///

@@ -1,6 +1,5 @@
 //! Preparation of the voice transport and the native engine on their owning thread.
 
-use std::ffi::CString;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
@@ -9,7 +8,7 @@ use std::time::Duration;
 
 use concurrency::{Consumer, Producer, create_ring};
 use ffi_espeak::PreparationEspeak;
-use ffi_rhvoice::EngineRhvoice;
+use ffi_rhvoice::{EngineRhvoice, RequestRhvoice};
 
 use super::worker::{EngineNative, OutputsWorker, labor};
 use super::{
@@ -18,12 +17,11 @@ use super::{
 };
 
 pub(crate) fn create_worker_rhvoice(
-    project_data: Option<CString>,
-    speed: f64,
+    request: RequestRhvoice,
     config: ConfigurationEspeak,
 ) -> Result<Espeak, ErrorEngineSpeech> {
     make(config, move || {
-        EngineRhvoice::make(project_data.as_deref(), speed)
+        EngineRhvoice::make(&request)
             .map(EngineNative::Rhvoice)
             .map_err(ErrorEngineSpeech::Rhvoice)
     })

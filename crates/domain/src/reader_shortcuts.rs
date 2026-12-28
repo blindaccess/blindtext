@@ -34,6 +34,7 @@ const KEY_KEYBOARD_LOCKS: u32 = 0xFFC5;
 const KEY_TIME: u32 = 0xFFC9;
 const KEY_BATTERY: u32 = 0x61;
 const KEY_USAGE: u32 = 0x75;
+const KEY_VOICE: u32 = 0x30;
 const KEY_ACTIONS: u32 = 0x6F;
 const KEY_NOTIFICATION_LIST: u32 = 0x6C;
 const KEY_LATEST_NOTIFICATION: u32 = 0x6E;
@@ -225,6 +226,7 @@ pub const SHORTCUTS_READER: &[ShortcutReader] = &[
     review_shortcut(KEY_TIME, ReaderCommand::SayTheTime),
     review_shortcut(KEY_BATTERY, ReaderCommand::SayTheStateOfTheBattery),
     review_shortcut(KEY_USAGE, ReaderCommand::SayUseOfCpuANDMemory),
+    review_shortcut(KEY_VOICE, ReaderCommand::ChangeOfVoice),
     review_shortcut(KEY_ACTIONS, ReaderCommand::ShowTheListOfActionsOfObject),
     review_shortcut(
         KEY_NOTIFICATION_LIST,
@@ -267,12 +269,12 @@ mod test_suite {
     // Each mode keeps its own keys and masks.
     #[test]
     fn schema_includes_reader_actions() {
-        assert_eq!(SHORTCUTS_READER.len(), 73);
+        assert_eq!(SHORTCUTS_READER.len(), 74);
         let focus = SHORTCUTS_READER
             .iter()
             .filter(|shortcut| shortcut.operation_mode == OperatingMode::Focus)
             .filter(|shortcut| shortcut.mask == MASK_READER);
-        assert_eq!(focus.count(), 60);
+        assert_eq!(focus.count(), 61);
         let navigation = SHORTCUTS_READER.iter().filter(|shortcut| {
             shortcut.operation_mode == OperatingMode::Navigation && shortcut.mask == 0
         });

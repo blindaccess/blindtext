@@ -8,12 +8,15 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use domain::{DanielaDuration, DanielaSpeed, ReaderVoice, SpeechRate};
-use ffi_espeak::{InitialVoice, PreparationEspeak, SettingEspeak};
+use domain::{DanielaDuration, DanielaSpeed, ReaderVoice, SpeechRate, VoiceName};
+use ffi_espeak::{InitialVoice, LabelEspeak, PreparationEspeak, SettingEspeak};
 use infrastructure_speech::engine_reader::combine_engines;
+use infrastructure_speech::piper::{ConfigurationPiper, MAX_BYTES_JSON};
 use infrastructure_speech::piper_engine::PolicyMemoryOrt;
+use infrastructure_speech::voice_folder::{VoiceShelf, VoiceSource};
 use infrastructure_speech::{
-    ConfigurationEspeak, EngineReader, Espeak, ModelsDaniela, Piper, Rhvoice, can_shorten_daniela,
+    ConfigurationEspeak, EngineReader, Espeak, ModelsDaniela, PartsModel, Piper, Rhvoice,
+    RhvoiceVoice, can_shorten_daniela,
 };
 
 use messages::language::SessionLanguage;
@@ -22,6 +25,7 @@ use messages::screen_reader::MissingVoice;
 use super::super::configuration::ReaderConfig;
 use super::ErrorSpeakFocus;
 use super::accelerator::accelerator;
+use crate::voices;
 
 /// the engine the configuration requested (decision 0072). eSpeak claims its global cycle and
 /// starts its thread; Daniela loads ONNX and its voice, and if it cannot, the reader falls back to
@@ -39,8 +43,71 @@ pub(super) fn mount_engine(
         )),
         ReaderVoice::Daniela => mount_daniela(preparation, config, language),
         ReaderVoice::Mixed => mount_mixed(preparation, config, language),
-        ReaderVoice::Rhvoice => mount_rhvoice(preparation, config),
+        ReaderVoice::Rhvoice => mount_rhvoice(preparation, config, None),
+        ReaderVoice::Installed(name) => mount_installed(preparation, config, language, name),
     }
+}
+
+/// A voice that the user added. Without it eSpeak speaks, and the greeting says so.
+fn mount_installed(
+    mut preparation: PreparationEspeak,
+    config: &ReaderConfig,
+    language: SessionLanguage,
+    name: VoiceName,
+) -> Result<(EngineReader, Option<MissingVoice>), Box<dyn Error>> {
+    let shelf = voices::shelf();
+    let source = shelf
+        .voice(name.as_text())
+        .and_then(|voice| voice.source.as_ref().ok());
+    let models = match source {
+        Some(VoiceSource::Rhvoice) => {
+            return mount_rhvoice(preparation, config, Some((&shelf, name)));
+        }
+        Some(source) => models_installed(config, source),
+        None => None,
+    };
+    let backup = match models {
+        Some((models, spoken)) => {
+            preparation.speak_in(spoken);
+            match Piper::create_with_policy_and_package(preparation, models, None, policy(config)) {
+                Ok(engine) => return Ok((EngineReader::Daniela(engine), None)),
+                Err((_, backup)) => *backup,
+            }
+        }
+        None => preparation,
+    };
+    let (engine, _) = mount_without_daniela(backup, config, language)?;
+    Ok((engine, Some(MissingVoice::Installed(name))))
+}
+
+/// The files of a voice of Piper and the language of eSpeak that gives its phonemes.
+fn models_installed(
+    config: &ReaderConfig,
+    source: &VoiceSource,
+) -> Option<(ModelsDaniela, InitialVoice)> {
+    let (json, parts) = match source.clone() {
+        VoiceSource::Piper {
+            json,
+            model,
+            speaker,
+        } => (json, PartsModel::Whole { model, speaker }),
+        VoiceSource::PiperSplit {
+            json,
+            encoder,
+            decoder,
+        } => (json, PartsModel::Split { encoder, decoder }),
+        VoiceSource::Rhvoice => return None,
+    };
+    let bytes = ffi_linux::read_regular(&json, MAX_BYTES_JSON as u64).ok()?;
+    let voice = ConfigurationPiper::desde_json(&bytes).ok()?;
+    let spoken = LabelEspeak::new(voice.speech_espeak())?;
+    let models = ModelsDaniela {
+        json,
+        parts,
+        accelerator: None,
+        ..models_daniela(config)
+    };
+    Some((models, InitialVoice::Of(spoken)))
 }
 
 fn mount_espeak_configured(
@@ -55,17 +122,29 @@ fn mount_espeak_configured(
     Ok(engine)
 }
 
+/// The voice of this name, or the usual one of `RHVoice` without a name.
 fn mount_rhvoice(
     preparation: PreparationEspeak,
     config: &ReaderConfig,
+    chosen: Option<(&VoiceShelf, VoiceName)>,
 ) -> Result<(EngineReader, Option<MissingVoice>), Box<dyn Error>> {
-    let project_data = std::env::var_os("BLINDTEXT_RHVOICE_DATOS").map(PathBuf::from);
-    let blocks = configuration_blocks(config);
-    match Rhvoice::make(project_data.as_deref(), config.speech_rate, blocks) {
+    let resources = match chosen {
+        Some((shelf, _)) => shelf.rhvoice().resources.clone(),
+        None => voices::shelf().rhvoice().resources.clone(),
+    };
+    let voice = RhvoiceVoice {
+        libraries: Some(voices::home_path(".local/lib/blindtext")),
+        data: voices::rhvoice_data(),
+        resources,
+        name: chosen.map(|(_, name)| name.as_text().to_owned()),
+    };
+    match Rhvoice::make(voice, config.speech_rate, configuration_blocks(config)) {
         Ok(engine) => Ok((EngineReader::Rhvoice(engine), None)),
         Err(_) => Ok((
             EngineReader::Espeak(mount_espeak(preparation, config)?),
-            Some(MissingVoice::Rhvoice),
+            Some(chosen.map_or(MissingVoice::Rhvoice, |(_, name)| {
+                MissingVoice::Installed(name)
+            })),
         )),
     }
 }
@@ -86,7 +165,7 @@ fn mount_mixed(
     config: &ReaderConfig,
     language: SessionLanguage,
 ) -> Result<(EngineReader, Option<MissingVoice>), Box<dyn Error>> {
-    let models = models_daniela(config);
+    let models = find_daniela(config);
     let Ok(piper) = Piper::create_for_ipa_with_policy(models, policy(config)) else {
         return mount_without_daniela(preparation, config, language);
     };
@@ -109,8 +188,10 @@ fn mount_navigation(config: &ReaderConfig) -> Option<Piper> {
     let name = voice.file_name()?.to_str()?.to_owned();
     let models = ModelsDaniela {
         json: voice.join(format!("{name}.onnx.json")),
-        serializer: voice.join(format!("transmision/{name}.encoder.onnx")),
-        message_decoder: voice.join(format!("transmision/{name}.decoder.onnx")),
+        parts: PartsModel::Split {
+            encoder: voice.join(format!("transmision/{name}.encoder.onnx")),
+            decoder: voice.join(format!("transmision/{name}.decoder.onnx")),
+        },
         accelerator: None,
         ..models_daniela(config)
     };
@@ -126,12 +207,8 @@ fn mount_daniela(
         .package_daniela
         .as_ref()
         .map(|file_path| PathBuf::from(file_path.as_text()));
-    match Piper::create_with_policy_and_package(
-        preparation,
-        models_daniela(config),
-        bundle,
-        policy(config),
-    ) {
+    let models = find_daniela(config);
+    match Piper::create_with_policy_and_package(preparation, models, bundle, policy(config)) {
         Ok(engine) => Ok((EngineReader::Daniela(engine), None)),
         Err((_, backup)) => mount_without_daniela(*backup, config, language),
     }
@@ -186,36 +263,40 @@ fn configuration_blocks(config: &ReaderConfig) -> ConfigurationEspeak {
     }
 }
 
-/// A path inside the home folder of the user, where the package installs its files.
-pub(super) fn home_path(relative: &str) -> PathBuf {
-    std::env::var_os("HOME")
-        .map_or_else(|| PathBuf::from("/root"), PathBuf::from)
-        .join(relative)
+/// Daniela where her package leaves her, or in the folder of the user as Piper publishes her.
+fn find_daniela(config: &ReaderConfig) -> ModelsDaniela {
+    let models = models_daniela(config);
+    let is_there = matches!(&models.parts, PartsModel::Split { encoder, .. } if encoder.is_file());
+    if is_there || config.voices.is_some() {
+        return models;
+    }
+    let shelf = voices::shelf();
+    let voice = shelf
+        .voice("daniela")
+        .and_then(|voice| voice.source.as_ref().ok());
+    voice
+        .and_then(|source| models_installed(config, source))
+        .map_or(models, |(models, _)| models)
 }
 
 /// The ONNX library and the voice that the configuration requests.
 fn models_daniela(config: &ReaderConfig) -> ModelsDaniela {
     let library = config.onnxruntime.as_ref().map_or_else(
-        || home_path(".local/lib/blindtext/libonnxruntime.so"),
+        || voices::home_path(".local/lib/blindtext/libonnxruntime.so"),
         |file_path| PathBuf::from(file_path.as_text()),
     );
     let voice = config.voices.as_ref().map_or_else(
-        || {
-            infrastructure_config::data_directory(
-                std::env::var_os("XDG_DATA_HOME"),
-                std::env::var_os("HOME"),
-            )
-            .unwrap_or_else(|| PathBuf::from("/root/.local/share/blindtext"))
-            .join("voces/es_AR-daniela-high")
-        },
+        || voices::package_folder().join("es_AR-daniela-high"),
         |file_path| PathBuf::from(file_path.as_text()),
     );
     let (speed, duration) = pace_daniela(config);
     ModelsDaniela {
         library,
         json: voice.join("es_AR-daniela-high.onnx.json"),
-        serializer: voice.join("transmision/es_AR-daniela-high.encoder.onnx"),
-        message_decoder: voice.join("transmision/es_AR-daniela-high.decoder.onnx"),
+        parts: PartsModel::Split {
+            encoder: voice.join("transmision/es_AR-daniela-high.encoder.onnx"),
+            decoder: voice.join("transmision/es_AR-daniela-high.decoder.onnx"),
+        },
         threads: config.threads_daniela,
         tone: config.tone_daniela,
         speed,

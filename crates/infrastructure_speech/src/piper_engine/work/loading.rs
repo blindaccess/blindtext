@@ -3,7 +3,8 @@
 use ffi_onnxruntime::{ModelOrtMapped, PolicyMemoryOrt, RuntimeOnnx};
 
 use super::{ErrorPiperEngine, ModelsDaniela};
-use crate::piper::MAX_BYTES_JSON;
+use crate::piper::{MAX_BYTES_JSON, split_voice};
+use crate::piper_engine::PartsModel;
 
 /// More than ten times the longest model.
 const LONGEST_MODEL: u64 = 1 << 31;
@@ -46,9 +47,30 @@ pub(super) fn load_data(
 ) -> Result<Load, ErrorPiperEngine> {
     let json = ffi_linux::read_regular(&models.json, MAX_BYTES_JSON as u64)
         .map_err(|_| ErrorPiperEngine::Model)?;
-    let serializer = ModelLoaded::open_resource(&models.serializer, policy)?;
-    let message_decoder = ModelLoaded::open_resource(&models.message_decoder, policy)?;
+    let (encoder, decoder) = open_parts(&models.parts, policy)?;
     let runtime =
         ffi_onnxruntime::RuntimeOnnx::load_data(&models.library).map_err(ErrorPiperEngine::Onnx)?;
-    Ok((json, serializer, message_decoder, runtime))
+    Ok((json, encoder, decoder, runtime))
+}
+
+// Open the two graphs, or split them here if the voice comes in only one file.
+fn open_parts(
+    parts: &PartsModel,
+    policy: PolicyMemoryOrt,
+) -> Result<(ModelLoaded, ModelLoaded), ErrorPiperEngine> {
+    match parts {
+        PartsModel::Split { encoder, decoder } => Ok((
+            ModelLoaded::open_resource(encoder, policy)?,
+            ModelLoaded::open_resource(decoder, policy)?,
+        )),
+        PartsModel::Whole { model, speaker } => {
+            let file = ffi_linux::read_regular(model, LONGEST_MODEL)
+                .map_err(|_| ErrorPiperEngine::Model)?;
+            let parts = split_voice(&file, *speaker).map_err(ErrorPiperEngine::Graph)?;
+            Ok((
+                ModelLoaded::Normal(parts.encoder),
+                ModelLoaded::Normal(parts.decoder),
+            ))
+        }
+    }
 }

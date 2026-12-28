@@ -77,7 +77,7 @@ class UninstallerTests(ScriptTests):
         self.package = self.home / "package"
         self.package.mkdir()
         for name in ("desinstalar.sh", "orca-sesion.sh", "own-keyboard.sh", "cinnamon-menu.sh",
-                     "vscode-accessibility.py"):
+                     "voices.sh", "login-voice.sh", "vscode-accessibility.py"):
             shutil.copy(DEBIAN / name, self.package)
         shutil.copy(PLASMA, self.package)
         self.reader = self.home / ".local/bin/blindtext"
@@ -325,6 +325,19 @@ touch "$HOME/asked" """)
         orders = (self.home / "sudo").read_text()
         self.assertIn("gpasswd -d ana blindtext", orders)
         self.assertIn("rm -f -- /etc/udev/rules.d/90-blindtext-input.rules", orders)
+
+    # The voice of the login screen goes away with the reader, or is left to try again.
+    def test_the_voice_of_the_login_screen_goes_away(self) -> None:
+        note = self.home / ".config/blindtext/login-voice"
+        self.write(note, "installed\n")
+        self.program("sudo", '[ ! -e "$HOME/denied" ] || exit 1\necho "$*" >>"$HOME/sudo"')
+        self.write(self.home / "denied", "")
+        self.assertIn("la pantalla de ingreso", self.uninstall("false", ["false"], status=1))
+        self.assertTrue(note.exists())
+        (self.home / "denied").unlink()
+        self.uninstall("false", ["false"])
+        self.assertFalse(note.exists())
+        self.assertIn("install-login-reader.sh disable", (self.home / "sudo").read_text())
 
     # A launcher of Plasma that stays also keeps what is needed to try again.
     def test_a_launcher_that_stays_is_left_pending(self):
@@ -574,6 +587,8 @@ class InstallerTests(ScriptTests):
             shutil.copy(path, self.package)
         shutil.copy(DEBIAN / "own-keyboard.sh", self.package)
         shutil.copy(DEBIAN / "cinnamon-menu.sh", self.package)
+        shutil.copy(DEBIAN / "voices.sh", self.package)
+        shutil.copy(DEBIAN / "login-voice.sh", self.package)
         self.write(self.package / "90-blindtext-input.rules", "rule")
         self.write(self.package / "package-platform.sh", '''package_release() { echo debian13; }
 package_fits() { [ "$1" = "$2" ]; }
@@ -723,6 +738,19 @@ exec {shutil.which("cp")} "$@"''')
         self.assertIn("/etc/udev/rules.d/90-blindtext-input.rules", orders)
         self.assertTrue((self.home / ".config/blindtext/keyboard-access").exists())
 
+    # The login screen of Linux Mint gets its voice, and without the password it stays as it was.
+    def test_mint_speaks_on_its_login_screen(self) -> None:
+        self.program("slick-greeter", "exit 0")
+        self.program("sudo", '[ ! -e "$HOME/denied" ] || exit 1\necho "$*" >>"$HOME/sudo"')
+        note = self.home / ".config/blindtext/login-voice"
+        self.write(self.home / "denied", "")
+        self.assertIn("Sigue como estaba", self.install(0))
+        self.assertFalse(note.exists())
+        (self.home / "denied").unlink()
+        self.assertNotIn("Sigue como estaba", self.install(0))
+        self.assertTrue(note.exists())
+        self.assertIn("install-login-reader.sh enable", (self.home / "sudo").read_text())
+
     # What was made in Debian 13 also works in Ubuntu and Mint, and never the other way round.
     def test_a_package_fits_the_systems_with_its_libraries(self):
         script = self.home / "fits.sh"
@@ -752,6 +780,8 @@ class PackageTests(ScriptTests):
         self.write(self.root / "VERSION", "1.0")
         for folder in ("release", "generico/release"):
             self.write(self.root / "target" / folder / "blindtext", "new", mode=0o755)
+        self.voices = self.home / "voice-libraries"
+        self.write(self.voices / "libRHVoice.so.5", "library")
         self.output = self.home / "packages"
         self.name = "blindtext-1.0-debian13-x86_64"
         self.write(self.output / self.name / "blindtext", "old")
@@ -765,6 +795,14 @@ class PackageTests(ScriptTests):
                                  str(self.output), status=status, package_scratch=str(self.other))
         self.assertEqual((self.other / "file").read_text(), "kept")
         return output
+
+    # The package takes what the voices need, or says how to make it.
+    def test_a_package_brings_what_the_voices_need(self) -> None:
+        self.build(0)
+        voices = contents(self.output / self.name / "voices")
+        self.assertEqual(set(voices), {"LEEME.txt", "libRHVoice.so.5"})
+        shutil.rmtree(self.voices)
+        self.assertIn("prepare-voice-libraries.sh", self.build(2))
 
     def test_a_package_takes_the_place_of_the_one_before(self):
         self.build(0)
@@ -921,46 +959,57 @@ esac''')
             self.assertIn(problem, output)
 
 
-class MateoTests(ScriptTests):
-    # A reader that speaks with another voice, and Mateo already built.
-    def setUp(self):
+class VoiceSupportTests(ScriptTests):
+    # A package with what the voices need, and the place of each thing in the account.
+    def setUp(self) -> None:
         super().setUp()
-        built = self.home / ".local/opt/blindtext-rhvoice-1.18.5"
-        for name in ("lib/libRHVoice.so.5", "share/RHVoice/languages/Spanish/language.info",
-                     "share/RHVoice/voices/Mateo/voice.info"):
-            self.write(built / name, "")
-        self.preferences = self.home / ".config/blindtext/config.toml"
-        self.write(self.preferences, "daniela")
-        self.write(self.home / ".local/bin/blindtext", '''#!/bin/sh
-echo "$4" >"$HOME/.config/blindtext/config.toml"
-''', mode=0o755)
-        self.setting = self.home / ".config/systemd/user/blindtext.service.d/40-blindtext-mateo.conf"
-        self.write(self.home / "service", "active")
+        self.package = self.home / "package"
+        for name in ("libRHVoice.so.5", "libRHVoice_core.so.10", "libonnxruntime.so",
+                     "RHVoice-language-Spanish/language.info", "LEEME.txt"):
+            self.write(self.package / name, f"new {name}")
+        self.libraries = self.home / ".local/lib/blindtext"
+        self.language = self.home / ".local/share/blindtext/voces/RHVoice-language-Spanish"
+        self.folder = self.home / "BlindText"
 
-    # A restart that fails, and one that is accepted but falls, bring back the voice of before.
-    def test_a_reader_that_does_not_stay_gets_its_voice_back(self):
-        for status in (0, 1):
-            self.program("systemctl", f'''shift
-case "$1" in
-  is-active) [ "$(cat "$HOME/service")" = active ] ;;
-  restart) if grep -q rhvoice "$HOME/.config/blindtext/config.toml"; then
-      echo failed >"$HOME/service"; exit {status}
-    fi
-    echo active >"$HOME/service" ;;
-esac''')
-            with self.subTest(status=status):
-                output = self.run_script(DEBIAN / "instalar-mateo.sh", status=1)
-                self.assertIn("volvió a hablar con la voz anterior", output)
-                self.assertEqual(self.preferences.read_text(), "daniela")
-                self.assertFalse(self.setting.exists())
-                self.assertEqual((self.home / "service").read_text().strip(), "active")
+    # Run one of the functions with the package.
+    def support(self, action: str, status: int = 0) -> None:
+        script = self.home / "voices-test.sh"
+        self.write(script, f'. "{DEBIAN}/voices.sh"\n{action}_voice_support "{self.package}"\n')
+        self.run_script(script, status=status)
 
-    # Mateo stays when the reader does.
-    def test_mateo_stays_with_the_reader(self):
-        self.program("systemctl", "exit 0")
-        self.assertIn("Mateo quedó seleccionado", self.run_script(DEBIAN / "instalar-mateo.sh", status=0))
-        self.assertEqual(self.preferences.read_text().strip(), "rhvoice")
-        self.assertTrue(self.setting.exists())
+    # An update replaces everything, and nothing of the version before stays in the language.
+    def test_an_update_replaces_the_libraries(self) -> None:
+        self.write(self.libraries / "libRHVoice.so.5", "old")
+        self.write(self.language / "gone.fst", "old")
+        self.support("install")
+        self.assertEqual(set(contents(self.language)), {"language.info"})
+        self.assertEqual((self.libraries / "libRHVoice.so.5").read_text(), "new libRHVoice.so.5")
+        self.assertEqual(set(contents(self.libraries)),
+                         {"libRHVoice.so.5", "libRHVoice_core.so.10", "libonnxruntime.so"})
+        self.assertEqual(set(contents(self.folder)), {"LEEME.txt"})
+
+    # The removal leaves the voices of the user, a changed note and the library of Daniela.
+    def test_what_is_of_the_user_stays(self) -> None:
+        self.support("install")
+        self.support("remove")
+        for place in (self.libraries, self.language, self.folder):
+            self.assertFalse(place.exists(), place)
+        self.support("install")
+        self.write(self.folder / "Mateo.zip", "voice")
+        self.write(self.folder / "LEEME.txt", "changed")
+        self.write(self.libraries / "daniela/choose.py", "")
+        self.support("remove")
+        self.assertEqual(set(contents(self.folder)), {"Mateo.zip", "LEEME.txt"})
+        self.assertEqual(set(contents(self.libraries)), {"daniela/choose.py", "libonnxruntime.so"})
+
+    # A package without voices changes nothing, and a copy that fails is told.
+    def test_a_package_may_come_without_voices(self) -> None:
+        (self.package / "libonnxruntime.so").unlink()
+        self.support("install", status=1)
+        self.package = self.home / "nothing"
+        shutil.rmtree(self.libraries)
+        self.support("install")
+        self.assertFalse(self.libraries.exists())
 
 
 class ServiceScriptTests(ScriptTests):
@@ -1075,7 +1124,7 @@ class LoginInstallerTests(ScriptTests):
     def setUp(self):
         super().setUp()
         self.system = self.home / "system"
-        for folder in ("run/lock", "usr/share/sddm", "etc"):
+        for folder in ("run/lock", "usr/share/sddm", "etc/lightdm"):
             (self.system / folder).mkdir(parents=True)
         self.package = self.home / "package"
         shutil.copytree(GREETER, self.package)
@@ -1092,7 +1141,7 @@ class LoginInstallerTests(ScriptTests):
         self.install("first")
         before = contents(self.system)
         self.assertEqual(before["usr/local/libexec/blindtext-login/blindtext"], b"first")
-        for failure in range(1, 8):
+        for failure in range(1, 11):
             self.fail_program("install", failure)
             with self.subTest(failure=failure):
                 self.assertIn("Nothing was changed", self.install("second", status=1))
@@ -1128,8 +1177,22 @@ class LoginInstallerTests(ScriptTests):
         self.run_script(script, "disable", status=0, DESTDIR=str(self.system))
         self.assertEqual(set(contents(self.system)), {"run/lock/blindtext-login.lock"})
 
+    # LightDM only gets its setting when it is there, and then with everything that it names.
+    def test_lightdm_calls_the_reader(self) -> None:
+        self.install("first")
+        setting = self.system / "etc/lightdm/lightdm.conf.d/90-blindtext.conf"
+        wrapper = setting.read_text().split("greeter-wrapper=")[1].strip()
+        self.assertTrue(os.access(f"{self.system}{wrapper}", os.X_OK))
+        script = self.package / "install-login-reader.sh"
+        self.run_script(script, "disable", status=0, DESTDIR=str(self.system))
+        self.assertFalse(setting.exists())
+        shutil.rmtree(self.system / "etc/lightdm")
+        self.install("first")
+        self.assertFalse(setting.exists())
+
     # An installation from before has no list, and it is still removed whole.
     def test_an_installation_without_a_list_is_removed(self):
+        shutil.rmtree(self.system / "etc/lightdm")
         self.install("first")
         (self.system / "usr/local/libexec/blindtext-login/installed-files").unlink()
         self.run_script(self.package / "install-login-reader.sh", "disable", status=0, DESTDIR=str(self.system))

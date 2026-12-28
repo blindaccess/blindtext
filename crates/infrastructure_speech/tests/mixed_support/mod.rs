@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use application_layer::SpeechEngine;
 use domain::Priority;
 use infrastructure_speech::engine_reader::take_start_order;
-use infrastructure_speech::{EngineReader, ErrorEngineSpeech, ModelsDaniela};
+use infrastructure_speech::{EngineReader, ErrorEngineSpeech, ModelsDaniela, PartsModel};
 
 pub const FAST: &str = "Texto de seguimiento.";
 pub const READING: &str = "Hola, ¿cómo estás? El correo y los documentos ya están listos.";
@@ -44,25 +44,22 @@ pub fn choose_models(
 
 /// The models of a voice folder, if every file is there.
 pub fn models_of(library: PathBuf, voice: &Path, name: &str) -> Option<ModelsDaniela> {
+    let json = voice.join(format!("{name}.onnx.json"));
+    let [encoder, decoder] =
+        ["encoder", "decoder"].map(|part| voice.join(format!("transmision/{name}.{part}.onnx")));
+    let available_items = [&library, &json, &encoder, &decoder]
+        .into_iter()
+        .all(|file_path| file_path.is_file());
     let models = ModelsDaniela {
         library,
-        json: voice.join(format!("{name}.onnx.json")),
-        serializer: voice.join(format!("transmision/{name}.encoder.onnx")),
-        message_decoder: voice.join(format!("transmision/{name}.decoder.onnx")),
+        json,
+        parts: PartsModel::Split { encoder, decoder },
         threads: 2,
         tone: domain::DanielaPitch::default(),
         speed: domain::DanielaSpeed::default(),
         duration: domain::DanielaDuration::default(),
         accelerator: None,
     };
-    let available_items = [
-        &models.library,
-        &models.json,
-        &models.serializer,
-        &models.message_decoder,
-    ]
-    .into_iter()
-    .all(|file_path| file_path.is_file());
     available_items.then_some(models)
 }
 

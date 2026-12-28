@@ -16,7 +16,7 @@ mod linux {
     use std::time::Duration;
 
     use application_layer::SpeechEngine;
-    use infrastructure_speech::piper_engine::{ModelsDaniela, Piper};
+    use infrastructure_speech::piper_engine::{ModelsDaniela, PartsModel, Piper};
 
     /// Daniela's frequency, for measuring durations.
     const FREQUENCY: usize = 22_050;
@@ -63,8 +63,10 @@ mod linux {
         Some(ModelsDaniela {
             library,
             json: voice.join("es_AR-daniela-high.onnx.json"),
-            serializer: voice.join("transmision/es_AR-daniela-high.encoder.onnx"),
-            message_decoder: voice.join("transmision/es_AR-daniela-high.decoder.onnx"),
+            parts: PartsModel::Split {
+                encoder: voice.join("transmision/es_AR-daniela-high.encoder.onnx"),
+                decoder: voice.join("transmision/es_AR-daniela-high.decoder.onnx"),
+            },
             threads: 2,
             tone: domain::DanielaPitch::default(),
             speed: domain::DanielaSpeed::default(),

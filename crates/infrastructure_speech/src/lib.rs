@@ -29,11 +29,11 @@ pub use espeak::{
 };
 #[cfg(target_os = "linux")]
 pub use piper_engine::{
-    AcceleratorDaniela, ControlPiper, ErrorPiperEngine, ModelsDaniela, OpenVinoDevice, Piper,
-    can_shorten_daniela,
+    AcceleratorDaniela, ControlPiper, ErrorPiperEngine, ModelsDaniela, OpenVinoDevice, PartsModel,
+    Piper, can_shorten_daniela,
 };
 #[cfg(target_os = "linux")]
-pub use rhvoice::Rhvoice;
+pub use rhvoice::{Rhvoice, RhvoiceVoice};
 
 #[cfg(target_os = "linux")]
 pub use phonemes::{ErrorPhonemes, FailurePhonemes, IdPhonemes, StatePhonemes};
@@ -42,6 +42,9 @@ pub use phonemes::{ErrorPhonemes, FailurePhonemes, IdPhonemes, StatePhonemes};
 pub use ffi_espeak::SettingEspeak;
 
 pub mod piper;
+
+/// The voices that the user downloads and leaves in a folder.
+pub mod voice_folder;
 
 mod trim_final;
 pub use trim_final::{StepFinal, TrimSilenceFinal};

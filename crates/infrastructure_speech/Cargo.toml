@@ -17,6 +17,7 @@ ffi_onnxruntime = { path = "../ffi_onnxruntime" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+miniz_oxide = "0.9.1"
 unicode-normalization = "0.1.25"
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -38,4 +39,8 @@ required-features = ["voices_by_hand"]
 
 [[test]]
 name = "rhvoice_real"
+required-features = ["voices_by_hand"]
+
+[[test]]
+name = "piper_whole_voices"
 required-features = ["voices_by_hand"]

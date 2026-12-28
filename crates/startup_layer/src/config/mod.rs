@@ -13,7 +13,7 @@ use std::fmt;
 use std::io::{self, Write as _};
 use std::path::Path;
 
-use domain::PreferenceKey;
+use domain::{PreferenceKey, PreferenceValue, ReaderVoice, VoiceValue};
 use infrastructure_config::{
     ErrorWriting, PreferencesRead, StateFile, key_by_name, key_name, path_of_environment,
     put_in_file, read_file, text_value, value_from_text,
@@ -22,6 +22,8 @@ use messages::{
     configuration::{ConfigIssues, ConfigMessages},
     language::SessionLanguage,
 };
+
+use crate::voices;
 
 pub use call_arguments::{ConfigCommand, SetPreferenceArgs};
 
@@ -48,6 +50,8 @@ enum ConfigFault {
     MissingPath,
     UnknownKey(String),
     InvalidValue(PreferenceKey),
+    /// Why the voice cannot be chosen, as a phrase.
+    Voice(String),
     File(ErrorWriting),
     Orca(infrastructure_system::OrcaImportError),
 }
@@ -60,6 +64,7 @@ impl fmt::Display for ConfigError {
                 return f.write_str(ConfigMessages::new(self.0).missing_path());
             }
             ConfigFault::UnknownKey(name) => messages.unknown_key(name),
+            ConfigFault::Voice(text) => return f.write_str(text),
             ConfigFault::InvalidValue(key) => messages.rejected_value(&texts::rule(self.0, *key)),
             ConfigFault::File(ErrorWriting::Reading(error)) => messages.read_error(*error),
             ConfigFault::File(ErrorWriting::Syntax { text_line }) => {
@@ -172,6 +177,8 @@ fn set_at(
     })?;
     let input_value = value_from_text(keycode, &call_arguments.input_value)
         .map_err(|_| ConfigError(language, ConfigFault::InvalidValue(keycode)))?;
+    let input_value = check_voice(input_value, language)
+        .map_err(|text| ConfigError(language, ConfigFault::Voice(text)))?;
     put_in_file(file_path, input_value)
         .map_err(|error| ConfigError(language, ConfigFault::File(error)))?;
     let messages = ConfigMessages::new(language);
@@ -183,6 +190,19 @@ fn set_at(
     )?;
     writeln!(output_result, "{}", messages.restart_instruction())?;
     write_warnings(output_result, &read_file(file_path), language)
+}
+
+// A voice that the user added has to be there, and takes the name of its files.
+fn check_voice(
+    value: PreferenceValue,
+    language: SessionLanguage,
+) -> Result<PreferenceValue, String> {
+    let PreferenceValue::Speech(VoiceValue::Engine(ReaderVoice::Installed(name))) = value else {
+        return Ok(value);
+    };
+    let name = voices::check_name(&name, &voices::shelf(), language)?;
+    let voice = ReaderVoice::Installed(name);
+    Ok(PreferenceValue::Speech(VoiceValue::Engine(voice)))
 }
 
 #[cfg(test)]

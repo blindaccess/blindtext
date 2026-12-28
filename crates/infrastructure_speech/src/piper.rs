@@ -1,9 +1,9 @@
-//! Metadata of the Piper eSpeak subset of a speaker, such as Daniela.
+//! Metadata of the Piper voices that take the phonemes of eSpeak, such as Daniela.
 //!
-//! `phoneme_id_map` uses a key of a single Unicode scalar, including space. `phoneme_map` and
-//! `speaker_id_map` may be omitted or be empty objects. `default_speaker_id` must be zero if
-//! present. `vowel_clusters` may be omitted, null or an empty list. Training and model metadata
-//! outside this schema are ignored.
+//! `phoneme_id_map` uses a key of one Unicode scalar, including space, or a diphthong of a few.
+//! `vowel_clusters` says which phonemes are joined as one of those diphthongs. `phoneme_map` may be
+//! omitted or be an empty object. `speaker_id_map` gives a name to each speaker. Training and model
+//! metadata outside this schema are ignored.
 
 mod espeak_phonemes;
 mod json;
@@ -14,6 +14,8 @@ mod pieces;
 mod serialization;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod serializer;
+#[cfg(any(target_os = "linux", test))]
+mod voice_graph;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod warmup;
 
@@ -36,6 +38,10 @@ pub use serializer::{
     AreaEncodingPiper, EncoderPiper, ErrorEncoderPiper, FactorSpeedPiper, FormLatentPiper,
     LatentPiper, OrderEncodingPiper,
 };
+#[cfg(target_os = "linux")]
+pub use voice_graph::ErrorVoiceGraph;
+#[cfg(target_os = "linux")]
+pub(crate) use voice_graph::split_voice;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use warmup::{ErrorWarmupPiper, warm_daniela};
 
@@ -43,10 +49,14 @@ use std::collections::BTreeMap;
 
 use json::{ConfigurationJson, InferenceJson};
 
-pub(crate) const MAX_BYTES_JSON: usize = 65_536;
+/// The longest configuration of a voice.
+pub const MAX_BYTES_JSON: usize = 65_536;
 const MAX_SYMBOLS_DECLARED: i64 = 4096;
 const MAX_ENTRIES_TABLE: usize = 4096;
 const MAX_IDS_PER_SYMBOL: usize = 16;
+const MAX_SCALARS_SYMBOL: usize = 8;
+const MAX_SPEAKERS: u32 = 4096;
+const MAX_CLUSTERS: usize = 256;
 const MAX_BYTES_SPEECH: usize = 128;
 
 // libpiper uses these reserved IDs to delimit and pad the sequences.
@@ -87,13 +97,17 @@ pub struct InferencePiper {
     pub noise_duration: f32,
 }
 
-/// Validated metadata of a single-speaker Piper eSpeak voice.
+/// Validated metadata of a Piper eSpeak voice.
 #[derive(Debug)]
 pub struct ConfigurationPiper {
     frequency_hz: u32,
     speech_espeak: String,
     inference: InferencePiper,
-    ids: BTreeMap<char, Vec<i64>>,
+    ids: BTreeMap<String, Vec<i64>>,
+    /// The phonemes that make one sound together, from the longest.
+    clusters: Vec<String>,
+    /// The names of the speakers in their order, or none in a voice of only one.
+    speakers: Vec<String>,
 }
 
 impl ConfigurationPiper {
@@ -102,7 +116,7 @@ impl ConfigurationPiper {
     ///
     /// # Errors
     ///
-    /// Rejects schema fields or repeated symbols, shapes outside the subset, and invalid values.
+    /// Rejects repeated schema fields or symbols, shapes outside the subset, and invalid values.
     /// The frequency must be a positive `u32`. The voice accepts up to 128 bytes, with text and no
     /// control characters. The table accepts up to 4096 keys and requires between 3 and 4096
     /// declared symbols. Each key has between 1 and 16 IDs in `0..num_symbols`. The mandatory
@@ -139,8 +153,14 @@ impl ConfigurationPiper {
 
     /// Yields the IDs in the declared order for a symbol.
     #[must_use]
-    pub fn ids(&self, symbol: char) -> Option<&[i64]> {
-        self.ids.get(&symbol).map(Vec::as_slice)
+    pub fn ids(&self, symbol: &str) -> Option<&[i64]> {
+        self.ids.get(symbol).map(Vec::as_slice)
+    }
+
+    /// The names of the speakers in the order of their numbers, or none in a voice of only one.
+    #[must_use]
+    pub fn speakers(&self) -> &[String] {
+        &self.speakers
     }
 
     fn validate_value(configuration: ConfigurationJson) -> Result<Self, ErrorConfigurationPiper> {
@@ -158,11 +178,15 @@ impl ConfigurationPiper {
         }
         let inference = InferencePiper::validate_value(configuration.inference)?;
         validate_table(&configuration.ids, configuration.amount_symbols)?;
+        let speakers = order_speakers(configuration.amount_hablantes, configuration.hablantes)?;
+        let clusters = join_clusters(&configuration.combinations_vowels.unwrap_or_default())?;
         Ok(Self {
             frequency_hz,
             speech_espeak,
             inference,
             ids: configuration.ids,
+            clusters,
+            speakers,
         })
     }
 }
@@ -195,8 +219,39 @@ fn scale_extent(input_value: f64) -> Result<f32, ErrorConfigurationPiper> {
     }
 }
 
+// The names in the order of their numbers. A speaker without a name takes its number.
+fn order_speakers(
+    amount: u32,
+    names: BTreeMap<String, i64>,
+) -> Result<Vec<String>, ErrorConfigurationPiper> {
+    if !(1..=MAX_SPEAKERS).contains(&amount) {
+        return Err(ErrorConfigurationPiper::SchemaNoSoportado);
+    }
+    if amount == 1 {
+        return Ok(Vec::new());
+    }
+    let mut speakers: Vec<_> = (1..=amount).map(|number| number.to_string()).collect();
+    for (name, number) in names {
+        let place = usize::try_from(number).ok();
+        let slot = place.and_then(|place| speakers.get_mut(place));
+        *slot.ok_or(ErrorConfigurationPiper::SchemaNoSoportado)? = name;
+    }
+    Ok(speakers)
+}
+
+// The phonemes of each cluster together, from the longest, which Piper prefers.
+fn join_clusters(clusters: &[Vec<String>]) -> Result<Vec<String>, ErrorConfigurationPiper> {
+    if clusters.len() > MAX_CLUSTERS {
+        return Err(ErrorConfigurationPiper::SchemaNoSoportado);
+    }
+    let mut joined: Vec<_> = clusters.iter().map(|parts| parts.concat()).collect();
+    joined.retain(|cluster| cluster.chars().nth(1).is_some());
+    joined.sort_by_key(|cluster| std::cmp::Reverse(cluster.chars().count()));
+    Ok(joined)
+}
+
 fn validate_table(
-    ids: &BTreeMap<char, Vec<i64>>,
+    ids: &BTreeMap<String, Vec<i64>>,
     amount_symbols: i64,
 ) -> Result<(), ErrorConfigurationPiper> {
     if !(3..=MAX_SYMBOLS_DECLARED).contains(&amount_symbols) {
@@ -206,8 +261,8 @@ fn validate_table(
     if ids.values().flatten().any(|id| !range_extent.contains(id)) {
         return Err(ErrorConfigurationPiper::IdsOutsideOfRange);
     }
-    for (symbol, id) in [('^', START_PIPER), ('$', END_PIPER), ('_', PADDING_PIPER)] {
-        if ids.get(&symbol).map(Vec::as_slice) != Some([id].as_slice()) {
+    for (symbol, id) in [("^", START_PIPER), ("$", END_PIPER), ("_", PADDING_PIPER)] {
+        if ids.get(symbol).map(Vec::as_slice) != Some([id].as_slice()) {
             return Err(ErrorConfigurationPiper::MarkersInvalid);
         }
     }

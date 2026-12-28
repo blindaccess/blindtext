@@ -152,7 +152,7 @@ catalog_commands! {
     ChangeTheStyleOfUppercase => ("cambiar el estilo de mayúsculas", "change capitalization style"),
     ChangeTheLevelOfScore => ("cambiar el nivel de puntuación", "change punctuation level"),
     ChangeOfEngineOfSpeech => ("cambiar de motor de voz", "switch speech engine"),
-    ChangeOfSetOfVoices => ("cambiar de conjunto de voces", "switch voice set"),
+    ChangeOfVoice => ("cambiar de voz", "switch voice"),
     SilenceTheSpeech => ("silenciar la voz", "silence speech"),
     LowerTheSpeed => ("bajar la velocidad", "decrease speech rate"),
     RaiseTheSpeed => ("subir la velocidad", "increase speech rate"),

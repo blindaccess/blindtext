@@ -26,7 +26,7 @@ pub(super) fn accelerator(device: InferenceDevice) -> Option<AcceleratorDaniela>
         InferenceDevice::OpenVinoNeural => OpenVinoDevice::Npu,
     };
     Some(AcceleratorDaniela {
-        library: super::engines::home_path(PLUGIN),
+        library: crate::voices::home_path(PLUGIN),
         device,
         cache: cache_folder(),
         on_fallback: || DEVICE_LEFT.store(true, Ordering::Relaxed),
@@ -38,7 +38,7 @@ fn cache_folder() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| super::engines::home_path(".cache"));
+        .unwrap_or_else(|| crate::voices::home_path(".cache"));
     let folder = base.join("blindtext/openvino");
     std::fs::create_dir_all(&folder).ok()?;
     Some(folder)

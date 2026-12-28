@@ -23,6 +23,7 @@ use super::super::frame_state::NoticeFrame;
 use super::super::input_entry::EventOfInput;
 use super::ReaderLoop;
 use super::batch::object_of_mirror;
+use super::commands::voice_choice::VoiceChoice;
 use super::confirmed_echo::Field;
 use super::confirmed_echo::{EchoVerified, TextEvent};
 use super::text_cursor::{MASK_CONTROL, event_in_focus};
@@ -116,6 +117,7 @@ impl ReaderLoop {
         self.spoken_text.capitals = configuration.capitals;
         self.commands.web_navigation.notice = configuration.web_mode;
         self.commands.character_attributes.announce_changes = configuration.format_to_the_navigate;
+        self.commands.voice = VoiceChoice::starting(configuration.voice);
         self.commands.say_all_on_page_load = configuration.say_all_on_page_load;
         self.announcement
             .terminal

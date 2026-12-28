@@ -32,6 +32,8 @@ state_toolkit="$HOME/.config/blindtext/toolkit-antes"
 . "$directory/package-dependencies.sh" || exit 2
 . "$directory/own-keyboard.sh" || exit 2
 . "$directory/cinnamon-menu.sh" || exit 2
+. "$directory/voices.sh" || exit 2
+. "$directory/login-voice.sh" || exit 2
 
 # The session manager may be in the login's XDG_RUNTIME_DIR and not in this shell's.
 administrator() {
@@ -211,6 +213,10 @@ if command -v python3 >/dev/null 2>&1; then
     || say "No pude preparar VS Code para el lector; sigo igual."
 fi
 
+# The reader starts with these libraries already in their place.
+install_voice_support "$directory/voices" ||
+  say "No pude preparar la carpeta de voces. El lector habla igual con eSpeak."
+
 service_healthy() {
   [ "$(administrator is-active blindtext.service 2>/dev/null)" = active ] &&
     [ "$(administrator show -p NRestarts --value blindtext.service 2>/dev/null)" = 0 ]
@@ -318,6 +324,12 @@ access_added=0
 administrator try-restart plasma-kaccess.service >/dev/null 2>&1 || true
 
 say "blindtext arrancó y el servicio quedó andando."
+if needs_login_voice; then
+  say "Preparo la voz para la pantalla donde se pone la clave al prender la computadora."
+  say "Puede pedirte tu contraseña."
+  install_login_voice "$directory" "$binary" ||
+    say "No pude preparar esa pantalla. Sigue como estaba, sin voz."
+fi
 say "Listo. blindtext quedó instalado."
 if orca_active; then
   say "Orca sigue leyendo en esta sesión. Blindtext tomará el teclado al volver a entrar."
@@ -326,6 +338,7 @@ fi
 if needs_own_keyboard; then
   say "Para terminar, reiniciá la computadora. Al entrar te va a hablar blindtext."
 fi
-if [ "$package_manager" = apt ]; then
-  say "Para agregar la voz Mateo, seguí los pasos de Mateo con RHVoice en LEEME.txt."
+if [ -f "$voice_note" ]; then
+  say "Para agregar otra voz, dejá su archivo en la carpeta BlindText de tu carpeta personal."
+  say "Para pasar de una voz a otra: Insert+0."
 fi

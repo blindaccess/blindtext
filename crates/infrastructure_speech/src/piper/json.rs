@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use serde::Deserialize;
 use serde::de::{Deserializer, Error, MapAccess, Visitor, value::MapAccessDeserializer};
 
-use super::{ErrorConfigurationPiper, MAX_ENTRIES_TABLE, MAX_IDS_PER_SYMBOL};
+use super::{ErrorConfigurationPiper, MAX_ENTRIES_TABLE, MAX_IDS_PER_SYMBOL, MAX_SCALARS_SYMBOL};
 
 // Older Piper exports wrote the name of the Python enum member.
 const ESPEAK_PHONEME_TYPES: [&str; 2] = ["espeak", "PhonemeType.ESPEAK"];
@@ -23,32 +23,26 @@ pub(super) struct ConfigurationJson {
     #[serde(rename = "phoneme_type", default = "type_default")]
     type_phoneme: String,
     #[serde(rename = "num_speakers")]
-    amount_hablantes: u32,
+    pub(super) amount_hablantes: u32,
     #[serde(rename = "num_symbols")]
     pub(super) amount_symbols: i64,
     #[serde(rename = "phoneme_map", default)]
     conversion_phonemes: BTreeMap<String, serde_json::Value>,
     #[serde(rename = "speaker_id_map", default)]
-    hablantes: BTreeMap<String, serde_json::Value>,
+    pub(super) hablantes: BTreeMap<String, i64>,
     #[serde(rename = "default_speaker_id", default)]
     speaker_default: u32,
     #[serde(rename = "vowel_clusters")]
-    combinations_vowels: Option<Vec<Vec<String>>>,
+    pub(super) combinations_vowels: Option<Vec<Vec<String>>>,
     #[serde(rename = "phoneme_id_map", deserialize_with = "table_ids")]
-    pub(super) ids: BTreeMap<char, Vec<i64>>,
+    pub(super) ids: BTreeMap<String, Vec<i64>>,
 }
 
 impl ConfigurationJson {
     pub(super) fn validate_schema(&self) -> Result<(), ErrorConfigurationPiper> {
         if !ESPEAK_PHONEME_TYPES.contains(&self.type_phoneme.as_str())
-            || self.amount_hablantes != 1
-            || self.speaker_default != 0
+            || self.speaker_default >= self.amount_hablantes
             || !self.conversion_phonemes.is_empty()
-            || !self.hablantes.is_empty()
-            || self
-                .combinations_vowels
-                .as_ref()
-                .is_some_and(|groups| !groups.is_empty())
         {
             return Err(ErrorConfigurationPiper::SchemaNoSoportado);
         }
@@ -123,7 +117,7 @@ impl<'a, T: Deserialize<'a>> Visitor<'a> for VisitorObject<T> {
     }
 }
 
-fn table_ids<'a, D>(deserializer_state: D) -> Result<BTreeMap<char, Vec<i64>>, D::Error>
+fn table_ids<'a, D>(deserializer_state: D) -> Result<BTreeMap<String, Vec<i64>>, D::Error>
 where
     D: Deserializer<'a>,
 {
@@ -133,7 +127,7 @@ where
 struct VisitorTable;
 
 impl<'a> Visitor<'a> for VisitorTable {
-    type Value = BTreeMap<char, Vec<i64>>;
+    type Value = BTreeMap<String, Vec<i64>>;
 
     fn expecting(&self, value_format: &mut fmt::Formatter<'_>) -> fmt::Result {
         value_format.write_str("objeto de símbolos e IDs de Piper")
@@ -141,9 +135,12 @@ impl<'a> Visitor<'a> for VisitorTable {
 
     fn visit_map<M: MapAccess<'a>>(self, mut mapping: M) -> Result<Self::Value, M::Error> {
         let mut ids = BTreeMap::new();
-        while let Some((symbol, sequence_chain)) = mapping.next_entry::<char, Vec<i64>>()? {
+        while let Some((symbol, sequence_chain)) = mapping.next_entry::<String, Vec<i64>>()? {
             if ids.len() == MAX_ENTRIES_TABLE {
                 return Err(M::Error::custom("voz.piper.limite_tabla"));
+            }
+            if !(1..=MAX_SCALARS_SYMBOL).contains(&symbol.chars().count()) {
+                return Err(M::Error::custom("voz.piper.simbolo_invalido"));
             }
             if sequence_chain.is_empty() || sequence_chain.len() > MAX_IDS_PER_SYMBOL {
                 return Err(M::Error::custom("voz.piper.cantidad_ids_invalida"));

@@ -8,6 +8,7 @@ mod config;
 mod diagnostics;
 mod order;
 mod screen_reader;
+mod voices;
 
 /// with `contar-reservas`, the binary counts the memory reservations of the thread that serves
 /// focus events.
@@ -63,14 +64,14 @@ fn main() -> ExitCode {
 fn run_reader(options: &ReaderOptions, language: SessionLanguage) -> screen_reader::Outcome {
     screen_reader::execute(language, options.replace, || {
         let read_items = config::read_for_reader(language);
-        let greeting_state = if read_items.alerts().is_empty() {
+        let configuration = options.configuration(read_items.preferences());
+        let greeting_state = if std::env::var_os(screen_reader::VOICE_CHOSEN).is_some() {
+            screen_reader::Greeting::VoiceChosen(configuration.voice)
+        } else if read_items.alerts().is_empty() {
             screen_reader::Greeting::Normal
         } else {
             screen_reader::Greeting::WithNoticeOfConfiguration
         };
-        (
-            options.configuration(read_items.preferences()),
-            greeting_state,
-        )
+        (configuration, greeting_state)
     })
 }

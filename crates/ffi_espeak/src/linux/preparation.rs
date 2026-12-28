@@ -15,14 +15,43 @@ pub enum InitialVoice {
     #[default]
     Spanish,
     English,
+    /// The one that a neural voice needs for its phonemes.
+    Of(LabelEspeak),
 }
 
 impl InitialVoice {
-    pub(super) const fn name(self) -> &'static CStr {
+    pub(super) fn name(&self) -> &CStr {
         match self {
             Self::Spanish => c"es-419",
             Self::English => c"en-us",
+            Self::Of(label) => label.name(),
         }
+    }
+}
+
+/// The most bytes of a language of eSpeak, such as `en-gb-x-rp`, with its zero.
+const LABEL_BYTES: usize = 32;
+
+/// A language of eSpeak, by its label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LabelEspeak([u8; LABEL_BYTES]);
+
+impl LabelEspeak {
+    /// Accepts what the labels of eSpeak have: letters, digits, hyphens and low lines.
+    #[must_use]
+    pub fn new(label: &str) -> Option<Self> {
+        let valid = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+        if label.is_empty() || label.len() >= LABEL_BYTES || !label.bytes().all(valid) {
+            return None;
+        }
+        let mut bytes = [0; LABEL_BYTES];
+        bytes[..label.len()].copy_from_slice(label.as_bytes());
+        Some(Self(bytes))
+    }
+
+    // The last byte is always zero, so the text always ends.
+    fn name(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.0).unwrap_or(c"")
     }
 }
 
@@ -56,7 +85,7 @@ impl PreparationEspeak {
         Self::with_initial_voice(chunk_ms, InitialVoice::Spanish)
     }
 
-    /// Starts eSpeak with a built-in voice, falling back to Spanish if English is unavailable.
+    /// Starts eSpeak with a built-in voice, falling back to Spanish if it does not have it.
     ///
     /// # Errors
     /// Returns the same errors as [`Self::new_with_chunk`].
@@ -80,7 +109,7 @@ impl PreparationEspeak {
     /// Changes to another built-in voice before the first phrase, if eSpeak has it.
     pub fn speak_in(&mut self, voice: InitialVoice) {
         let state = &mut self.current_status;
-        // SAFETY: this preparation owns the cycle, and the name is a static text that ends in zero.
+        // SAFETY: this preparation owns the cycle, and the name is a text that ends in zero.
         let outcome = unsafe { (state.api.voice)(voice.name().as_ptr()) };
         if inspect_state("voz inicial", outcome).is_ok() {
             state.voice = SpeechRestore::Initial(voice);
@@ -113,8 +142,8 @@ fn initialize(api: &'static Api, chunk_ms: u32, voice: InitialVoice) -> Result<S
         inspect_state("salida", (api.output_result)(1, chunk, ptr::null()))?;
         current_status.ready_for_close = true;
         (api.callback)(Some(callback));
-        let selected = if voice == InitialVoice::English
-            && inspect_state("voz en-us", (api.voice)(voice.name().as_ptr())).is_ok()
+        let selected = if voice != InitialVoice::Spanish
+            && inspect_state("voz pedida", (api.voice)(voice.name().as_ptr())).is_ok()
         {
             voice
         } else {
@@ -141,7 +170,7 @@ fn initialize(api: &'static Api, chunk_ms: u32, voice: InitialVoice) -> Result<S
 
 #[cfg(test)]
 mod test_suite {
-    use super::PreparationEspeak;
+    use super::{LabelEspeak, PreparationEspeak};
     use crate::linux::ErrorEspeak;
 
     #[test]
@@ -154,6 +183,18 @@ mod test_suite {
             ),
             (10, 60, 60)
         );
+    }
+
+    // A label keeps its text, and one that eSpeak could not have is refused.
+    #[test]
+    fn a_label_is_a_language_of_espeak() {
+        for label in ["es", "es-419", "en-gb-x-rp"] {
+            let name = LabelEspeak::new(label).unwrap();
+            assert_eq!(name.name().to_str(), Ok(label));
+        }
+        for label in ["", "es\0", "../es", "es+f2", "ñ", &"e".repeat(32)] {
+            assert_eq!(LabelEspeak::new(label), None, "{label}");
+        }
     }
 
     #[test]

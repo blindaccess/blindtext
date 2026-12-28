@@ -1,5 +1,6 @@
-use std::ffi::{CStr, c_int, c_uint, c_void};
+use std::ffi::{CStr, CString, c_int, c_uint, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::ptr::{self, NonNull};
 use std::slice;
 
@@ -9,6 +10,10 @@ use crate::abi::{Api, Notifications, Parameters, Start};
 
 const TEXT: c_int = 0;
 const CHARACTERS: c_int = 2;
+/// What a voice of any language can say when it starts.
+const WARMUP: &CStr = c"1";
+/// The voice that speaks when no other was asked for.
+const USUAL_VOICE: &CStr = c"Mateo";
 
 #[derive(Debug, Error)]
 pub enum ErrorRhvoice {
@@ -16,8 +21,8 @@ pub enum ErrorRhvoice {
     LibraryCollection(#[source] libloading::Error),
     #[error("rhvoice.motor")]
     Engine,
-    #[error("rhvoice.mateo_ausente")]
-    MateoAbsent,
+    #[error("rhvoice.voz_ausente")]
+    VoiceAbsent,
     #[error("rhvoice.longitud")]
     Length,
     #[error("rhvoice.mensaje")]
@@ -35,43 +40,66 @@ pub struct EngineRhvoice {
     api: Api,
     engine: NonNull<c_void>,
     frequency: u32,
+    voice: CString,
     speed: f64,
 }
 
-impl EngineRhvoice {
-    /// Loads Mateo and gets its frequency from a warm-up synthesis.
-    ///
+/// What an engine needs to start.
+#[derive(Clone, Debug)]
+pub struct RequestRhvoice {
+    /// The folder with the libraries; without them, the installed ones are used.
+    pub libraries: Option<PathBuf>,
+    /// The folder with every language and voice; without it, the one of the library.
+    pub data: Option<CString>,
+    /// The folders of other languages and voices.
+    pub resources: Vec<CString>,
+    /// The name of the voice; without it, Mateo, or the first one if he is not there.
+    pub voice: Option<CString>,
     /// A speed of 1.0 is the voice's own.
+    pub speed: f64,
+}
+
+impl EngineRhvoice {
+    /// Loads the voice and gets its frequency from a warm-up synthesis.
     ///
     /// # Errors
-    /// Fails if the library or Mateo is missing, or if the engine does not produce valid PCM.
-    pub fn make(project_data: Option<&CStr>, speed: f64) -> Result<Self, ErrorRhvoice> {
-        let api = Api::load_data().map_err(ErrorRhvoice::LibraryCollection)?;
+    /// Fails if the library or the voice is missing, or if the engine does not produce valid PCM.
+    pub fn make(request: &RequestRhvoice) -> Result<Self, ErrorRhvoice> {
+        let api = Api::load_data(request.libraries.as_deref())
+            .map_err(ErrorRhvoice::LibraryCollection)?;
+        let resources: Vec<_> = request
+            .resources
+            .iter()
+            .map(|path| path.as_ptr())
+            .chain([ptr::null()])
+            .collect();
         let startup_state = Start {
-            project_data: project_data.map_or(ptr::null(), CStr::as_ptr),
+            project_data: request.data.as_deref().map_or(ptr::null(), CStr::as_ptr),
             configuration: ptr::null(),
-            resources: ptr::null(),
+            resources: resources.as_ptr(),
             alerts: Notifications::new_entries(frequency, audio),
             options: 1,
         };
-        // SAFETY: start and the optional path live during the call. RHVoice copies the fields.
+        // SAFETY: start and its paths live during the call, and the list of resources ends in null.
+        // RHVoice copies the fields.
         let engine = NonNull::new(unsafe { (api.create_engine)(&raw const startup_state) })
             .ok_or(ErrorRhvoice::Engine)?;
         let mut instance = Self {
             api,
             engine,
             frequency: 0,
-            speed,
+            voice: CString::default(),
+            speed: request.speed,
         };
-        if !instance.has_mateo() {
-            return Err(ErrorRhvoice::MateoAbsent);
-        }
+        instance.voice = instance
+            .choose_voice(request.voice.as_deref())
+            .ok_or(ErrorRhvoice::VoiceAbsent)?;
         let mut audible = false;
         let mut receive = |samples: &[i16]| {
             audible |= samples.iter().any(|&demonstration| demonstration != 0);
             true
         };
-        instance.frequency = instance.emit(c"Hola", TEXT, &mut receive)?.frequency;
+        instance.frequency = instance.emit(WARMUP, TEXT, &mut receive)?.frequency;
         if instance.frequency == 0 || !audible {
             return Err(ErrorRhvoice::Frequency);
         }
@@ -105,20 +133,27 @@ impl EngineRhvoice {
             .cancelled_request)
     }
 
-    fn has_mateo(&self) -> bool {
+    // The voice of this name, or the usual one, or any other.
+    fn choose_voice(&self, wanted: Option<&CStr>) -> Option<CString> {
         // SAFETY: the engine is alive. RHVoice keeps the table and its strings until destroyed.
-        unsafe {
+        let voices: Vec<&CStr> = unsafe {
             let quantity = (self.api.amount_profiles)(self.engine.as_ptr()) as usize;
             let profiles = (self.api.profiles)(self.engine.as_ptr());
             if quantity == 0 || profiles.is_null() {
-                return false;
+                return None;
             }
             slice::from_raw_parts(profiles, quantity)
                 .iter()
-                .any(|&user_profile| {
-                    !user_profile.is_null() && CStr::from_ptr(user_profile) == c"Mateo"
-                })
-        }
+                .filter(|voice| !voice.is_null())
+                .map(|&voice| CStr::from_ptr(voice))
+                .collect()
+        };
+        let named = |name: &CStr| voices.iter().find(|voice| **voice == name);
+        let chosen = match wanted {
+            Some(name) => named(name),
+            None => named(USUAL_VOICE).or_else(|| voices.first()),
+        };
+        chosen.map(|&voice| voice.to_owned())
     }
 
     fn emit<'a>(
@@ -129,7 +164,7 @@ impl EngineRhvoice {
     ) -> Result<Context<'a>, ErrorRhvoice> {
         let sequence_length =
             c_uint::try_from(spoken_text.count_bytes()).map_err(|_| ErrorRhvoice::Length)?;
-        let parameters = Parameters::mateo(self.speed);
+        let parameters = Parameters::new(&self.voice, self.speed);
         let mut context = Context {
             frequency: self.frequency,
             receive,

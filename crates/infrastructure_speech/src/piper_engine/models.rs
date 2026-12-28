@@ -13,13 +13,21 @@ pub fn can_shorten_daniela() -> bool {
     EngineRubberband::prepare(22_050, 1.0, 0.9).is_ok()
 }
 
+/// Where the two graphs of a voice are.
+#[derive(Clone, Debug)]
+pub enum PartsModel {
+    /// Already split, as the package of Daniela brings them.
+    Split { encoder: PathBuf, decoder: PathBuf },
+    /// The file as Piper publishes it, with the speaker that is wanted of it.
+    Whole { model: PathBuf, speaker: i64 },
+}
+
 /// Daniela's paths and the inference threads.
 #[derive(Clone, Debug)]
 pub struct ModelsDaniela {
     pub library: PathBuf,
     pub json: PathBuf,
-    pub serializer: PathBuf,
-    pub message_decoder: PathBuf,
+    pub parts: PartsModel,
     /// Intra-operator threads for ONNX; zero uses [`HILOS_POR_OMISION`].
     pub threads: u8,
     /// Percentage of Daniela's fundamental frequency.

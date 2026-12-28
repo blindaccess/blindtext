@@ -13,7 +13,9 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use application_layer::SpeechEngine;
-    use infrastructure_speech::{AcceleratorDaniela, ModelsDaniela, OpenVinoDevice, Piper};
+    use infrastructure_speech::{
+        AcceleratorDaniela, ModelsDaniela, OpenVinoDevice, PartsModel, Piper,
+    };
 
     const FREQUENCY: usize = 22_050;
     const PHRASE: &str = "La ventana está abierta, el correo llegó esta mañana.";
@@ -32,8 +34,10 @@ mod linux {
         Some(ModelsDaniela {
             library: existing(runtime)?,
             json: voice.join("es_AR-daniela-high.onnx.json"),
-            serializer: voice.join("transmision/es_AR-daniela-high.encoder.onnx"),
-            message_decoder: voice.join("transmision/es_AR-daniela-high.decoder.onnx"),
+            parts: PartsModel::Split {
+                encoder: voice.join("transmision/es_AR-daniela-high.encoder.onnx"),
+                decoder: voice.join("transmision/es_AR-daniela-high.decoder.onnx"),
+            },
             threads: 2,
             tone: domain::DanielaPitch::default(),
             speed: domain::DanielaSpeed::default(),

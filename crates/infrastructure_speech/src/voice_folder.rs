@@ -1,0 +1,258 @@
+//! The voices that the user puts in a folder. The reader takes them as they are downloaded.
+//!
+//! - Piper: `NAME.onnx` and `NAME.onnx.json`, loose or in a folder of their own.
+//! - `RHVoice`: the `.zip` of a voice or of a language, or its folder already unpacked.
+//!
+//! Looking never fails: what cannot be used is told as an incomplete voice with what it lacks.
+
+mod archive;
+mod rhvoice_info;
+mod shelf;
+
+pub use shelf::{Lack, RhvoiceSource, ShelfVoice, VoiceShelf, VoiceSource};
+
+use std::path::{Path, PathBuf};
+
+use rhvoice_info::InfoRhvoice;
+use shelf::Candidate;
+
+use crate::piper::{ConfigurationPiper, MAX_BYTES_JSON};
+
+/// Folders inside the one of the voices where something is still looked for.
+const DEPTH: usize = 2;
+/// More files than any folder of voices has, so that another folder does not hold the reader.
+const MOST_ENTRIES: usize = 4096;
+/// The most speakers of one file that are given as different voices.
+const MOST_SPEAKERS: usize = 8;
+/// The folder where the package of Daniela leaves her two graphs.
+const SPLIT_FOLDER: &str = "transmision";
+
+/// Unpacks what is new in the folders and tells every voice of them.
+///
+/// `system` is the data folder of an `RHVoice` that is already installed.
+#[must_use]
+pub fn look_for_voices(folders: &[PathBuf], system: Option<&Path>) -> VoiceShelf {
+    let mut found = Found::default();
+    if let Some(system) = system {
+        found.walk(&system.join("languages"), 1);
+        found.walk(&system.join("voices"), 1);
+        found.mark_as_installed();
+    }
+    let mut damaged = Vec::new();
+    for folder in folders {
+        damaged.extend(archive::unpack_new(folder));
+        found.walk(folder, DEPTH);
+    }
+    let candidates = found.candidates(damaged);
+    VoiceShelf::new(candidates, found.resources())
+}
+
+/// What the folders have, before knowing whether each voice is whole.
+#[derive(Default)]
+struct Found {
+    entries: usize,
+    /// The files of Piper by their path without extensions.
+    piper: std::collections::BTreeMap<PathBuf, FilesPiper>,
+    languages: Vec<(InfoRhvoice, PathBuf)>,
+    voices: Vec<(InfoRhvoice, PathBuf)>,
+    /// How many of the languages and voices come from the installed `RHVoice`.
+    installed: (usize, usize),
+}
+
+#[derive(Default)]
+struct FilesPiper {
+    model: bool,
+    json: bool,
+}
+
+impl Found {
+    // Go over a folder and the ones inside it, in order.
+    fn walk(&mut self, folder: &Path, depth: usize) {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return;
+        };
+        let room = MOST_ENTRIES.saturating_sub(self.entries);
+        let mut paths: Vec<_> = entries
+            .flatten()
+            .take(room)
+            .map(|entry| entry.path())
+            .collect();
+        self.entries += paths.len();
+        paths.sort();
+        for path in paths {
+            if hidden(&path) {
+                continue;
+            }
+            if path.is_dir() {
+                self.enter(&path, depth);
+            } else {
+                self.note_file(&path);
+            }
+        }
+    }
+
+    // A folder is a language, a voice, or a place where to go on looking.
+    fn enter(&mut self, folder: &Path, depth: usize) {
+        if let Some(info) = InfoRhvoice::read(&folder.join("voice.info")) {
+            self.voices.push((info, folder.to_owned()));
+        } else if let Some(info) = InfoRhvoice::read(&folder.join("language.info")) {
+            self.languages.push((info, folder.to_owned()));
+        } else if depth > 0 && folder.file_name().is_none_or(|name| name != SPLIT_FOLDER) {
+            self.walk(folder, depth - 1);
+        }
+    }
+
+    fn note_file(&mut self, path: &Path) {
+        let Some(text) = path.to_str() else {
+            return;
+        };
+        if let Some(base) = text.strip_suffix(".onnx.json") {
+            self.piper.entry(base.into()).or_default().json = true;
+        } else if let Some(base) = text.strip_suffix(".onnx") {
+            self.piper.entry(base.into()).or_default().model = true;
+        }
+    }
+
+    fn mark_as_installed(&mut self) {
+        self.installed = (self.languages.len(), self.voices.len());
+    }
+
+    // The folders that RHVoice does not know by itself, without repeating any.
+    fn resources(&self) -> Vec<PathBuf> {
+        let languages = new_ones(&self.languages, self.installed.0);
+        languages
+            .chain(new_ones(&self.voices, self.installed.1))
+            .cloned()
+            .collect()
+    }
+
+    // Every voice, whole or not.
+    fn candidates(&self, damaged: Vec<String>) -> Vec<Candidate> {
+        let mut candidates: Vec<_> = damaged
+            .into_iter()
+            .map(|name| Candidate::incomplete(name, Lack::Damaged))
+            .collect();
+        for (info, _) in &self.voices {
+            let language = info.language.as_deref().unwrap_or_default();
+            let known = self
+                .languages
+                .iter()
+                .any(|(known, _)| known.name == language);
+            candidates.push(Candidate {
+                name: info.name.clone(),
+                full_name: info.name.clone(),
+                source: if known {
+                    Ok(VoiceSource::Rhvoice)
+                } else {
+                    Err(Lack::Language(language.to_owned()))
+                },
+            });
+        }
+        for (base, files) in &self.piper {
+            piper_candidates(base, files, &mut candidates);
+        }
+        candidates
+    }
+}
+
+// The ones after the installed ones whose name is not there yet.
+fn new_ones(all: &[(InfoRhvoice, PathBuf)], installed: usize) -> impl Iterator<Item = &PathBuf> {
+    all.iter()
+        .enumerate()
+        .skip(installed)
+        .filter(|(index, (info, _))| {
+            all[..*index]
+                .iter()
+                .all(|(other, _)| other.name != info.name)
+        })
+        .map(|(_, (_, path))| path)
+}
+
+// One voice for each speaker of the file, or what the file lacks.
+fn piper_candidates(base: &Path, files: &FilesPiper, candidates: &mut Vec<Candidate>) {
+    let full_name = base.file_name().unwrap_or_default().to_string_lossy();
+    let name = short_name(&full_name);
+    let mut add = |speaker: &str, source| {
+        candidates.push(Candidate {
+            name: format!("{name}{speaker}"),
+            full_name: format!("{full_name}{speaker}"),
+            source,
+        });
+    };
+    match piper_source(base, &full_name, files) {
+        Ok((source, speakers)) if speakers.is_empty() => add("", Ok(source)),
+        Ok((source, speakers)) => {
+            for (number, speaker) in (0..).zip(speakers.iter().take(MOST_SPEAKERS)) {
+                add(&format!(" {speaker}"), Ok(source.with_speaker(number)));
+            }
+        }
+        Err(lack) => add("", Err(lack)),
+    }
+}
+
+// The files of a voice of Piper and its speakers, if every one is there.
+fn piper_source(
+    base: &Path,
+    full_name: &str,
+    files: &FilesPiper,
+) -> Result<(VoiceSource, Vec<String>), Lack> {
+    if !files.json {
+        return Err(Lack::File(format!("{full_name}.onnx.json")));
+    }
+    let with = |extension: &str| {
+        let mut path = base.as_os_str().to_owned();
+        path.push(extension);
+        PathBuf::from(path)
+    };
+    let json = with(".onnx.json");
+    let split = base.with_file_name(SPLIT_FOLDER);
+    let [encoder, decoder] =
+        ["encoder", "decoder"].map(|part| split.join(format!("{full_name}.{part}.onnx")));
+    if encoder.is_file() && decoder.is_file() {
+        speakers_of(&json)?;
+        let source = VoiceSource::PiperSplit {
+            json,
+            encoder,
+            decoder,
+        };
+        return Ok((source, Vec::new()));
+    }
+    if !files.model {
+        return Err(Lack::File(format!("{full_name}.onnx")));
+    }
+    let speakers = speakers_of(&json)?;
+    let (model, speaker) = (with(".onnx"), 0);
+    Ok((
+        VoiceSource::Piper {
+            json,
+            model,
+            speaker,
+        },
+        speakers,
+    ))
+}
+
+// The names of the speakers, if the reader understands the voice.
+fn speakers_of(json: &Path) -> Result<Vec<String>, Lack> {
+    let bytes = ffi_linux::read_regular(json, MAX_BYTES_JSON as u64).map_err(|_| Lack::Damaged)?;
+    let configuration = ConfigurationPiper::desde_json(&bytes).map_err(|_| Lack::Unsupported)?;
+    Ok(configuration.speakers().to_vec())
+}
+
+// Piper calls its voices `language_COUNTRY-name-quality`; the name is what is said of them.
+fn short_name(full_name: &str) -> &str {
+    let mut parts = full_name.split('-');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(language), Some(name), Some(_), None) if language.contains('_') => name,
+        _ => full_name,
+    }
+}
+
+// A name with a dot in front is of another program, or of something not finished.
+fn hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_none_or(|name| name.as_encoded_bytes().starts_with(b"."))
+}
+
+#[cfg(test)]
+mod test_suite;

@@ -58,6 +58,47 @@ fn unknown_sounds_and_marks_are_left_out() {
     }
 }
 
+// Piper joins some vowels in one sound, and says nothing where the voice does not have it.
+#[test]
+fn joined_vowels_are_one_sound() {
+    let voice = std::str::from_utf8(SPEECH).unwrap().replacen(
+        "\"a\":[14]",
+        r#""a":[14],"\u026a":[74],"a\u026a":[160],"vv":[9]"#,
+        1,
+    );
+    let clusters =
+        r#"{"vowel_clusters":[["a"],["a","\u026a"],["a","\u026a","a"],["\u026a","\u026a"]],"#;
+    let config = ConfigurationPiper::desde_json(voice.replacen('{', clusters, 1).as_bytes());
+    let config = config.unwrap();
+    for (phonemes, expected) in [
+        ("aɪ", &[1, 0, 160, 0, 2][..]),
+        ("aˈɪa", &[1, 0, 14, 0, 74, 0, 14, 0, 2]),
+        ("aɪaɪ", &[1, 0, 74, 0, 2]),
+        ("ɪɪa", &[1, 0, 14, 0, 2]),
+        ("vva", &[1, 0, 14, 0, 2]),
+    ] {
+        let mut tensor = [-1_i64; 12];
+        let (length, reservations) = count_reservations(|| config.write_ids(phonemes, &mut tensor));
+        assert_eq!(reservations, 0);
+        assert_eq!(&tensor[..length.unwrap()], expected, "{phonemes}");
+    }
+}
+
+// The speakers come in the order of their numbers, and one without a name takes its place.
+#[test]
+fn speakers_keep_their_order() {
+    let base = std::str::from_utf8(SPEECH).unwrap();
+    let several = base.replacen(
+        "\"num_speakers\":1",
+        "\"num_speakers\":3,\"speaker_id_map\":{\"M\":0,\"F\":2}",
+        1,
+    );
+    for (voice, expected) in [(several.as_str(), &["M", "2", "F"][..]), (base, &[])] {
+        let config = ConfigurationPiper::desde_json(voice.as_bytes()).unwrap();
+        assert_eq!(config.speakers(), expected);
+    }
+}
+
 #[test]
 fn configuration_preserves_scales_and_applies_omitted_values() {
     let config = ConfigurationPiper::desde_json(SPEECH).unwrap();
@@ -89,12 +130,16 @@ fn configuration_rejects_out_of_contract_data() {
         ("[14]", "[256]"),
         ("[1]", "[7]"),
         ("espeak\"", "text\""),
-        ("\"num_speakers\":1", "\"num_speakers\":2"),
+        ("\"num_speakers\":1", "\"num_speakers\":0"),
+        (
+            "\"num_speakers\":1",
+            "\"num_speakers\":2,\"speaker_id_map\":{\"F\":2}",
+        ),
         (
             "\"num_symbols\":256",
             "\"num_symbols\":256,\"inference\":{\"length_scale\":0}",
         ),
-        ("\"a\":[14]", "\"aa\":[14]"),
+        ("\"a\":[14]", "\"aaaaaaaaa\":[14]"),
     ] {
         assert!(base.contains(original));
         assert!(

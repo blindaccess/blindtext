@@ -18,7 +18,7 @@ impl ReaderLoop {
             let notice = messages::screen_reader::session_bus_failed(self.voice.language());
             eprintln!("{notice} {error}");
         }
-        if self.counters.input_failed != 0 && launch != ReaderLaunch::Diagnostic {
+        if self.counters.input_failed != 0 && wants_shortcuts(launch) {
             self.queue_notice(Scope::Keyboard, self.missing_shortcuts())?;
         }
         if self.journal.recording() {
@@ -73,4 +73,10 @@ impl ReaderLoop {
         }
         Ok(())
     }
+}
+
+// No login screen has the shortcuts, and there is nothing to do about it there.
+fn wants_shortcuts(launch: ReaderLaunch) -> bool {
+    let class = std::env::var_os("XDG_SESSION_CLASS");
+    launch != ReaderLaunch::Diagnostic && class.is_none_or(|class| class != "greeter")
 }

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Go round the voices of the BlindText folder with the key that changes them.
+# Usage: check-voice-key.sh <repository> <new output folder> [folder with voices]
+# Without real voices there is only one, which lacks its language. With them, `BLINDTEXT_LIBRARIES` names
+# the folder with the libraries that the package installs.
+set -euo pipefail
+code=$(cd "$1" && pwd)
+mkdir -p "$2"
+output=$(cd "$2" && pwd)
+export BLINDTEXT_SCRIPTS="$code/scripts"
+export BLINDTEXT_REGISTRAR_DICHOS="$output/last.speech"
+export VOICE_PRESSES=3 VOICE_COPIES="$output"
+lab=$(mktemp -d "$output/lab.XXXX")
+home=$lab/home
+mkdir -p "$home/BlindText/half" "$home/.config" "$home/.local/lib"
+printf 'name=Half\nlanguage=Nowhere\n' >"$home/BlindText/half/voice.info"
+if [ -n "${3:-}" ]; then
+    cp -R -- "$3"/. "$home/BlindText/"
+    ln -s "${BLINDTEXT_LIBRARIES:?}" "$home/.local/lib/blindtext"
+    VOICE_PRESSES=$(($(find "$home/BlindText" -name '*.onnx' -o -name '*-voice-*.zip' | wc -l) + 3))
+fi
+for source in "$code"/scripts/*; do
+    case "${source##*/}" in
+        drive-text.py) ;;
+        *) ln -s "$source" "$lab/" ;;
+    esac
+done
+cat >"$lab/reader" <<WRAPPER
+#!/usr/bin/env bash
+export HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share"
+exec "${READER:-$code/target/debug/blindtext}" "\$@"
+WRAPPER
+chmod +x "$lab/reader"
+cat >"$lab/drive-text.py" <<'PY'
+from importlib import import_module
+import os
+from pathlib import Path
+import shutil
+import sys
+
+sys.path.insert(0, os.environ["BLINDTEXT_SCRIPTS"])
+driver = import_module("drive-text")
+KEY_0 = 0x30
+
+
+# Press the key and wait for the voice, keeping what each reader has said when it leaves its place.
+def steps(fifo, _steps_file, _interval_ms):
+    copies = Path(os.environ["VOICE_COPIES"])
+    said = Path(os.environ["BLINDTEXT_REGISTRAR_DICHOS"])
+    driver.wait_until_ready(2500)
+    for press in range(int(os.environ["VOICE_PRESSES"])):
+        driver.with_reader(fifo, KEY_0)
+        driver.wait_until_ready(4500)
+        if said.exists():
+            shutil.move(said, copies / f"{press:02}.speech")
+    driver.with_reader(fifo, driver.KEY_Q)
+    driver.wait_until_ready(1400)
+
+
+driver.steps = steps
+raise SystemExit(driver.main())
+PY
+timeout -k 10s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector insert --binario "$lab/reader" \
+    --salida "$lab/live" >"$lab/live.log" 2>&1 || { tail -5 "$lab/live.log"; exit 1; }
+rm -rf -- "$home/BlindText"
+cat "$output"/*.speech | cut -f2- | tee "$output/said.txt"
+cat "$home/.config/blindtext/config.toml" 2>/dev/null || true
+# Without real voices, the one that is not whole is told, and eSpeak is still the voice.
+[ -n "${3:-}" ] || [ "$(grep -cxE 'A la voz Half le falta el idioma Nowhere de RHVoice\.|Voz eSpeak\.' "$output/said.txt")" -eq 3 ]

@@ -109,6 +109,7 @@ impl ReaderLoop {
     /// Crosses terminal insertions with keys already received.
     fn handle_input_and_terminal(&mut self) -> Result<(), Box<dyn Error>> {
         self.handle_input()?;
+        self.check_lock_lights()?;
         self.receive_terminal_output()
     }
 

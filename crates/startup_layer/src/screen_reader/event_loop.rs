@@ -50,6 +50,7 @@ mod initial_focus;
 mod input_entry;
 mod input_value;
 mod inverse_label;
+mod lock_keys;
 mod logical_level;
 mod minimized_window;
 mod navigation_target;

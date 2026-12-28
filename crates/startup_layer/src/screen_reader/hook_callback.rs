@@ -3,6 +3,7 @@
 //! The real reader prints nothing: it uses [`GanchoLector`], which only says "Lector activo". The
 //! diagnostic uses its own hook to print the lines and the report on closing.
 
+use std::borrow::Cow;
 use std::time::Instant;
 
 use concurrency::ReaderMarks;
@@ -95,6 +96,8 @@ pub trait Hook {
 /// there is one) and prints nothing.
 pub struct HookReader {
     pub greeting_state: super::Greeting,
+    /// What was said about the voice at startup, for the record of the tests.
+    pub about_voice: Option<String>,
 }
 
 impl Hook for HookReader {
@@ -113,15 +116,23 @@ impl Hook for HookReader {
     ) -> Outcome {
         // f08.002: if another reader has the keyboard monitor, instead of the greeting it announces
         // how to recover it; the rest of the message (silence, restart) is said by the same phrase.
+        let language = voice.language();
+        let usual = |announcement: ReaderAnnouncement| Cow::from(announcement.text(language));
         let phrase = match (keyboard_foreign, notice_speech, self.greeting_state) {
-            (true, _, _) => ReaderAnnouncement::KeyboardOccupied,
-            (false, Some(voice), _) => ReaderAnnouncement::MissingVoice(voice),
-            (false, None, super::Greeting::Normal) => ReaderAnnouncement::Active,
+            (true, _, _) => usual(ReaderAnnouncement::KeyboardOccupied),
+            (false, Some(missing), _) => missing.notice(language),
+            (false, None, super::Greeting::Normal) => usual(ReaderAnnouncement::Active),
+            (false, None, super::Greeting::VoiceChosen(chosen)) => {
+                messages::voices::chosen(&chosen, language).into()
+            }
             (false, None, super::Greeting::WithNoticeOfConfiguration) => {
-                ReaderAnnouncement::InvalidConfiguration
+                usual(ReaderAnnouncement::InvalidConfiguration)
             }
         };
-        voice.say(phrase.text(voice.language()))?;
+        voice.say(&phrase)?;
+        if let Cow::Owned(phrase) = phrase {
+            self.about_voice = Some(phrase);
+        }
         // f08.002: with the keyboard in another reader's hands, blindtext stays quiet: if it spoke,
         // the user would hear the same thing twice. The voice has already said the notice and
         // nothing else is queued.
@@ -139,6 +150,9 @@ impl Hook for HookReader {
             use std::io::Write as _;
             let mut sayings = Vec::new();
             let mut times = Vec::new();
+            if let Some(phrase) = &self.about_voice {
+                writeln!(sayings, "0\t{phrase}")?;
+            }
             let (now, now_ns) = (Instant::now(), ffi_linux::monotonic_micros() * 1_000);
             for declared_value in project_data.journal.sayings() {
                 writeln!(

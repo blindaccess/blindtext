@@ -7,7 +7,7 @@ mod inventory;
 mod linux {
     use application_layer::SpeechEngine;
     use domain::Priority;
-    use infrastructure_speech::piper_engine::{ModelsDaniela, Piper};
+    use infrastructure_speech::piper_engine::{ModelsDaniela, PartsModel, Piper};
     use std::collections::{BTreeMap, BTreeSet};
     use std::error::Error;
     use std::fs::{self, File, OpenOptions};
@@ -23,8 +23,10 @@ mod linux {
         ModelsDaniela {
             library,
             json: voice.join("es_AR-daniela-high.onnx.json"),
-            serializer: voice.join("transmision/es_AR-daniela-high.encoder.onnx"),
-            message_decoder: voice.join("transmision/es_AR-daniela-high.decoder.onnx"),
+            parts: PartsModel::Split {
+                encoder: voice.join("transmision/es_AR-daniela-high.encoder.onnx"),
+                decoder: voice.join("transmision/es_AR-daniela-high.decoder.onnx"),
+            },
             threads: 2,
             tone: domain::DanielaPitch::default(),
             speed: domain::DanielaSpeed::default(),

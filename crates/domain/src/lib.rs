@@ -105,7 +105,7 @@ pub use rules_context::{
 };
 
 mod keyboard_locks;
-pub use keyboard_locks::{KeyboardLockState, KeyboardLocks};
+pub use keyboard_locks::{KeyboardLockState, KeyboardLocks, LockKey};
 mod keyboard_coexistence;
 pub use keyboard_coexistence::{Occurrence, Reaction, ResponseToTheKeyboard, StateKeyboard};
 
@@ -161,6 +161,8 @@ pub use preferences::{
     TextFormattingKey, VoicePath,
 };
 
+mod voice_name;
+pub use voice_name::VoiceName;
 mod voice_settings;
 mod web_settings;
 pub use voice_settings::{ReaderVoice, VoiceKey, VoiceValue};

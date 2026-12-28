@@ -8,4 +8,4 @@ mod abi;
 #[cfg(target_os = "linux")]
 mod engine;
 #[cfg(target_os = "linux")]
-pub use engine::{EngineRhvoice, ErrorRhvoice};
+pub use engine::{EngineRhvoice, ErrorRhvoice, RequestRhvoice};

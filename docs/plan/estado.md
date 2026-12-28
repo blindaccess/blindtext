@@ -9,7 +9,9 @@ de lo que hace falta para el uso diario. No dice que no haya errores.
 - Firefox, Chromium, Thunderbird, LibreOffice Writer y VS Code, en los casos de
   [las pruebas con programas reales](../../scripts/acceptance/README.md).
 - GNOME, Plasma y Cinnamon con instalador. Xfce, Sway y Hyprland, solo el lector.
-- eSpeak NG, RHVoice con Mateo y la voz neuronal Daniela, que puede usar una placa Intel.
+- eSpeak NG, la voz neuronal Daniela, que puede usar una placa Intel, y cualquier voz de RHVoice o de Piper que se
+  deje en una carpeta. Insert+0 pasa de una a otra.
+- La pantalla de ingreso de GDM, SDDM, greetd y Linux Mint.
 
 ## Qué falta
 
@@ -20,11 +22,7 @@ de lo que hace falta para el uso diario. No dice que no haya errores.
 
 ## Lo próximo
 
-- Elegir la voz con una preferencia, en vez de tener una fija por motor:
-  - las voces y variantes de eSpeak NG, que son muchas;
-  - cualquier voz de RHVoice que esté instalada, y no solo Mateo;
-  - cualquier voz de Piper, también para leer de corrido.
-- Que instalar otra voz sea un solo paso.
+- Elegir también las voces y variantes de eSpeak NG, que son muchas.
 
 ## Cómo se revisó
 

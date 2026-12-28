@@ -1,0 +1,224 @@
+//! Looks for voices in folders made here, as somebody would leave them.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use miniz_oxide::deflate::compress_to_vec;
+
+use super::archive::checksum;
+use super::{Lack, VoiceShelf, VoiceSource, look_for_voices};
+
+const MATEO: &str = "name=Mateo\nlanguage=Spanish\ngender=male\n";
+const SPANISH: &str = "name=Spanish\ndata_only=true\n";
+
+// Write a file and the folders that it needs.
+fn write(folder: &Path, name: &str, contents: impl AsRef<[u8]>) {
+    let path = folder.join(name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+}
+
+// The card of a voice of Piper with these speakers.
+fn card(speakers: &[&str]) -> String {
+    let names: Vec<_> = (0..)
+        .zip(speakers)
+        .map(|(number, name)| format!("\"{name}\":{number}"))
+        .collect();
+    format!(
+        r#"{{"audio":{{"sample_rate":22050}},"espeak":{{"voice":"es"}},"num_symbols":256,
+        "num_speakers":{},"speaker_id_map":{{{}}},"phoneme_id_map":{{"_":[0],"^":[1],"$":[2]}}}}"#,
+        speakers.len().max(1),
+        names.join(",")
+    )
+}
+
+// Pack files as a zip does, every other one without deflating it.
+fn zip(files: &[(&str, &str)]) -> Vec<u8> {
+    let (mut packed, mut list) = (Vec::new(), Vec::new());
+    for (index, (name, contents)) in files.iter().enumerate() {
+        let deflated = index % 2 == 0 && !name.ends_with('/');
+        let body = if deflated {
+            compress_to_vec(contents.as_bytes(), 6)
+        } else {
+            contents.as_bytes().to_vec()
+        };
+        let place = u32::try_from(packed.len()).unwrap();
+        let mut common = vec![20, 0, 0, 0, if deflated { 8 } else { 0 }, 0, 0, 0, 0, 0];
+        common.extend(checksum(contents.as_bytes()).to_le_bytes());
+        for length in [body.len(), contents.len()] {
+            common.extend(u32::try_from(length).unwrap().to_le_bytes());
+        }
+        common.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
+        common.extend([0, 0]);
+        packed.extend(b"PK\x03\x04".iter().chain(&common).chain(name.as_bytes()));
+        packed.extend(body);
+        list.extend(b"PK\x01\x02\x14\x00".iter().chain(&common).chain(&[0; 10]));
+        list.extend(place.to_le_bytes().iter().chain(name.as_bytes()));
+    }
+    let count = u16::try_from(files.len()).unwrap().to_le_bytes();
+    let place = u32::try_from(packed.len()).unwrap().to_le_bytes();
+    let length = u32::try_from(list.len()).unwrap().to_le_bytes();
+    let end = [
+        b"PK\x05\x06\0\0\0\0".as_slice(),
+        &count,
+        &count,
+        &length,
+        &place,
+        &[0, 0],
+    ];
+    [packed, list, end.concat()].concat()
+}
+
+// Each voice by its name, and what it lacks if it is not whole.
+fn told(shelf: &VoiceShelf) -> Vec<(&str, Option<&Lack>)> {
+    let voices = shelf.voices().iter();
+    voices
+        .map(|voice| (voice.name.as_str(), voice.source.as_ref().err()))
+        .collect()
+}
+
+// The two files of Piper as they are downloaded, loose or in a folder, with one voice per speaker.
+#[test]
+fn piper_voices_are_taken_as_downloaded() {
+    let folder = tempfile::tempdir().unwrap();
+    write(folder.path(), "es_ES-davefx-medium.onnx", "x");
+    write(folder.path(), "es_ES-davefx-medium.onnx.json", card(&[]));
+    write(folder.path(), "nueva/es_ES-sharvard-medium.onnx", "x");
+    write(
+        folder.path(),
+        "nueva/es_ES-sharvard-medium.onnx.json",
+        card(&["M", "F"]),
+    );
+    write(
+        folder.path(),
+        "es_AR-daniela-high/es_AR-daniela-high.onnx.json",
+        card(&[]),
+    );
+    for part in ["encoder", "decoder"] {
+        let name = format!("es_AR-daniela-high/transmision/es_AR-daniela-high.{part}.onnx");
+        write(folder.path(), &name, "x");
+    }
+    let shelf = look_for_voices(&[folder.path().to_owned()], None);
+    let expected = ["daniela", "davefx", "sharvard F", "sharvard M"].map(|name| (name, None));
+    assert_eq!(told(&shelf), expected);
+    let source = |name: &str| shelf.voice(name).unwrap().source.clone().unwrap();
+    assert!(matches!(
+        source("SHARVARD f"),
+        VoiceSource::Piper { speaker: 1, .. }
+    ));
+    assert!(matches!(source("daniela"), VoiceSource::PiperSplit { .. }));
+}
+
+// What is missing is told by its name, and one voice that fails does not hide the others.
+#[test]
+fn an_incomplete_voice_says_what_it_lacks() {
+    let folder = tempfile::tempdir().unwrap();
+    write(folder.path(), "es_ES-uno-medium.onnx", "x");
+    write(folder.path(), "es_ES-dos-medium.onnx.json", card(&[]));
+    write(folder.path(), "es_ES-tres-medium.onnx", "x");
+    write(folder.path(), "es_ES-tres-medium.onnx.json", "{}");
+    write(folder.path(), "mateo/voice.info", MATEO);
+    write(folder.path(), "roto.zip", "PK");
+    write(folder.path(), ".bajando.onnx", "x");
+    let shelf = look_for_voices(&[folder.path().to_owned()], None);
+    let file = |name: &str| Lack::File(name.to_owned());
+    assert_eq!(
+        told(&shelf),
+        [
+            ("dos", Some(&file("es_ES-dos-medium.onnx"))),
+            ("Mateo", Some(&Lack::Language("Spanish".to_owned()))),
+            ("roto", Some(&Lack::Damaged)),
+            ("tres", Some(&Lack::Unsupported)),
+            ("uno", Some(&file("es_ES-uno-medium.onnx.json"))),
+        ]
+    );
+}
+
+// The zips of RHVoice are unpacked once, and its language may be in another one or installed.
+#[test]
+fn rhvoice_zips_are_unpacked() {
+    let folder = tempfile::tempdir().unwrap();
+    let system = tempfile::tempdir().unwrap();
+    let voice = zip(&[
+        ("voice.info", MATEO),
+        ("16000/", ""),
+        ("16000/voice.data", "abc"),
+    ]);
+    write(folder.path(), "Mateo-v4.zip", &voice);
+    let language = zip(&[("./language.info", SPANISH), ("Leeme/ES.txt", "texto")]);
+    write(system.path(), "languages/Spanish/language.info", SPANISH);
+    let shelf = look_for_voices(&[folder.path().to_owned()], Some(system.path()));
+    assert_eq!(told(&shelf), [("Mateo", None)]);
+    assert_eq!(shelf.rhvoice().resources, [folder.path().join("Mateo-v4")]);
+    let data = folder.path().join("Mateo-v4/16000/voice.data");
+    assert_eq!(fs::read_to_string(&data).unwrap(), "abc");
+
+    fs::write(&data, "igual").unwrap();
+    write(folder.path(), "Spanish.ZIP", &language);
+    let shelf = look_for_voices(&[folder.path().to_owned()], None);
+    assert_eq!(told(&shelf), [("Mateo", None)]);
+    assert_eq!(
+        shelf.rhvoice().resources,
+        ["Spanish", "Mateo-v4"].map(|name| folder.path().join(name))
+    );
+    assert_eq!(fs::read_to_string(&data).unwrap(), "igual");
+}
+
+// A voice that is already installed is not given twice.
+#[test]
+fn an_installed_voice_is_not_repeated() {
+    let folder = tempfile::tempdir().unwrap();
+    let system = tempfile::tempdir().unwrap();
+    for root in [folder.path(), system.path()] {
+        write(root, "languages/Spanish/language.info", SPANISH);
+        write(root, "voices/Mateo/voice.info", MATEO);
+    }
+    let shelf = look_for_voices(&[folder.path().to_owned()], Some(system.path()));
+    assert_eq!(told(&shelf), [("Mateo", None)]);
+    assert_eq!(shelf.rhvoice().resources, Vec::<PathBuf>::new());
+}
+
+// Two files of the same voice keep their whole names, because the short one would be of both.
+#[test]
+fn two_qualities_of_a_voice_have_different_names() {
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["es_MX-ald-medium", "es_MX-ald-low"] {
+        write(folder.path(), &format!("{name}.onnx"), "x");
+        write(folder.path(), &format!("{name}.onnx.json"), card(&[]));
+    }
+    let shelf = look_for_voices(&[folder.path().to_owned()], None);
+    assert_eq!(
+        told(&shelf),
+        [("es_MX-ald-low", None), ("es_MX-ald-medium", None)]
+    );
+}
+
+// A zip never writes outside its folder, and one that is cut or changed leaves nothing behind.
+#[test]
+fn a_bad_zip_leaves_nothing() {
+    let good = zip(&[("voice.info", MATEO), ("dato", "abcdef")]);
+    let mut changed = good.clone();
+    let place = good
+        .windows(6)
+        .position(|bytes| bytes == b"abcdef")
+        .unwrap();
+    changed[place] = b'z';
+    let mut bad = vec![
+        changed,
+        zip(&[("../fuera", "x")]),
+        zip(&[("/tmp/fuera", "x")]),
+        zip(&[("a", "x"), ("a", "y")]),
+    ];
+    bad.extend(
+        (0..good.len())
+            .step_by(7)
+            .map(|length| good[..length].to_vec()),
+    );
+    for contents in bad {
+        let folder = tempfile::tempdir().unwrap();
+        write(folder.path(), "voz.zip", contents);
+        let shelf = look_for_voices(&[folder.path().to_owned()], None);
+        assert_eq!(told(&shelf), [("voz", Some(&Lack::Damaged))]);
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+}

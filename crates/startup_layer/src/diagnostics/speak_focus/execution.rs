@@ -5,7 +5,7 @@
 //! marks, the counts, the audio report and the bus deregistration.
 
 use domain::ReaderVoice;
-use messages::screen_reader::{MissingVoice, ReaderAnnouncement};
+use messages::screen_reader::MissingVoice;
 use messages::speak_focus::{TYPE_AFFINITY, TYPE_NOTICE_TIME_REAL, TYPE_READY};
 
 use super::audio_report::ReportAudio;
@@ -35,15 +35,15 @@ impl Hook for HookDiagnostic<'_> {
         if let Some(notice) = notice_speech {
             eprintln!(
                 "{}",
-                ReaderAnnouncement::MissingVoice(notice)
-                    .text(messages::language::SessionLanguage::Spanish)
+                notice.notice(messages::language::SessionLanguage::Spanish)
             );
         }
-        let engine = infrastructure_config::name_speech(if notice_speech.is_some() {
+        let voice = if notice_speech.is_some() {
             ReaderVoice::Espeak
         } else {
             self.options.configuration().speech_effective()
-        });
+        };
+        let engine = infrastructure_config::name_speech(&voice);
         self.output_result
             .text_line("motor_voz", &[("nombre", engine.into())])?;
         print_policy(&mut self.output_result, policy)?;

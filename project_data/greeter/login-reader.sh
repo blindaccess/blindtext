@@ -1,7 +1,7 @@
 #!/bin/sh
-# Speak on a greetd or SDDM login screen for as long as its greeter runs.
+# Speak on a LightDM, greetd or SDDM login screen for as long as its greeter runs.
 #
-# Usage: login-reader.sh COMMAND [ARGUMENT...]   run a greetd greeter with speech
+# Usage: login-reader.sh COMMAND [ARGUMENT...]   run a greeter with speech
 #        login-reader.sh --watch-sddm            follow each SDDM greeter
 set -u
 directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
@@ -11,6 +11,9 @@ child_pid=
 # Seconds that a reader has to end by itself, and those of the process that waits for it.
 READER_GRACE=3
 WRAPPER_GRACE=5
+
+# The reader does not ask for the keys of a desktop on a login screen.
+export XDG_SESSION_CLASS=greeter
 
 # Use the greeter account's own bus, where its audio server also runs.
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ]; then

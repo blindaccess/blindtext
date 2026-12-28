@@ -33,9 +33,8 @@ impl ConfigurationPiper {
         let Some(destination) = destination.get_mut(..necessary_items) else {
             return Err(ErrorEncodingPiper::DestinationInsufficient { necessary_items });
         };
-        let message_body = phonemes
-            .chars()
-            .filter_map(|symbol| self.sound(symbol))
+        let message_body = self
+            .sounds(phonemes)
             .flat_map(|ids| ids.iter().copied().chain([PADDING_PIPER]));
         let ids = [START_PIPER, PADDING_PIPER]
             .into_iter()
@@ -53,7 +52,7 @@ impl ConfigurationPiper {
     /// Rejects sequences without any model symbol or with a length that cannot be represented.
     pub fn amount_ids(&self, phonemes: &str) -> Result<usize, ErrorEncodingPiper> {
         let mut total = 0_usize;
-        for ids in phonemes.chars().filter_map(|symbol| self.sound(symbol)) {
+        for ids in self.sounds(phonemes) {
             total = total
                 .checked_add(ids.len() + 1)
                 .ok_or(ErrorEncodingPiper::LengthOutsideOfRange)?;
@@ -66,9 +65,28 @@ impl ConfigurationPiper {
             .ok_or(ErrorEncodingPiper::LengthOutsideOfRange)
     }
 
-    // The identifiers of a sound. The marks of the sequence are not sounds.
-    fn sound(&self, symbol: char) -> Option<&[i64]> {
-        self.ids(symbol)
-            .filter(|_| !matches!(symbol, '^' | '$' | '_'))
+    // The identifiers of each sound. What the voice does not know is skipped, as Piper does.
+    fn sounds<'a>(&'a self, phonemes: &'a str) -> impl Iterator<Item = &'a [i64]> {
+        let mut rest = phonemes;
+        let symbols = std::iter::from_fn(move || {
+            let (symbol, following) = rest.split_at(self.length_of_symbol(rest)?);
+            rest = following;
+            Some(symbol)
+        });
+        // the marks of the sequence are not sounds
+        symbols
+            .filter(|symbol| !matches!(*symbol, "^" | "$" | "_"))
+            .filter_map(|symbol| self.ids(symbol))
+    }
+
+    // The bytes of the first symbol: the longest cluster that starts here, or one scalar.
+    fn length_of_symbol(&self, phonemes: &str) -> Option<usize> {
+        let cluster = self
+            .clusters
+            .iter()
+            .find(|cluster| phonemes.starts_with(*cluster));
+        cluster
+            .map(String::len)
+            .or_else(|| phonemes.chars().next().map(char::len_utf8))
     }
 }

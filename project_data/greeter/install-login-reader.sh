@@ -1,5 +1,5 @@
 #!/bin/sh
-# Enable or disable BlindText on greetd and SDDM login screens.
+# Enable or disable BlindText on the login screens of LightDM, greetd and SDDM.
 #
 # Usage: install-login-reader.sh enable [READER_BINARY] | disable
 set -eu
@@ -12,10 +12,12 @@ unit=/etc/systemd/user/blindtext-login.service
 wanted=/etc/systemd/user/default.target.wants/blindtext-login.service
 theme=/usr/share/sddm/themes/blindtext
 settings=/etc/sddm.conf.d/90-blindtext.conf
+lightdm_settings=/etc/lightdm/lightdm.conf.d/90-blindtext.conf
 # Every file that this installer may create, the settings that use the others first.
 sddm_files="$settings $wanted $unit $theme/Main.qml $theme/metadata.desktop $theme/theme.conf"
+lightdm_files="$lightdm_settings $runtime/lightdm-greeter.sh"
 reader_files="$runtime/login-reader.sh $runtime/blindtext"
-files="$sddm_files $reader_files"
+files="$sddm_files $lightdm_files $reader_files"
 # The list of the ones that it did create.
 list=$runtime/installed-files
 
@@ -94,16 +96,18 @@ rollback() {
   exit "$status"
 }
 
-# Install the reader, then point SDDM at the accessible form when present.
+# Install the reader, then point SDDM at the accessible form and LightDM at the reader, if they are there.
 enable_reader() {
   binary=${1:-$directory/../blindtext-generico}
   for source in "$binary" "$directory/login-reader.sh" "$directory/blindtext-login.service" \
     "$directory/sddm.conf" "$directory/sddm-theme/Main.qml" \
-    "$directory/sddm-theme/metadata.desktop" "$directory/sddm-theme/theme.conf"; do
+    "$directory/sddm-theme/metadata.desktop" "$directory/sddm-theme/theme.conf" \
+    "$directory/lightdm-greeter.sh" "$directory/lightdm.conf"; do
     [ -f "$source" ] || { echo "Missing file: $source" >&2; return 1; }
   done
   planned=$reader_files
-  [ ! -d "$root/usr/share/sddm" ] || planned=$files
+  [ ! -d "$root/etc/lightdm" ] || planned="$lightdm_files $planned"
+  [ ! -d "$root/usr/share/sddm" ] || planned="$sddm_files $planned"
   installed=$(installed_files)
   for file in $planned; do
     if is_there "$root$file" && ! is_listed "$file" "$installed"; then
@@ -125,6 +129,12 @@ enable_reader() {
     ln -sfn "$unit" "$root$wanted"
     install -m 644 "$directory/sddm.conf" "$root$settings"
     echo "SDDM will speak on its next login screen."
+  fi
+  if [ -d "$root/etc/lightdm" ]; then
+    install -m 755 "$directory/lightdm-greeter.sh" "$root$runtime/lightdm-greeter.sh"
+    install -d -m 755 "$root$(dirname -- "$lightdm_settings")"
+    install -m 644 "$directory/lightdm.conf" "$root$lightdm_settings"
+    echo "LightDM will speak on its next login screen."
   fi
   # what a previous version installed is still of this installer
   # shellcheck disable=SC2086 # one line for each file

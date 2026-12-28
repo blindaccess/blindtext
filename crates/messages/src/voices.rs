@@ -1,0 +1,109 @@
+//! What is said about the voices that the user adds.
+
+use domain::{ReaderVoice, VoiceName};
+
+use crate::language::SessionLanguage;
+
+/// What a voice lacks to be used.
+#[derive(Clone, Copy, Debug)]
+pub enum VoiceLack<'a> {
+    File(&'a str),
+    Language(&'a str),
+    Damaged,
+    Unsupported,
+}
+
+/// Said by a voice as soon as it is chosen.
+#[must_use]
+pub fn chosen(voice: &ReaderVoice, language: SessionLanguage) -> String {
+    let name = match voice {
+        ReaderVoice::Espeak => "eSpeak",
+        ReaderVoice::Daniela => "Daniela",
+        ReaderVoice::Mixed => language.text("mixta", "mixed"),
+        ReaderVoice::Rhvoice => "RHVoice",
+        ReaderVoice::Installed(name) => name.as_text(),
+    };
+    format!("{} {name}.", language.text("Voz", "Voice"))
+}
+
+/// Said at startup when the chosen voice could not be loaded.
+#[must_use]
+pub fn unavailable(name: &VoiceName, language: SessionLanguage) -> String {
+    let name = name.as_text();
+    match language {
+        SessionLanguage::Spanish => {
+            format!("Lector activo. La voz {name} no se pudo cargar. El lector habla con eSpeak.")
+        }
+        SessionLanguage::English => {
+            format!("Screen reader active. The voice {name} could not be loaded. Using eSpeak.")
+        }
+    }
+}
+
+/// Why a voice of the folder cannot be chosen.
+#[must_use]
+pub fn incomplete(name: &str, lack: VoiceLack<'_>, language: SessionLanguage) -> String {
+    match (language, lack) {
+        (SessionLanguage::Spanish, VoiceLack::File(file)) => {
+            format!("A la voz {name} le falta el archivo {file}.")
+        }
+        (SessionLanguage::Spanish, VoiceLack::Language(spoken)) => {
+            format!("A la voz {name} le falta el idioma {spoken} de RHVoice.")
+        }
+        (SessionLanguage::Spanish, VoiceLack::Damaged) => {
+            format!("El archivo de la voz {name} está incompleto o dañado. Bajalo otra vez.")
+        }
+        (SessionLanguage::Spanish, VoiceLack::Unsupported) => {
+            format!("La voz {name} es de un tipo que el lector no conoce.")
+        }
+        (SessionLanguage::English, VoiceLack::File(file)) => {
+            format!("The voice {name} lacks the file {file}.")
+        }
+        (SessionLanguage::English, VoiceLack::Language(spoken)) => {
+            format!("The voice {name} lacks the RHVoice language {spoken}.")
+        }
+        (SessionLanguage::English, VoiceLack::Damaged) => {
+            format!("The file of the voice {name} is incomplete or damaged. Download it again.")
+        }
+        (SessionLanguage::English, VoiceLack::Unsupported) => {
+            format!("The voice {name} is of a kind that the reader does not know.")
+        }
+    }
+}
+
+/// Said when there is nothing to change to.
+#[must_use]
+pub const fn no_other(language: SessionLanguage) -> &'static str {
+    language.text(
+        "No hay otra voz. Para agregar una, dejá su archivo en la carpeta BlindText de tu carpeta personal.",
+        "There is no other voice. To add one, leave its file in the BlindText folder of your home folder.",
+    )
+}
+
+/// Said when the preferences file did not accept the voice.
+#[must_use]
+pub const fn not_saved(language: SessionLanguage) -> &'static str {
+    language.text(
+        "No pude guardar la voz elegida.",
+        "The chosen voice could not be saved.",
+    )
+}
+
+/// The answer to a name that no voice has, with the names that there are.
+#[must_use]
+pub fn unknown(name: &str, others: &[&str], language: SessionLanguage) -> String {
+    let others = others.join(", ");
+    match language {
+        SessionLanguage::Spanish => format!("No hay una voz {name}. Las que hay son: {others}."),
+        SessionLanguage::English => format!("There is no voice {name}. The voices are: {others}."),
+    }
+}
+
+/// How the rule of the preference names the voices of the folder.
+#[must_use]
+pub const fn name_of_another(language: SessionLanguage) -> &'static str {
+    language.text(
+        "el nombre de una voz de tu carpeta BlindText",
+        "the name of a voice in your BlindText folder",
+    )
+}

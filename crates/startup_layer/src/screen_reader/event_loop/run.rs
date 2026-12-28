@@ -44,7 +44,8 @@ impl ReaderLoop {
     ) -> Result<Option<SessionEnd>, Box<dyn Error>> {
         let end = session
             .receive()?
-            .or_else(|| self.should_stop(upper_bound).then_some(SessionEnd::Stop));
+            .or_else(|| self.should_stop(upper_bound).then_some(SessionEnd::Stop))
+            .or_else(|| self.commands.voice.saved.then_some(SessionEnd::VoiceChosen));
         if end.is_some() {
             return Ok(end);
         }

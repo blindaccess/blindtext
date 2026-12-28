@@ -19,6 +19,8 @@ pub enum AcceptedValues {
     ValueRange { minimum: u64, greatest: u64 },
     /// One of these names.
     Names(&'static [&'static str]),
+    /// One of these names, or the one of a voice that the user added.
+    NamesOrVoice(&'static [&'static str]),
 }
 
 /// The given value does not work for the key.
@@ -369,6 +371,7 @@ mod test_suite {
     fn voice_settings_round_trip() {
         for value in [
             VoiceValue::Engine(domain::ReaderVoice::Mixed),
+            VoiceValue::Engine(crate::speech_per_name("sharvard F").unwrap()),
             VoiceValue::Rate(domain::SpeechRate::default()),
             VoiceValue::DanielaDevice(domain::InferenceDevice::OpenVinoGraphics),
             VoiceValue::OutputAwake(domain::PolicyOutputAwake::PluggedIn),
@@ -380,7 +383,7 @@ mod test_suite {
                 value_from_toml(keycode, &Item::Value(value_to_toml(value))),
                 Ok(value)
             );
-            assert_eq!(value_from_text(keycode, "x"), Err(ValueInvalid(keycode)));
+            assert_eq!(value_from_text(keycode, ""), Err(ValueInvalid(keycode)));
         }
         assert_eq!(
             key_by_name("voz"),

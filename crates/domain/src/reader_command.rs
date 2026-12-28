@@ -274,7 +274,7 @@ pub enum ReaderCommand {
     /// corresponde a f32.102; nombre heredado: `cycleSynthesizerHandler`.
     ChangeOfEngineOfSpeech,
     /// corresponde a f32.103; nombre heredado: `cycleVoiceSetHandler`.
-    ChangeOfSetOfVoices,
+    ChangeOfVoice,
     /// corresponde a f32.104; nombre heredado: `toggleSilenceSpeechHandler`.
     SilenceTheSpeech,
     /// corresponde a f32.105; nombre heredado: `decreaseSpeechRateHandler`.

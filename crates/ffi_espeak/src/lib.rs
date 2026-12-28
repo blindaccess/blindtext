@@ -11,7 +11,7 @@
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{
-    ClauseEspeak, EngineEspeak, ErrorEspeak, InitialVoice, ParametersCurrentEspeak,
+    ClauseEspeak, EngineEspeak, ErrorEspeak, InitialVoice, LabelEspeak, ParametersCurrentEspeak,
     PreparationEspeak, ResultSynthesis, SettingEspeak, query_parameters,
     query_parameters_preparation, separates_clauses,
 };

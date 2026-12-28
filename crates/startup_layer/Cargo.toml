@@ -23,6 +23,7 @@ infrastructure_atspi = { path = "../infrastructure_atspi" }
 infrastructure_audio = { path = "../infrastructure_audio" }
 infrastructure_system = { path = "../infrastructure_system" }
 infrastructure_config = { path = "../infrastructure_config" }
+infrastructure_speech = { path = "../infrastructure_speech" }
 application_layer = { path = "../application_layer" }
 domain = { path = "../domain" }
 messages = { path = "../messages" }
@@ -38,7 +39,6 @@ ffi_linux = { path = "../ffi_linux", features = ["medicion_asignaciones"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 unicode-normalization = "0.1.25"
 infrastructure_input = { path = "../infrastructure_input" }
-infrastructure_speech = { path = "../infrastructure_speech" }
 infrastructure_wayland = { path = "../infrastructure_wayland" }
 ffi_espeak = { path = "../ffi_espeak" }
 ffi_pipewire = { path = "../ffi_pipewire" }

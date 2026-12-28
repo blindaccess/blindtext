@@ -2,70 +2,42 @@
 
 [Español](voces.md)
 
-BlindText speaks with three free engines. Choose one with `blindtext config set voice NAME`, and then
-`systemctl --user restart blindtext`. If a voice cannot be loaded, the reader says so and goes on with eSpeak.
+**To add a voice, leave its file in the `BlindText` folder of your home folder and press Insert+0.** There is
+nothing to unpack or install, and no need of the terminal.
 
-- `espeak`: [eSpeak NG](https://github.com/espeak-ng/espeak-ng). It answers first, and nothing else has to be
-  installed.
-- `rhvoice`: Mateo, of [RHVoice](https://github.com/RHVoice/RHVoice). It sounds more natural and is light.
-- `daniela`: Daniela, a neural voice of [Piper](https://github.com/OHF-Voice/piper1-gpl). It runs on
-  [ONNX Runtime](https://github.com/microsoft/onnxruntime), on the processor or on an Intel card.
-- `mixed`: eSpeak to navigate and Daniela to read aloud.
+- Insert+0 goes to the next voice, and that voice says its name. After the last one comes eSpeak again.
+- If a voice lacks something, the reader says what, and goes on with the one that you had.
+- If a voice cannot be loaded, the reader says so and speaks with eSpeak.
 
-## Installing Mateo
+## Which ones can be used
 
-In the folder of the unpacked package, on Debian, Ubuntu or Linux Mint:
+- **eSpeak NG**: it is already there. It answers first.
+- **[RHVoice](https://rhvoice.org/languages/)**: it sounds more natural and is light, also on old computers. Each
+  voice is one `.zip` file. Spanish comes with BlindText; for another language, download its `.zip` too.
+  [Mateo](https://github.com/RHVoice/mateo-spa/releases) is the voice in Latin American Spanish.
+- **[Piper](https://huggingface.co/rhasspy/piper-voices)**: neural voices, which need a newer computer. Each voice
+  is two files, `NAME.onnx` and `NAME.onnx.json`. The ones of `medium` and `high` quality work. The `low`
+  ones were not tried, and the `x_low` ones do not work. If a voice has several speakers, each one is a voice.
+- **Daniela**: she has a package of her own, which measures if your processor is enough and can use an Intel card.
+  The steps are in [the guide of Daniela](instalar-daniela.md), in Spanish.
+
+These were tried with the reader: Mateo, `es_ES-davefx-medium`, `es_ES-sharvard-medium` and `es_MX-ald-medium`.
+
+## Choosing from the terminal
 
 ```bash
-sudo apt install build-essential git pkg-config scons
+blindtext config set voice Mateo
 ```
 
 ```bash
-./instalar-mateo.sh
+systemctl --user restart blindtext
 ```
 
-It downloads and builds RHVoice in your account. On an old computer it takes some ten minutes.
+The name is the one that the voice says when it is chosen. There are also `espeak`, `rhvoice`, `daniela` and
+`mixta`, which navigates with eSpeak and reads aloud with Daniela.
 
-## Installing Daniela
-
-She has a package of her own, which measures if your processor is enough before installing her. The steps are in
-[the guide of Daniela](instalar-daniela.md), in Spanish.
-
-## Another voice of Piper
-
-**Today another voice can only be used to navigate**, together with Daniela, who still reads aloud. Daniela has
-to be installed. It was measured with `es_MX-ald-medium`.
-
-1. Choose one in the [catalogue of Piper](https://huggingface.co/rhasspy/piper-voices). One of `medium` quality is
-   best: the `low` ones have another audio rate and the reader does not take them. Read its licence in the file
-   `MODEL_CARD`.
-2. Download its two files, `NAME.onnx` and `NAME.onnx.json`.
-3. Split it in two, so that it starts to speak without waiting for the whole phrase. The program is
-   `split_voice_for_streaming.py`, of Piper, and it needs the Python environment that the
-   [guide of Daniela](instalar-daniela.md#preparación-para-transmisión) explains:
-
-   ```sh
-   /path/to/environment/bin/python split_voice_for_streaming.py NAME.onnx
-   ```
-
-4. Place the files like this, with the same name in the folder and in the files:
-
-   ```text
-   NAME/NAME.onnx.json
-   NAME/transmision/NAME.encoder.onnx
-   NAME/transmision/NAME.decoder.onnx
-   ```
-
-5. Try it. They have to be regular files, not links:
-
-   ```sh
-   blindtext lector --voz mixta --navigation-voice /path/to/NAME
-   ```
-
-## Another voice of RHVoice
-
-**It cannot be chosen yet:** the reader asks for Mateo by name. The other voices are in the
-[catalogue of RHVoice](https://rhvoice.org/languages/). Choosing them is pending.
+With `mixta` another Piper voice can navigate in the place of eSpeak. That still needs a voice split in two:
+`blindtext lector --voz mixta --navigation-voice /path/to/NAME`.
 
 ## Licences
 
@@ -85,5 +57,5 @@ This is what each project says. It is not legal advice.
 - **Another voice of Piper**: read its `MODEL_CARD`, and also which voice it came from. Piper has a
   [licensing guide](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md) and a
   [list of voices without that limit](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md). In Spanish
-  there are `es_ES-davefx-medium`, `es_ES-carlfm-medium` and `es_ES-sharvard-medium`. BlindText has not been tried with them
-  yet. `es_MX-ald-medium` is not in that list, because Piper does not know whether its speaker agreed.
+  there are `es_ES-davefx-medium`, `es_ES-carlfm-medium` and `es_ES-sharvard-medium`.
+  `es_MX-ald-medium` is not in that list, because Piper does not know whether its speaker agreed.

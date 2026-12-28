@@ -26,6 +26,7 @@ pub mod selection_text;
 pub mod settings;
 pub mod speak_focus;
 pub mod system_report;
+pub mod voices;
 pub mod web;
 pub mod window_title;
 pub use keyboard_help::{

@@ -13,7 +13,8 @@ que todo vuelve.
 - `blindtext-generico`: el mismo binario para `x86-64` básico, para procesadores sin AVX2.
 - `blindtext.service`: la unidad de `systemd --user` del repositorio (`project_data/systemd/`).
 - `instalar.sh` y `desinstalar.sh`: los guiones para el usuario (`project_data/debian/`).
-- `instalar-mateo.sh`: instala la voz opcional Mateo con RHVoice.
+- `voices/`: las bibliotecas de RHVoice y de ONNX Runtime, el español de RHVoice y sus licencias. Las arma
+  `scripts/prepare-voice-libraries.sh`.
 - `LEEME.txt`: qué hacer, los atajos, cómo volver a Orca y `blindtext config`.
 
 El binario enlaza solo `libc` y `libgcc_s` (`ldd`). Todo lo demás lo abre en tiempo de ejecución:
@@ -63,60 +64,12 @@ En un escritorio GNOME normal ya están todos; en la VM no faltaba ninguno.
 punta a punta completa con `BLINDTEXT_PREFIJO_ATSPI=/usr`, es decir con el at-spi 2.56.2 del
 sistema, y dio las mismas 17 frases. Por eso el paquete depende de `at-spi2-core` y nada más.
 
-## Mateo con RHVoice
+## Las voces
 
-Mateo es la voz en español latinoamericano del [catálogo oficial de RHVoice](https://rhvoice.org/es-voices/).
-El [módulo de español](https://github.com/RHVoice/spanish-bin) contempla las variantes peninsular y
-latinoamericana. El catálogo español publica Mateo.
-
-El paquete `librhvoice5` de Debian 13 incluye la biblioteca y está en `non-free`. Trixie
-publica la versión 1.14.0-2. Los paquetes de esa versión no incluyen el módulo de español ni
-Mateo. Para instalar ambos juntos, usá el motor y los datos de la misma revisión de RHVoice.
-[Paquetes de Debian 13](https://packages.debian.org/trixie/librhvoice5) ·
-[Fuentes y datos de RHVoice 1.18.5](https://github.com/RHVoice/RHVoice/tree/1.18.5).
-
-La API C del motor declara LGPL-2.1-or-later. El módulo de español publica LGPL-2.1. El
-repositorio de Mateo declara Unlicense y sus notas de uso permiten usar la base en lectores
-de pantalla. [API de RHVoice](https://github.com/RHVoice/RHVoice/blob/1.18.5/src/include/RHVoice.h) ·
-[Licencia del módulo español](https://github.com/RHVoice/spanish-bin/blob/deea5fde8453b05486436f30d9647a3e42682dda/LICENSE) ·
-[Mateo y notas de uso](https://github.com/RHVoice/mateo-spa/tree/b1b650da4dc93ffac894d03c4b3a20a043dc7f4c).
-
-Después de instalar BlindText, corré estos comandos en la carpeta que descomprimiste:
-
-```sh
-sudo apt install build-essential git pkg-config scons
-./instalar-mateo.sh
-```
-
-El guion verifica la revisión de RHVoice 1.18.5, que fija las revisiones del módulo de español
-y de Mateo. Construye el motor en un directorio temporal, instala en
-`~/.local/opt/blindtext-rhvoice-1.18.5` y guarda la configuración del servicio para cargar
-los datos y la biblioteca de ese prefijo. Selecciona Mateo y reinicia el lector si está activo.
-Cuando Mateo o RHVoice no cargan, BlindText avisa y sigue hablando con eSpeak.
-
-Para preparar RHVoice manualmente con un prefijo propio:
-
-```sh
-git clone --depth 1 --branch 1.18.5 https://github.com/RHVoice/RHVoice.git rhvoice-mateo
-cd rhvoice-mateo
-git submodule update --init --depth 1 external/libs/boost src/third-party/cldr \
-  data/languages/Spanish data/voices/Mateo
-scons -j2 prefix="$HOME/.local/opt/rhvoice-mateo" languages=spanish audio_libs=none install
-```
-
-Seleccioná Mateo con `blindtext config poner voz rhvoice`. Para probar el lector desde una
-terminal con ese prefijo privado, usá:
-
-```sh
-prefijo="$HOME/.local/opt/rhvoice-mateo"
-BLINDTEXT_RHVOICE_DATOS="$prefijo/share/RHVoice" \
-  LD_LIBRARY_PATH="$prefijo/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" blindtext
-```
-
-Para el servicio de usuario, configurá los mismos dos valores en la sección `[Service]` de
-un archivo adicional de `blindtext.service`, con rutas absolutas. Reiniciá el lector para
-aplicar la selección. Si Mateo o la biblioteca no están disponibles, BlindText anuncia
-el respaldo y sigue hablando con eSpeak.
+El instalador deja las bibliotecas en `~/.local/lib/blindtext`, el español de RHVoice en
+`~/.local/share/blindtext/voces` y crea la carpeta `~/BlindText` para las voces que baje cada uno. Cómo se
+agregan está en [las voces de BlindText](voces.md), y por qué se hizo así, en la
+[decisión 0135](../decisiones/0135-voices-from-a-folder.md).
 
 ## Qué hace `instalar.sh`
 

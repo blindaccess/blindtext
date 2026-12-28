@@ -37,6 +37,7 @@ mod size_position;
 mod speech_pause;
 mod status_bar;
 mod system_info;
+pub(super) mod voice_choice;
 mod where_detailed;
 mod window_title;
 
@@ -80,6 +81,10 @@ pub(super) struct CommandState {
     pub cause: u32,
     /// closing the reader with its shortcut was requested (f11.017).
     pub exit_request: Option<Instant>,
+    /// Caps Lock and Num Lock, to say when they change.
+    pub lock_keys: super::lock_keys::LockKeys,
+    /// The voice that speaks and the one that the key goes over.
+    pub voice: voice_choice::VoiceChoice,
     /// resolves the shortcuts for each key; if they could not be assembled, there are no shortcuts.
     pub shortcuts: Option<infrastructure_wayland::ProcessorShortcuts<'static>>,
 }
@@ -116,6 +121,8 @@ impl CommandState {
             continuation: TextFixed::new_item(),
             cause: 0,
             exit_request: None,
+            lock_keys: super::lock_keys::LockKeys::default(),
+            voice: voice_choice::VoiceChoice::default(),
             shortcuts: super::shortcuts::processor_for(domain::ReaderKey::Insert).ok(),
         }
     }
@@ -196,6 +203,7 @@ impl ReaderLoop {
             ReaderCommand::WhereIAmBasic => self.say_where_i_am_pressed(),
             ReaderCommand::ReadAttributesOfCharacter => self.request_attributes_character(),
             ReaderCommand::ExitOfReader => self.close_per_shortcut(),
+            ReaderCommand::ChangeOfVoice => self.choose_next_voice(),
             ReaderCommand::Activate => self.activate_navigated_object(),
             _ => self.execute_window_command(reader_command),
         }

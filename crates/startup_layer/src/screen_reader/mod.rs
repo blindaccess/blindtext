@@ -99,11 +99,16 @@ pub(crate) use journal::Log;
 #[cfg(target_os = "linux")]
 pub(crate) use speech_output::SpeechOutput;
 
+/// Tells the new process that it starts because the user chose another voice.
+pub const VOICE_CHOSEN: &str = "BLINDTEXT_VOICE_CHOSEN";
+
 /// The first thing the real reader says on startup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Greeting {
     /// «Lector activo».
     Normal,
+    /// The name of the voice that the user has just chosen, said by it.
+    VoiceChosen(domain::ReaderVoice),
     /// "Lector activo" and that the preferences file has something that could not be used.
     WithNoticeOfConfiguration,
 }
@@ -122,7 +127,10 @@ pub fn execute(
         let manager = infrastructure_system::SystemdNotify::connect()?;
         let mut session = session::ReaderSession::new(manager)?;
         let (config, greeting_state) = preferences();
-        let mut hook = hook_callback::HookReader { greeting_state };
+        let mut hook = hook_callback::HookReader {
+            greeting_state,
+            about_voice: None,
+        };
         let launch = if replace {
             reader_start::ReaderLaunch::Replace
         } else {
@@ -130,7 +138,9 @@ pub fn execute(
         };
         match execution::run_session(&config, language, &mut hook, &mut session, launch)? {
             session::SessionEnd::Stop => Ok(()),
-            session::SessionEnd::Reload => Err(session.reload().into()),
+            end @ (session::SessionEnd::Reload | session::SessionEnd::VoiceChosen) => {
+                Err(session.reload(end).into())
+            }
         }
     }
     #[cfg(not(target_os = "linux"))]

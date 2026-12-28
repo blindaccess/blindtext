@@ -1,0 +1,29 @@
+Voces para BlindText
+
+Dejá en esta carpeta las voces que bajes. No hay que abrirlas ni acomodarlas.
+
+Para escucharlas, apretá Insert+0. Cada vez pasa a la voz siguiente, y esa voz dice su nombre.
+Si a una le falta algo, el lector te lo dice y sigue con la voz que tenías.
+
+Voces de RHVoice
+
+Son livianas y andan bien en computadoras viejas. Bajá el archivo .zip de la voz.
+El idioma español ya viene con BlindText. Para una voz en otro idioma, bajá también el .zip de su idioma.
+
+- Mateo, en español: https://github.com/RHVoice/mateo-spa/releases
+- Todas: https://rhvoice.org/languages/
+
+Voces de Piper
+
+Suenan más naturales y piden una computadora más nueva. Bajá los dos archivos de la voz:
+uno termina en .onnx y el otro en .onnx.json.
+
+- En español: https://huggingface.co/rhasspy/piper-voices/tree/main/es
+
+Las de calidad x_low no sirven. Mirá la licencia de cada voz antes de repartirla.
+
+
+Voices for BlindText
+
+Leave here the voices that you download, without opening them. Press Insert+0 to go to the next one.
+RHVoice voices are one .zip file. Piper voices are two files, .onnx and .onnx.json.

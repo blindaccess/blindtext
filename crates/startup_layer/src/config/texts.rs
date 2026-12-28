@@ -20,6 +20,9 @@ pub fn rule(language: SessionLanguage, keycode: PreferenceKey) -> String {
             messages.range_rule(object_name, minimum, greatest)
         }
         AcceptedValues::Names(names) => messages.names_rule(object_name, names),
+        AcceptedValues::NamesOrVoice(names) => {
+            messages.names_rule(object_name, &with_voice(language, names))
+        }
     }
 }
 
@@ -66,7 +69,19 @@ pub fn list_line(language: SessionLanguage, keycode: PreferenceKey) -> String {
         AcceptedValues::Names(names) => {
             messages.key_with_names(keycode, object_name, names, &omission)
         }
+        AcceptedValues::NamesOrVoice(names) => messages.key_with_names(
+            keycode,
+            object_name,
+            &with_voice(language, names),
+            &omission,
+        ),
     }
+}
+
+// The names and, at the end, how to name any other voice.
+fn with_voice(language: SessionLanguage, names: &[&'static str]) -> Vec<&'static str> {
+    let another = messages::voices::name_of_another(language);
+    names.iter().copied().chain([another]).collect()
 }
 
 #[cfg(test)]

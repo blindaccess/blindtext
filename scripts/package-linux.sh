@@ -1,13 +1,15 @@
 #!/bin/sh
 # Build the BlindText archive for the current supported x86_64 release.
 #
-# Usage: scripts/package-linux.sh [--salida DIR] [--sin-compilar]
+# Usage: scripts/package-linux.sh [--salida DIR] [--sin-compilar] [--voces DIR | --sin-voces]
 #
 # The build uses the VM lock and runs at low priority.
 # The archive is DIR/blindtext-VERSION-RELEASE-x86_64.tar.gz.
 # It includes both executables, the user service, installers and manuals.
 # The unpacked files remain next to the archive for inspection.
 # DIR defaults to ~/paquetes.
+#
+# --voces names the folder that scripts/prepare-voice-libraries.sh makes, by default ~/voice-libraries.
 #
 # Build on the target distribution so the executables use its system libraries.
 
@@ -17,6 +19,7 @@ directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 root=$(CDPATH='' cd -- "$directory_script/.." && pwd) || exit 2
 output_result="$HOME/paquetes"
 compile_sources=1
+voice_support="$HOME/voice-libraries"
 # Only a folder that this script creates is deleted, never one of the environment.
 package_scratch=
 
@@ -24,7 +27,9 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --salida) output_result=$2; shift 2 ;;
     --sin-compilar) compile_sources=0; shift ;;
-    --ayuda | -h) sed -n '2,13p' "$0"; exit 0 ;;
+    --voces) voice_support=$2; shift 2 ;;
+    --sin-voces) voice_support=; shift ;;
+    --ayuda | -h) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "error: opción desconocida: $1" >&2; exit 2 ;;
   esac
 done
@@ -43,6 +48,11 @@ release=$(package_release) || {
   echo "error: packaging supports Debian 13, Ubuntu 26.04, Fedora 45 and Arch Linux." >&2
   exit 2
 }
+
+if [ -n "$voice_support" ] && [ ! -f "$voice_support/libRHVoice.so.5" ]; then
+  echo "error: falta $voice_support; armala con scripts/prepare-voice-libraries.sh o usá --sin-voces" >&2
+  exit 2
+fi
 
 version=$(cat "$root/VERSION") || exit 2
 object_name="blindtext-$version-$release-$architecture"
@@ -123,20 +133,25 @@ install -m 755 "$root/project_data/plasma/orca" "$destination/plasma-orca" || ex
 install -m 644 "$root/project_data/plasma/plasma-kaccess.conf" "$destination/plasma-kaccess.conf" || exit 1
 install -m 644 "$root/project_data/plasma/plasma-session.sh" "$destination/plasma-session.sh" || exit 1
 install -m 755 "$root/project_data/debian/vscode-accessibility.py" "$destination/vscode-accessibility.py" || exit 1
-install -m 755 "$root/project_data/debian/instalar-mateo.sh" "$destination/instalar-mateo.sh" || exit 1
+install -m 644 "$root/project_data/debian/voices.sh" "$destination/voices.sh" || exit 1
+install -m 644 "$root/project_data/debian/login-voice.sh" "$destination/login-voice.sh" || exit 1
+if [ -n "$voice_support" ]; then
+  cp -R -- "$voice_support" "$destination/voices" || exit 1
+  install -m 644 "$root/project_data/debian/voces-LEEME.txt" "$destination/voices/LEEME.txt" || exit 1
+fi
 # Include the optional system greeter installation for Debian GDM.
 if [ "$release" = debian13 ]; then
   install -m 755 "$root/project_data/debian/install-greeter.sh" "$destination/install-greeter.sh" || exit 1
   install -m 755 "$root/project_data/live/greeter-start.sh" "$destination/greeter-start.sh" || exit 1
   install -m 644 "$root/project_data/live/blindtext-greeter.desktop" "$destination/blindtext-greeter.desktop" || exit 1
 fi
-# Include the speaking login screens for greetd and SDDM.
+# Include the speaking login screens for LightDM, greetd and SDDM.
 login_files="$destination/login-screens"
 mkdir -p "$login_files/sddm-theme" || exit 1
-for login_file in install-login-reader.sh login-reader.sh; do
+for login_file in install-login-reader.sh lightdm-greeter.sh login-reader.sh; do
   install -m 755 "$root/project_data/greeter/$login_file" "$login_files/$login_file" || exit 1
 done
-for login_file in blindtext-login.service sddm.conf sddm-theme/Main.qml \
+for login_file in blindtext-login.service lightdm.conf sddm.conf sddm-theme/Main.qml \
   sddm-theme/metadata.desktop sddm-theme/theme.conf; do
   install -m 644 "$root/project_data/greeter/$login_file" "$login_files/$login_file" || exit 1
 done

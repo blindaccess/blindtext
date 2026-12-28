@@ -1,5 +1,9 @@
 //! The real reader's texts.
 
+use std::borrow::Cow;
+
+use domain::VoiceName;
+
 use crate::language::SessionLanguage;
 
 /// Describe the reader handoff option.
@@ -44,6 +48,8 @@ pub const fn live_region_history_boundary(language: SessionLanguage) -> &'static
 /// A requested voice that could not load, so eSpeak does its work.
 #[derive(Clone, Copy)]
 pub enum MissingVoice {
+    /// One that the user added.
+    Installed(VoiceName),
     Daniela,
     Rhvoice,
     /// The small neural voice of navigation in the mixed voice.
@@ -51,9 +57,11 @@ pub enum MissingVoice {
 }
 
 impl MissingVoice {
-    // The greeting in Spanish and in English.
-    const fn texts(self) -> (&'static str, &'static str) {
-        match self {
+    /// The greeting that says which voice is missing.
+    #[must_use]
+    pub fn notice(self, language: SessionLanguage) -> Cow<'static, str> {
+        let (spanish, english) = match self {
+            Self::Installed(name) => return crate::voices::unavailable(&name, language).into(),
             Self::Daniela => (
                 READER_ACTIVE_WITHOUT_DANIELA,
                 "Screen reader active. Daniela is unavailable. Using eSpeak.",
@@ -66,7 +74,8 @@ impl MissingVoice {
                 READER_ACTIVE_WITHOUT_RHVOICE,
                 "Screen reader active. RHVoice with Mateo is unavailable. Using eSpeak.",
             ),
-        }
+        };
+        language.text(spanish, english).into()
     }
 }
 
@@ -77,7 +86,6 @@ pub enum ReaderAnnouncement {
     KeyboardOccupied,
     AudioWithoutRealtime,
     InvalidConfiguration,
-    MissingVoice(MissingVoice),
     Closed,
     Blank,
     HelpPopupAvailable,
@@ -101,7 +109,6 @@ impl ReaderAnnouncement {
                 READER_ACTIVE_WITH_NOTICE_CONFIGURATION,
                 "Screen reader active. Check the configuration errors with blindtext config show.",
             ),
-            Self::MissingVoice(voice) => voice.texts(),
             Self::Closed => (READER_CLOSED, "Screen reader closed."),
             Self::Blank => ("en blanco", "blank"),
             Self::HelpPopupAvailable => (HELP_POPUP_AVAILABLE, "popup help available"),

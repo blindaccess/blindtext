@@ -14,7 +14,7 @@ mod linux {
     use domain::Priority;
     use ffi_espeak::PreparationEspeak;
     use infrastructure_speech::engine_reader::{EngineReader, anticipate};
-    use infrastructure_speech::{ModelsDaniela, Piper};
+    use infrastructure_speech::{ModelsDaniela, PartsModel, Piper};
 
     const LINES: [&str; 12] = [
         "El municipio abrió la inscripción para los talleres de verano.",
@@ -87,8 +87,10 @@ mod linux {
         ModelsDaniela {
             library,
             json: voice.join(format!("{name}.onnx.json")),
-            serializer: voice.join(format!("transmision/{name}.encoder.onnx")),
-            message_decoder: voice.join(format!("transmision/{name}.decoder.onnx")),
+            parts: PartsModel::Split {
+                encoder: voice.join(format!("transmision/{name}.encoder.onnx")),
+                decoder: voice.join(format!("transmision/{name}.decoder.onnx")),
+            },
             threads: 2,
             tone: domain::DanielaPitch::default(),
             speed: domain::DanielaSpeed::default(),

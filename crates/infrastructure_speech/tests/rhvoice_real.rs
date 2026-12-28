@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use application_layer::SpeechEngine;
 use domain::{Priority, SpeechRate};
-use infrastructure_speech::{ConfigurationEspeak, EngineReader, Rhvoice};
+use infrastructure_speech::{ConfigurationEspeak, EngineReader, Rhvoice, RhvoiceVoice};
 
 #[test]
 fn mateo_publishes_pcm_and_discards_old_speech_on_cutoff() {
@@ -65,7 +65,11 @@ fn data_folder() -> PathBuf {
 
 fn mateo(project_data: &Path, rate: SpeechRate) -> EngineReader {
     let blocks = ConfigurationEspeak::default();
-    let engine = EngineReader::Rhvoice(Rhvoice::make(Some(project_data), rate, blocks).unwrap());
+    let voice = RhvoiceVoice {
+        data: Some(project_data.to_owned()),
+        ..RhvoiceVoice::default()
+    };
+    let engine = EngineReader::Rhvoice(Rhvoice::make(voice, rate, blocks).unwrap());
     engine.register_consumer(thread::current()).unwrap();
     engine
 }

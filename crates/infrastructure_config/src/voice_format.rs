@@ -1,18 +1,13 @@
 //! File values of the voice settings: the engine, its speed, its device and its output.
 
-use domain::{PolicyOutputAwake, ReaderVoice, SpeechRate, VoiceKey, VoiceValue};
+use domain::{PolicyOutputAwake, ReaderVoice, SpeechRate, VoiceKey, VoiceName, VoiceValue};
 use toml_edit::{Item, Value};
 
 use crate::device_names::{NAMES_DEVICE, device_by_name, device_name};
 use crate::value_format::AcceptedValues;
 
 /// The engine names, in the order of [`ReaderVoice::ALL_FEMININE`].
-const NAMES_SPEECH: [&str; 4] = [
-    name_speech(ReaderVoice::ALL_FEMININE[0]),
-    name_speech(ReaderVoice::ALL_FEMININE[1]),
-    name_speech(ReaderVoice::ALL_FEMININE[2]),
-    name_speech(ReaderVoice::ALL_FEMININE[3]),
-];
+const NAMES_SPEECH: [&str; 4] = ["espeak", "daniela", "mixta", "rhvoice"];
 
 /// The names of the output setting, in the order of [`PolicyOutputAwake::ALL`].
 const NAMES_AWAKE: [&str; 3] = [
@@ -21,23 +16,25 @@ const NAMES_AWAKE: [&str; 3] = [
     awake_name(PolicyOutputAwake::ALL[2]),
 ];
 
-/// The file name of an engine.
+/// The file name of a voice.
 #[must_use]
-pub const fn name_speech(voice: ReaderVoice) -> &'static str {
+pub fn name_speech(voice: &ReaderVoice) -> &str {
     match voice {
         ReaderVoice::Espeak => "espeak",
         ReaderVoice::Daniela => "daniela",
         ReaderVoice::Mixed => "mixta",
         ReaderVoice::Rhvoice => "rhvoice",
+        ReaderVoice::Installed(name) => name.as_text(),
     }
 }
 
-/// The engine of a name, or `None` if it does not exist.
+/// The voice of a name: an engine, or a voice that the user added. `None` if it cannot be a name.
 #[must_use]
 pub fn speech_per_name(name: &str) -> Option<ReaderVoice> {
     ReaderVoice::ALL_FEMININE
         .into_iter()
-        .find(|voice| name_speech(*voice) == name)
+        .find(|voice| name_speech(voice) == name)
+        .or_else(|| VoiceName::new(name).map(ReaderVoice::Installed))
 }
 
 // The file name of a choice for the output.
@@ -59,7 +56,7 @@ fn awake_by_name(name: &str) -> Option<PolicyOutputAwake> {
 // The values that a setting accepts.
 pub(crate) const fn voice_accepted(key: VoiceKey) -> AcceptedValues {
     match key {
-        VoiceKey::Engine => AcceptedValues::Names(&NAMES_SPEECH),
+        VoiceKey::Engine => AcceptedValues::NamesOrVoice(&NAMES_SPEECH),
         VoiceKey::Rate => AcceptedValues::ValueRange {
             minimum: SpeechRate::MINIMUM as u64,
             greatest: SpeechRate::MAXIMUM as u64,
@@ -97,7 +94,7 @@ fn rate(words_per_minute: i64) -> Option<VoiceValue> {
 // The value as the file writes it.
 pub(crate) fn voice_to_toml(value: VoiceValue) -> Value {
     match value {
-        VoiceValue::Engine(voice) => Value::from(name_speech(voice)),
+        VoiceValue::Engine(voice) => Value::from(name_speech(&voice)),
         VoiceValue::Rate(rate) => Value::from(i64::from(rate.words_per_minute())),
         VoiceValue::DanielaDevice(device) => Value::from(device_name(device)),
         VoiceValue::OutputAwake(policy) => Value::from(awake_name(policy)),
@@ -107,7 +104,7 @@ pub(crate) fn voice_to_toml(value: VoiceValue) -> Value {
 // The value as the terminal shows it.
 pub(crate) fn voice_text(value: VoiceValue) -> String {
     match value {
-        VoiceValue::Engine(voice) => name_speech(voice).to_owned(),
+        VoiceValue::Engine(voice) => name_speech(&voice).to_owned(),
         VoiceValue::Rate(rate) => rate.words_per_minute().to_string(),
         VoiceValue::DanielaDevice(device) => device_name(device).to_owned(),
         VoiceValue::OutputAwake(policy) => awake_name(policy).to_owned(),
@@ -126,7 +123,9 @@ mod test_suite {
             VoiceKey::DanielaDevice,
             VoiceKey::OutputAwake,
         ] {
-            let AcceptedValues::Names(names) = voice_accepted(key) else {
+            let (AcceptedValues::Names(names) | AcceptedValues::NamesOrVoice(names)) =
+                voice_accepted(key)
+            else {
                 panic!("the setting has names");
             };
             for name in names {
@@ -135,9 +134,14 @@ mod test_suite {
                     Some(*name)
                 );
             }
-            assert_eq!(voice_from_text(key, "other"), None);
+            let other = voice_from_text(key, "other");
+            assert_eq!(other.is_some(), key == VoiceKey::Engine);
+            assert_eq!(voice_from_text(key, " other"), None);
         }
-        assert_eq!(NAMES_SPEECH, ["espeak", "daniela", "mixta", "rhvoice"]);
+        assert_eq!(
+            ReaderVoice::ALL_FEMININE.each_ref().map(name_speech),
+            NAMES_SPEECH
+        );
         assert_eq!(NAMES_AWAKE, ["always", "plugged-in", "never"]);
     }
 

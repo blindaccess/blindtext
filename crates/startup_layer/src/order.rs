@@ -1240,7 +1240,7 @@ mod test_suite {
 
     #[test]
     fn speech_and_paths_reject_unsupported_values() {
-        assert!(read_from(&["blindtext", "lector", "--voz", "rapida"]).is_err());
+        assert!(read_from(&["blindtext", "lector", "--voz", " rapida"]).is_err());
         assert!(read_from(&["blindtext", "lector", "--onnxruntime", "relativa.so"]).is_err());
         assert!(read_from(&["blindtext", "lector", "--voces", ""]).is_err());
         assert!(read_from(&["blindtext", "lector", "--hilos-daniela", "17"]).is_err());

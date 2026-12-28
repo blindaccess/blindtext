@@ -60,3 +60,5 @@ alerts-chromium|alerts/check-alerts.sh|caps chromium
 pause-note|reader/check-pause.sh|chromium insert "" ff50 ff63+ff54 = ffe3 = = ffe3 = = = = = = = = = =
 tabs-firefox|reader/check-address-bar.sh|firefox insert "" ffe3+6c ffe3+74 ffe3+74 ffe3+ff09 ffe3+ff09 ffe3+ff09 ffe3+74
 tabs-chromium|reader/check-address-bar.sh|chromium insert "" ffe3+6c ffe3+74 ffe3+74 ffe3+ff09 ffe3+ff09 ffe3+ff09 ffe3+74
+voice-key|reader/check-voice-key.sh|
+lock-keys|reader/check-lock-keys.sh|

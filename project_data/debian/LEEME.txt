@@ -26,17 +26,13 @@ Procesadores viejos
 
 El paquete trae dos programas: blindtext, para procesadores con AVX2 (Intel desde 2013 y AMD desde 2015), y blindtext-generico, para los más viejos. El instalador mira el procesador y copia el que corresponde. En un procesador viejo la voz Daniela puede no alcanzar a hablar; eSpeak anda bien.
 
-Mateo con RHVoice
+Otras voces
 
-Mateo es una voz opcional en español latinoamericano. Para instalarla en Debian o Ubuntu, en esta carpeta corré:
-
-  sudo apt install build-essential git pkg-config scons
-  ./instalar-mateo.sh
-
-El guion descarga y construye RHVoice 1.18.5 y Mateo en tu cuenta, selecciona la voz y reinicia el lector si estaba activo. Para volver a eSpeak:
-
-  blindtext config poner voz espeak
-  systemctl --user restart blindtext
+Para agregar una voz, dejá su archivo en la carpeta BlindText de tu carpeta personal, sin abrirlo, y apretá Insert+0.
+Cada vez que lo apretás pasa a la voz siguiente, y esa voz dice su nombre. Después de la última vuelve eSpeak.
+Sirven las voces de RHVoice, que son un archivo .zip, y las de Piper, que son dos archivos: .onnx y .onnx.json.
+El LEEME.txt de esa carpeta dice de dónde bajarlas. Mateo, en español latinoamericano, es liviana y anda bien en computadoras viejas.
+Si a una voz le falta algo, el lector te lo dice y sigue con la que tenías.
 
 Desinstalación
 
@@ -85,7 +81,9 @@ ambas.
 - Insert y flecha abajo: decir todo desde la posición.
 - Insert y Fin: leer el renglón actual, también lo que escribiste en la terminal.
 - Insert y tabulador: dónde estoy.
+- Insert y 0: pasar a la voz siguiente.
 - Insert y Q: cerrar el lector.
+- Bloq Mayús y Bloq Num: el lector dice si quedaron activados o desactivados.
 
 SHORTCUTS.txt tiene la lista por modo. Usá Tab y Mayús+Tab para recorrer los
 controles. En una página web, tecla del lector+Espacio alterna entre
@@ -123,6 +121,12 @@ Va de 80 a 450. La normal es 175.
 La pausa máxima entre segmentos es de 60 milisegundos por omisión.
 Es el silencio más largo que el lector deja entre las partes de una frase.
 Subirla separa más las partes; bajarla las pega más.
+
+Pantalla de ingreso de Linux Mint
+
+En Linux Mint el instalador también prepara la pantalla donde se pone la clave al prender la computadora, y te pide la contraseña para hacerlo.
+Ahí el lector dice de quién es la clave. Mientras la escribís no dice las letras. Si la clave está mal, vuelve a decir el campo.
+El desinstalador la deja como estaba.
 
 Pantallas de ingreso SDDM y greetd
 

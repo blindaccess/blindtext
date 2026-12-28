@@ -23,6 +23,13 @@ impl KeyboardLockState {
     }
 }
 
+/// The keys whose lock the reader tells when it changes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LockKey {
+    Caps,
+    Num,
+}
+
 /// States of the usual keyboard locks.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct KeyboardLocks {

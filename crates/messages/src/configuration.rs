@@ -111,8 +111,8 @@ const fn formatting_description(key: TextFormattingKey) -> (&'static str, &'stat
 const fn voice_description(key: VoiceKey) -> (&'static str, &'static str) {
     match key {
         VoiceKey::Engine => (
-            "Qué motor hace hablar al lector. eSpeak es la voz del sistema. Daniela es la voz neuronal de Piper. RHVoice usa la voz Mateo.",
-            "Speech engine. eSpeak is the system voice. Daniela is Piper’s neural voice. RHVoice uses Mateo.",
+            "Qué motor hace hablar al lector. eSpeak es la voz del sistema. Daniela es la voz neuronal de Piper. RHVoice usa la voz Mateo. También puede ser cualquiera que dejes en tu carpeta BlindText.",
+            "Speech engine. eSpeak is the system voice. Daniela is Piper’s neural voice. RHVoice uses Mateo. It can also be any voice that you leave in your BlindText folder.",
         ),
         VoiceKey::Rate => (
             "Velocidad de la voz, en palabras por minuto. Daniela y RHVoice cambian en la misma proporción.",

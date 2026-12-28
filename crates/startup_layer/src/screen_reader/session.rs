@@ -17,6 +17,8 @@ const THREAD_CORE: &str = "hilo_nucleo";
 pub(super) enum SessionEnd {
     Stop,
     Reload,
+    /// Rebuild with the voice that the user has just chosen.
+    VoiceChosen,
 }
 
 // Keep signals blocked through shutdown and process replacement.
@@ -78,7 +80,7 @@ impl ReaderSession {
     pub(super) fn finish(&mut self, end: SessionEnd) -> io::Result<()> {
         self.ready = false;
         let notification = match (&mut self.manager, end) {
-            (Some(manager), SessionEnd::Reload) => manager.reloading(),
+            (Some(manager), SessionEnd::Reload | SessionEnd::VoiceChosen) => manager.reloading(),
             (Some(manager), SessionEnd::Stop) => manager.stopping(),
             (None, _) => Ok(()),
         };
@@ -89,7 +91,7 @@ impl ReaderSession {
     }
 
     // Reload with a fresh process image for engines with process-wide state.
-    pub(super) fn reload(self) -> io::Error {
+    pub(super) fn reload(self, end: SessionEnd) -> io::Error {
         // the new process would take the processor of this thread for all that it may use
         #[cfg(target_os = "linux")]
         match self.processors.as_ref().map(ffi_linux::set_thread) {
@@ -101,6 +103,11 @@ impl ReaderSession {
         let mut command = Command::new("/proc/self/exe");
         if let Some(program) = arguments.next() {
             command.arg0(program);
+        }
+        if end == SessionEnd::VoiceChosen {
+            command.env(super::VOICE_CHOSEN, "1");
+        } else {
+            command.env_remove(super::VOICE_CHOSEN);
         }
         let error = command.args(arguments).exec();
         drop(self);

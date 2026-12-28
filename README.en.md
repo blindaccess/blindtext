@@ -40,10 +40,11 @@ If something fails or goes silent, [please report it](https://github.com/blindac
 - Moves through pages in Firefox and Chromium by headings, links, fields and tables.
 - Reads Thunderbird, LibreOffice Writer and VS Code in the cases that were tried.
 - Control silences the voice, and Control again goes on from there.
-- Voices: [eSpeak NG](https://github.com/espeak-ng/espeak-ng), Mateo of
-  [RHVoice](https://github.com/RHVoice/RHVoice) and Daniela, a neural voice from Argentina of
-  [Piper](https://github.com/OHF-Voice/piper1-gpl) that runs on
-  [ONNX Runtime](https://github.com/microsoft/onnxruntime).
+- Voices: [eSpeak NG](https://github.com/espeak-ng/espeak-ng) and the ones of
+  [RHVoice](https://github.com/RHVoice/RHVoice) and [Piper](https://github.com/OHF-Voice/piper1-gpl), which run on
+  [ONNX Runtime](https://github.com/microsoft/onnxruntime). Download one, leave it in the `BlindText` folder and
+  choose it with Insert+0.
+- Speaks on the screen that asks for the password: GDM, SDDM, greetd and Linux Mint.
 - Speaks Spanish and English, with Insert or Caps Lock as the reader key.
 
 **Desktops:** GNOME, Plasma and Cinnamon. The reader works in Xfce, Sway and Hyprland too, but the

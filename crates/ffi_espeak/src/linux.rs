@@ -21,7 +21,7 @@ pub use parameters::{
     ParametersCurrentEspeak, SettingEspeak, query_parameters, query_parameters_preparation,
 };
 pub use phonemes::ClauseEspeak;
-pub use preparation::InitialVoice;
+pub use preparation::{InitialVoice, LabelEspeak};
 
 use std::any::Any;
 use std::cell::Cell;

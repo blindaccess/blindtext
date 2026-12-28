@@ -28,7 +28,7 @@ mod work;
 pub use accelerator::{AcceleratorDaniela, OpenVinoDevice};
 pub use control::ControlPiper;
 use control::{Cancellers, drop_hint};
-pub use models::{ModelsDaniela, can_shorten_daniela};
+pub use models::{ModelsDaniela, PartsModel, can_shorten_daniela};
 pub use tone_pcm::ErrorTone;
 
 use std::num::NonZeroUsize;
@@ -73,6 +73,8 @@ pub enum ErrorPiperEngine {
     Strand(#[source] std::io::Error),
     #[error("piper_motor.modelo")]
     Model,
+    #[error("piper_motor.grafo: {0}")]
+    Graph(#[source] crate::piper::ErrorVoiceGraph),
     #[error("piper_motor.mapeo: {0}")]
     Mapping(#[source] ErrorMappingOrt),
     #[error("piper_motor.onnx")]
@@ -352,7 +354,7 @@ impl SpeechEngine for Piper {
 
 #[cfg(test)]
 mod test_suite {
-    use super::{ErrorPiperEngine, ModelsDaniela, Piper};
+    use super::{ErrorPiperEngine, ModelsDaniela, PartsModel, Piper};
     use ffi_espeak::PreparationEspeak;
     use std::sync::atomic::AtomicBool;
 
@@ -365,8 +367,10 @@ mod test_suite {
             ModelsDaniela {
                 library: "/no/existe/libonnxruntime.so".into(),
                 json: "/no/existe/voz.json".into(),
-                serializer: "/no/existe/encoder.onnx".into(),
-                message_decoder: "/no/existe/decoder.onnx".into(),
+                parts: PartsModel::Whole {
+                    model: "/no/existe/voz.onnx".into(),
+                    speaker: 0,
+                },
                 threads: 0,
                 tone: domain::DanielaPitch::default(),
                 speed: domain::DanielaSpeed::default(),

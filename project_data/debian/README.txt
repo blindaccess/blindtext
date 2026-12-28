@@ -84,15 +84,14 @@ service. For example:
 The speech-rate preference sets the speed of the voice in words per
 minute, from 80 to 450. The default is 175.
 
-On Debian or Ubuntu, install the optional Latin American Spanish Mateo voice:
+Other voices
 
-  sudo apt install build-essential git pkg-config scons
-  ./instalar-mateo.sh
-
-The installer selects Mateo when it finishes. To return to eSpeak:
-
-  blindtext config set voice espeak
-  systemctl --user reload blindtext
+To add a voice, leave its file in the BlindText folder of your home
+folder, without unpacking it, and press Insert+0. Each press goes to
+the next voice, and that voice says its name. After the last one comes
+eSpeak again. RHVoice voices are one .zip file. Piper voices are two
+files, .onnx and .onnx.json. If a voice lacks something, the reader says
+what and goes on with the one that you had.
 
 Recovering speech
 
@@ -124,6 +123,14 @@ original GDM configuration, run:
 
 Disable the greeter before enabling it again from an upgraded archive.
 The change takes effect on the next GDM login screen.
+
+Linux Mint login screen
+
+On Linux Mint the installer also prepares the screen where the password
+is typed when the computer starts, and asks for the password to do it.
+The reader says whose password it is and never says its letters. If the
+password is wrong, it says the field again. The uninstaller leaves that
+screen as it was.
 
 SDDM and greetd login screens
 

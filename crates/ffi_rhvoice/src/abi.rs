@@ -1,10 +1,13 @@
-use std::ffi::{c_char, c_int, c_short, c_uint, c_void};
+use std::ffi::{CStr, c_char, c_int, c_short, c_uint, c_void};
+use std::path::Path;
 use std::ptr;
 
-use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
+use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_LOCAL, RTLD_NOW};
 
 const LIBRARY_SCONS: &str = "libRHVoice.so.5";
 const LIBRARY_CMAKE: &str = "libRHVoice.so.1";
+/// The other library that the first one needs, in the folder of the package.
+const LIBRARY_CORE: &str = "libRHVoice_core.so.10";
 
 pub(super) type Engine = *mut c_void;
 pub(super) type MessageText = *mut c_void;
@@ -67,9 +70,9 @@ pub(super) struct Parameters {
 }
 
 impl Parameters {
-    pub fn mateo(speed_relative: f64) -> Self {
+    pub const fn new(voice: &CStr, speed_relative: f64) -> Self {
         Self {
-            user_profile: c"Mateo".as_ptr(),
+            user_profile: voice.as_ptr(),
             speed_absolute: 0.0,
             tone_absolute: 0.0,
             volume_absolute: 0.0,
@@ -100,14 +103,15 @@ pub(super) struct Api {
     pub speak: unsafe extern "C" fn(MessageText) -> c_int,
     pub destroy_message: unsafe extern "C" fn(MessageText),
     _library: Library,
+    _core: Option<Library>,
 }
 
 impl Api {
-    pub fn load_data() -> Result<Self, libloading::Error> {
-        // SAFETY: opens the installed soname with the ABI of RHVoice.h, without exporting symbols.
-        let library = unsafe {
-            Library::open(Some(LIBRARY_SCONS), RTLD_NOW | RTLD_LOCAL)
-                .or_else(|_| Library::open(Some(LIBRARY_CMAKE), RTLD_NOW | RTLD_LOCAL))?
+    /// Opens the library of this folder, or the installed one without it.
+    pub fn load_data(folder: Option<&Path>) -> Result<Self, libloading::Error> {
+        let (library, core) = match folder.map(open_in) {
+            Some(Ok((library, core))) => (library, Some(core)),
+            _ => (open_installed()?, None),
         };
         // SAFETY: names and signatures are those of RHVoice.h. The library stays in Api.
         unsafe {
@@ -120,7 +124,27 @@ impl Api {
                 speak: *library.get(b"RHVoice_speak\0")?,
                 destroy_message: *library.get(b"RHVoice_delete_message\0")?,
                 _library: library,
+                _core: core,
             })
         }
+    }
+}
+
+// The core goes first, so that the other library finds it by its name.
+fn open_in(folder: &Path) -> Result<(Library, Library), libloading::Error> {
+    // SAFETY: both are the libraries of RHVoice that the package installs, with the ABI of
+    // RHVoice.h, and the caller keeps them open while it uses them.
+    unsafe {
+        let core = Library::open(Some(folder.join(LIBRARY_CORE)), RTLD_NOW | RTLD_GLOBAL)?;
+        let library = Library::open(Some(folder.join(LIBRARY_SCONS)), RTLD_NOW | RTLD_LOCAL)?;
+        Ok((library, core))
+    }
+}
+
+fn open_installed() -> Result<Library, libloading::Error> {
+    // SAFETY: opens the installed soname with the ABI of RHVoice.h, without exporting symbols.
+    unsafe {
+        Library::open(Some(LIBRARY_SCONS), RTLD_NOW | RTLD_LOCAL)
+            .or_else(|_| Library::open(Some(LIBRARY_CMAKE), RTLD_NOW | RTLD_LOCAL))
     }
 }

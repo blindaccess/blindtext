@@ -3,6 +3,7 @@
 use crate::inference_device::InferenceDevice;
 use crate::policy_output_awake::PolicyOutputAwake;
 use crate::speech_rate::SpeechRate;
+use crate::voice_name::VoiceName;
 
 /// The engine that speaks (decision 0072). Without its files, the reader returns to eSpeak.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -14,12 +15,14 @@ pub enum ReaderVoice {
     Daniela,
     /// eSpeak for navigation and Daniela for long texts.
     Mixed,
-    /// Mateo, the Latin American voice of `RHVoice`.
+    /// `RHVoice`, with Mateo if he is there.
     Rhvoice,
+    /// A voice that the user added, by its name.
+    Installed(VoiceName),
 }
 
 impl ReaderVoice {
-    /// Every engine, in the order shown to the user.
+    /// Every engine that has its own name, in the order shown to the user.
     pub const ALL_FEMININE: [Self; 4] = [Self::Espeak, Self::Daniela, Self::Mixed, Self::Rhvoice];
 }
 
