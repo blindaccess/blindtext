@@ -18,7 +18,7 @@ de lo que hace falta para el uso diario. No dice que no haya errores.
 - Los 19 puntos pendientes esperan otros equipos, sobre todo placas de NVIDIA y AMD, o el uso real.
 - Más horas con personas y computadoras distintas. Las que se usaron de verdad son dos notebooks viejas.
 - Braille, matemática, más idiomas y el resto de la ofimática, que no están en la lista mínima.
-- Paquetes publicados para descargar.
+- Paquetes para descargar de Fedora y Arch Linux. El de Debian, Ubuntu y Linux Mint ya está publicado.
 
 ## Lo próximo
 

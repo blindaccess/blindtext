@@ -55,8 +55,17 @@ installer does not cover them yet.
 
 ## 📦 Install
 
-It works on Debian 13, Ubuntu 26.04, Linux Mint 27, Fedora 45 and Arch Linux. There are no published
-downloads yet: the package is built on a computer with Linux and Rust.
+[**Download BlindText**](https://github.com/blindaccess/blindtext/releases/latest), for 64-bit Debian 13, Ubuntu 26.04
+and Linux Mint 27.
+
+1. Download the file that ends in `.tar.gz` and unpack it.
+2. Open a terminal in that folder, with Orca reading.
+3. Type `./instalar.sh` and press Enter. If a package is missing, it asks for your password.
+4. In Cinnamon and Xfce, restart the computer at the end.
+
+To go back, `./desinstalar.sh`: it does not stop BlindText until Orca speaks. The installer speaks Spanish.
+
+In Fedora 45 and Arch Linux, the package is built on a computer with that system and Rust:
 
 ```bash
 sh scripts/package-linux.sh --sin-voces
@@ -74,8 +83,7 @@ sh scripts/prepare-voice-libraries.sh ~/voice-libraries
 sh scripts/package-linux.sh
 ```
 
-Then unpack the package that is left in `~/paquetes`, enter its folder and run `./instalar.sh`. To go
-back, `./desinstalar.sh`: it does not stop BlindText until Orca speaks. The installer speaks Spanish.
+The package is left in `~/paquetes` and is installed in the same way.
 
 - [Guide](project_data/debian/README.txt)
 - [Voices: how to install them and which others can be used](docs/entorno/voices.md)

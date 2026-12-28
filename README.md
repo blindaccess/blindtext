@@ -56,8 +56,17 @@ todavía no los contempla.
 
 ## 📦 Instalar
 
-Funciona en Debian 13, Ubuntu 26.04, Linux Mint 27, Fedora 45 y Arch Linux. Todavía no hay descargas
-publicadas: el paquete se arma en una máquina con Linux y Rust.
+[**Bajar BlindText**](https://github.com/blindaccess/blindtext/releases/latest), para Debian 13, Ubuntu 26.04 y Linux
+Mint 27, de 64 bits.
+
+1. Bajá el archivo que termina en `.tar.gz` y descomprimilo.
+2. Abrí una terminal en esa carpeta, con Orca leyendo.
+3. Escribí `./instalar.sh` y apretá Enter. Si falta algún paquete, te pide la contraseña.
+4. En Cinnamon y en Xfce, reiniciá la computadora al final.
+
+Para volver atrás, `./desinstalar.sh`: no apaga BlindText hasta que Orca esté hablando.
+
+En Fedora 45 y en Arch Linux el paquete se arma en una máquina con ese sistema y Rust:
 
 ```bash
 sh scripts/package-linux.sh --sin-voces
@@ -75,8 +84,7 @@ sh scripts/prepare-voice-libraries.sh ~/voice-libraries
 sh scripts/package-linux.sh
 ```
 
-Después descomprimí el paquete que queda en `~/paquetes`, entrá a su carpeta y corré `./instalar.sh`.
-Para volver atrás, `./desinstalar.sh`: no apaga BlindText hasta que Orca esté hablando.
+El paquete queda en `~/paquetes` y se instala igual.
 
 - [Guía en español](project_data/debian/LEEME.txt)
 - [Voces: cómo instalarlas y qué otras se pueden usar](docs/entorno/voces.md)
