@@ -16,8 +16,9 @@
 
 ## 👋 What this is
 
-I am a junior developer from Argentina, and I am blind. I make BlindText on my own, with the help of Claude
-on a 20 dollar subscription, so progress is slow. The project began on 1 November 2026.
+I am a junior developer from Argentina, and I am blind. I make BlindText on my own, with the help of Claude on a
+20 dollar account. The project began on 5 August 2026. It goes slowly, but it moves forward, and the faults that
+are found get corrected.
 
 I do not want to compete with anyone. I want a reader that is as fast and smooth as possible, so that
 people who are blind or have low vision can use Linux.

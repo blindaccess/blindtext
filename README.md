@@ -16,8 +16,9 @@
 
 ## 👋 De qué se trata
 
-Soy un desarrollador junior de Argentina y soy no vidente. Hago BlindText solo, apoyándome en Claude con
-una suscripción de 20 dólares, así que los avances van despacio. El proyecto empezó el 1 de noviembre de 2026.
+Soy un desarrollador junior de Argentina y soy no vidente. Hago BlindText solo, apoyándome en Claude con una
+cuenta de 20 dólares. El proyecto empezó el 5 de agosto de 2026. Va lento, pero avanza, corrigiendo los errores
+que se van detectando.
 
 No busco competir con nadie. Quiero un lector que ande lo más rápido y fluido que se pueda, para que
 las personas ciegas o con baja visión puedan usar Linux.
