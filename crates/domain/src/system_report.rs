@@ -18,6 +18,8 @@ pub struct BatteryLevel {
     /// de 0 a 100.
     pub percent: u8,
     pub charging: Charging,
+    /// Another battery could not be read, so these are not all of them.
+    pub is_partial: bool,
 }
 
 /// The processor load and the memory in use.

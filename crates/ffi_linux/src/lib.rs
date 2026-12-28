@@ -17,7 +17,7 @@ mod regular_file;
 
 #[cfg(unix)]
 pub use regular_file::{
-    check_replaceable, open_private, open_regular, read_regular, replace_private,
+    check_replaceable, open_only_name, open_private, open_regular, read_regular, replace_private,
 };
 
 #[cfg(target_os = "linux")]

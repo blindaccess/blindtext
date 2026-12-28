@@ -322,6 +322,10 @@ fn a_bad_zip_leaves_nothing() {
         zip(&[("../fuera", "x")]),
         zip(&[("/tmp/fuera", "x")]),
         zip(&[("a", "x"), ("a", "y")]),
+        zip(&[("datos/", ""), ("datos/", "")]),
+        zip(&[("datos/", "x")]),
+        zip_that_counts(1),
+        zip_that_counts(3),
     ];
     bad.extend(
         (0..good.len())
@@ -335,4 +339,50 @@ fn a_bad_zip_leaves_nothing() {
         assert_eq!(told(&shelf), [("voz", Some(&Lack::Damaged))]);
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
+}
+
+// The zip of a voice whose end says another number of files.
+fn zip_that_counts(count: u8) -> Vec<u8> {
+    let mut bytes = zip(&[("voice.info", MATEO), ("datos/dato", "abcdef")]);
+    let end = bytes.len() - 22;
+    (bytes[end + 8], bytes[end + 10]) = (count, count);
+    bytes
+}
+
+// A folder of the user stays, although it has the name that an unpacking could take.
+#[test]
+fn unpacking_only_deletes_what_it_made() {
+    let folder = tempfile::tempdir().unwrap();
+    let note = ".unpacking-Mateo/nota";
+    write(folder.path(), note, "mía");
+    write(folder.path(), "Mateo.zip", "no es un zip");
+    let look = || look_for_voices(&[folder.path().to_owned()], None);
+    assert_eq!(told(&look()), [("Mateo", Some(&Lack::Damaged))]);
+    // the right file is taken when it comes, and two searches at once do not fight for it
+    write(folder.path(), "Mateo.zip", zip_that_counts(2));
+    std::thread::scope(|scope| {
+        for shelf in [scope.spawn(look), scope.spawn(look)] {
+            assert_eq!(
+                told(&shelf.join().unwrap()),
+                [("Mateo", Some(&Lack::Language("Spanish".into())))]
+            );
+        }
+    });
+    assert_eq!(fs::read_to_string(folder.path().join(note)).unwrap(), "mía");
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 3);
+}
+
+// A comment may say anything, also the letters of the end of the list.
+#[test]
+fn a_zip_may_have_a_comment() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut bytes = zip_that_counts(2);
+    let comment = b"PK\x05\x06 una voz que se descarga";
+    let place = bytes.len() - 2;
+    bytes[place] = u8::try_from(comment.len()).unwrap();
+    bytes.extend(comment);
+    write(folder.path(), "Mateo.zip", bytes);
+    let shelf = look_for_voices(&[folder.path().to_owned()], None);
+    assert_eq!(shelf.voices().len(), 1);
+    assert!(folder.path().join("Mateo/datos/dato").exists());
 }

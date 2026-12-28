@@ -23,7 +23,7 @@ use crate::input_event::ReferenceObject;
 use crate::service::{ErrorService, ServiceMirror};
 
 mod objects;
-mod walk;
+pub(in crate::service::batch) mod walk;
 use objects::ObjectsOfSelection;
 pub use walk::SelectionDifference;
 

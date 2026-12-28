@@ -11,10 +11,13 @@ if [ -e "$permit" ] || [ -L "$permit" ]; then echo "$permit already exists"; exi
 rule=/etc/udev/rules.d/90-blindtext-input.rules
 saved=$(mktemp -d) || exit 1
 [ ! -e "$rule" ] || cp -p "$rule" "$saved/rule" || exit 1
+rule_note=/var/lib/blindtext/keyboard-rule
+[ ! -e "$rule_note" ] || cp -p "$rule_note" "$saved/note" || exit 1
 permitted=0
 finish() {
     [ "$permitted" -eq 0 ] || rm -f -- /etc/sudoers.d/blindtext-check
-    # the rule of the keyboard stays as it was
+    # the rule of the keyboard and its note stay as they were
+    if [ -e "$saved/note" ]; then cp -p "$saved/note" "$rule_note"; else rm -f -- /var/lib/blindtext/keyboard-rule; fi
     if [ -e "$saved/rule" ]; then cp -p "$saved/rule" "$rule"; else rm -f -- /etc/udev/rules.d/90-blindtext-input.rules; fi
     udevadm control --reload-rules
     loginctl disable-linger "$account"

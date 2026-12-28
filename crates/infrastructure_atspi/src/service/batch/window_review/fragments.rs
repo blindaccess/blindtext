@@ -1,10 +1,12 @@
 //! Keeps the offsets while joining the text and its embedded objects.
 
-use domain::{MAXIMUM_ANCESTORS, ObjectId, ReviewFragment, ReviewPoint};
+use domain::{ObjectId, ReviewFragment, ReviewPoint};
 
 use super::super::OBJECT_REPLACEMENT;
+use super::super::selection_text::walk::width;
 use super::embedded::EmbeddedTarget;
-use super::{RequestWindowReview, WindowReviewSource, source_fragments};
+use super::{RequestWindowReview, WindowReviewSource, measured_fragments};
+use crate::navigation_target::HEIGHT_MAXIMUM;
 
 impl RequestWindowReview {
     // Expands web lines and avoids presenting an embedded object twice.
@@ -18,8 +20,8 @@ impl RequestWindowReview {
         };
         for source in &self.sources {
             if !targets.iter().any(|target| target.object == source.id) {
-                for fragment in source_fragments(source) {
-                    fragments.append(fragment, MAXIMUM_ANCESTORS);
+                for fragment in measured_fragments(source) {
+                    fragments.append(fragment, HEIGHT_MAXIMUM);
                 }
             }
         }
@@ -36,7 +38,7 @@ struct DocumentFragments<'a> {
 
 impl<'a> DocumentFragments<'a> {
     // Splits the text at the markers and keeps the provider's offsets.
-    fn append(&mut self, mut fragment: ReviewFragment<'a>, depth: usize) {
+    fn append(&mut self, (mut fragment, is_wide): (ReviewFragment<'a>, bool), depth: usize) {
         if !fragment.text.contains(OBJECT_REPLACEMENT) {
             self.output.push(fragment);
             return;
@@ -50,7 +52,7 @@ impl<'a> DocumentFragments<'a> {
                     source: fragment.source,
                     continues_line: fragment.continues_line,
                 });
-                fragment.source.offset += text.chars().count();
+                fragment.source.offset += text.chars().map(|it| width(it, is_wide)).sum::<usize>();
                 fragment.continues_line = true;
             }
             if segments.peek().is_some() {
@@ -94,10 +96,10 @@ impl<'a> DocumentFragments<'a> {
             parent.continues_line = false;
         }
         if let Some(source) = self.text_source(target.object) {
-            for mut child in source_fragments(source) {
+            for (mut child, is_wide) in measured_fragments(source) {
                 child.window_position = parent.window_position;
                 child.continues_line = parent.continues_line || self.output.len() > previous;
-                self.append(child, depth - 1);
+                self.append((child, is_wide), depth - 1);
             }
         }
         if self.output.len() == previous && !target.name.is_empty() {

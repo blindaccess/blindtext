@@ -209,6 +209,7 @@ verify_architecture() {
   python3 -B scripts/measurement-analysis-tests.py || return 1
   python3 -B scripts/measurement-guards-tests.py || return 1
   python3 -B scripts/measurement-endings-tests.py || return 1
+  python3 -B scripts/measurement-races-tests.py || return 1
   python3 -B scripts/acceptance-judges-tests.py || return 1
   verify_emojis || return 1
   python3 scripts/estandar_global/verificar.py --modo topes

@@ -44,7 +44,7 @@ use super::configuration::ReaderConfig;
 use super::frame_state::MarkFrame;
 use super::input_entry::{Input, Keyboard, NoticeCutoff, PiecesCutoff, start_reader};
 use messages::language::SessionLanguage;
-use messages::screen_reader::MissingVoice;
+use messages::screen_reader::{MissingVoice, ReaderAnnouncement};
 
 use super::origin_state::{Causes, Key};
 use super::receiver::{CutoffFrame, ReceiverAudio};
@@ -149,7 +149,7 @@ pub struct ReaderAssembly {
     /// opening the input was attempted and failed: the command continues without a key cut.
     pub input_failed: bool,
     /// another reader, such as Orca, has the keyboard monitor: it yields without a fight (f08.002).
-    pub keyboard_foreign: bool,
+    pub keyboard_foreign: Option<ReaderAnnouncement>,
     /// requested voice that could not be assembled and that prompted the eSpeak fallback.
     pub notice_speech: Option<MissingVoice>,
     /// what is needed to reopen the monitor when Orca releases the name.
@@ -195,7 +195,7 @@ pub(super) fn mount(
     // optional key cut; `Teclado` keeps what is needed to reopen the monitor (f08.002)
     let mut keyboard = data_keyboard.con(&audio.control, &speech_control);
     let (input_entry, input_failed, keyboard_foreign) = if request.leaves_keyboard {
-        (None, false, true)
+        (None, false, Some(ReaderAnnouncement::KeyboardOccupied))
     } else {
         open_input(&mut keyboard, speech_control, pieces)
     };
@@ -242,16 +242,18 @@ fn open_input(
     keyboard: &mut Keyboard,
     voice: ControlOfSpeech,
     pieces: PiecesCutoff,
-) -> (Option<Input>, bool, bool) {
+) -> (Option<Input>, bool, Option<ReaderAnnouncement>) {
     let own_service = keyboard.ensure_service();
     let (control, key_button) = (keyboard.control.clone(), keyboard.key_button);
     match start_reader(control, voice, pieces, key_button, own_service) {
-        Ok(input_entry) => (input_entry, false, false),
+        Ok(input_entry) => (input_entry, false, None),
         // the monitor has an owner: no fight, it is reported and waits without capturing
-        Err(ErrorStartInput::Monitor(ErrorMonitorKeyboard::Busy)) => (None, false, true),
+        Err(ErrorStartInput::Monitor(ErrorMonitorKeyboard::Busy)) => {
+            (None, false, Some(ReaderAnnouncement::KeyboardTaken))
+        }
         Err(error) => {
             keyboard.desktop_updated = error.desktop_updated();
-            (None, true, false)
+            (None, true, None)
         }
     }
 }

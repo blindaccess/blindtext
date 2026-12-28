@@ -84,6 +84,8 @@ pub struct DocumentIndex {
     application: ApplicationId,
     sender: String,
     revision: u64,
+    /// The objects that had come by themselves when the index was complete.
+    additions: u64,
     entries: [OrderedObjects; CATEGORIES.len()],
     stage: IndexStage,
     groups: RequestedGroups,
@@ -96,11 +98,18 @@ pub enum IndexedJump {
     Found(ObjectId),
 }
 
+/// Whether the objects of a role are among the destinations of an index.
+pub(crate) fn is_indexed(role: Role) -> bool {
+    CATEGORIES.iter().any(|roles| roles.contains(&role))
+}
+
 impl DocumentIndex {
     /// Check the root and revision before retaining work or using an answer.
     #[must_use]
     pub fn tracks(&self, mirror: &Mirror, document: ObjectId) -> bool {
-        self.root == document && mirror.collection_revision(document) == Some(self.revision)
+        self.root == document
+            && mirror.collection_revision(document) == Some(self.revision)
+            && (!self.complete() || mirror.structural_additions(self.application) == self.additions)
     }
 
     /// Report when every object of the document was indexed.
@@ -171,6 +180,9 @@ impl DocumentIndex {
     fn index_slots(&mut self, mirror: &Mirror, first: usize) {
         let limit = mirror.limits().objects_per_application;
         let end = (first + INDEX_SLICE).min(limit);
+        if first == 0 {
+            self.additions = mirror.structural_additions(self.application);
+        }
         let mut steps = [(0, 0); HEIGHT_MAXIMUM];
         for view in mirror.objects_in_slots(self.application, first..end) {
             if let Some(category) = CATEGORIES
@@ -201,6 +213,7 @@ impl ServiceMirror {
             application: mirror.application_of(root)?,
             sender: sender.to_owned(),
             revision: mirror.collection_revision(root)?,
+            additions: 0,
             entries: std::array::from_fn(|_| BTreeMap::new()),
             stage: IndexStage::Partial,
             groups: RequestedGroups::default(),

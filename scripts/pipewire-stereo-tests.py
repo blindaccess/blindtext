@@ -24,7 +24,7 @@ def load_helper(file_path: Path):
     module = ast.Module(body=[function], type_ignores=[])
     space = {"__builtins__": __builtins__, "math": math, "struct": struct,
                "A": (0.0625, 0.125), "B": (0.125, 0.0625),
-               "MAX_FRAMES": 262144, "MAX_ZEROS": 131072}
+               "MAX_FRAMES": 480000, "MAX_ZEROS": 131072}
     exec(compile(module, str(file_path), "exec"), space)
     return space["analyze_stereo"]
 
@@ -61,7 +61,7 @@ class TestsAnalyzeStereo(unittest.TestCase):
         for data in cases:
             with self.subTest(sequence_length=len(data)), self.assertRaises(ValueError):
                 analyze_stereo(data)
-        overage = bytes((262144 + 1) * 8)
+        overage = bytes((480000 + 1) * 8)
         with self.assertRaises(ValueError):
             analyze_stereo(overage, final=False)
 

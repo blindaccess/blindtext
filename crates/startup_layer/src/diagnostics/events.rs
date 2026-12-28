@@ -1,17 +1,19 @@
 //! `blindtext diagnostico eventos`: connects to the real accessibility bus, requests the events and
 //! prints them, one per line, until the deadline passes or a signal arrives.
 //!
-//! the signal (control-c or termination) ends the process with the system's default action and
-//! deregisters nothing: at-spi removes the listener when its name leaves the bus. only the normal
-//! end, by `--segundos`, requests `DeregisterEvent` (point f04.025), as a courtesy and with short
-//! deadlines.
+//! a signal (control-c or termination) ends the process with the system's default action and
+//! deregisters nothing: at-spi removes the listener when its name leaves the bus. when a setting has
+//! to go back, the signal is received and the run ends as with `--segundos`, which requests
+//! `DeregisterEvent` (point f04.025), as a courtesy and with short deadlines.
 
 use std::error::Error;
 
-use infrastructure_atspi::input_event::AtspiEvent;
-use infrastructure_dbus::Amount;
+mod lines;
 
-use crate::diagnostics::text_line::{Data, Format, assemble};
+use infrastructure_dbus::Amount;
+#[cfg(any(target_os = "linux", test))]
+use lines::line_event;
+
 use crate::diagnostics::texts;
 use crate::order::EventOptions;
 
@@ -31,23 +33,6 @@ pub fn execute(options: &EventOptions) -> Outcome {
         let _ = options;
         Err(texts::ONLY_LINUX.into())
     }
-}
-
-/// event name as `RegisterEvent` requests it: `object:state-changed:focused`.
-fn name_event(input_event: &AtspiEvent<'_>) -> String {
-    let mut object_name = input_event.class_kind.to_lowercase();
-    object_name.push(':');
-    for (item_index, letter) in input_event.value_type.chars().enumerate() {
-        if letter.is_uppercase() && item_index > 0 {
-            object_name.push('-');
-        }
-        object_name.extend(letter.to_lowercase());
-    }
-    if !input_event.detail.is_empty() {
-        object_name.push(':');
-        object_name.push_str(input_event.detail);
-    }
-    object_name
 }
 
 /// a wire value as short text. types that are not shown come out as `?`.
@@ -82,61 +67,11 @@ fn value_to_text(input_value: &Amount<'_>) -> String {
     }
 }
 
-/// short name of a property requested in `RegisterEvent`.
-fn name_property(keycode: &str) -> &str {
-    match keycode {
-        "Name" => "nombre",
-        "Description" => "descripcion",
-        "Parent" => "padre",
-        another_item => another_item,
-    }
-}
-
-/// the line of an event, in the requested format.
-fn line_event(value_format: Format, input_event: &AtspiEvent<'_>) -> String {
-    // The event monitor has no mirror to establish a public role.
-    let redact = matches!(input_event.value_type, "TextChanged" | "Announcement");
-    let render = |value: &Amount<'_>| {
-        if redact {
-            "?".to_owned()
-        } else {
-            value_to_text(value)
-        }
-    };
-    let mut data_fields: Vec<(&str, Data)> = vec![
-        ("evento", name_event(input_event).into()),
-        ("objeto", input_event.accessible_object.to_string().into()),
-        ("dato1", i64::from(input_event.data1).into()),
-        ("dato2", i64::from(input_event.data2).into()),
-        (
-            "valor",
-            render(&Amount::Alternative(input_event.input_value)).into(),
-        ),
-        ("sistema", input_event.operating_system.into()),
-    ];
-    let properties: Vec<_> = input_event
-        .properties()
-        .filter_map(|input_entry| match input_entry {
-            Ok((Amount::StringValue(keycode), input_value)) => {
-                let name = name_property(keycode.spoken_text().unwrap_or("?"));
-                Some((name.to_owned(), render(&input_value)))
-            }
-            _ => None,
-        })
-        .collect();
-    let quantity = i64::try_from(properties.len()).unwrap_or(i64::MAX);
-    data_fields.push(("propiedades", quantity.into()));
-    // The application chooses their names, so they do not mix with the fields of the event.
-    if !properties.is_empty() {
-        data_fields.push(("detalle_propiedades", Data::Pairs(properties)));
-    }
-    assemble(value_format, texts::TYPE_EVENT, &data_fields)
-}
-
 #[cfg(target_os = "linux")]
 mod linux {
     use std::time::{Duration, Instant};
 
+    use ffi_linux::SignalsTermination;
     use infrastructure_atspi::access_path::{
         AccessibilityConnection, BusEnvironment, TIMEOUT_DEREGISTRATION, connect_bus_accessibility,
         list_applications, read_data_application, register_events, reregister_events,
@@ -149,10 +84,10 @@ mod linux {
 
     use domain::RequestSettings;
 
-    use super::{Format, Outcome, line_event, texts};
+    use super::{Outcome, line_event, texts};
     use crate::diagnostics::output_result::{Output, number, write_deregistration};
     use crate::diagnostics::settings;
-    use crate::diagnostics::text_line::Data;
+    use crate::diagnostics::text_line::{Data, Format};
     use crate::order::EventOptions;
 
     /// deadline of each preparation request.
@@ -177,11 +112,13 @@ mod linux {
             toolkit: options.activate_toolkit,
             ..RequestSettings::default()
         };
-        // normal end or error: the key is returned to its value; a signal may cut in before that
-        // happens.
+        // blocked before any thread and any change, so that the key can still go back
+        let signals = (options.activate_toolkit && !options.preserve_settings)
+            .then(SignalsTermination::install_project)
+            .transpose()?;
         let request = (request, options.preserve_settings);
         settings::with_settings(&adapters, request, value_format, |_| {
-            execute_with_bus(options, limits)
+            execute_with_bus(options, limits, signals.as_ref())
         })
     }
 
@@ -209,7 +146,11 @@ mod linux {
         }
     }
 
-    fn execute_with_bus(options: &EventOptions, limits: Limits) -> Outcome {
+    fn execute_with_bus(
+        options: &EventOptions,
+        limits: Limits,
+        signals: Option<&SignalsTermination>,
+    ) -> Outcome {
         let standard_form = std::io::stdout();
         let mut output_result = Output::new_instance(
             standard_form.lock(),
@@ -228,8 +169,12 @@ mod linux {
             })?;
         prepare(&mut connection, &mut output_result)?;
         let session = &mut connection.accessibility;
-        let (printed, illegible) =
-            print_events(&mut receiver, &mut output_result, limits, session)?;
+        let (printed, illegible) = print_events(
+            &mut receiver,
+            &mut output_result,
+            (limits, signals),
+            session,
+        )?;
         // normal end: the registry is notified, without anything depending on it answering.
         let unregistration =
             unregister_events(&mut connection.accessibility, TIMEOUT_DEREGISTRATION);
@@ -335,15 +280,16 @@ mod linux {
     fn print_events(
         receiver: &mut ReceiverEvents,
         output_result: &mut Output<'_>,
-        mut limits: Limits,
+        (mut limits, signals): (Limits, Option<&SignalsTermination>),
         session: &mut SessionBus,
     ) -> Result<(i64, i64), Box<dyn std::error::Error>> {
         let (mut printed, mut illegible) = (0_i64, 0_i64);
         loop {
             let has_more = print_received(receiver, output_result, (&mut printed, &mut illegible))?;
             let currently = Instant::now();
+            let signalled = signals.map(SignalsTermination::receive).transpose()?;
             // nobody registers again once the time is over
-            if limits.end.is_some_and(|end| currently >= end) {
+            if signalled.flatten().is_some() || limits.end.is_some_and(|end| currently >= end) {
                 return Ok((printed, illegible));
             }
             if limits
@@ -362,9 +308,18 @@ mod linux {
             }
             if !has_more {
                 let next = currently + WAIT_MAXIMUM;
-                receiver.wait_until_ready(limits.end.map_or(next, |end| end.min(next)));
+                wait_for_more(receiver, limits.end.map_or(next, |end| end.min(next)))?;
             }
         }
+    }
+
+    // Sleep until there may be more, unless nothing can arrive any longer.
+    pub(super) fn wait_for_more(receiver: &ReceiverEvents, until: Instant) -> Outcome {
+        if receiver.disconnected() {
+            return Err(texts::TYPE_BUS_LOST.into());
+        }
+        receiver.wait_until_ready(until);
+        Ok(())
     }
 
     // Print some of the events that have arrived, and tell whether there may be more. An application
@@ -396,111 +351,4 @@ mod linux {
 }
 
 #[cfg(test)]
-mod test_suite {
-    use super::*;
-    use infrastructure_atspi::input_event::decode_event;
-    use infrastructure_dbus::{
-        DataFields, DirectoryPath, MessageText, MethodSignature, OrderBytes, StringValue,
-        TypeUnique, WriterMessage,
-    };
-
-    fn event_of_test(detail: &str, named: bool) -> Vec<u8> {
-        let mut buffer_data = vec![0_u8; 1024];
-        let data_fields = DataFields {
-            sender: Some(StringValue::of_text(":1.7")),
-            ..DataFields::event_signal(
-                DirectoryPath::new_instance(b"/org/a11y/atspi/accessible/3").unwrap(),
-                "org.a11y.atspi.Event.Object",
-                "StateChanged",
-                MethodSignature::new_instance(b"siiva{sv}").unwrap(),
-            )
-        };
-        let mut correspondence =
-            WriterMessage::event_signal(&mut buffer_data, OrderBytes::Small, 1, &data_fields)
-                .unwrap();
-        let message_body = correspondence.message_body();
-        message_body.write_string(detail).unwrap();
-        message_body.write_i32(1).unwrap();
-        message_body.write_i32(0).unwrap();
-        message_body
-            .open_variant(TypeUnique::new_item(b"i").unwrap())
-            .unwrap();
-        message_body.write_i32(0).unwrap();
-        message_body.close_variant();
-        let listing = message_body
-            .open_list(TypeUnique::new_item(b"(sv)").unwrap())
-            .unwrap();
-        if named {
-            message_body.open_structure().unwrap();
-            message_body.write_string("Name").unwrap();
-            message_body
-                .open_variant(TypeUnique::new_item(b"s").unwrap())
-                .unwrap();
-            message_body.write_string("Aceptar todo").unwrap();
-            message_body.close_variant();
-            message_body.close_structure();
-        }
-        message_body.close_list(listing).unwrap();
-        correspondence.complete().unwrap().to_vec()
-    }
-
-    #[test]
-    fn text_line_names_event_and_includes_properties() {
-        let bytes = event_of_test("focused", true);
-        let input_event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
-        assert_eq!(
-            line_event(Format::TextContent, &input_event),
-            "evento: evento=object:state-changed:focused objeto=:1.7/org/a11y/atspi/accessible/3 \
-             dato1=1 dato2=0 valor=0 sistema=no propiedades=1 \
-             detalle_propiedades=[\"nombre\"=\"Aceptar todo\"]"
-        );
-    }
-
-    #[test]
-    fn line_reports_zero_without_properties_or_invented_data() {
-        let bytes = event_of_test("focused:system", false);
-        let input_event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
-        let text_line = line_event(Format::TextContent, &input_event);
-        assert!(
-            text_line.ends_with("sistema=si propiedades=0"),
-            "{text_line}"
-        );
-        assert!(
-            text_line.contains("evento=object:state-changed:focused "),
-            "{text_line}"
-        );
-    }
-
-    // Redact both the variant and extra properties in either output format.
-    #[test]
-    fn event_monitor_hides_unverified_text() {
-        let bytes = event_of_test("insert", true);
-        let mut event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
-        for member in ["TextChanged", "Announcement"] {
-            event.value_type = member;
-            for format in [Format::TextContent, Format::Json] {
-                let line = line_event(format, &event);
-                assert!(!line.contains("Aceptar todo"));
-                assert_eq!(line.matches('?').count(), 2);
-            }
-        }
-    }
-
-    #[test]
-    fn json_line_contains_one_object() {
-        let bytes = event_of_test("focused", true);
-        let input_event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
-        let text_line = line_event(Format::Json, &input_event);
-        assert!(
-            text_line
-                .starts_with("{\"tipo\":\"evento\",\"evento\":\"object:state-changed:focused\"")
-        );
-        assert!(
-            text_line.ends_with(
-                "\"propiedades\":1,\"detalle_propiedades\":[[\"nombre\",\"Aceptar todo\"]]}"
-            ),
-            "{text_line}"
-        );
-        assert!(!text_line.contains('\n'));
-    }
-}
+mod tests;

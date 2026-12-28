@@ -10,6 +10,8 @@ mod accessible_object;
 mod batch_line;
 #[cfg(target_os = "linux")]
 mod effects;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod samples;
 #[cfg(target_os = "linux")]
 mod watch;
 
@@ -75,7 +77,8 @@ mod linux {
     use messages::text_role;
 
     use super::{
-        Outcome, accessible_object::fields_object, effects::Effects, percentiles, watch::Watch,
+        Outcome, accessible_object::fields_object, effects::Effects, percentiles,
+        samples::require_samples, watch::Watch,
     };
     use crate::diagnostics::output_result::{
         Output, names_of_states, number, write_deregistration,
@@ -370,6 +373,7 @@ mod linux {
         quantity: usize,
     ) -> Outcome {
         const ROOT: &str = "/org/a11y/atspi/accessible/root";
+        let mut measured = 0;
         for summary in summaries.iter().filter(|r| r.loading.is_ok()) {
             let mut paths = vec![("bus", false)];
             if service.has_direct(&summary.bus) {
@@ -392,27 +396,20 @@ mod linux {
                         ("bus", summary.bus.as_str().into()),
                         ("camino", object_name.into()),
                         ("viajes", number(quantity)),
-                        (
-                            "minimo_us",
-                            Data::Number(i64::try_from(minimum).unwrap_or(i64::MAX)),
-                        ),
-                        (
-                            "mediana_us",
-                            Data::Number(i64::try_from(middle_value).unwrap_or(i64::MAX)),
-                        ),
-                        (
-                            "p99_us",
-                            Data::Number(i64::try_from(p99).unwrap_or(i64::MAX)),
-                        ),
-                        (
-                            "maximo_us",
-                            Data::Number(i64::try_from(greatest).unwrap_or(i64::MAX)),
-                        ),
+                        ("minimo_us", microseconds(minimum)),
+                        ("mediana_us", microseconds(middle_value)),
+                        ("p99_us", microseconds(p99)),
+                        ("maximo_us", microseconds(greatest)),
                     ],
                 )?;
+                measured += 1;
             }
         }
-        Ok(())
+        require_samples(measured, &format!("{}: 0", texts::TYPE_ROUND_TRIPS))
+    }
+
+    fn microseconds(figure: u64) -> Data {
+        Data::Number(i64::try_from(figure).unwrap_or(i64::MAX))
     }
 
     /// the focus batch of the first focusable objects available on screen, twice each.
@@ -422,7 +419,7 @@ mod linux {
         summaries: &[SummaryApplication],
         quantity: usize,
     ) -> Outcome {
-        let (mut asked, mut answered) = (0, 0);
+        let mut sampled = 0;
         for summary in summaries.iter().filter(|r| r.loading.is_ok()) {
             let objectives: Vec<String> = {
                 let mirror = service.mirror();
@@ -442,8 +439,7 @@ mod linux {
             };
             for file_path in objectives {
                 for repetition in 1..=2 {
-                    asked += 1;
-                    answered += usize::from(super::batch_line::print_batch(
+                    sampled += usize::from(super::batch_line::print_batch(
                         output_result,
                         service,
                         (&summary.bus, &file_path),
@@ -452,11 +448,7 @@ mod linux {
                 }
             }
         }
-        // a run without a single answer has measured nothing
-        if asked > 0 && answered == 0 {
-            return Err(texts::NO_BATCH_ANSWERED.into());
-        }
-        Ok(())
+        require_samples(sampled, texts::NO_BATCH_ANSWERED)
     }
 
     fn dump_contents(

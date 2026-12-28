@@ -83,8 +83,8 @@ impl Dump {
     fn publish(self, replace: impl Fn(&Path, &[u8]) -> io::Result<()>) -> io::Result<()> {
         // Both places are looked at before any of them changes. A file with another name keeps its
         // contents, because the new ones go in a file of their own.
-        let pcm = self.destination.with_extension("pcm");
-        let index = self.destination.with_extension("txt");
+        let pcm = suffixed(&self.destination, ".pcm");
+        let index = suffixed(&self.destination, ".txt");
         check_replaceable(&pcm)?;
         check_replaceable(&index)?;
         let mut bytes = Vec::with_capacity(self.samples.len() * 2);
@@ -122,6 +122,13 @@ impl Dump {
     }
 }
 
+// Add a suffix to the whole name, whatever dots it already has.
+fn suffixed(destination: &Path, suffix: &str) -> PathBuf {
+    let mut name = destination.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
@@ -157,6 +164,30 @@ mod tests {
         );
         let index = fs::read_to_string(base.with_extension("txt")).unwrap();
         assert!(index.contains("orden 7 0 3\n") && index.contains("orden 8 3 1\n"));
+    }
+
+    // Captures that differ only after a dot keep files of their own and touch no other.
+    #[test]
+    fn a_dot_in_the_name_is_part_of_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let others = ["session.txt", "session.pcm"].map(|name| folder.path().join(name));
+        for path in &others {
+            fs::write(path, "kept").unwrap();
+        }
+        for name in ["session.1", "session.2"] {
+            dump_in(folder.path().join(name)).shut().unwrap();
+        }
+        for name in [
+            "session.1.pcm",
+            "session.1.txt",
+            "session.2.pcm",
+            "session.2.txt",
+        ] {
+            assert!(folder.path().join(name).exists(), "{name}");
+        }
+        for path in others {
+            assert_eq!(fs::read(path).unwrap(), b"kept");
+        }
     }
 
     // Another name of a document keeps its contents, and nobody else can read the new ones.

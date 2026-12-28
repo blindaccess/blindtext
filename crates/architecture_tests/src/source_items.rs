@@ -98,6 +98,60 @@ pub const FOLDERS_SOURCES: [&str; 4] = ["src", "tests", "benches", "examples"];
 /// the build script runs code on the machine of whoever compiles: it is also read.
 pub const SCRIPT_OF_COMPILATION: &str = "build.rs";
 
+/// cargo allows declaring targets outside the conventional folders, and their modules go along.
+fn traverse_targets(
+    directory: &Path,
+    node: &NodeCrate,
+    routes: &mut Vec<PathBuf>,
+) -> Result<(), ErrorSources> {
+    let mut beside_manifest = false;
+    for goal in node.roots.iter().chain(&node.sources_additional) {
+        routes.push(goal.clone());
+        let Some(folder) = goal.parent() else {
+            continue;
+        };
+        // the build script declares modules like any other root
+        if folder == directory {
+            beside_manifest = true;
+        } else if !FOLDERS_SOURCES
+            .iter()
+            .any(|object_name| folder.starts_with(directory.join(object_name)))
+        {
+            traverse(folder, routes)?;
+        }
+    }
+    if beside_manifest || directory.join(SCRIPT_OF_COMPILATION).is_file() {
+        traverse_beside_manifest(directory, routes)?;
+    }
+    Ok(())
+}
+
+/// the files next to the manifest, and the folders that hold modules of theirs.
+fn traverse_beside_manifest(
+    directory: &Path,
+    located_state: &mut Vec<PathBuf>,
+) -> Result<(), ErrorSources> {
+    let entries = fs::read_dir(directory).map_err(|cause| error_de(directory, &cause))?;
+    for input_entry in entries {
+        let input_entry = input_entry.map_err(|cause| error_de(directory, &cause))?;
+        read_beside(&input_entry, located_state)?;
+    }
+    Ok(())
+}
+
+// Read a file next to the manifest, or a folder that holds modules.
+fn read_beside(entry: &fs::DirEntry, found: &mut Vec<PathBuf>) -> Result<(), ErrorSources> {
+    let file_path = entry.path();
+    let is_module_folder =
+        file_path.with_extension("rs").is_file() || file_path.join("mod.rs").is_file();
+    if is_rust(&file_path) && kind_of(entry)?.is_file() {
+        found.push(file_path);
+    } else if is_module_folder && kind_of(entry)?.is_dir() {
+        traverse(&file_path, found)?;
+    }
+    Ok(())
+}
+
 /// reads the `.rs` files of `src/`, `tests/`, `benches/`, `examples/` and the `build.rs` of a
 /// crate, sorted by path. A crate without a known folder (for example, from a fake graph) has no
 /// files.
@@ -117,18 +171,7 @@ pub fn read_sources(base: &Path, node: &NodeCrate) -> Result<Vec<FileSource>, Er
     if script.is_file() {
         routes.push(script);
     }
-    // cargo allows declaring targets outside the conventional folders.
-    for goal in node.roots.iter().chain(&node.sources_additional) {
-        routes.push(goal.clone());
-        if let Some(folder) = goal.parent()
-            && folder != directory
-            && !FOLDERS_SOURCES
-                .iter()
-                .any(|object_name| folder.starts_with(directory.join(object_name)))
-        {
-            traverse(folder, &mut routes)?;
-        }
-    }
+    traverse_targets(directory, node, &mut routes)?;
     routes.sort();
     routes.dedup();
     routes

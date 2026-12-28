@@ -174,7 +174,7 @@ pub(super) fn run_session(
     let event_loop = apply_preferences(event_loop, config, &marks.notice_echo, &marks.notice_text);
     // Every reader thread exists once the mount returns.
     let priority = ThreadPriority::start(config.portion_us, locale);
-    let without_keyboard = keyboard_foreign || input_failed;
+    let without_keyboard = keyboard_foreign.is_some() || input_failed;
     let mut event_loop = with_coexistence(event_loop, keyboard, without_keyboard, watch, priority);
     recover_startup_focus(&mut event_loop, &startup, launch, hook)?;
     let outcome = event_loop.run_command(config.events, session, &mut audio);
@@ -248,7 +248,7 @@ fn start_discovery(
 ) -> Result<StartupGreeting, Box<dyn Error>> {
     let startup = StartupGreeting {
         recover_first: session.take_failure_marker()
-            && !assembly.keyboard_foreign
+            && assembly.keyboard_foreign.is_none()
             && assembly.notice_speech.is_none()
             && hook.allows_focus_recovery(),
         scheduling: assembly.scheduling,

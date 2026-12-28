@@ -31,6 +31,15 @@ pub(super) struct RequestIndividual {
     pub(super) question: Question,
 }
 
+/// What is on its way about the name of an object.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NameStep {
+    Role,
+    Name,
+    /// The object is private, so its name is not asked.
+    Refused,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct MethodIndividual<'a> {
     pub interface: &'static str,
@@ -133,7 +142,61 @@ impl ServiceMirror {
         self.send_individual_with_timeout(request, source, method, super::PATIENT_TIMEOUT)
     }
 
-    fn expect_individual(&mut self, request: &mut RequestIndividual, source: ReferenceObject<'_>) {
+    // Ask for the name of an object that may be private. Its role is asked first if nobody knows it.
+    pub(super) fn start_public_name(
+        &mut self,
+        request: &mut RequestIndividual,
+        source: ReferenceObject<'_>,
+    ) -> Result<NameStep, ErrorService> {
+        match self.mirror.current_role(source.sender, source.file_path) {
+            Some(role) if role.is_private() => {
+                self.cancel_individual(request);
+                Ok(NameStep::Refused)
+            }
+            Some(_) => {
+                self.start_kept_individual(request, source, Query::TokenName)?;
+                Ok(NameStep::Name)
+            }
+            None => {
+                self.start_kept_individual(request, source, Query::Role)?;
+                Ok(NameStep::Role)
+            }
+        }
+    }
+
+    // Take the role that came, and ask for the name of a public object.
+    pub(super) fn follow_public_name(
+        &mut self,
+        request: &mut RequestIndividual,
+        source: ReferenceObject<'_>,
+    ) -> Result<EndIndividual<NameStep>, ErrorService> {
+        let role = match self.advance_individual(request, role_of)? {
+            EndIndividual::InProgress => return Ok(EndIndividual::InProgress),
+            EndIndividual::Unsuccessful => return Ok(EndIndividual::Unsuccessful),
+            EndIndividual::Response(role) => role,
+        };
+        if role.is_private() || self.became_private(request, source) {
+            return Ok(EndIndividual::Response(NameStep::Refused));
+        }
+        self.start_individual(request, source.sender, source.file_path, Query::TokenName)?;
+        Ok(EndIndividual::Response(NameStep::Name))
+    }
+
+    // Tell whether an object may be private, or gone, since the question about it.
+    pub(super) fn became_private(
+        &self,
+        request: &RequestIndividual,
+        source: ReferenceObject<'_>,
+    ) -> bool {
+        let (bus, path) = (source.sender, source.file_path);
+        self.mirror.may_be_protected(request.question, bus, path)
+    }
+
+    pub(super) fn expect_individual(
+        &mut self,
+        request: &mut RequestIndividual,
+        source: ReferenceObject<'_>,
+    ) {
         request.question = self.mirror.new_question();
         self.mirror
             .expect_answers(request.question, source.sender, source.file_path);

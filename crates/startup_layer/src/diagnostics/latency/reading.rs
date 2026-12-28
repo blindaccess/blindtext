@@ -62,7 +62,7 @@ pub fn read_from(input_entry: impl BufRead) -> io::Result<Reading> {
     for text_line in input_entry.lines() {
         let text_line = text_line?;
         match type_of(&text_line).as_deref() {
-            Some(TYPE_MARK) => note_mark(&mut reading, &text_line),
+            Some(TYPE_MARK) => note_mark(&mut reading, &text_line)?,
             Some(TYPE_MARKS_LOST) => {
                 let losses = input_value(&text_line, "cantidad").unwrap_or(0);
                 reading.losses = reading.losses.saturating_add(losses);
@@ -70,18 +70,20 @@ pub fn read_from(input_entry: impl BufRead) -> io::Result<Reading> {
             Some(TYPE_AUDIO_CUTS) => note_cuts(&mut reading, &text_line),
             Some(TYPE_HITS_MIRROR) => note_hits(&mut reading, &text_line),
             Some(TYPE_AUDIO_POLICY) => note_policy(&mut reading, &text_line),
-            Some(TYPE_SPEAK_END) => {
-                reading.causes_before = reading.last_cause;
-                let discarded = input_value::<u64>(&text_line, "descartes_sobrecarga");
-                if let Some(discarded) = discarded {
-                    let total = reading.discarded_overload.get_or_insert(0);
-                    *total = total.saturating_add(discarded);
-                }
-            }
+            Some(TYPE_SPEAK_END) => note_end(&mut reading, &text_line),
             _ => {}
         }
     }
     Ok(reading)
+}
+
+/// closes a run: the next one counts its causes from one, and its discards add up.
+fn note_end(reading: &mut Reading, text_line: &str) {
+    reading.causes_before = reading.last_cause;
+    if let Some(discarded) = input_value::<u64>(text_line, "descartes_sobrecarga") {
+        let total = reading.discarded_overload.get_or_insert(0);
+        *total = total.saturating_add(discarded);
+    }
 }
 
 /// records the audio thread's policy. with `medida=no` the line says the callback did not arrive;
@@ -141,24 +143,27 @@ fn note_cuts(reading: &mut Reading, text_line: &str) {
     cuts.late_items = cuts.late_items.saturating_add(late_items);
 }
 
-fn note_mark(reading: &mut Reading, text_line: &str) {
+fn note_mark(reading: &mut Reading, text_line: &str) -> io::Result<()> {
     let (Some(stage), Some(cause), Some(nanos)) = (
         input_value::<u8>(text_line, "etapa"),
         input_value::<u32>(text_line, "causa"),
         input_value::<u64>(text_line, "nanos"),
     ) else {
-        return;
+        return Ok(());
     };
     let object_name = data_field(text_line, "nombre").unwrap_or_default();
     reading.names.insert(stage, object_name.into_owned());
     // each run counts its causes from one, and those of two runs are not the same
-    let cause = cause.saturating_add(reading.causes_before);
+    let cause = cause
+        .checked_add(reading.causes_before)
+        .ok_or(io::ErrorKind::InvalidData)?;
     reading.last_cause = reading.last_cause.max(cause);
     reading.marks.push(Mark {
         stage,
         cause,
         nanos,
     });
+    Ok(())
 }
 
 /// the line type: what comes before the colon in text, or `"tipo"` in json.

@@ -173,6 +173,11 @@ The last readings added these:
 - A measurement counts the keys that had no answer. Without most of them there is no comparison.
 - What is measured belongs to one run: its own marks, its own files, and processes that end on time.
 - The commit of a version only has the version. What came during the verification was not verified.
+- An answer that was asked before events were lost, or before a page loaded again, confirms nothing.
+- An answer of another type than the one that was asked is a failure, not an empty value.
+- A name that comes from another object is told only while the role of that object is known and public.
+- A figure that does not cover everything says so. One battery is not told as all of them.
+- A check of the machine keeps its log and its evidence in the folder of its own run.
 
 ## Why
 

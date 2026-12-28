@@ -32,9 +32,9 @@ fn starts_name_in_use(tokens: &[Token], i: usize, groups: &[bool]) -> bool {
     let previous = token(tokens, i.checked_sub(1));
     match groups.last() {
         None => {
-            previous.is_some_and(|t| t.is_word("use"))
+            previous.is_some_and(|t| t.is_keyword("use"))
                 || (previous.is_some_and(Token::is_two_points)
-                    && token(tokens, i.checked_sub(2)).is_some_and(|t| t.is_word("use")))
+                    && token(tokens, i.checked_sub(2)).is_some_and(|t| t.is_keyword("use")))
         }
         Some(true) => previous.is_some_and(|t| t.is_symbol('{') || t.is_symbol(',')),
         Some(false) => false,
@@ -47,7 +47,9 @@ fn is_segment_intermediate(tokens: &[Token], i: usize) -> bool {
         return false;
     }
     match element(tokens, i.checked_sub(2)) {
-        Some(Element::Word(lexical_item)) => !WORDS_OF_PATH.contains(&lexical_item.as_str()),
+        Some(Element::Word(lexical_item)) => {
+            tokens[i - 2].is_raw || !WORDS_OF_PATH.contains(&lexical_item.as_str())
+        }
         Some(Element::Symbol('>' | ')' | ']')) => true,
         _ => false,
     }
@@ -86,7 +88,7 @@ pub fn mentions_of_crates(tokens: &[Token], is_candidate: impl Fn(&str) -> bool)
         let Element::Word(object_name) = &current_item.element else {
             continue;
         };
-        if object_name == "use" {
+        if current_item.is_keyword("use") {
             en_use = true;
             groups.clear();
             continue;
@@ -97,8 +99,8 @@ pub fn mentions_of_crates(tokens: &[Token], is_candidate: impl Fn(&str) -> bool)
         let previous = token(tokens, i.checked_sub(1));
         let is_field_or_method = previous.is_some_and(|t| t.is_symbol('.'));
         let continues_path = token(tokens, Some(i + 1)).is_some_and(Token::is_two_points);
-        let is_extern_crate = previous.is_some_and(|t| t.is_word("crate"))
-            && token(tokens, i.checked_sub(2)).is_some_and(|t| t.is_word("extern"));
+        let is_extern_crate = previous.is_some_and(|t| t.is_keyword("crate"))
+            && token(tokens, i.checked_sub(2)).is_some_and(|t| t.is_keyword("extern"));
         if !is_field_or_method
             && !is_segment_intermediate(tokens, i)
             && (continues_path || is_extern_crate)
@@ -207,6 +209,16 @@ mod test_suite {
     #[test]
     fn detects_extern_crate() {
         assert_eq!(names("extern crate domain;"), una(1, "domain"));
+    }
+
+    #[test]
+    fn a_raw_identifier_is_not_the_keyword_it_spells() {
+        let source = "let r#use = infrastructure_speech::f();";
+        assert_eq!(names(source), una(1, "infrastructure_speech"));
+        assert_eq!(
+            names("use r#infrastructure_speech;"),
+            una(1, "infrastructure_speech")
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
@@ -47,6 +47,19 @@ pub fn open_private(path: &Path) -> io::Result<File> {
             .custom_flags(WITHOUT_WAITING | WITHOUT_LINKS)
             .open(path)?,
     )
+}
+
+/// Opens a file to add to it, as [`open_private`], and only if no other name leads to it. What is
+/// written here would also be written in the document of that name.
+///
+/// # Errors
+/// `InvalidInput` for a file with other names, and the errors of [`open_private`].
+pub fn open_only_name(path: &Path) -> io::Result<File> {
+    let file = open_private(path)?;
+    if file.metadata()?.nlink() != 1 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
 }
 
 /// Puts a new file with these bytes, that only this user can read, in the place of a path. What

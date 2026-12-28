@@ -16,6 +16,10 @@ use super::{
     Shared, hours,
 };
 
+/// Longest load of a voice. A slow computer reads its files while the whole desktop starts, and a
+/// voice that is given up then is missed for the whole session.
+const LONGEST_START: Duration = Duration::from_secs(30);
+
 pub(crate) fn create_worker_rhvoice(
     request: RequestRhvoice,
     config: ConfigurationEspeak,
@@ -135,7 +139,7 @@ fn make(
         .name("hilo_voz".into())
         .spawn(move || start_thread(config, output_result, &current_status, &ready_state, mount))
         .map_err(ErrorEngineSpeech::Strand)?;
-    let frequency = match startup_layer.recv_timeout(Duration::from_secs(5)) {
+    let frequency = match startup_layer.recv_timeout(LONGEST_START) {
         Ok(outcome) => outcome?,
         Err(error) => {
             shared_value.close_out.store(true, Ordering::Release);
@@ -180,4 +184,19 @@ fn start_thread(
         current_status,
         config.timeout_without_consumer,
     );
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::*;
+
+    // Right after the computer starts, a voice may take many seconds to give its answer.
+    #[test]
+    fn a_slow_voice_is_waited_for() {
+        let outcome = make(ConfigurationEspeak::default(), || {
+            thread::sleep(Duration::from_secs(6));
+            Err(ErrorEngineSpeech::Configuration)
+        });
+        assert!(matches!(outcome, Err(ErrorEngineSpeech::Configuration)));
+    }
 }

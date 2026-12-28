@@ -43,7 +43,8 @@ fn reads_the_main_battery_and_skips_devices() {
         level,
         Some(BatteryLevel {
             percent: 80,
-            charging: Charging::Charging
+            charging: Charging::Charging,
+            is_partial: false
         })
     );
 }
@@ -65,7 +66,13 @@ fn joined(packs: &[(&str, &str, &str)]) -> Option<BatteryLevel> {
 
 #[test]
 fn a_charge_limit_is_not_a_full_battery() {
-    let level = |percent, charging| Some(BatteryLevel { percent, charging });
+    let level = |percent, charging| {
+        Some(BatteryLevel {
+            percent,
+            charging,
+            is_partial: false,
+        })
+    };
     assert_eq!(
         joined(&[("80", "", "Not charging")]),
         level(80, Charging::Held)
@@ -78,7 +85,13 @@ fn a_charge_limit_is_not_a_full_battery() {
 
 #[test]
 fn two_batteries_are_told_as_one() {
-    let level = |percent, charging| Some(BatteryLevel { percent, charging });
+    let level = |percent, charging| {
+        Some(BatteryLevel {
+            percent,
+            charging,
+            is_partial: false,
+        })
+    };
     assert_eq!(
         joined(&[
             ("100", "20000000", "Full"),
@@ -138,9 +151,9 @@ fn batteries_are_added_in_the_unit_that_all_of_them_tell() {
     assert_eq!(level.map(|level| level.percent), Some(25));
 }
 
-// A battery that cannot be read may not be full, and one that is not there does not count.
+// The charge of one battery is not told as the one of a computer whose other one cannot be read.
 #[test]
-fn a_battery_that_fails_leaves_the_state_unknown() {
+fn a_battery_that_fails_makes_the_figure_partial() {
     let folder = scratch();
     let root = folder.path();
     let full = [("type", "Battery"), ("capacity", "100"), ("status", "Full")];
@@ -151,14 +164,12 @@ fn a_battery_that_fails_leaves_the_state_unknown() {
         &[("type", "Battery"), ("status", "Discharging")],
     );
     let level = read_battery_level_in(root).expect("la primera");
-    let charging = Charging::Unknown;
-    assert_eq!(
-        level,
-        Some(BatteryLevel {
-            percent: 100,
-            charging
-        })
-    );
+    let expected = BatteryLevel {
+        percent: 100,
+        charging: Charging::Unknown,
+        is_partial: true,
+    };
+    assert_eq!(level, Some(expected));
     let absent = [("present", "0"), ("capacity", "0")];
     supply(root, "BAT1", &absent);
     let level = read_battery_level_in(root).expect("la que queda");
@@ -167,14 +178,21 @@ fn a_battery_that_fails_leaves_the_state_unknown() {
         level,
         Some(BatteryLevel {
             percent: 100,
-            charging
+            charging,
+            is_partial: false
         })
     );
 }
 
 #[test]
 fn a_computer_is_full_when_all_its_batteries_are() {
-    let level = |percent, charging| Some(BatteryLevel { percent, charging });
+    let level = |percent, charging| {
+        Some(BatteryLevel {
+            percent,
+            charging,
+            is_partial: false,
+        })
+    };
     assert_eq!(
         joined(&[("100", "", "Full"), ("0", "", "Unknown")]),
         level(50, Charging::Unknown)
@@ -203,7 +221,7 @@ fn without_battery_says_none() {
     assert!(read_battery_level_in(root).is_err());
     supply(root, "BAT1", &[("type", "Battery"), ("capacity", "50")]);
     let level = read_battery_level_in(root).expect("la otra");
-    assert_eq!(level.map(|level| level.percent), Some(50));
+    assert!(level.is_some_and(|level| level.percent == 50 && level.is_partial));
 }
 
 #[test]
@@ -231,4 +249,17 @@ fn hundredths_of_a_load() {
     assert_eq!(hundredths("12.3"), Some(1230));
     assert_eq!(hundredths("2"), Some(200));
     assert_eq!(hundredths("x"), None);
+}
+
+// Figures too large to count are refused or counted right, without overflowing.
+#[test]
+fn huge_figures_do_not_overflow() {
+    let folder = scratch();
+    let root = folder.path();
+    let memory = format!("MemTotal: {} kB\nMemAvailable: 0 kB\n", u64::MAX);
+    fs::write(root.join("meminfo"), memory).expect("meminfo");
+    fs::write(root.join("loadavg"), "1.00 0 0\n").expect("loadavg");
+    assert_eq!(read_usage_in(root).expect("lectura").memory_percent, 100);
+    fs::write(root.join("loadavg"), "42949673.00 0 0\n").expect("loadavg");
+    assert!(read_usage_in(root).is_err());
 }

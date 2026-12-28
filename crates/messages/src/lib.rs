@@ -30,8 +30,8 @@ pub mod voices;
 pub mod web;
 pub mod window_title;
 pub use keyboard_help::{
-    COMMAND_WITHOUT_ASSIGN, END_MODE_LEARNING, LearningMessage, START_MODE_LEARNING, pass_next_key,
-    sleep_mode, write_help_command, write_help_command_in,
+    COMMAND_WITHOUT_ASSIGN, END_MODE_LEARNING, LearningMessage, START_MODE_LEARNING,
+    notification_unread, pass_next_key, sleep_mode, write_help_command, write_help_command_in,
 };
 pub use phonetic_alphabet::ALPHABET_PHONETIC_OACI;
 

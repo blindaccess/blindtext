@@ -1,10 +1,12 @@
 //! Keeps link state responses tied to the structural selection that started them.
 
 use std::error::Error;
+use std::fmt::Write as _;
 use std::task::Poll;
 
 use domain::{GroupPosition, ObjectId};
 use infrastructure_atspi::service::RequestVisitedLink;
+use messages::command_notice::CommandNotice;
 
 use super::ReaderLoop;
 
@@ -83,5 +85,24 @@ impl ReaderLoop {
                 .service()
                 .cancel_visited_link(&mut selection.request);
         }
+    }
+
+    // Tell that the page took the destination away, and leave it.
+    pub(super) fn refuse_gone_destination(
+        &mut self,
+        object: ObjectId,
+        cause: u32,
+    ) -> Result<(), Box<dyn Error>> {
+        self.commands
+            .structure
+            .current
+            .take_if(|current| *current == object);
+        self.phrase.clear();
+        write!(
+            self.phrase,
+            "{}",
+            CommandNotice::Gone.text(self.voice.language())
+        )?;
+        self.say_response_command(cause)
     }
 }

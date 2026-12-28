@@ -223,3 +223,32 @@ fn a_linked_module_is_an_error() {
     let error = read_sources(&base, &node).err();
     assert!(error.is_some_and(|error| error.file_path.ends_with("aux.rs")));
 }
+
+#[test]
+fn modules_of_a_target_next_to_the_manifest_are_read() {
+    let base = folder_of_test("fuentes_modulos_junto_al_manifiesto");
+    let directory = base.join("crates/e");
+    author(&directory.join("src/lib.rs"), "");
+    author(&directory.join("build.rs"), "mod auxiliar;\nfn main() {}");
+    author(&directory.join("auxiliar.rs"), "unsafe fn f() {}");
+    author(&directory.join("auxiliar/interno.rs"), "");
+    author(&directory.join("target/generado.rs"), "");
+    let node = NodeCrate {
+        own: true,
+        directory: Some(directory),
+        ..NodeCrate::default()
+    };
+    let files = read_sources(&base, &node).unwrap_or_else(|error| panic!("{error}"));
+    let routes: Vec<_> = files.iter().map(|file| file.file_path.as_str()).collect();
+    assert_eq!(
+        routes,
+        [
+            "crates/e/auxiliar/interno.rs",
+            "crates/e/auxiliar.rs",
+            "crates/e/build.rs",
+            "crates/e/src/lib.rs",
+        ]
+    );
+    let violations = architecture_tests::policy_unsafe::check_unsafe("domain", &files);
+    assert_ne!(violations, []);
+}

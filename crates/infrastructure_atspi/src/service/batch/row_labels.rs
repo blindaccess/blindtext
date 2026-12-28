@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use domain::{Role, State, TextFixed};
-use infrastructure_dbus::{Amount, MessageText};
+use infrastructure_dbus::MessageText;
 
 use crate::batch::Query;
 use crate::input_event::ReferenceObject;
@@ -12,7 +12,7 @@ use crate::service::{ErrorService, ServiceMirror};
 use crate::states::set_from_response;
 
 use super::CAPACITY_REFERENCE;
-use super::individual_query::{EndIndividual, RequestIndividual};
+use super::individual_query::{EndIndividual, RequestIndividual, role_of};
 use super::notification_text::append_name;
 use super::object_child::{children_method, copy_children, names_object};
 
@@ -249,10 +249,7 @@ fn after_states(message: &MessageText<'_>) -> Outcome {
 
 // Read labels, enter layout containers and leave the controls out.
 fn after_role(message: &MessageText<'_>) -> Outcome {
-    let Some(Ok(Amount::U32(role))) = message.input_values().next() else {
-        return Outcome::NextNode;
-    };
-    match Role::from_value(role) {
+    match role_of(message) {
         Role::Caption | Role::TextStatic => Outcome::Continue(Step::Name),
         Role::Panel | Role::Padding | Role::ObjectGroup | Role::Section => {
             Outcome::Continue(Step::Children)

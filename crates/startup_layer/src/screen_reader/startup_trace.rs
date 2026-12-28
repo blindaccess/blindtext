@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ffi_linux::{monotonic_micros, open_private};
+use ffi_linux::{monotonic_micros, open_only_name};
 
 // Keep startup-only marks separate from the reader's focus timing rings.
 pub(super) struct StartupTrace {
@@ -48,7 +48,7 @@ impl StartupTrace {
 
     // Append one record at shutdown. A pipe that nobody reads must not hold the reader.
     pub(super) fn finish(&self) -> io::Result<()> {
-        let mut file = open_private(&self.file)?;
+        let mut file = open_only_name(&self.file)?;
         file.seek(SeekFrom::End(0))?;
         writeln!(
             file,
@@ -106,6 +106,12 @@ mod test_suite {
             trace(file.clone()).finish().unwrap();
         }
         assert_eq!(std::fs::read(&file).unwrap(), b"1\t2\t3\t4\n1\t2\t3\t4\n");
+        // a document that has this other name keeps its bytes
+        let (document, link) = (folder.path().join("document"), folder.path().join("link"));
+        std::fs::write(&document, "mine").unwrap();
+        std::fs::hard_link(&document, &link).unwrap();
+        assert!(trace(link).finish().is_err());
+        assert_eq!(std::fs::read(&document).unwrap(), b"mine");
         let pipe = folder.path().join("pipe");
         let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
         assert!(made.success());

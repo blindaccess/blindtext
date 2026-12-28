@@ -68,6 +68,10 @@ output_folder=$(CDPATH='' cd -- "$(dirname -- "$output_result")" && pwd) || exit
 output_absolute=$output_folder/$(basename -- "$output_result")
 binary_folder=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd) || exit 2
 binary_absolute=$binary_folder/$(basename -- "$binary")
+# Opening an output empties it, so none may be the program under any name.
+for output_file in "$output_result" "$output_result.errores" "$output_result.emitidos" "$output_result.notas"; do
+  [ ! "$output_file" -ef "$binary" ] || { echo "error: --salida no puede apuntar a $binary" >&2; exit 2; }
+done
 
 if [ "$internal" -eq 0 ]; then
   [ -d "$prefix_pipewire/lib/spa-0.2" ] || { echo "error: falta el prefijo de pipewire $prefix_pipewire" >&2; exit 2; }

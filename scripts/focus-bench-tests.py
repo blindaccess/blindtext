@@ -253,7 +253,8 @@ class ProgramTests(ScriptTests):
             "hablar_foco_fin: focos=3 viajes=4 lotes_cancelados=0\n"
         )
         for answer, status in (
-            ("echo punta_a_punta: p50=2", 0),
+            ("echo punta_a_punta: desde=a hasta=primer_cuadro_audible p50=2", 0),
+            ("echo punta_a_punta: desde=a hasta=b p50=2", 1),
             ("echo punta_a_punta:; exit 1", 1),
             ("exit 0", 1),
         ):

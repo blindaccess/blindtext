@@ -63,9 +63,7 @@ impl Voice for Kokoro<'_> {
             ],
             c"waveform",
         )?;
-        let samples = output.view_f32()?.project_data;
-        let end = samples.iter().rposition(|sample| sample.abs() > SILENCE);
-        Ok(samples[..end.map_or(0, |end| end + 1)].to_vec())
+        without_tail(output.view_f32()?.project_data)
     }
 }
 
@@ -187,6 +185,15 @@ impl Voice for Supertonic<'_> {
     }
 }
 
+// Cut the silent tail, after refusing a sample that is not a number anywhere.
+fn without_tail(samples: &[f32]) -> Outcome<Vec<f32>> {
+    if !samples.iter().all(|sample| sample.is_finite()) {
+        return Err("the voice gave an invalid sample".into());
+    }
+    let end = samples.iter().rposition(|sample| sample.abs() > SILENCE);
+    Ok(samples[..end.map_or(0, |end| end + 1)].to_vec())
+}
+
 // Open one graph on the shared threads.
 fn session<'a>(
     environment: &'a EnvironmentOnnx<'_>,
@@ -241,4 +248,14 @@ fn reals(path: &Path) -> Outcome<Vec<f32>> {
     let (values, rest) = bytes.as_chunks::<4>();
     whole(rest)?;
     Ok(values.iter().copied().map(f32::from_le_bytes).collect())
+}
+
+#[cfg(test)]
+mod test_suite {
+    // A broken sample after the voice is not cut away with the silence.
+    #[test]
+    fn an_invalid_tail_is_refused() {
+        assert!(super::without_tail(&[0.1, f32::NAN]).is_err());
+        assert_eq!(super::without_tail(&[0.1, 0.0]).ok(), Some(vec![0.1]));
+    }
 }

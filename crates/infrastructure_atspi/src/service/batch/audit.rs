@@ -66,6 +66,8 @@ pub struct RequestReview {
     clipping: Option<LineClipping>,
     fragments: Vec<FragmentReview>,
     current_status: StateReview,
+    /// The whole range of the last line, if it was read by parts.
+    divided_line: Option<RangeText>,
     start_uncertain: bool,
     chromium: bool,
     without_geometry: bool,
@@ -91,6 +93,7 @@ impl RequestReview {
             fragments: Vec::new(),
             current_status: StateReview::InProgress,
             start_uncertain: false,
+            divided_line: None,
             chromium: false,
             without_geometry: false,
             scope: ReviewScope::Window,
@@ -139,9 +142,11 @@ impl RequestReview {
         match range {
             None => self.incomplete(),
             Some(range) if spoken_text.trimmed() && self.scope == ReviewScope::Document => {
+                self.divided_line = Some(range);
                 self.save_part(view, range, spoken_text.as_str());
             }
             Some(range_extent) => {
+                self.divided_line = None;
                 let strip_off = None;
                 self.prepare_strip(
                     view,

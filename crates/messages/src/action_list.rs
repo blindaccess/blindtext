@@ -11,12 +11,20 @@ use crate::language::SessionLanguage;
 pub fn write_actions(
     destination: &mut impl Write,
     actions: Option<&str>,
+    is_partial: bool,
     language: SessionLanguage,
 ) -> fmt::Result {
     match actions.map(str::trim).filter(|actions| !actions.is_empty()) {
         Some(actions) => {
             destination.write_str(language.text("Acciones: ", "Actions: "))?;
-            destination.write_str(actions)
+            destination.write_str(actions)?;
+            if is_partial {
+                destination.write_str(language.text(
+                    ". Hay otras que no pude leer.",
+                    ". Others could not be read.",
+                ))?;
+            }
+            Ok(())
         }
         None => destination.write_str(language.text("Sin acciones", "No actions")),
     }
@@ -87,10 +95,10 @@ mod test_suite {
     #[test]
     fn says_the_actions_or_their_absence() {
         let mut spoken_text = String::new();
-        write_actions(&mut spoken_text, Some("pulsar, activar"), Spanish).expect("escritor");
+        write_actions(&mut spoken_text, Some("pulsar, activar"), false, Spanish).expect("escritor");
         assert_eq!(spoken_text, "Acciones: pulsar, activar");
         spoken_text.clear();
-        write_actions(&mut spoken_text, Some(" "), English).expect("escritor");
+        write_actions(&mut spoken_text, Some(" "), false, English).expect("escritor");
         assert_eq!(spoken_text, "No actions");
     }
 }

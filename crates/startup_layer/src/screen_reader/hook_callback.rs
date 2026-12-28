@@ -46,7 +46,8 @@ pub(super) struct StartupGreeting {
     pub recover_first: bool,
     pub scheduling: SchedulingApplied,
     pub policy: Option<PolicyCallback>,
-    pub keyboard_foreign: bool,
+    /// What is said when somebody else has the keyboard.
+    pub keyboard_foreign: Option<ReaderAnnouncement>,
     pub notice_speech: Option<MissingVoice>,
 }
 
@@ -80,7 +81,7 @@ pub trait Hook {
         voice: &mut SpeechOutput,
         scheduling: SchedulingApplied,
         policy: Option<PolicyCallback>,
-        keyboard_foreign: bool,
+        keyboard_foreign: Option<ReaderAnnouncement>,
         notice_speech: Option<MissingVoice>,
     ) -> Outcome;
 
@@ -111,7 +112,7 @@ impl Hook for HookReader {
         voice: &mut SpeechOutput,
         _scheduling: SchedulingApplied,
         _policy: Option<PolicyCallback>,
-        keyboard_foreign: bool,
+        keyboard_foreign: Option<ReaderAnnouncement>,
         notice_speech: Option<MissingVoice>,
     ) -> Outcome {
         // f08.002: if another reader has the keyboard monitor, instead of the greeting it announces
@@ -119,16 +120,16 @@ impl Hook for HookReader {
         let language = voice.language();
         let usual = |announcement: ReaderAnnouncement| Cow::from(announcement.text(language));
         let phrase = match (keyboard_foreign, notice_speech, self.greeting_state) {
-            (true, _, _) => usual(ReaderAnnouncement::KeyboardOccupied),
-            (false, Some(missing), _) => missing.notice(language),
-            (false, None, super::Greeting::Normal) => usual(ReaderAnnouncement::Active),
-            (false, None, super::Greeting::VoiceChosen(chosen)) => {
+            (Some(holder), _, _) => usual(holder),
+            (None, Some(missing), _) => missing.notice(language),
+            (None, None, super::Greeting::Normal) => usual(ReaderAnnouncement::Active),
+            (None, None, super::Greeting::VoiceChosen(chosen)) => {
                 messages::voices::chosen(&chosen, language).into()
             }
-            (false, None, super::Greeting::VoiceTooSlow(chosen)) => {
+            (None, None, super::Greeting::VoiceTooSlow(chosen)) => {
                 messages::voices::too_slow(&chosen, language).into()
             }
-            (false, None, super::Greeting::WithNoticeOfConfiguration) => {
+            (None, None, super::Greeting::WithNoticeOfConfiguration) => {
                 usual(ReaderAnnouncement::InvalidConfiguration)
             }
         };
@@ -139,7 +140,7 @@ impl Hook for HookReader {
         // f08.002: with the keyboard in another reader's hands, blindtext stays quiet: if it spoke,
         // the user would hear the same thing twice. The voice has already said the notice and
         // nothing else is queued.
-        if keyboard_foreign {
+        if keyboard_foreign.is_some() {
             voice.mute_audio();
         }
         Ok(())

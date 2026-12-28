@@ -137,11 +137,13 @@ impl ServiceMirror {
         })
     }
 
-    // Tell whether an object that already gave its text may be private now.
+    // Tell whether an object that already gave its text, whole or in part, may be private now.
     fn left_a_private_object(&self, request: &RequestSelectionText) -> bool {
         let bus = request.bus.as_str();
-        let mut left = request.objects.walk.left();
-        left.any(|(role, path)| self.mirror.took_private_role(role, bus, path))
+        let walk = &request.objects.walk;
+        walk.left()
+            .chain(walk.roles())
+            .any(|(role, path)| self.mirror.took_private_role(role, bus, path))
     }
 
     fn take_answer<const N: usize>(

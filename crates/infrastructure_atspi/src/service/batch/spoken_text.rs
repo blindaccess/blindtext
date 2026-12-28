@@ -140,6 +140,8 @@ struct ReceivedText {
     /// What to ask now that the place of the cursor is known.
     fragment: Option<QueryText>,
     failed: bool,
+    /// Its time was over in the connection.
+    expired: bool,
 }
 
 impl ServiceMirror {
@@ -279,6 +281,7 @@ impl ServiceMirror {
                 received.range_extent = copy_text(message, request.search_query, destination);
             }
         });
+        received.expired = matches!(&progress, Ok(progress) if progress.expired_items > 0);
         received.failed = match progress {
             Ok(progress) => progress.failed_items > 0,
             Err(_) if straight.is_some() => true,
@@ -307,6 +310,11 @@ impl ServiceMirror {
         (request.startup_state, request.end_point) = received.range_extent.unwrap_or_default();
         if received.failed && request.straight.is_some() && self.ask_through_the_bus(request) {
             return Ok(StateText::InProgress);
+        }
+        if received.expired {
+            request.active_state = false;
+            request.unanswered = true;
+            return Ok(StateText::Unsuccessful);
         }
         if request.batch.completed_record(1) {
             request.active_state = false;

@@ -41,19 +41,27 @@ pub(super) struct Entry<'zip> {
 }
 
 impl<'zip> ZipReader<'zip> {
-    /// Finds the list from its end, which comes after everything else.
+    /// Finds the list from its end, which comes after everything else. Both say its size.
     pub(super) fn new(zip: &'zip [u8]) -> io::Result<Self> {
         let first = zip.len().saturating_sub(LIST_END_BYTES + LONGEST_COMMENT);
-        let end = zip[first..]
-            .windows(LIST_END.len())
-            .rposition(|bytes| bytes == LIST_END)
-            .and_then(|place| zip.get(first + place..))
-            .filter(|end| end.len() >= LIST_END_BYTES)
-            .ok_or_else(damaged)?;
-        let list = zip.get(long(end, 16)?..).ok_or_else(damaged)?;
+        let mut places = zip[first..].windows(LIST_END.len());
+        // a comment may have the same letters, but not the size of what is left
+        let place = loop {
+            let place = places.rposition(|bytes| bytes == LIST_END);
+            let place = first + place.ok_or_else(damaged)?;
+            if ends_there(&zip[place..]) {
+                break place;
+            }
+        };
+        let (packed, end) = zip.split_at(place);
+        let (start, size) = (long(end, 16)?, long(end, 12)?);
+        let list = packed.get(start..).and_then(|list| list.get(..size));
+        if short(end, 8)? != short(end, 10)? {
+            return Err(damaged());
+        }
         Ok(Self {
             zip,
-            list,
+            list: list.ok_or_else(damaged)?,
             left: short(end, 10)?,
         })
     }
@@ -79,10 +87,15 @@ impl<'zip> Iterator for ZipReader<'zip> {
     type Item = io::Result<Entry<'zip>>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.left = self.left.checked_sub(1)?;
+        let Some(left) = self.left.checked_sub(1) else {
+            // files that the count does not have would be missed
+            let uncounted = !std::mem::take(&mut self.list).is_empty();
+            return uncounted.then(|| Err(damaged()));
+        };
+        self.left = left;
         let entry = self.read();
         if entry.is_err() {
-            self.left = 0;
+            (self.left, self.list) = (0, &[]);
         }
         Some(entry)
     }
@@ -140,6 +153,11 @@ impl<'zip> Entry<'zip> {
             .and_then(|bytes| bytes.get(..self.packed))
             .ok_or_else(damaged)
     }
+}
+
+// Whether the end of the list, with its comment, is the end of the file.
+fn ends_there(end: &[u8]) -> bool {
+    short(end, 20).is_ok_and(|comment| end.len() == LIST_END_BYTES + usize::from(comment))
 }
 
 fn array<const LENGTH: usize>(record: &[u8], place: usize) -> io::Result<[u8; LENGTH]> {

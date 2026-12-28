@@ -230,16 +230,61 @@ mod test_suite {
         let (reader, _writer) = couple()?;
         let mut wait_period = WaitEpoll::new_item()?;
         wait_period.add_to_end(&reader, 7, false)?;
-        // A signal also ends a wait, so what is left of the time is waited again.
         let deadline = Duration::from_millis(10);
         let start = Instant::now();
         let mut waits = 0;
-        while start.elapsed() < deadline {
-            let remaining = deadline.saturating_sub(start.elapsed());
-            assert_eq!(wait_period.wait_until_ready(Some(remaining))?, []);
-            waits += 1;
+        wait_out(
+            deadline,
+            || start.elapsed(),
+            |remaining| {
+                waits += 1;
+                assert_eq!(wait_period.wait_until_ready(Some(remaining))?, []);
+                Ok(())
+            },
+        )?;
+        // signals may wake it a few times; a wait that does not sleep turns thousands of times
+        assert!(waits < 100, "the wait does not sleep: {waits}");
+        Ok(())
+    }
+
+    // A signal also ends a wait, so what is left of the time is waited again, at least once.
+    fn wait_out(
+        deadline: Duration,
+        mut elapsed: impl FnMut() -> Duration,
+        mut wait: impl FnMut(Duration) -> rustix::io::Result<()>,
+    ) -> rustix::io::Result<()> {
+        let mut remaining = deadline;
+        loop {
+            wait(remaining)?;
+            remaining = deadline.saturating_sub(elapsed());
+            if remaining.is_zero() {
+                return Ok(());
+            }
         }
-        assert!(waits < 5, "the wait does not sleep: {waits}");
+    }
+
+    #[test]
+    fn the_whole_deadline_is_asked_first_and_the_rest_after_each_wake() -> rustix::io::Result<()> {
+        let millis = Duration::from_millis;
+        // five wakes without time passing, as with signals, and then a late end
+        for times in [vec![millis(0); 5], vec![millis(4)], Vec::new()] {
+            let mut clock = times.clone().into_iter();
+            let mut asked = Vec::new();
+            wait_out(
+                millis(10),
+                || clock.next().unwrap_or(millis(11)),
+                |time| {
+                    asked.push(time);
+                    Ok(())
+                },
+            )?;
+            assert_eq!(asked[0], millis(10));
+            let left: Vec<_> = times
+                .iter()
+                .map(|time| millis(10).saturating_sub(*time))
+                .collect();
+            assert_eq!(asked[1..], left);
+        }
         Ok(())
     }
 

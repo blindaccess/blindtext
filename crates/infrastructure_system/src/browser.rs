@@ -3,12 +3,11 @@
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
-/// Limit startup work and ignore inaccessible or exiting processes.
+/// Goes over every process, so it is not for a thread in a hurry. Ignores inaccessible or exiting
+/// processes.
 #[must_use]
 pub fn chromium_running() -> bool {
-    let deadline = Instant::now() + Duration::from_millis(5);
     let Ok(owner) = fs::metadata("/proc/self") else {
         return false;
     };
@@ -16,9 +15,7 @@ pub fn chromium_running() -> bool {
         return false;
     };
     entries
-        .take(4096)
         .flatten()
-        .take_while(|_| Instant::now() < deadline)
         .filter(|entry| {
             entry
                 .file_name()

@@ -19,7 +19,9 @@ impl RequestReview {
         from: i32,
         range: Option<RangeText>,
     ) -> bool {
-        let previous = self.fragments.last().map(|piece| piece.range_extent);
+        let last = self.fragments.last().map(|piece| piece.range_extent);
+        // a line that was read by parts comes again whole
+        let previous = self.divided_line.or(last);
         let repeats = range.is_some() && range == previous;
         if !repeats || self.chromium {
             return false;

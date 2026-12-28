@@ -17,6 +17,8 @@ use super::accelerator::AcceleratorDaniela;
 use super::model::ModelProbe;
 
 const CAPACITY_IDS: usize = 4096;
+/// Level under which a sample is not voice, as the stream trims it.
+const SILENCE: f32 = 0.003;
 
 pub(super) struct ProfileMeasurement {
     pub(super) threads_intra: NonZeroU8,
@@ -33,7 +35,7 @@ pub(super) enum ErrorMeasurement {
     Stream(#[from] ErrorStreamPiper),
     #[error("El flujo de la medición se interrumpió: {0:?}")]
     StreamInterrupted(StateStreamPiper),
-    #[error("El flujo terminó sin entregar PCM")]
+    #[error("El flujo terminó sin entregar PCM con voz")]
     WithoutPcm,
 }
 
@@ -63,6 +65,7 @@ struct ReceiverPcm {
     first_pcm: Option<Instant>,
     gap: Duration,
     samples: usize,
+    sounded: bool,
 }
 
 impl<'model> MeterPiper<'model> {
@@ -127,7 +130,7 @@ impl<'model> MeterPiper<'model> {
         )?;
         loop {
             let current_status = audio_stream.emit_next(&mut self.space_decoding, |pcm, _| {
-                receiver.approve(Instant::now(), pcm.len())
+                receiver.approve(Instant::now(), pcm)
             })?;
             match current_status {
                 StateStreamPiper::Emitted(_) => (),
@@ -149,15 +152,17 @@ impl ReceiverPcm {
             first_pcm: None,
             gap: Duration::ZERO,
             samples: 0,
+            sounded: false,
         }
     }
 
     // The audio plays from its first delivery and stops while nothing is left.
-    fn approve(&mut self, currently: Instant, samples: usize) -> AcceptancePcmPiper {
+    fn approve(&mut self, currently: Instant, pcm: &[f32]) -> AcceptancePcmPiper {
+        self.sounded |= pcm.iter().any(|sample| sample.abs() > SILENCE);
         let first_element = *self.first_pcm.get_or_insert(currently);
         let elapsed = currently.duration_since(first_element);
         self.gap += elapsed.saturating_sub(self.gap + self.produced());
-        self.samples += samples;
+        self.samples += pcm.len();
         AcceptancePcmPiper::Queued {
             audio_pending: (self.gap + self.produced()).saturating_sub(elapsed),
         }
@@ -175,7 +180,10 @@ impl ReceiverPcm {
         startup_state: Instant,
         total: Duration,
     ) -> Result<MeasurementPiper, ErrorMeasurement> {
-        let first_element = self.first_pcm.ok_or(ErrorMeasurement::WithoutPcm)?;
+        let first_element = self
+            .first_pcm
+            .filter(|_| self.sounded)
+            .ok_or(ErrorMeasurement::WithoutPcm)?;
         Ok(MeasurementPiper {
             first_pcm: first_element.duration_since(startup_state),
             gap: self.gap,
@@ -197,7 +205,7 @@ mod test_suite {
         for (clock_ms, pending_ms) in [(20, 100), (70, 150), (370, 100), (370, 200)] {
             let clock = startup_state + Duration::from_millis(clock_ms);
             assert_eq!(
-                receiver.approve(clock, 100),
+                receiver.approve(clock, &[0.5; 100]),
                 AcceptancePcmPiper::Queued {
                     audio_pending: Duration::from_millis(pending_ms),
                 }
@@ -211,5 +219,15 @@ mod test_suite {
         assert_eq!(measurement.gap, Duration::from_millis(150));
         assert_eq!(measurement.total, total);
         assert_eq!(measurement.samples, 400);
+    }
+
+    // The frame that a silent phrase keeps does not give a time of first voice.
+    #[test]
+    fn a_silent_phrase_is_not_measured() {
+        let start = Instant::now();
+        let mut receiver = ReceiverPcm::new_item(1_000, DanielaDuration::default());
+        receiver.approve(start, &[0.0; 256]);
+        receiver.approve(start, &[0.001; 256]);
+        assert!(receiver.outcome(start, Duration::ZERO).is_err());
     }
 }

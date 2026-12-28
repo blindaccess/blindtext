@@ -2,6 +2,7 @@
 
 use domain::{AccessibleObject, Attributes, ObjectId, Role, StateSet};
 
+use super::Mirror;
 use super::interfaces::Interfaces;
 use super::table::option_flags;
 
@@ -82,5 +83,19 @@ impl<'a> ViewObject<'a> {
                 .filter(|_| !self.obsolete(option_flags::OBSOLETE_INDEX)),
             attributes: Attributes::default(),
         }
+    }
+}
+
+impl Mirror {
+    /// `false` if the object manages its descendants (`ATSPI_STATE_MANAGES_DESCENDANTS`): asking it
+    /// for its children can create thousands of objects at once in virtual tables and trees. An
+    /// unknown object is not queried either.
+    #[must_use]
+    pub fn can_query_children(&self, id: ObjectId) -> bool {
+        let states = self
+            .accessible_object(id)
+            .filter(|view| !view.defunct() && !view.obsolete(option_flags::OBSOLETE_STATES))
+            .map(|view| view.states);
+        crate::states::can_request_children(states)
     }
 }

@@ -19,6 +19,8 @@ pub enum CommandNotice {
     BrokenReading,
     /// The system did not give the answer.
     Unavailable,
+    /// What was going to be read is not there any more.
+    Gone,
     /// Another application has to wake up before this one can sleep.
     TooManyAsleep,
 }
@@ -41,6 +43,7 @@ impl CommandNotice {
                 "The reading was cut. The application gives no more text.",
             ),
             Self::Unavailable => ("No disponible.", "Not available."),
+            Self::Gone => ("El destino ya no está.", "The destination is gone."),
             Self::TooManyAsleep => (
                 "Hay demasiadas aplicaciones dormidas. Despertá otra primero.",
                 "Too many applications are asleep. Wake another one first.",

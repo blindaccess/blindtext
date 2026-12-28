@@ -7,6 +7,7 @@
 use std::time::Instant;
 
 use domain::{Occurrence, Reaction, StateKeyboard};
+use infrastructure_speech::ErrorEngineSpeech;
 use infrastructure_wayland::coexistence::Watcher;
 use infrastructure_wayland::{ErrorMonitorKeyboard, ErrorStartInput};
 use messages::screen_reader::ReaderAnnouncement;
@@ -34,6 +35,8 @@ pub(crate) struct Coexistence {
     editing: Option<edit_clipboard::PendingClipboardEdit>,
     keyboard: Keyboard,
     current_status: StateKeyboard,
+    /// Orca has the keyboard, and the voice had no room to say so.
+    owes_notice: bool,
     /// the thread of a reopened input, to stop it when yielding or closing.
     threadlet: Option<ThreadOfInput>,
     retry: KeyboardRetry,
@@ -77,6 +80,7 @@ impl Coexistence {
             editing: None,
             keyboard,
             current_status,
+            owes_notice: false,
             threadlet: None,
             retry: KeyboardRetry::new(now),
             renewal,
@@ -102,6 +106,7 @@ impl ReaderLoop {
     pub(super) fn handle_coexistence(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.note_clipboard_changes();
         self.follow_orca()?;
+        self.tell_yielded_keyboard()?;
         self.renew_session_bus()?;
         self.advance_read_clipboard()?;
         self.advance_reviewed_copy()?;
@@ -225,12 +230,31 @@ impl ReaderLoop {
         };
         coexistence.threadlet = None;
         coexistence.retry = KeyboardRetry::new(Instant::now());
+        coexistence.owes_notice = true;
         self.input_entry = None;
         self.voice.cut_off()?;
-        self.voice
-            .say(ReaderAnnouncement::KeyboardOccupied.text(self.voice.language()))?;
         self.voice.mute_audio();
-        Ok(())
+        self.tell_yielded_keyboard()
+    }
+
+    // Say that Orca has the keyboard, the only thing that is said while it is there. A voice without
+    // room is asked again in the next round.
+    fn tell_yielded_keyboard(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let owes = |coexistence: &mut Coexistence| std::mem::take(&mut coexistence.owes_notice);
+        if !self.coexistence.as_mut().is_some_and(owes) {
+            return Ok(());
+        }
+        self.voice.unmute();
+        let notice = ReaderAnnouncement::KeyboardOccupied.text(self.voice.language());
+        let said = self.voice.say(notice);
+        self.voice.mute_audio();
+        if let (Err(ErrorEngineSpeech::QueueFull), Some(coexistence)) =
+            (&said, self.coexistence.as_mut())
+        {
+            coexistence.owes_notice = true;
+            return Ok(());
+        }
+        Ok(said?)
     }
 
     // Adjust the workers opened by a new bus or input connection.
@@ -263,6 +287,7 @@ impl ReaderLoop {
         };
         coexistence.threadlet = Some(input_entry.threadlet);
         coexistence.current_status.have = true;
+        coexistence.owes_notice = false;
         coexistence.retry = KeyboardRetry::new(Instant::now());
         // Each key wakes this thread, as in the first opening.
         input_entry.client.register_consumer(std::thread::current());
@@ -275,8 +300,11 @@ impl ReaderLoop {
         }
         self.restore_worker_slices();
         self.voice.unmute();
-        self.voice
-            .say(ReaderAnnouncement::Active.text(self.voice.language()))?;
+        let greeting = ReaderAnnouncement::Active.text(self.voice.language());
+        match self.voice.say(greeting) {
+            Err(ErrorEngineSpeech::QueueFull) => self.keep_unsaid_notice(Scope::Reader, greeting),
+            said => said?,
+        }
         Ok(())
     }
 }

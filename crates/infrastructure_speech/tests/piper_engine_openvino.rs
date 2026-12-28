@@ -1,8 +1,8 @@
 //! Real tests of Daniela on `OpenVINO` and of the return to the processor.
 //!
-//! They need the files of `piper_engine_real.rs` and the plugin named by `BLINDTEXT_OPENVINO`.
-//! Without the variables they end without checking anything, because the gates do not carry the
-//! voice. A variable that names something that is not there is a failure.
+//! They only run when asked for, with `--features models_by_hand`, and fail without the voice
+//! named by `BLINDTEXT_VOZ`, the runtime of `BLINDTEXT_ORT`, the plugin of `BLINDTEXT_OPENVINO`
+//! and, for the failed inference, `BLINDTEXT_ORT_FAULTY`. The graphics card is also `--ignored`.
 #![forbid(unsafe_code)]
 
 #[cfg(target_os = "linux")]
@@ -22,17 +22,18 @@ mod linux {
 
     static FALLBACKS: AtomicU32 = AtomicU32::new(0);
 
-    // Read a file name from the environment. What it names has to be there.
-    fn existing(variable: &str) -> Option<PathBuf> {
-        let path = PathBuf::from(std::env::var_os(variable)?);
-        assert!(path.exists(), "{variable} names nothing");
-        Some(path)
+    // Read a file name from the environment. It has to be set and what it names has to be there.
+    fn existing(variable: &str) -> PathBuf {
+        let path = std::env::var_os(variable).map(PathBuf::from);
+        let path = path.filter(|path| path.exists());
+        assert!(path.is_some(), "{variable} has to name a file");
+        path.unwrap_or_default()
     }
 
-    fn models(runtime: &str, plugin: &Path, device: OpenVinoDevice) -> Option<ModelsDaniela> {
-        let voice = existing("BLINDTEXT_VOZ")?;
-        Some(ModelsDaniela {
-            library: existing(runtime)?,
+    fn models(runtime: &str, plugin: &Path, device: OpenVinoDevice) -> ModelsDaniela {
+        let voice = existing("BLINDTEXT_VOZ");
+        ModelsDaniela {
+            library: existing(runtime),
             json: voice.join("es_AR-daniela-high.onnx.json").into(),
             parts: PartsModel::Split {
                 encoder: voice.join("transmision/es_AR-daniela-high.encoder.onnx"),
@@ -50,7 +51,7 @@ mod linux {
                     FALLBACKS.fetch_add(1, Ordering::Relaxed);
                 },
             }),
-        })
+        }
     }
 
     /// What came of a phrase until now.
@@ -80,11 +81,9 @@ mod linux {
         Err(heard)
     }
 
-    // Speak two phrases with the request and count how many times it left the device.
-    fn check(runtime: &str, plugin: &Path, device: OpenVinoDevice, fallbacks: u32) {
-        let Some(models) = models(runtime, plugin, device) else {
-            return;
-        };
+    // Speak two phrases and count how many times it left the device, at the start and by the end.
+    fn check(runtime: &str, plugin: &Path, device: OpenVinoDevice, fallbacks: [u32; 2]) {
+        let models = models(runtime, plugin, device);
         if !is_alone() {
             return;
         }
@@ -92,6 +91,7 @@ mod linux {
         let start = Instant::now();
         let mut engine = Piper::make(preparation, models).unwrap();
         let ready = start.elapsed();
+        assert_eq!(FALLBACKS.load(Ordering::Relaxed), fallbacks[0], "at start");
         let mut block = [0.0_f32; 4096];
         for phrase in 1..=2 {
             engine.launch(PHRASE, domain::Priority::Enqueue).unwrap();
@@ -108,7 +108,7 @@ mod linux {
             );
             assert!(heard.samples > FREQUENCY, "{heard:?}");
         }
-        assert_eq!(FALLBACKS.load(Ordering::Relaxed), fallbacks);
+        assert_eq!(FALLBACKS.load(Ordering::Relaxed), fallbacks[1], "at end");
     }
 
     // eSpeak starts once per process, so the running test repeats itself in a process of its own.
@@ -119,7 +119,8 @@ mod linux {
         }
         let name = std::thread::current().name().unwrap().to_owned();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--nocapture", "--test-threads=1"])
+            .args(["--exact", &name, "--include-ignored", "--nocapture"])
+            .arg("--test-threads=1")
             .env(ALONE, "1")
             .output()
             .unwrap();
@@ -155,19 +156,15 @@ mod linux {
 
     #[test]
     fn processor_plugin_speaks_without_leaving_the_device() {
-        if let Some(plugin) = existing("BLINDTEXT_OPENVINO") {
-            check("BLINDTEXT_ORT", &plugin, OpenVinoDevice::Cpu, 0);
-        }
+        let plugin = existing("BLINDTEXT_OPENVINO");
+        check("BLINDTEXT_ORT", &plugin, OpenVinoDevice::Cpu, [0, 0]);
     }
 
-    // Only a computer with an Intel graphics card and its driver can set `BLINDTEXT_OPENVINO_GPU`.
     #[test]
+    #[ignore = "needs an Intel graphics card and its driver"]
     fn graphics_card_speaks_without_leaving_the_device() {
-        if std::env::var_os("BLINDTEXT_OPENVINO_GPU").is_some()
-            && let Some(plugin) = existing("BLINDTEXT_OPENVINO")
-        {
-            check("BLINDTEXT_ORT", &plugin, OpenVinoDevice::Gpu, 0);
-        }
+        let plugin = existing("BLINDTEXT_OPENVINO");
+        check("BLINDTEXT_ORT", &plugin, OpenVinoDevice::Gpu, [0, 0]);
     }
 
     #[test]
@@ -176,7 +173,7 @@ mod linux {
             "BLINDTEXT_ORT",
             Path::new("/nonexistent/plugin.so"),
             OpenVinoDevice::Cpu,
-            1,
+            [1, 1],
         );
     }
 
@@ -184,21 +181,15 @@ mod linux {
     fn absent_neural_processor_returns_to_the_processor() {
         // `BLINDTEXT_OPENVINO_NPU` says that this computer speaks with its own, without going back
         let has_one = std::env::var_os("BLINDTEXT_OPENVINO_NPU").is_some();
-        if let Some(plugin) = existing("BLINDTEXT_OPENVINO") {
-            check(
-                "BLINDTEXT_ORT",
-                &plugin,
-                OpenVinoDevice::Npu,
-                u32::from(!has_one),
-            );
-        }
+        let plugin = existing("BLINDTEXT_OPENVINO");
+        let back = u32::from(!has_one);
+        check("BLINDTEXT_ORT", &plugin, OpenVinoDevice::Npu, [back, back]);
     }
 
     // `BLINDTEXT_ORT_FAULTY` is the library of `faulty-runtime.c`, which fails one inference.
     #[test]
     fn failed_inference_repeats_the_phrase_on_the_processor() {
-        if let Some(plugin) = existing("BLINDTEXT_OPENVINO") {
-            check("BLINDTEXT_ORT_FAULTY", &plugin, OpenVinoDevice::Cpu, 1);
-        }
+        let plugin = existing("BLINDTEXT_OPENVINO");
+        check("BLINDTEXT_ORT_FAULTY", &plugin, OpenVinoDevice::Cpu, [0, 1]);
     }
 }

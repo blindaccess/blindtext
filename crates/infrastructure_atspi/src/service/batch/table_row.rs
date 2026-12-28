@@ -19,6 +19,10 @@ use super::object_child::{ObjectChildReply, RequestObjectChild};
 use super::related_name::copy_name;
 use super::spoken_text::{RequestText, StateText};
 
+mod read_cells;
+
+use read_cells::ReadCell;
+
 const MAXIMUM_COLUMNS: i32 = 32;
 const ROW_BYTES: usize = 2048;
 const CELL_BYTES: usize = 256;
@@ -57,6 +61,9 @@ pub struct RequestTableRow {
     cell: TextFixed<CELL_BYTES>,
     /// What the cell says did not come, so what is known of it is not all.
     is_missing: bool,
+    /// The question about the paragraph that gave the text of the cell, if it was one.
+    paragraph_role: Option<Question>,
+    read: Vec<ReadCell>,
     text: TextFixed<ROW_BYTES>,
     stage: Stage,
 }
@@ -81,6 +88,8 @@ impl RequestTableRow {
             content: RequestText::new_item(),
             cell: TextFixed::new_item(),
             is_missing: false,
+            paragraph_role: None,
+            read: Vec::new(),
             text: TextFixed::new_item(),
             stage: Stage::End,
         }
@@ -97,18 +106,6 @@ impl RequestTableRow {
     pub const fn is_cut(&self) -> bool {
         self.more_columns || self.cut_cell || self.text.trimmed()
     }
-
-    // Join the current cell to the row, unless it is empty.
-    fn add_cell(&mut self) {
-        self.cut_cell |= std::mem::take(&mut self.is_missing);
-        // its first words may be further than the spaces that fit
-        self.cut_cell |= self.cell.trimmed();
-        let cell = self.cell.as_str().trim();
-        if !cell.is_empty() {
-            let separator = if self.text.is_empty() { "" } else { ", " };
-            let _ = std::fmt::Write::write_fmt(&mut self.text, format_args!("{separator}{cell}"));
-        }
-    }
 }
 
 impl ServiceMirror {
@@ -120,8 +117,9 @@ impl ServiceMirror {
         row: i32,
     ) {
         request.text.clear();
+        request.read.clear();
         request.cut_cell = false;
-        request.is_missing = false;
+        (request.is_missing, request.paragraph_role) = (false, None);
         request.bus.clear();
         request.table.clear();
         let _ = std::fmt::Write::write_str(&mut request.bus, table.sender);
@@ -160,7 +158,14 @@ impl ServiceMirror {
             Stage::Content => self.advance_cell_content(request),
             Stage::End => Stage::End,
         };
-        matches!(request.stage, Stage::End)
+        let is_finished = matches!(request.stage, Stage::End);
+        if is_finished {
+            let bus = request.bus;
+            request.join_cells(|question, path| {
+                self.mirror.took_private_role(question, bus.as_str(), path)
+            });
+        }
+        is_finished
     }
 
     // Bounds the row and requests the first cell.
@@ -368,6 +373,7 @@ impl ServiceMirror {
             Ok(StateText::InProgress) => return Stage::Content,
             Ok(StateText::Completed) if !self.may_be_protected_paragraph(request) => {
                 (request.cell, request.is_missing) = (text, false);
+                request.paragraph_role = Some(request.request.question);
             }
             _ => request.is_missing = true,
         }
@@ -406,6 +412,7 @@ mod tests {
                 let _ = row.cell.write_str(cell);
                 row.add_cell();
             }
+            row.join_cells(|_, _| false);
             row.is_cut()
         };
         let whole = "a".repeat(CELL_BYTES);

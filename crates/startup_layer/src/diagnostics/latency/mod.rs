@@ -7,6 +7,7 @@
 //! the bus or the audio.
 
 mod attribution;
+mod extras;
 mod hits;
 mod line_fields;
 mod reading;
@@ -16,7 +17,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write as _};
 use std::path::Path;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use concurrency::latency::stages::{ErrorSchema, SchemaStages, SummaryStages, summarize};
 use messages::latency::{NO_COULD_READ, SCHEMA_INVALID, WITHOUT_CAUSES_COMPLETE, WITHOUT_MARKS};
@@ -121,6 +122,9 @@ fn calculate(reading: &reading::Reading, value_format: Format) -> Result<Output,
     let mut line_count = Vec::new();
     let navigation_target =
         summarize_section(reading, value_format, Section::Focus, &mut line_count)?;
+    if navigation_target.is_none() {
+        general_lines(reading, value_format, &mut line_count);
+    }
     let cutoff = summarize_section(reading, value_format, Section::Cutoff, &mut line_count)?;
     let reverberation = summarize_section(reading, value_format, Section::Echo, &mut line_count)?;
     let spoken_text =
@@ -162,6 +166,12 @@ fn calculate(reading: &reading::Reading, value_format: Format) -> Result<Output,
     })
 }
 
+/// without a focus section the general figures of the run still go out once.
+fn general_lines(reading: &reading::Reading, value_format: Format, line_count: &mut Vec<String>) {
+    let (extras, _) = extras_and_types(reading, Section::Focus);
+    line_count.extend(report::extra_lines(&extras, value_format));
+}
+
 /// which section a mark belongs to, by its stage number.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Section {
@@ -189,6 +199,18 @@ fn section_of(stage: u8) -> Section {
         Section::Cutoff
     } else {
         Section::Focus
+    }
+}
+
+/// the stages that a path cannot miss: without them nothing was measured from end to end.
+fn ends_of(section_body: Section) -> &'static [u8] {
+    match section_body {
+        Section::Focus => &[1, 8],
+        Section::Cutoff => &[FIRST_STAGE_CUTOFF, FIRST_STAGE_CUTOFF + 2],
+        Section::Echo => &[FIRST_STAGE_ECHO, FIRST_STAGE_ECHO + 3],
+        // a cursor may move without a key, so only the sound is required
+        Section::TextContent => &[FIRST_STAGE_TEXT + 4],
+        Section::Continuation | Section::Speech => &[],
     }
 }
 
@@ -236,7 +258,9 @@ fn summarize_section(
     if marks.is_empty() {
         return Ok(None);
     }
-    let stages: Vec<u8> = names.keys().copied().collect();
+    let mut stages: BTreeSet<u8> = names.keys().copied().collect();
+    stages.extend(ends_of(section_body));
+    let stages: Vec<u8> = stages.into_iter().collect();
     let schema = SchemaStages::new_item(&stages)?;
     let summary = summarize(&marks, &schema, reading.losses);
     let (extras, types) = extras_and_types(reading, section_body);
@@ -261,155 +285,4 @@ fn open_resource(file_item: Option<&Path>) -> io::Result<Box<dyn BufRead>> {
 }
 
 #[cfg(test)]
-mod test_suite {
-    use super::*;
-
-    fn read_from(spoken_text: &str) -> reading::Reading {
-        reading::read_from(spoken_text.as_bytes()).unwrap()
-    }
-
-    #[test]
-    fn missing_markers_is_an_error() {
-        let error = calculate(&read_from("listo:\n"), Format::TextContent).err();
-        assert!(matches!(error, Some(ErrorLatency::WithoutMarks)));
-    }
-
-    #[test]
-    fn complete_cause_marks_provide_summary_and_total() {
-        let reading = read_from(
-            "marca: etapa=1 nombre=a causa=1 nanos=0\n\
-             marca: etapa=2 nombre=b causa=1 nanos=500\n",
-        );
-        let output_result = calculate(&reading, Format::TextContent).unwrap();
-        assert_eq!(output_result.complete_items, 1);
-        assert_eq!(output_result.line_count.len(), 3);
-    }
-
-    #[test]
-    fn marks_without_complete_cause_are_reported() {
-        let reading = read_from(
-            "marca: etapa=1 nombre=a causa=1 nanos=0\n\
-             marca: etapa=2 nombre=b causa=2 nanos=500\n",
-        );
-        let output_result = calculate(&reading, Format::TextContent).unwrap();
-        assert_eq!(output_result.complete_items, 0);
-        assert_eq!(output_result.line_count.len(), 1);
-    }
-
-    #[test]
-    fn missing_file_is_a_read_error() {
-        let error = open_resource(Some(Path::new("/no/existe/marcas.txt"))).err();
-        assert!(error.is_some());
-    }
-
-    #[test]
-    fn mirror_hits_follow_section_reports() {
-        let reading = read_from(
-            "marca: etapa=1 nombre=a causa=1 nanos=0\n\
-             marca: etapa=2 nombre=b causa=1 nanos=500\n\
-             aciertos_espejo: toolkit=GTK origen=toolkit focos=4 cero_viajes=3\n",
-        );
-        let output_result = calculate(&reading, Format::TextContent).unwrap();
-        assert_eq!(output_result.line_count.len(), 5);
-        assert!(output_result.line_count[3].starts_with("aciertos_espejo: toolkit=GTK"));
-        assert_eq!(
-            output_result.line_count[4],
-            "aciertos_espejo_total: focos=4 cero_viajes=3 tasa_por_mil=750"
-        );
-    }
-
-    #[test]
-    fn cutoff_resumes_in_its_own_section() {
-        let reading = read_from(
-            "marca: etapa=1 nombre=a causa=9 nanos=0\n\
-             marca: etapa=2 nombre=b causa=9 nanos=500\n\
-             marca: etapa=101 nombre=tecla_llegada causa=1 nanos=1000\n\
-             marca: etapa=102 nombre=generacion_subida causa=1 nanos=1050\n\
-             marca: etapa=101 nombre=tecla_llegada causa=2 nanos=2000\n\
-             marca: etapa=102 nombre=generacion_subida causa=2 nanos=2070\n",
-        );
-        let output_result = calculate(&reading, Format::TextContent).unwrap();
-        assert_eq!(output_result.complete_items, 1);
-        assert_eq!(output_result.line_count.len(), 6);
-        assert!(output_result.line_count[3].starts_with("latencia_corte: completas=2"));
-        assert!(
-            output_result.line_count[4]
-                .starts_with("etapa_corte: desde=tecla_llegada hasta=generacion_subida")
-        );
-        assert!(output_result.line_count[5].starts_with("corte_total: desde=tecla_llegada"));
-    }
-
-    #[test]
-    fn echo_resumes_in_its_own_section() {
-        let reading = read_from(
-            "marca: etapa=1 nombre=a causa=1 nanos=0\n\
-             marca: etapa=2 nombre=b causa=1 nanos=500\n\
-             marca: etapa=111 nombre=tecla_llegada causa=1 nanos=1000\n\
-             marca: etapa=113 nombre=orden_a_voz_eco causa=1 nanos=1100\n\
-             marca: etapa=114 nombre=primer_cuadro_audible_eco causa=1 nanos=15000\n",
-        );
-        let output_result = calculate(&reading, Format::TextContent).unwrap();
-        assert_eq!(output_result.complete_items, 1);
-        assert_eq!(output_result.complete_echo, 1);
-        // summary, segment and total of focus; summary, two segments and total of echo
-        assert_eq!(output_result.line_count.len(), 7);
-        assert!(output_result.line_count[3].starts_with("latencia_eco: completas=1"));
-        assert!(
-            output_result.line_count[4]
-                .starts_with("etapa_eco: desde=tecla_llegada hasta=orden_a_voz_eco")
-        );
-        assert!(output_result.line_count[6].starts_with("eco_total: desde=tecla_llegada"));
-    }
-
-    #[test]
-    fn run_with_cutoffs_is_marked_as_defective() {
-        let reading = read_from(
-            "marca: etapa=1 nombre=a causa=1 nanos=0\n\
-             marca: etapa=2 nombre=b causa=1 nanos=500\n\
-             audio_cortes: subcorridas=1 tardios=0 defecto=si\n",
-        );
-        let output_result = calculate(&reading, Format::TextContent).unwrap();
-        assert!(output_result.fallback_default);
-        assert_eq!(output_result.line_count.len(), 4);
-        assert_eq!(
-            output_result.line_count[3],
-            "cortes_audio: subcorridas=1 tardios=0 defecto=si"
-        );
-    }
-
-    #[test]
-    fn continuation_and_speech_preserve_echo_and_remain_attributed_to_its_cause() {
-        let reading = read_from(
-            "marca: etapa=111 nombre=tecla_llegada causa=5 nanos=1000\n\
-             marca: etapa=113 nombre=orden_a_voz_eco causa=5 nanos=1100\n\
-             marca: etapa=114 nombre=primer_cuadro_audible_eco causa=5 nanos=15000\n\
-             marca: etapa=121 nombre=continuacion_encolada causa=5 nanos=2000\n\
-             marca: etapa=122 nombre=continuacion_primer_pcm causa=5 nanos=9000\n\
-             marca: etapa=131 nombre=voz_orden_tomada causa=5 nanos=1200\n\
-             marca: etapa=132 nombre=voz_primer_pcm causa=5 nanos=1900\n\
-             marca: etapa=133 nombre=voz_fin causa=5 nanos=8000\n",
-        );
-        let output_result = calculate(&reading, Format::TextContent).unwrap();
-        assert_eq!(output_result.complete_echo, 1);
-        let spoken_text = output_result.line_count.join("\n");
-        assert!(spoken_text.contains("latencia_continuacion: completas=1"));
-        assert!(spoken_text.contains("latencia_voz: completas=1"));
-        assert!(spoken_text.contains("voz_total: desde=voz_orden_tomada hasta=voz_fin"));
-    }
-
-    #[test]
-    fn key_and_its_effect_share_the_same_output_cause() {
-        let reading = read_from(
-            "marca: etapa=101 nombre=tecla_llegada causa=4 nanos=1000\n\
-             marca: etapa=102 nombre=generacion_subida causa=4 nanos=1050\n\
-             marca: etapa=1 nombre=evento_recibido causa=4 nanos=6000\n\
-             marca: etapa=8 nombre=primer_cuadro_audible causa=4 nanos=19000\n",
-        );
-        let output_result = calculate(&reading, Format::TextContent).unwrap();
-        let spoken_text = output_result.line_count.join("\n");
-        assert!(spoken_text.contains("origen_tecla: hasta=evento_recibido causas=1 p50_ns=5000"));
-        assert!(
-            spoken_text.contains("origen_tecla: hasta=primer_cuadro_audible causas=1 p50_ns=18000")
-        );
-    }
-}
+mod tests;

@@ -16,7 +16,7 @@ use infrastructure_speech::{EngineReader, ErrorEngineSpeech, ModelsDaniela, Part
 pub const FAST: &str = "Texto de seguimiento.";
 pub const READING: &str = "Hola, ¿cómo estás? El correo y los documentos ya están listos.";
 
-/// Daniela's models, or nothing in a computer without them. What a variable names has to be there.
+/// Daniela's models, from the variables or the usual places. They have to be there.
 pub fn models() -> Option<ModelsDaniela> {
     let given = |variable| std::env::var_os(variable).map(PathBuf::from);
     // Without a home there are no usual places, but what was asked for has to be there all the same.
@@ -30,15 +30,11 @@ pub fn choose_models(
     library: Option<PathBuf>,
     voice: Option<PathBuf>,
 ) -> Option<ModelsDaniela> {
-    let is_explicit = library.is_some() || voice.is_some();
     let library = library.unwrap_or_else(|| house.join("ort-1.31.1/libonnxruntime.so.1.31.1"));
     let voice =
         voice.unwrap_or_else(|| house.join(".local/share/blindtext/voces/es_AR-daniela-high"));
     let models = models_of(library, &voice, "es_AR-daniela-high");
-    assert!(
-        models.is_some() || !is_explicit,
-        "the requested models are missing"
-    );
+    assert!(models.is_some(), "the models of Daniela are missing");
     models
 }
 

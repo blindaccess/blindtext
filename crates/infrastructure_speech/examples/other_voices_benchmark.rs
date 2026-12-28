@@ -12,6 +12,7 @@ mod voices;
 mod benchmark {
     use std::error::Error;
     use std::fs;
+    use std::io::Write as _;
     use std::num::{NonZeroU8, NonZeroU16};
     use std::path::Path;
     use std::time::Instant;
@@ -121,7 +122,7 @@ mod benchmark {
         Ok(())
     }
 
-    // Save the phrase as 32-bit float mono.
+    // Save the phrase as 32-bit float mono, never over a file that is there.
     fn write_wav(path: &Path, samples: &[f32], frequency: u32) -> Result<(), Box<dyn Error>> {
         let size = u32::try_from(samples.len() * 4)?;
         let mut file = Vec::with_capacity(samples.len() * 4 + 44);
@@ -133,7 +134,25 @@ mod benchmark {
         file.extend_from_slice(b"\x04\0\x20\0data");
         file.extend_from_slice(&size.to_le_bytes());
         file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
-        Ok(fs::write(path, file)?)
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(output.write_all(&file)?)
+    }
+
+    #[cfg(test)]
+    mod test_suite {
+        // A recording of the user stays as it was.
+        #[test]
+        fn a_recording_that_exists_is_not_replaced() {
+            let folder = tempfile::tempdir().expect("folder");
+            let path = folder.path().join("short.wav");
+            std::fs::write(&path, "kept").expect("recording");
+            assert!(super::write_wav(&path, &[0.5], 24_000).is_err());
+            assert_eq!(std::fs::read(&path).expect("recording"), b"kept");
+        }
     }
 }
 

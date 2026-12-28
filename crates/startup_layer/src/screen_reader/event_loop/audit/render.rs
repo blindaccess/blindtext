@@ -132,6 +132,13 @@ impl ReaderLoop {
         let audit = self.commands.audit.as_ref();
         let text = audit.and_then(|audit| audit.cursor.read(&audit.rows, unit));
         let text = text.unwrap_or_default();
+        let line = audit.and_then(|audit| audit.cursor.read(&audit.rows, ReviewUnit::Line));
+        if text.is_empty() && line.is_some_and(|line| !line.trim().is_empty()) {
+            // the cursor waits after the last letter, and the line is not blank
+            self.phrase
+                .write_str(messages::screen_reader::review_line_end(language))?;
+            return Ok((None, 0));
+        }
         let before = self.phrase;
         let capitals = self.spoken_text.capitals;
         action::write_unit(&mut self.phrase, text, (unit, capitals), language);

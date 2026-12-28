@@ -5,6 +5,10 @@
 mod callback_measurement;
 
 #[cfg(target_os = "linux")]
+#[path = "support/consumer_hold.rs"]
+mod consumer_hold;
+
+#[cfg(target_os = "linux")]
 mod linux {
     use std::error::Error;
     use std::io::Write;
@@ -15,6 +19,7 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use super::callback_measurement::{MeasurementCallback, ResultMeasurement};
+    use super::consumer_hold::ConsumerHold;
     use application_layer::{
         AudioOutput, ChunkSpeech, CutSpeech, CutoffImmediate, ErrorCutoff, SpeechEngine,
     };
@@ -46,6 +51,7 @@ mod linux {
         destroyed: AtomicU64,
         destructor_other_thread: AtomicBool,
         measurement: ResultMeasurement,
+        hold: ConsumerHold,
     }
 
     struct StateReading<'a> {
@@ -109,7 +115,13 @@ mod linux {
             _guard_measurement = self
                 .measurement
                 .before_of_process(&self.counters.measurement, self.cycle == 1);
-            let summary = self.processor.execute_processing(output_result);
+            let (copied, dropped) = if self.counters.hold.keeps_silent() {
+                output_result.fill(0.0);
+                (0, 0)
+            } else {
+                let summary = self.processor.execute_processing(output_result);
+                (summary.copied_items, summary.dropped_items)
+            };
             let mut no_zero = 0_u64;
             for demonstration in output_result.iter().copied() {
                 if !demonstration.is_finite() || demonstration.abs() > 1.0 {
@@ -122,10 +134,10 @@ mod linux {
             self.counters.no_zero.fetch_add(no_zero, Ordering::Relaxed);
             self.counters
                 .copied_items
-                .fetch_add(summary.copied_items as u64, Ordering::Relaxed);
+                .fetch_add(copied as u64, Ordering::Relaxed);
             self.counters
                 .dropped_items
-                .fetch_add(summary.dropped_items as u64, Ordering::Relaxed);
+                .fetch_add(dropped as u64, Ordering::Relaxed);
             self.counters
                 .samples
                 .fetch_add(output_result.len() as u64, Ordering::Relaxed);
@@ -439,6 +451,7 @@ mod linux {
         )?;
         let mut pcm = [0.0_f32; SIZE_PCM];
         let mut accepted_items = 0_u64;
+        let mut holding = false;
         loop {
             check_timeout_stream(audio_stream, upper_bound)?;
             if pending.blank() {
@@ -468,16 +481,47 @@ mod linux {
             };
             accepted_items = accepted_items.saturating_add(accepted_now as u64);
             if accepted_now == 0 {
-                let callbacks = current_status.counters.callbacks.load(Ordering::Acquire);
-                if callbacks > 0
-                    && !pending.blank()
-                    && current_status.counters.no_zero.load(Ordering::Acquire) > 0
-                {
+                let counters = current_status.counters;
+                if is_primed(counters, &mut holding, audio_stream, upper_bound)? {
                     return Ok(accepted_items);
                 }
                 thread::sleep(Duration::from_millis(1));
             }
         }
+    }
+
+    // Whether the queue is full behind a consumer that is held, which it holds the first time.
+    fn is_primed(
+        counters: &Counters,
+        holding: &mut bool,
+        audio_stream: &StreamOutput<ProcessorMeasured>,
+        upper_bound: Instant,
+    ) -> Result<bool, Box<dyn Error>> {
+        if counters.callbacks.load(Ordering::Acquire) == 0
+            || counters.no_zero.load(Ordering::Acquire) == 0
+        {
+            return Ok(false);
+        }
+        if *holding {
+            return Ok(true);
+        }
+        hold_consumer(&counters.hold, audio_stream, upper_bound)?;
+        *holding = true;
+        Ok(false)
+    }
+
+    // Stop the consumption and wait until a callback has seen the order.
+    fn hold_consumer(
+        hold: &ConsumerHold,
+        audio_stream: &StreamOutput<ProcessorMeasured>,
+        upper_bound: Instant,
+    ) -> Result<(), Box<dyn Error>> {
+        let before = hold.hold();
+        while !hold.is_confirmed(before) {
+            check_timeout_stream(audio_stream, upper_bound)?;
+            thread::sleep(Duration::from_millis(1));
+        }
+        Ok(())
     }
 
     fn wait_end_speech_cut(
@@ -486,6 +530,8 @@ mod linux {
         current_status: &mut StateReading<'_>,
         upper_bound: Instant,
     ) -> Result<(), Box<dyn Error>> {
+        // the cut is done, so what was queued can be consumed
+        current_status.counters.hold.release();
         let mut pcm = [0.0_f32; SIZE_PCM];
         loop {
             check_timeout_stream(audio_stream, upper_bound)?;

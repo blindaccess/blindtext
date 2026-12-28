@@ -1,12 +1,13 @@
 //! The line of one focus batch, also of the one that failed.
 
-use infrastructure_atspi::service::{AtspiServiceConfig, ServiceMirror};
+use infrastructure_atspi::service::{AtspiServiceConfig, ResultBatch, ServiceMirror};
 
 use super::linux::micros;
+use super::samples::{BatchFigures, is_sample};
 use crate::diagnostics::output_result::{Output, number};
 use crate::diagnostics::texts;
 
-/// Asks for the batch of an object and tells what it cost. Gives whether it was answered.
+/// Asks for the batch of an object and tells what it cost. Gives whether it is a sample.
 pub(super) fn print_batch(
     output_result: &mut Output<'_>,
     service: &mut ServiceMirror,
@@ -23,7 +24,7 @@ pub(super) fn print_batch(
         ("repeticion", number(repetition)),
     ];
     let batch = service.batch_focus(bus, file_path);
-    let is_answered = batch.is_ok();
+    let is_useful = batch.as_ref().is_ok_and(is_useful_batch);
     match batch {
         Ok(batch) => {
             let mirror = service.mirror();
@@ -49,5 +50,15 @@ pub(super) fn print_batch(
         Err(error) => fields.push(("fallo", error.to_string().into())),
     }
     output_result.text_line(texts::TYPE_BATCH, &fields)?;
-    Ok(is_answered)
+    Ok(is_useful)
+}
+
+// Whether this batch measured something.
+fn is_useful_batch(batch: &ResultBatch) -> bool {
+    is_sample(BatchFigures {
+        replies: batch.replies_received,
+        requests: batch.requests,
+        complete: batch.complete_item,
+        expired: batch.deadline_elapsed,
+    })
 }

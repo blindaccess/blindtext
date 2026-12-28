@@ -296,8 +296,13 @@ impl ReaderLoop {
 
     /// Keeps the full announcement of Insert+O.
     fn say_action_list(&mut self, cause: u32) -> Result<(), Box<dyn Error>> {
+        let list = &self.commands.actions.list;
+        // an object whose names did not come has actions
+        if list.entries().is_empty() && !list.is_whole() {
+            return self.refuse_action_list();
+        }
         let mut names = TextFixed::<1024>::new_item();
-        for action in self.commands.actions.list.entries() {
+        for action in list.entries() {
             if !names.is_empty() {
                 let _ = names.write_str(", ");
             }
@@ -307,6 +312,7 @@ impl ReaderLoop {
         let _ = write_actions(
             &mut self.phrase,
             Some(names.as_str()),
+            !list.is_whole() || names.trimmed(),
             self.voice.language(),
         );
         self.say_response_command(cause)

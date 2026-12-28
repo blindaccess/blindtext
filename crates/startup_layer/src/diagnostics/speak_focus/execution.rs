@@ -5,7 +5,7 @@
 //! marks, the counts, the audio report and the bus deregistration.
 
 use domain::ReaderVoice;
-use messages::screen_reader::MissingVoice;
+use messages::screen_reader::{MissingVoice, ReaderAnnouncement};
 use messages::speak_focus::{TYPE_AFFINITY, TYPE_NOTICE_TIME_REAL, TYPE_READY};
 
 use super::audio_report::ReportAudio;
@@ -29,7 +29,7 @@ impl Hook for HookDiagnostic<'_> {
         _speech: &mut SpeechOutput,
         scheduling: SchedulingApplied,
         policy: Option<PolicyCallback>,
-        _keyboard_foreign: bool,
+        _keyboard_foreign: Option<ReaderAnnouncement>,
         notice_speech: Option<MissingVoice>,
     ) -> Outcome {
         if let Some(notice) = notice_speech {

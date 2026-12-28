@@ -39,6 +39,10 @@ pub fn write_link_destination(
             destination.write_str(text_shortened(language))
         }
         Some(uri) => destination.write_str(uri),
+        // what did not fit may be the whole address
+        None if link.shortened => {
+            destination.write_str(language.text("destino demasiado largo", "destination too long"))
+        }
         None => destination.write_str(language.text("sin destino", "no destination")),
     }
 }
@@ -67,6 +71,17 @@ mod test_suite {
             let mut output = String::new();
             let link = link("Inicio", Some("https://example.org/a"), shortened);
             write_link_destination(&mut output, Some(link), SessionLanguage::Spanish).unwrap();
+            assert!(output.ends_with(ending), "{output}");
+        }
+    }
+
+    // Blanks that fill the room do not mean that there is no address.
+    #[test]
+    fn an_unseen_address_is_not_missing() {
+        for (uri, shortened, ending) in [("   ", true, "largo"), ("", false, "sin destino")] {
+            let mut output = String::new();
+            let known = link("Inicio", Some(uri), shortened);
+            write_link_destination(&mut output, Some(known), SessionLanguage::Spanish).unwrap();
             assert!(output.ends_with(ending), "{output}");
         }
     }

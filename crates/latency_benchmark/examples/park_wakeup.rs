@@ -29,6 +29,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use latency_benchmark::confirmed_thread::spawn_confirmed;
 use latency_benchmark::percentiles::calculate;
 
 /// Cap for each `park_timeout` of the sleeping thread: it only prevents hanging if something goes
@@ -170,7 +171,7 @@ fn apply(
 /// A thread that spins without stopping on the sleeper's CPU, if `--ocupante` was requested.
 struct Occupant {
     stop_operation: Arc<AtomicBool>,
-    threadlet: Option<thread::JoinHandle<Result<(), String>>>,
+    threadlet: Option<thread::JoinHandle<()>>,
 }
 
 impl Occupant {
@@ -191,27 +192,24 @@ impl Occupant {
     fn stop_operation(self) -> Result<(), Box<dyn std::error::Error>> {
         self.stop_operation.store(true, Ordering::Release);
         match self.threadlet {
-            Some(threadlet) => Ok(threadlet.join().map_err(|_| "el ocupante murió")??),
+            Some(threadlet) => Ok(threadlet.join().map_err(|_| "el ocupante murió")?),
             None => Ok(()),
         }
     }
 }
 
-/// A thread that spins on the given CPU until asked to stop.
+/// A thread that spins on the given CPU until asked to stop; returns once it is pinned there.
 fn turn_in(
     cpu: u64,
     stop_operation: Arc<AtomicBool>,
-) -> Result<thread::JoinHandle<Result<(), String>>, Box<dyn std::error::Error>> {
-    let threadlet = thread::Builder::new()
-        .name("ocupante".into())
-        .spawn(move || {
-            set_item(cpu).map_err(|error| error.to_string())?;
-            while !stop_operation.load(Ordering::Acquire) {
-                std::hint::spin_loop();
-            }
-            Ok(())
-        })?;
-    Ok(threadlet)
+) -> Result<thread::JoinHandle<()>, Box<dyn std::error::Error>> {
+    let pin = move || set_item(cpu).map_err(|error| error.to_string());
+    let spin = move || {
+        while !stop_operation.load(Ordering::Acquire) {
+            std::hint::spin_loop();
+        }
+    };
+    Ok(spawn_confirmed("ocupante", pin, spin)?)
 }
 
 /// Requests an own CPU slice for the calling thread.

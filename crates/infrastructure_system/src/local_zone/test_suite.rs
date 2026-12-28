@@ -126,9 +126,6 @@ fn a_summer_rule_goes_on_every_year() {
 #[test]
 fn the_installed_cordoba_zone_is_three_hours_west() {
     let cordoba = Path::new("/usr/share/zoneinfo/America/Argentina/Cordoba");
-    if !cordoba.exists() {
-        return;
-    }
     assert_eq!(
         local_offset_in(cordoba, 1_797_003_720).expect("zona instalada"),
         -3 * 3600
@@ -147,4 +144,13 @@ fn a_link_that_leads_nowhere_is_not_utc() {
     let error = local_offset_in(&link, 0).expect_err("a broken link");
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     std::fs::remove_dir_all(&folder).expect("the folder goes away");
+}
+
+// A footer with a part out of range, or with more after it, does not replace the table.
+#[test]
+fn a_footer_is_taken_whole_or_not_at_all() {
+    for footer in ["UTC0:90", "UTC1:00:00:7", "UTC1:00:60", "UTC1:+5"] {
+        let bytes = zone(b'2', &[], &[(0, 0)], footer);
+        assert_eq!(offset_of(&bytes, 0), Some(0), "{footer}");
+    }
 }

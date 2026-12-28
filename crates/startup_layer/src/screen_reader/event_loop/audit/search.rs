@@ -51,7 +51,7 @@ impl ReaderLoop {
         let Some(audit) = self.commands.audit.as_mut() else {
             return self.say_review_notice(ReviewNotice::Inactive, cause);
         };
-        if audit.busy() {
+        if audit.busy() || audit.awaits_target() {
             return self.say_review_notice(ReviewNotice::InProgress, cause);
         }
         if audit.stale_item {
@@ -74,6 +74,10 @@ impl ReaderLoop {
             return self.say_review_search(ReviewSearchNotice::NeedQuery, cause);
         };
         if !audit.cursor.find(&audit.rows, query, movement) {
+            // the lines that are on their way may have it
+            if audit.expanding() {
+                return self.say_review_notice(ReviewNotice::InProgress, cause);
+            }
             return self.say_review_search(ReviewSearchNotice::NoMatch, cause);
         }
         self.release_structural_position();

@@ -105,13 +105,17 @@ exit 97
 EOF
 cat > "$base/trabajador" <<'EOF'
 #!/bin/sh
-printf '%s\n' "$$" > "$TEST_WORKER_PID"
+# the pid is published once the case is ready for the signal that the test sends
 case "$1" in
   ignora-term*)
     trap '' TERM
+    printf '%s\n' "$$" > "$TEST_WORKER_PID"
     while :; do sleep 1; done
     ;;
-  *) exec sleep 60 ;;
+  *)
+    printf '%s\n' "$$" > "$TEST_WORKER_PID"
+    exec sleep 60
+    ;;
 esac
 EOF
 cat > "$base/entorno" <<'EOF'
@@ -204,7 +208,8 @@ run_case() {
     printf 'error: el grupo aislado coincide con el grupo llamador\n' >&2
     return 1
   }
-  /bin/kill -TERM "$runner_pid" || return 1
+  # an early case has already had its TERM, and its runner may be gone by now
+  [ "$test_early" -eq 1 ] || /bin/kill -TERM "$runner_pid" || return 1
   case "$operation_mode" in
     *reiterada)
       # during cleanup more signals arrive: they must be ignored and it must still finish.

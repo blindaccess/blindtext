@@ -136,7 +136,22 @@ mod linux {
                 Err(error) => return Err(error.into()),
             }
         }
+        check_drained(capture)?;
         Ok(events)
+    }
+
+    // Nothing but the four events was queued, so a repeated sequence is a failure.
+    fn check_drained(capture: &mut CaptureInput) -> Outcome<()> {
+        let mut extra = [EventInputRaw::default(); 4];
+        for _ in 0..8 {
+            match capture.read_from(&mut extra) {
+                Err(ErrorReadingInput::Platform(Errno::AGAIN)) => return Ok(()),
+                Err(ErrorReadingInput::Platform(Errno::INTR)) => {}
+                Err(error) => return Err(error.into()),
+                Ok(_) => break,
+            }
+        }
+        Err(failure("prueba.eventos_de_mas").into())
     }
 
     fn check_exclusion(item_index: u32) -> Outcome<()> {

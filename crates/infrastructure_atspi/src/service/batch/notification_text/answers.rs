@@ -10,7 +10,9 @@ use super::super::individual_query::role_of;
 use super::super::logical_parent::group_relation;
 use super::super::object_child::names_object;
 use super::super::related_name::copy_name;
+use super::RequestNotification;
 use crate::batch::reference;
+use crate::service::ServiceMirror;
 
 // Accept popup targets only within the provider that exposed the panel.
 pub(super) fn has_popup_target(message: &MessageText<'_>, sender: &str, path: &str) -> bool {
@@ -74,5 +76,25 @@ pub(in super::super) fn append_name<const N: usize>(
     if !name.is_empty() && !text.trimmed() {
         let separator = if text.is_empty() { "" } else { ", " };
         let _ = write!(text, "{separator}{name}");
+    }
+}
+impl ServiceMirror {
+    // Leave out the names of the parts that became private while the others were asked, and of all
+    // that they have inside.
+    pub(super) fn leave_private_parts<const N: usize>(
+        &self,
+        pending: &RequestNotification,
+        text: &mut TextFixed<N>,
+    ) {
+        let bus = pending.sender.as_str();
+        let is_private = |part: usize| {
+            let path = pending.paths[part].as_str();
+            self.mirror
+                .took_private_role(pending.parts[part].role, bus, path)
+        };
+        let public = (0..pending.length)
+            .filter(|&part| !pending.is_under(part, is_private))
+            .map(|part| &pending.parts[part].name);
+        keep_names(text, public);
     }
 }

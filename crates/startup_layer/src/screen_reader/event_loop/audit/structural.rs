@@ -331,7 +331,7 @@ impl ReaderLoop {
     ) -> Result<(), Box<dyn Error>> {
         self.cancel_structural_visit();
         let Some(view) = self.live.service_ref().mirror().accessible_object(object) else {
-            return Ok(());
+            return self.refuse_gone_destination(object, cause);
         };
         let link = view.role == Role::Link;
         self.locate_structural_item(object);
@@ -358,7 +358,7 @@ impl ReaderLoop {
         visited: Option<bool>,
     ) -> Result<(), Box<dyn Error>> {
         let Some(view) = self.live.service_ref().mirror().accessible_object(object) else {
-            return Ok(());
+            return self.refuse_gone_destination(object, cause);
         };
         let mut view = view.as_domain();
         match visited {

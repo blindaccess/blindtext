@@ -78,6 +78,11 @@ pub(crate) const fn object_name(language: SessionLanguage) -> &'static str {
     language.text("objeto", "object")
 }
 
+/// Whether a character has no sign nor sound of its own.
+pub(crate) fn is_unseen(character: char) -> bool {
+    unseen_name(character, SessionLanguage::Spanish).is_some()
+}
+
 // Name the characters without a sign or a sound, so that no movement of the cursor is silent.
 fn unseen_name(character: char, language: SessionLanguage) -> Option<&'static str> {
     Some(match character {

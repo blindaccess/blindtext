@@ -54,3 +54,11 @@ fn rejects_windows_without_room_for_a_segment() {
     }
     assert!(WindowsPiper::new_item(17, 33, 16).is_ok());
 }
+
+// A width whose area cannot be counted is refused before any session is used.
+#[test]
+fn a_window_too_wide_to_count_is_refused() {
+    assert!(WindowsPiper::new_item(32, 1 << 58, 13).is_err());
+    assert!(WindowsPiper::new_item(32, super::WIDEST, 13).is_ok());
+    assert!(WindowsPiper::new_item(32, super::WIDEST + 1, 13).is_err());
+}

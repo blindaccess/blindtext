@@ -169,6 +169,7 @@ impl Mirror {
 
     /// Removes an object (`RemoveAccessible`). Returns its identifier if it was there.
     pub fn remove_object(&mut self, bus: &str, file_path: &str) -> Option<ObjectId> {
+        self.note_private_departure(bus, file_path);
         let application_layer = self.application_layer(bus)?;
         let (table, comp) = self.table_and_shared(application_layer)?;
         let slot_index = table.look_up(file_path)?;

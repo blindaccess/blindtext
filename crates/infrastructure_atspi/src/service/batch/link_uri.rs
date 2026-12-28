@@ -111,6 +111,6 @@ fn copy_uri<const N: usize>(
         return false;
     };
     destination.clear();
-    let _ = std::fmt::Write::write_str(destination, uri);
+    let _ = std::fmt::Write::write_str(destination, uri.trim_start());
     true
 }

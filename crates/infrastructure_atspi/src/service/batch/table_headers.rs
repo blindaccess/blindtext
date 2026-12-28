@@ -190,7 +190,19 @@ impl ServiceMirror {
     ) -> bool {
         self.advance_header(&mut request.row, table);
         self.advance_header(&mut request.column, table);
-        (request.row.stage, request.column.stage) == (Stage::End, Stage::End)
+        if (request.row.stage, request.column.stage) != (Stage::End, Stage::End) {
+            return false;
+        }
+        // the first one that came may have changed while the other one was asked
+        for header in [&mut request.row, &mut request.column] {
+            let (question, path) = (header.request.question, header.path.as_str());
+            if !header.label.is_empty()
+                && self.mirror.took_private_role(question, table.sender, path)
+            {
+                header.label.clear();
+            }
+        }
+        true
     }
 
     // Follows each reference until its name, without blocking.

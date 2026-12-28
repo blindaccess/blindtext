@@ -18,18 +18,25 @@ use super::Espeak;
 /// The consumer thread's registration, shared between the front end and the worker. It is written
 /// once and afterwards only read, without locks.
 #[derive(Default)]
-pub(super) struct ConsumerWakeable(OnceLock<Thread>);
+pub(super) struct ConsumerWakeable {
+    thread: OnceLock<Thread>,
+    #[cfg(test)]
+    wakes: std::sync::atomic::AtomicUsize,
+}
 
 impl ConsumerWakeable {
     fn register_entry(&self, threadlet: Thread) -> Result<(), ErrorConsumerSpeech> {
-        self.0
+        self.thread
             .set(threadlet)
             .map_err(|_| ErrorConsumerSpeech::AlreadyRegistered)
     }
 
     /// Wakes the registered consumer. Without a registration, it does nothing.
     pub(super) fn wake(&self) {
-        if let Some(threadlet) = self.0.get() {
+        if let Some(threadlet) = self.thread.get() {
+            #[cfg(test)]
+            self.wakes
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
             threadlet.unpark();
         }
     }
@@ -57,8 +64,9 @@ impl Espeak {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
+    use std::sync::atomic::Ordering;
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use concurrency::create_ring;
 
@@ -66,14 +74,11 @@ mod test_suite {
     use super::super::{ModeSynthesis, OrderText, SIZE_BLOCK, Shared};
     use super::*;
 
-    /// short wait to check that there is no second `unpark` token.
-    const WITHOUT_NOTICE: Duration = Duration::from_millis(60);
+    const DEADLINE: Duration = Duration::from_millis(60);
 
-    /// `true` if the current thread returns from `park_timeout` without waiting for the deadline.
-    fn woke_without_wait() -> bool {
-        let startup_state = Instant::now();
-        thread::park_timeout(WITHOUT_NOTICE);
-        startup_state.elapsed() < WITHOUT_NOTICE / 2
+    // How many times the registered consumer was woken.
+    fn wakes(consumer: &ConsumerWakeable) -> usize {
+        consumer.wakes.load(Ordering::Acquire)
     }
 
     #[test]
@@ -88,8 +93,9 @@ mod test_suite {
 
     #[test]
     fn wake_does_nothing_without_registration() {
-        ConsumerWakeable::default().wake();
-        assert!(!woke_without_wait());
+        let registration = ConsumerWakeable::default();
+        registration.wake();
+        assert_eq!(wakes(&registration), 0);
     }
 
     #[test]
@@ -111,14 +117,13 @@ mod test_suite {
             &order,
             &mut transmit_message,
             &shared_value,
-            WITHOUT_NOTICE,
+            DEADLINE,
             None,
         );
         assert!(output_result.receive(&[0; SIZE_BLOCK]));
-        assert!(woke_without_wait());
-        assert!(!woke_without_wait());
+        assert_eq!(wakes(&shared_value.consumer), 1);
         output_result.finalize();
-        assert!(woke_without_wait());
+        assert_eq!(wakes(&shared_value.consumer), 2);
     }
 
     #[test]
@@ -129,6 +134,6 @@ mod test_suite {
             .register_entry(thread::current())
             .unwrap();
         shared_value.fail_operation(ffi_espeak::ErrorEspeak::CycleClaimed);
-        assert!(woke_without_wait());
+        assert_eq!(wakes(&shared_value.consumer), 1);
     }
 }

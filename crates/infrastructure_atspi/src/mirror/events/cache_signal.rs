@@ -28,6 +28,9 @@ impl Mirror {
                     let role = domain::Role::from_value(element.role);
                     self.document_collection
                         .note_new_object(application, id, role);
+                    if crate::service::is_indexed(role) {
+                        self.document_collection.note_addition(application);
+                    }
                 }
                 Effect::Updated(id)
             }

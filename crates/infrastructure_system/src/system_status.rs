@@ -30,15 +30,24 @@ pub fn read_battery_level_in(file_path: &Path) -> io::Result<Option<BatteryLevel
             Err(error) => failure = Some(error),
         }
     }
-    // A battery that tells nothing is not the same as none.
     match (join_packs(&packs), failure) {
+        // A battery that tells nothing is not the same as none.
         (None, Some(error)) => Err(error),
-        // nobody knows whether the one that failed is full too
-        (Some(level), Some(_)) if level.charging == Charging::Full => Ok(Some(BatteryLevel {
-            charging: Charging::Unknown,
-            ..level
-        })),
-        (level, _) => Ok(level),
+        (Some(level), Some(_)) => Ok(Some(without_the_other(level))),
+        (level, None) => Ok(level),
+    }
+}
+
+// Mark the figure of some batteries when there is another one. Nobody knows whether it is full too.
+fn without_the_other(level: BatteryLevel) -> BatteryLevel {
+    let charging = match level.charging {
+        Charging::Full => Charging::Unknown,
+        other => other,
+    };
+    BatteryLevel {
+        charging,
+        is_partial: true,
+        ..level
     }
 }
 
@@ -114,7 +123,11 @@ fn join_packs(packs: &[Pack]) -> Option<BatteryLevel> {
             .find(|state| packs.iter().any(|pack| pack.charging == *state))
             .unwrap_or(Charging::Unknown)
     };
-    Some(BatteryLevel { percent, charging })
+    Some(BatteryLevel {
+        percent,
+        charging,
+        is_partial: false,
+    })
 }
 
 /// The last minute's load and the memory in use.
@@ -141,7 +154,7 @@ pub fn read_usage_in(proc_root: &Path) -> io::Result<SystemUsage> {
     let (Some(total), Some(available)) = (total, available) else {
         return Err(invalid());
     };
-    let used = total.saturating_sub(available) * 100 / total;
+    let used = u128::from(total.saturating_sub(available)) * 100 / u128::from(total);
     Ok(SystemUsage {
         load_hundredths,
         memory_percent: u8::try_from(used.min(100)).map_err(|_| invalid())?,
@@ -152,7 +165,11 @@ pub fn read_usage_in(proc_root: &Path) -> io::Result<SystemUsage> {
 fn hundredths(number: &str) -> Option<u32> {
     let (whole, fraction) = number.split_once('.').unwrap_or((number, "0"));
     let fraction: String = fraction.chars().chain("00".chars()).take(2).collect();
-    Some(whole.parse::<u32>().ok()? * 100 + fraction.parse::<u32>().ok()?)
+    whole
+        .parse::<u32>()
+        .ok()?
+        .checked_mul(100)?
+        .checked_add(fraction.parse().ok()?)
 }
 
 /// The value in kB of a `meminfo` field.

@@ -1,5 +1,8 @@
 //! Speaks what the user must know right after the reader starts.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+
 use infrastructure_speech::ErrorEngineSpeech;
 
 use messages::screen_reader::ReaderAnnouncement;
@@ -7,6 +10,9 @@ use messages::screen_reader::ReaderAnnouncement;
 use super::source_items::unsaid::Scope;
 use super::{Coexistence, ReaderLoop};
 use crate::screen_reader::{Outcome, assembly::take_device_left, reader_start::ReaderLaunch};
+
+/// A browser that was open before the accessibility, and the user does not know yet.
+static BROWSER_OPEN: AtomicBool = AtomicBool::new(false);
 
 impl ReaderLoop {
     // Queue the warning after the greeting or recovered focus without interrupting it.
@@ -30,12 +36,25 @@ impl ReaderLoop {
             .live
             .initial_activation
             .is_some_and(|activation| activation.was_written)
-            && infrastructure_system::chromium_running()
         {
-            let notice = messages::web::browser_restart(self.voice.language());
-            self.queue_notice(Scope::Reader, notice)?;
+            look_for_browser(infrastructure_system::chromium_running);
         }
         Ok(())
+    }
+
+    // Tell what other threads have found.
+    pub(super) fn announce_found_notices(&mut self) -> Outcome {
+        self.announce_device_left()?;
+        self.announce_open_browser()
+    }
+
+    // Tell that a browser that was already open has to start again, once it was found.
+    fn announce_open_browser(&mut self) -> Outcome {
+        if !BROWSER_OPEN.swap(false, Ordering::Relaxed) {
+            return Ok(());
+        }
+        let notice = messages::web::browser_restart(self.voice.language());
+        self.queue_notice(Scope::Reader, notice)
     }
 
     // Tell that the audio has no real time, once the system has answered the request.
@@ -49,7 +68,7 @@ impl ReaderLoop {
     }
 
     // Tell that Daniela left her device, because her voice becomes slower from then on.
-    pub(super) fn announce_device_left(&mut self) -> Outcome {
+    fn announce_device_left(&mut self) -> Outcome {
         if !take_device_left() {
             return Ok(());
         }
@@ -72,6 +91,17 @@ impl ReaderLoop {
             }
         }
         Ok(())
+    }
+}
+
+// Go over the processes apart: a busy computer takes its time, and the reader does not wait.
+fn look_for_browser(is_running: fn() -> bool) {
+    let search = move || BROWSER_OPEN.store(is_running(), Ordering::Relaxed);
+    if let Err(error) = thread::Builder::new()
+        .name("browser_search".into())
+        .spawn(search)
+    {
+        eprintln!("browser_search: {error}");
     }
 }
 

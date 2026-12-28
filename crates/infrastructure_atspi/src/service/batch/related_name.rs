@@ -3,11 +3,12 @@
 use domain::TextFixed;
 use infrastructure_dbus::{Amount, MessageText};
 
-use crate::batch::Query;
+use crate::input_event::ReferenceObject;
 use crate::responses::text_of_the_variant;
 use crate::service::{ErrorService, ServiceMirror};
 
-use super::individual_query::{EndIndividual, RequestIndividual};
+use super::CAPACITY_REFERENCE;
+use super::individual_query::{EndIndividual, NameStep, RequestIndividual};
 
 /// State of a related-name request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,25 +19,50 @@ pub enum RelatedNameState {
 }
 
 /// Reusable storage of an individual name request.
-pub struct RequestNameRelated(RequestIndividual);
+pub struct RequestNameRelated {
+    request: RequestIndividual,
+    /// The application and the object.
+    place: Box<[TextFixed<CAPACITY_REFERENCE>; 2]>,
+    step: NameStep,
+}
 
 impl RequestNameRelated {
     /// Creates an empty request.
     #[must_use]
     pub fn new_item() -> Self {
-        Self(RequestIndividual::new_item())
+        Self {
+            request: RequestIndividual::new_item(),
+            place: Box::new([TextFixed::new_item(); 2]),
+            step: NameStep::Refused,
+        }
     }
 
     /// Indicates whether a request is in flight.
     #[must_use]
     pub const fn active_state(&self) -> bool {
-        self.0.active_state()
+        self.request.active_state()
+    }
+
+    // Keep whose name it is.
+    fn address(&mut self, bus: &str, file_path: &str) {
+        for (kept, text) in self.place.iter_mut().zip([bus, file_path]) {
+            kept.clear();
+            let _ = std::fmt::Write::write_str(kept, text);
+        }
+    }
+
+    fn source(&self) -> ReferenceObject<'_> {
+        ReferenceObject {
+            sender: self.place[0].as_str(),
+            file_path: self.place[1].as_str(),
+        }
     }
 }
 
 impl ServiceMirror {
-    /// Requests Accessible.Name via Properties.Get, without waiting for the reply. A previous
-    /// request in the same storage is cancelled first.
+    /// Requests the name of an object, without waiting for the reply. A private one has none, and
+    /// its role is asked before if it is not known. A previous request in the same storage is
+    /// cancelled first.
     ///
     /// # Errors
     /// The application is not registered or the request could not be sent.
@@ -46,7 +72,43 @@ impl ServiceMirror {
         bus: &str,
         file_path: &str,
     ) -> Result<(), ErrorService> {
-        self.start_individual(&mut request.0, bus, file_path, Query::TokenName)
+        request.address(bus, file_path);
+        let source = ReferenceObject {
+            sender: bus,
+            file_path,
+        };
+        request.step = self.start_public_name(&mut request.request, source)?;
+        Ok(())
+    }
+
+    /// Takes the name that the mirror already has of a public object, and notes whose it is.
+    #[must_use]
+    pub fn known_name_related<const N: usize>(
+        &mut self,
+        request: &mut RequestNameRelated,
+        source: ReferenceObject<'_>,
+        destination: &mut TextFixed<N>,
+    ) -> bool {
+        let name = self
+            .mirror
+            .id_de(source.sender, source.file_path)
+            .and_then(|id| self.mirror.accessible_object(id))
+            .filter(|view| !view.defunct() && !view.as_domain().role.is_private())
+            .and_then(|view| view.as_domain().object_name);
+        let Some(name) = name else {
+            return false;
+        };
+        destination.clear();
+        let _ = std::fmt::Write::write_str(destination, name);
+        request.address(source.sender, source.file_path);
+        self.expect_individual(&mut request.request, source);
+        true
+    }
+
+    /// Whether the object of the last name is still public, and it can be said.
+    #[must_use]
+    pub fn is_related_public(&self, request: &RequestNameRelated) -> bool {
+        !self.became_private(&request.request, request.source())
     }
 
     /// Collects the name without blocking; the buffer truncates at character boundaries.
@@ -58,13 +120,36 @@ impl ServiceMirror {
         request: &mut RequestNameRelated,
         destination: &mut TextFixed<N>,
     ) -> Result<RelatedNameState, ErrorService> {
-        let end_point = self.advance_individual(&mut request.0, |correspondence| {
+        if request.step == NameStep::Role {
+            let [bus, path] = &*request.place;
+            let source = ReferenceObject {
+                sender: bus.as_str(),
+                file_path: path.as_str(),
+            };
+            return Ok(
+                match self.follow_public_name(&mut request.request, source)? {
+                    EndIndividual::InProgress => RelatedNameState::InProgress,
+                    EndIndividual::Response(step) => {
+                        request.step = step;
+                        if step == NameStep::Refused {
+                            RelatedNameState::Unsuccessful
+                        } else {
+                            RelatedNameState::InProgress
+                        }
+                    }
+                    EndIndividual::Unsuccessful => RelatedNameState::Unsuccessful,
+                },
+            );
+        }
+        let end_point = self.advance_individual(&mut request.request, |correspondence| {
             copy_name(correspondence, destination)
         })?;
         Ok(match end_point {
             EndIndividual::InProgress => RelatedNameState::InProgress,
-            EndIndividual::Response(true) => RelatedNameState::Completed,
-            EndIndividual::Response(false) | EndIndividual::Unsuccessful => {
+            EndIndividual::Response(true) if self.is_related_public(request) => {
+                RelatedNameState::Completed
+            }
+            EndIndividual::Response(_) | EndIndividual::Unsuccessful => {
                 RelatedNameState::Unsuccessful
             }
         })
@@ -72,7 +157,7 @@ impl ServiceMirror {
 
     /// Cancels the request and discards its later replies.
     pub fn cancel_name_related(&mut self, request: &mut RequestNameRelated) {
-        self.cancel_individual(&mut request.0);
+        self.cancel_individual(&mut request.request);
     }
 }
 

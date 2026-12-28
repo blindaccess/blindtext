@@ -296,9 +296,9 @@ sys.argv = sys.argv[1:]
 sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent))
 runpy.run_path(sys.argv[0], run_name="__main__")
 """, encoding="utf-8")
-        # the measurement of the files of the package, with the preference that cannot be written
+        # the last measurement is the one of these files; its preference cannot be written
         found = (account / "state").rglob("measurement.*/results/hardware_profile.toml")
-        profile = next(found, None)
+        profile = max(found, key=lambda path: path.stat().st_mtime_ns)
         command = [*activation_command[:3], str(failing), *activation_command[3:]]
         command[command.index(str(installed_profile))] = str(profile)
         failing_run = subprocess.run(

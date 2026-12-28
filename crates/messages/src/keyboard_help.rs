@@ -40,7 +40,16 @@ pub const fn pass_next_key(language: SessionLanguage) -> &'static str {
     )
 }
 
-/// Announce the state of the focused application.
+/// Announce a notification whose words did not come.
+#[must_use]
+pub const fn notification_unread(language: SessionLanguage) -> &'static str {
+    language.text(
+        "Hay una notificación que no pude leer.",
+        "There is a notification that could not be read.",
+    )
+}
+
+/// Announce whether the current application sleeps.
 #[must_use]
 pub const fn sleep_mode(language: SessionLanguage, sleeping: bool) -> &'static str {
     if sleeping {

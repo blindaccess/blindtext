@@ -18,6 +18,7 @@ pub use character_attributes::{
 pub use collection::{
     CollectionOrigin, CollectionReply, RESULT_LIMIT, RequestCollection, mirror_collection,
 };
+pub(crate) use document_index::is_indexed;
 pub use document_index::{DocumentIndex, IndexedJump, compare_places, structural_roles};
 mod navigation_target;
 mod notification_text;

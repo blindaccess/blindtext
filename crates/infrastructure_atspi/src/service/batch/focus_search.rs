@@ -93,6 +93,8 @@ pub struct RequestFocusSearch {
     is_unsent: bool,
     /// The active window was found, and the search is inside it.
     is_inside: bool,
+    /// Answers that did not come from inside it. The first one is asked again.
+    gaps: usize,
     deadline: Instant,
     limit: Instant,
 }
@@ -111,6 +113,7 @@ impl RequestFocusSearch {
             remaining: 0,
             is_unsent: false,
             is_inside: false,
+            gaps: 0,
             deadline: Instant::now(),
             limit: Instant::now(),
         }
@@ -119,6 +122,26 @@ impl RequestFocusSearch {
     // What it means that the time is over. Only the active window has to have the focus.
     const fn unanswered(&self) -> FocusSearchReply {
         if self.is_inside {
+            FocusSearchReply::Unanswered
+        } else {
+            FocusSearchReply::Exhausted
+        }
+    }
+
+    // Note that a node of the active window did not answer. The first one is asked again at the end.
+    fn note_gap(&mut self, node: Node) {
+        if !self.is_inside {
+            return;
+        }
+        if self.gaps == 0 {
+            self.pending.insert(0, node);
+        }
+        self.gaps += 1;
+    }
+
+    // What it means that nothing else is left. The focus may be where nobody answered.
+    const fn exhausted(&self) -> FocusSearchReply {
+        if self.gaps > 1 {
             FocusSearchReply::Unanswered
         } else {
             FocusSearchReply::Exhausted
@@ -158,7 +181,7 @@ impl ServiceMirror {
         search.bus.clear();
         let _ = search.bus.write_str(bus);
         search.remaining = MAXIMUM_NODES;
-        search.is_inside = false;
+        (search.is_inside, search.gaps) = (false, 0);
         search.deadline = Instant::now() + PATIENCE;
         search.limit = Instant::now() + LONGEST_SEARCH;
         self.request_children(
@@ -188,7 +211,7 @@ impl ServiceMirror {
                 return Ok(reply);
             }
         }
-        Ok(FocusSearchReply::Exhausted)
+        Ok(search.exhausted())
     }
 
     // Take the answer about a node, or ask again if the question had no room.
@@ -231,7 +254,12 @@ impl ServiceMirror {
             EndIndividual::Response(states) => states,
             EndIndividual::Unsuccessful => None,
         };
-        match states.map_or(Verdict::Skip, |states| node.level.judge(states)) {
+        let Some(states) = states else {
+            search.note_gap(node);
+            self.request_next(search)?;
+            return Ok(None);
+        };
+        match node.level.judge(states) {
             Verdict::Focused => {
                 *found = node.path;
                 search.pending.clear();
@@ -268,7 +296,11 @@ impl ServiceMirror {
             search.current = Some(node);
             return Ok(Some(FocusSearchReply::Pending));
         }
-        search.push_children(node.level.below());
+        if matches!(reply, EndIndividual::Response(Some(_))) {
+            search.push_children(node.level.below());
+        } else {
+            search.note_gap(node);
+        }
         self.request_next(search)?;
         Ok(None)
     }
@@ -367,5 +399,26 @@ mod test_suite {
             .map(|node| node.path.as_str().to_owned())
             .collect();
         assert_eq!(visited, ["/a", "/b"]);
+    }
+
+    // What does not answer inside the active window is asked again, and then the focus is unknown.
+    #[test]
+    fn a_gap_in_the_active_window_leaves_the_focus_unknown() {
+        let node = || super::Node {
+            path: Path::new_item(),
+            level: Level::Content,
+        };
+        let mut search = RequestFocusSearch::new_item();
+        search.note_gap(node());
+        assert!(search.pending.is_empty());
+        search.is_inside = true;
+        for (asked_again, reply) in [
+            (1, super::FocusSearchReply::Exhausted),
+            (0, super::FocusSearchReply::Unanswered),
+        ] {
+            search.note_gap(node());
+            assert_eq!(search.pending.drain(..).count(), asked_again);
+            assert_eq!(search.exhausted(), reply);
+        }
     }
 }

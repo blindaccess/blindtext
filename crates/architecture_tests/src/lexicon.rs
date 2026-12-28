@@ -16,6 +16,8 @@ pub struct Token {
     pub element: Element,
     /// line, starting at 1.
     pub text_line: usize,
+    /// written as `r#name`, so it is never a keyword.
+    pub is_raw: bool,
 }
 
 impl Token {
@@ -23,6 +25,12 @@ impl Token {
     #[must_use]
     pub fn is_word(&self, spoken_text: &str) -> bool {
         matches!(&self.element, Element::Word(lexical_item) if lexical_item == spoken_text)
+    }
+
+    /// `true` if it is exactly that keyword, and not a raw identifier spelled like it.
+    #[must_use]
+    pub fn is_keyword(&self, keyword: &str) -> bool {
+        !self.is_raw && self.is_word(keyword)
     }
 
     #[must_use]
@@ -63,7 +71,8 @@ pub fn tokenize(code_clean: &str) -> Vec<Token> {
         } else if current_item.is_whitespace() {
             i += 1;
         } else if is_of_word(current_item) {
-            i += raw_prefix(&c[i..]);
+            let prefix = raw_prefix(&c[i..]);
+            i += prefix;
             let startup_state = i;
             while i < c.len() && is_of_word(c[i]) {
                 i += 1;
@@ -71,17 +80,20 @@ pub fn tokenize(code_clean: &str) -> Vec<Token> {
             tokens.push(Token {
                 element: Element::Word(c[startup_state..i].iter().collect()),
                 text_line,
+                is_raw: prefix > 0,
             });
         } else if current_item == ':' && c.get(i + 1) == Some(&':') {
             tokens.push(Token {
                 element: Element::TwoPoints,
                 text_line,
+                is_raw: false,
             });
             i += 2;
         } else {
             tokens.push(Token {
                 element: Element::Symbol(current_item),
                 text_line,
+                is_raw: false,
             });
             i += 1;
         }
@@ -97,6 +109,7 @@ mod test_suite {
         Token {
             element: Element::Word(spoken_text.to_owned()),
             text_line,
+            is_raw: false,
         }
     }
 
@@ -110,12 +123,14 @@ mod test_suite {
                 lexical_item("a", 1),
                 Token {
                     element: Element::TwoPoints,
-                    text_line: 1
+                    text_line: 1,
+                    is_raw: false
                 },
                 lexical_item("b", 1),
                 Token {
                     element: Element::Symbol(';'),
-                    text_line: 1
+                    text_line: 1,
+                    is_raw: false
                 },
             ]
         );
@@ -124,7 +139,7 @@ mod test_suite {
     #[test]
     fn a_raw_identifier_is_its_word() {
         let tokens = tokenize("use r#speech as r;");
-        assert_eq!(tokens[1], lexical_item("speech", 1));
+        assert!(tokens[1].is_word("speech") && tokens[1].is_raw);
         assert_eq!(tokens[3], lexical_item("r", 1));
     }
 

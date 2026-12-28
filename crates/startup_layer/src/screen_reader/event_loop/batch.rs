@@ -222,6 +222,7 @@ impl ReaderLoop {
             self.write_deferred_window(pending.window.as_ref());
         }
         let service = self.live.service_ref();
+        self.announcement.relations.leave_private(service);
         let bus = self.bus.as_str();
         let mut accessible_object = object_of_mirror(service, bus, self.file_path.as_str())?;
         if pending.only_error {

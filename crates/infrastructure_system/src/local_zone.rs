@@ -159,12 +159,18 @@ fn posix_seconds(spoken_text: &str) -> Option<i32> {
         b'+' => (1, &spoken_text[1..]),
         _ => (1, spoken_text),
     };
+    let mut parts = digits.split(':');
     let mut total = 0_i32;
-    for (part, unit) in digits.split(':').zip([3600, 60, 1]) {
-        // The longest valid part is 167 hours, so a larger one is not a rule.
-        total += i32::from(part.parse::<u8>().ok()?) * unit;
+    // The longest valid offset is 167 hours, and minutes and seconds end at 59.
+    for (unit, most) in [(3600, 167), (60, 59), (1, 59)] {
+        let Some(part) = parts.next() else { break };
+        if !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let value = part.parse::<u8>().ok().filter(|value| *value <= most)?;
+        total += i32::from(value) * unit;
     }
-    Some(sign * total)
+    parts.next().is_none().then_some(sign * total)
 }
 
 #[cfg(test)]

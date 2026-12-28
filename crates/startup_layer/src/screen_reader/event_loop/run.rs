@@ -60,7 +60,7 @@ impl ReaderLoop {
             self.queue_notice(Scope::Reader, notice)?;
         }
         self.announce_audio_priority()?;
-        self.announce_device_left()?;
+        self.announce_found_notices()?;
         self.handle_control()
     }
 

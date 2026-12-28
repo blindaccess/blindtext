@@ -349,15 +349,16 @@ mod linux {
                 check_stream(&self.audio_stream, &self.observation, upper_bound)?;
                 let mut failure = None;
                 let current_status = piper.emit_next(space, |pcm, _| {
-                    let author = super::sent_message::output_all(&mut self.producer, pcm, || {
-                        check_stream(&self.audio_stream, &self.observation, upper_bound)
-                    });
+                    let author = super::sent_message::output_all(
+                        &mut self.producer,
+                        pcm,
+                        || check_stream(&self.audio_stream, &self.observation, upper_bound),
+                        || upper_bound.set(Instant::now() + TIMEOUT_WITHOUT_PROGRESS),
+                    );
                     if let Err(error) = author {
                         failure = Some(error);
                         return AcceptancePcmPiper::Denied;
                     }
-                    // There is progress: the no-progress deadline is renewed
-                    upper_bound.set(Instant::now() + TIMEOUT_WITHOUT_PROGRESS);
                     accepted_items += pcm.len();
                     let copied_items = self.observation.copied_items.load(Ordering::Acquire);
                     let pending_items = u32::try_from(accepted_items.saturating_sub(copied_items))

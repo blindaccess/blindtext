@@ -26,7 +26,7 @@ rápido. Se usa a diario sin ver la pantalla, así que todo cambio se prueba esc
 - Se verifica con `python3 -B scripts/estandar_global/verificar.py --modo topes`, clippy, las pruebas en Linux y
   las [pruebas con programas reales](scripts/acceptance/README.md).
 - La compuerta corre en Linux sobre un árbol limpio: `BLINDTEXT_VM=usuario@equipo bash scripts/vm/vm.sh gate
-  /tmp/NOMBRE.json`, con un nombre nuevo.
+  /tmp/NOMBRE.json`.
 - Se integra con `BLINDTEXT_EVIDENCIA_LINUX=/tmp/NOMBRE.json scripts/integrate.sh "DESCRIPCIÓN" punto`, y se sube
   desde el árbol de `main` con `git push --follow-tags origin main`.
 - Entre la compuerta y la integración solo pueden cambiar `docs/mediciones` y `docs/plan`.

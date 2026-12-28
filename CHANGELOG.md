@@ -1,5 +1,23 @@
 # Cambios
 
+## 1.08.15
+
+- En una computadora lenta y recién encendida, el lector espera a la voz elegida. Antes, si tardaba más de cinco segundos, hablaba eSpeak hasta el próximo arranque.
+- Un enlace, una etiqueta, un aviso o una celda que pasa a ser privado mientras se consulta no se dice. Tampoco presta su nombre a otro control.
+- Si se pierden avisos del sistema, el lector vuelve a comprobar el foco y no confía en respuestas anteriores a la pérdida.
+- «Dónde estoy» no anuncia el contenedor anterior de un objeto que cambió de lugar.
+- La revisión no omite las líneas que siguen a una muy larga, y el final de una línea con texto no se dice como línea vacía.
+- Una búsqueda en una página que todavía se lee no da por descartado lo que falta.
+- Si el enlace al que se salta desaparece, el lector lo dice. Si no se pudieron leer las acciones de un control, no dice que no tiene.
+- Revisar un campo ya no cambia el punto de lectura de la página.
+- Borrar varios caracteres invisibles se anuncia.
+- El saludo nombra a Orca solo si es Orca quien tiene el teclado.
+- El aviso de reiniciar Chromium se dice aunque la computadora esté muy ocupada.
+- Si una de las baterías no se puede leer, el lector lo aclara junto al porcentaje. Tampoco dice que está enchufada sin saberlo.
+- Dos personas con el mismo nombre en una voz de Piper se pueden elegir por separado.
+- Al buscar voces nuevas no se borra ninguna carpeta que no sea del lector, y una descarga incompleta no se usa.
+- Corregidos 85 hallazgos más de la lectura entera de la 1.08.13.
+
 ## 1.08.14
 
 - Al cambiar de voz con Insert+0 el teclado no espera a que se guarde la elección.

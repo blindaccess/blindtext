@@ -4,7 +4,7 @@ use domain::{PositionCursor, TextFixed};
 use infrastructure_dbus::MessageText;
 
 use super::CAPACITY_REFERENCE;
-use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
+use super::individual_query::{EndIndividual, MethodIndividual, NameStep, RequestIndividual};
 use super::related_name::copy_name;
 use crate::batch::{ArgumentsBatch, IndexLink, Query, reference};
 use crate::generated::constants::{
@@ -20,6 +20,8 @@ enum Step {
     Index,
     Link,
     Anchor,
+    /// What the object is, before its name is asked.
+    Role,
     Name,
 }
 
@@ -155,12 +157,50 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestLink,
     ) -> Result<(), ErrorService> {
-        request.step = Step::Name;
-        self.start_individual(
-            &mut request.individual,
-            request.bus.as_str(),
-            request.file_path.as_str(),
-            Query::TokenName,
+        let source = ReferenceObject {
+            sender: request.bus.as_str(),
+            file_path: request.file_path.as_str(),
+        };
+        let step = self.start_public_name(&mut request.individual, source)?;
+        // a private object ends the way, and it would end in the same way again
+        request.is_final |= step == NameStep::Refused;
+        request.step = if step == NameStep::Role {
+            Step::Role
+        } else {
+            Step::Name
+        };
+        Ok(())
+    }
+
+    /// Whether the object of a finished request is still public, and its name can be said.
+    #[must_use]
+    pub fn is_link_public(&self, request: &RequestLink) -> bool {
+        let source = ReferenceObject {
+            sender: request.bus.as_str(),
+            file_path: request.file_path.as_str(),
+        };
+        !self.became_private(&request.individual, source)
+    }
+
+    // Go on to the name once the object is known to be public.
+    fn advance_link_role(&mut self, request: &mut RequestLink) -> Result<StateLink, ErrorService> {
+        let source = ReferenceObject {
+            sender: request.bus.as_str(),
+            file_path: request.file_path.as_str(),
+        };
+        Ok(
+            match self.follow_public_name(&mut request.individual, source)? {
+                EndIndividual::InProgress => StateLink::InProgress,
+                EndIndividual::Response(NameStep::Name) => {
+                    request.step = Step::Name;
+                    StateLink::InProgress
+                }
+                EndIndividual::Response(_) => {
+                    request.is_final = true;
+                    StateLink::Unsuccessful
+                }
+                EndIndividual::Unsuccessful => StateLink::Unsuccessful,
+            },
         )
     }
 
@@ -175,6 +215,7 @@ impl ServiceMirror {
     ) -> Result<StateLink, ErrorService> {
         match request.step {
             Step::Index => self.advance_link_index(request),
+            Step::Role => self.advance_link_role(request),
             Step::Name => self.advance_link_name(request, object_name),
             Step::Link | Step::Anchor => self.advance_link_object(request),
         }
@@ -219,19 +260,13 @@ impl ServiceMirror {
         if request.only_object && request.step == Step::Anchor {
             return Ok(StateLink::Completed);
         }
-        let search_query = if request.step == Step::Link {
+        if request.step == Step::Link {
             request.step = Step::Anchor;
-            Query::FirstAnchor
+            let (bus, path) = (request.bus.as_str(), request.file_path.as_str());
+            self.start_individual(&mut request.individual, bus, path, Query::FirstAnchor)?;
         } else {
-            request.step = Step::Name;
-            Query::TokenName
-        };
-        self.start_individual(
-            &mut request.individual,
-            request.bus.as_str(),
-            request.file_path.as_str(),
-            search_query,
-        )?;
+            self.start_link_name(request)?;
+        }
         Ok(StateLink::InProgress)
     }
 
@@ -252,8 +287,8 @@ impl ServiceMirror {
         })?;
         Ok(match end {
             EndIndividual::InProgress => StateLink::InProgress,
-            EndIndividual::Response(true) => StateLink::Completed,
-            EndIndividual::Response(false) => {
+            EndIndividual::Response(true) if self.is_link_public(request) => StateLink::Completed,
+            EndIndividual::Response(_) => {
                 request.is_final = true;
                 StateLink::Unsuccessful
             }

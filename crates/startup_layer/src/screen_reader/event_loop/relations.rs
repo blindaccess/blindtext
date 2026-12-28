@@ -3,6 +3,7 @@
 mod option_position;
 mod plan;
 mod row_name;
+mod source_state;
 mod typo;
 mod web_position;
 
@@ -14,7 +15,7 @@ use domain::{
 };
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::attributes::Relation;
-use infrastructure_atspi::service::{RelatedNameState, RequestNameRelated, ServiceMirror};
+use infrastructure_atspi::service::ServiceMirror;
 use messages::speak_focus::MAXIMUM_BYTES_NAME;
 
 use super::CAPACITY_REFERENCE;
@@ -24,6 +25,7 @@ use super::logical_level::LevelLogical;
 use plan::RelationPlan;
 use row_name::RowName;
 pub(super) use row_name::is_unnamed_row;
+use source_state::SourceState;
 pub(super) use typo::PLACE_OF_WORD;
 use typo::Typo;
 
@@ -41,79 +43,9 @@ pub(super) struct RelationsSpoken {
     tier: LevelLogical,
     inverse_label: LabelInverse,
     row_name: RowName,
+    /// The name is the text of a row, and not the one of another object.
+    is_row_name: bool,
     typo: Typo,
-}
-
-struct SourceState {
-    request: RequestNameRelated,
-    spoken_text: TextContent,
-    pending: bool,
-}
-
-impl SourceState {
-    fn new_instance() -> Self {
-        Self {
-            request: RequestNameRelated::new_item(),
-            spoken_text: TextContent::new_item(),
-            pending: false,
-        }
-    }
-
-    fn launch(&mut self, service: &mut ServiceMirror, destination: Option<&Destination>) {
-        let Some(destination) = destination else {
-            return;
-        };
-        if self.read_mirror(service, destination) {
-            return;
-        }
-        self.pending = service
-            .start_name_related(
-                &mut self.request,
-                destination.bus.as_str(),
-                destination.file_path.as_str(),
-            )
-            .is_ok();
-    }
-
-    fn read_mirror(&mut self, service: &ServiceMirror, destination: &Destination) -> bool {
-        let mirror = service.mirror();
-        let object_name = mirror
-            .id_de(destination.bus.as_str(), destination.file_path.as_str())
-            .and_then(|id| mirror.accessible_object(id))
-            .filter(|view| !view.defunct())
-            .and_then(|view| view.as_domain().object_name);
-        let Some(object_name) = object_name else {
-            return false;
-        };
-        let _ = self.spoken_text.write_str(object_name);
-        true
-    }
-
-    fn move_ahead(&mut self, service: &mut ServiceMirror) {
-        if !self.pending {
-            return;
-        }
-        match service.advance_name_related(&mut self.request, &mut self.spoken_text) {
-            Ok(RelatedNameState::InProgress) => {}
-            Ok(RelatedNameState::Completed) => self.pending = false,
-            Ok(RelatedNameState::Unsuccessful) | Err(_) => {
-                self.spoken_text.clear();
-                self.cancel(service);
-            }
-        }
-    }
-
-    fn cancel(&mut self, service: &mut ServiceMirror) {
-        if self.pending {
-            service.cancel_name_related(&mut self.request);
-            self.pending = false;
-        }
-    }
-
-    fn spoken_text(&self) -> Option<&str> {
-        let spoken_text = self.spoken_text.as_str().trim();
-        (!spoken_text.is_empty()).then_some(spoken_text)
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -172,6 +104,7 @@ impl RelationsSpoken {
             tier: LevelLogical::new_item(),
             inverse_label: LabelInverse::new_instance(),
             row_name: RowName::new_item(),
+            is_row_name: false,
             typo: Typo::new_item(),
         }
     }
@@ -230,6 +163,7 @@ impl RelationsSpoken {
             .launch(service, plan.destinations.object_name.as_ref());
         self.inverse_label
             .launch(service, plan.accessible_label.as_ref());
+        self.is_row_name = plan.unnamed_row;
         if plan.unnamed_row {
             self.row_name.launch(service, reference);
         }
@@ -305,6 +239,17 @@ impl RelationsSpoken {
         self.tier
             .input_value()
             .filter(|_| self.origin_state == Some(accessible_object))
+    }
+
+    // Leave what came from objects that may be private by now, right before it is said.
+    pub(super) fn leave_private(&mut self, service: &ServiceMirror) {
+        // the text of a row has no object of its own here, and its reading checks its parts
+        if !self.is_row_name {
+            self.object_name.leave_private(service);
+        }
+        self.details.leave_private(service);
+        self.error.leave_private(service);
+        self.typo.leave_private(service);
     }
 
     // The word of a spelling window, if it had to be asked for.

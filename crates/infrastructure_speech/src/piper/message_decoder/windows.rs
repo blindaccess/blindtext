@@ -5,7 +5,10 @@ mod test_suite;
 
 use std::num::NonZeroUsize;
 
-use super::{ErrorRatePiper, SegmentPiper};
+use super::{CHANNELS, ErrorRatePiper, SegmentPiper};
+
+/// The widest window whose samples of every channel fit in memory.
+const WIDEST: usize = isize::MAX as usize / size_of::<f32>() / CHANNELS;
 
 /// Frames of the first window of a phrase and of the other ones, with the margin of each border.
 ///
@@ -21,13 +24,17 @@ impl WindowsPiper {
     /// Checks that every window has room for something more than its margins.
     ///
     /// # Errors
-    /// A window is all margin, or the first one is the widest.
+    /// A window is all margin or too wide, or the first one is the widest.
     pub const fn new_item(
         first: usize,
         following: usize,
         margin: usize,
     ) -> Result<Self, ErrorRatePiper> {
-        if first <= margin || following < first || following - margin <= margin {
+        if first <= margin
+            || following < first
+            || following > WIDEST
+            || following - margin <= margin
+        {
             return Err(ErrorRatePiper::LimitsInvalid);
         }
         Ok(Self {

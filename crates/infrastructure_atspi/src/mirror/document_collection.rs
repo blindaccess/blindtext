@@ -22,6 +22,8 @@ struct CollectionEntry {
 #[derive(Debug)]
 pub(super) struct DocumentCollection {
     revisions: Vec<u64>,
+    /// How many objects of a structure have come by themselves to each application.
+    additions: Vec<u64>,
     entries: VecDeque<CollectionEntry>,
 }
 
@@ -33,8 +35,14 @@ impl DocumentCollection {
             .try_reserve_exact(applications)
             .map_err(|_| ErrorMirror::WithoutMemory)?;
         revisions.resize(applications, 0);
+        let mut additions = Vec::new();
+        additions
+            .try_reserve_exact(applications)
+            .map_err(|_| ErrorMirror::WithoutMemory)?;
+        additions.resize(applications, 0);
         Ok(Self {
             revisions,
+            additions,
             entries: VecDeque::new(),
         })
     }
@@ -60,6 +68,13 @@ impl DocumentCollection {
                 || !entry.roles.contains(&role)
                 || entry.objects.contains(&object)
         });
+    }
+
+    // Count an object that an index of the document could lack.
+    pub(super) fn note_addition(&mut self, application: ApplicationId) {
+        if let Some(additions) = self.additions.get_mut(usize::from(application.0)) {
+            *additions = additions.wrapping_add(1);
+        }
     }
 
     // Expire structural answers when the event stream has a gap.
@@ -108,6 +123,15 @@ impl Mirror {
                 child.option_flags &= !option_flags::OBSOLETE_INDEX;
             }
         }
+    }
+
+    // The objects of a structure that have come by themselves until now.
+    pub(crate) fn structural_additions(&self, application: ApplicationId) -> u64 {
+        let additions = &self.document_collection.additions;
+        additions
+            .get(usize::from(application.0))
+            .copied()
+            .unwrap_or_default()
     }
 
     // Captures the revision to discard replies prior to a change.

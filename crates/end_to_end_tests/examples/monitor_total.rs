@@ -218,6 +218,21 @@ fn wait_while_captured(
     })
 }
 
+// Renew a capture that is about to end; a released one has nothing to renew.
+#[cfg(target_os = "linux")]
+fn renew_if_due(
+    monitor: &mut infrastructure_wayland::MonitorKeyboard,
+    renewed: &mut std::time::Instant,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if renewed.elapsed() >= std::time::Duration::from_secs(1)
+        && monitor.state_control().capture.confirmed_item
+    {
+        monitor.renew_capture_total()?;
+        *renewed = std::time::Instant::now();
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn read_pair(
     monitor: &mut infrastructure_wayland::MonitorKeyboard,
@@ -229,10 +244,7 @@ fn read_pair(
     let mut current_status = 0_u32;
     let mut renewed = std::time::Instant::now();
     while quantity < 2 && std::time::Instant::now() < upper_bound {
-        if renewed.elapsed() >= std::time::Duration::from_secs(1) {
-            monitor.renew_capture_total()?;
-            renewed = std::time::Instant::now();
-        }
+        renew_if_due(monitor, &mut renewed)?;
         if let Some(input_event) = keyboard_common::next_event_measured(monitor)? {
             if input_event.symbol != symbol {
                 return Err(keyboard_common::failure("teclado.simbolo_no_esperado").into());

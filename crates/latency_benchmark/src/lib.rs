@@ -3,4 +3,6 @@
 
 #![forbid(unsafe_code)]
 
+pub mod confirmed_thread;
+
 pub use concurrency::latency::{percentiles, stages};

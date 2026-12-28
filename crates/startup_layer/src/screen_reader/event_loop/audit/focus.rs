@@ -191,6 +191,7 @@ impl ReaderLoop {
             return Ok(());
         }
         let (target, plan, cause) = (exchange.target, exchange.plan, exchange.cause);
+        let has_changed = audit.stale_item;
         audit.focus_exchange = None;
         match (plan, reply) {
             (FocusPlan::Read, Ok(ReviewFocusReply::Caret(offset))) => self.follow_caret(
@@ -200,6 +201,14 @@ impl ReaderLoop {
                 },
                 cause,
             ),
+            // the place is looked for again in the new text
+            (FocusPlan::Grab(_), Ok(ReviewFocusReply::Adjusted)) if has_changed => {
+                audit.response = Some(AuditResponse::FocusReviewed(cause));
+                Ok(())
+            }
+            (FocusPlan::Set(_), Ok(ReviewFocusReply::Adjusted)) if has_changed => {
+                self.say_review_notice(ReviewNotice::PartialView, cause)
+            }
             (FocusPlan::Grab(offset), Ok(ReviewFocusReply::Adjusted)) => {
                 self.start_focus_exchange(target, FocusPlan::Set(offset), cause)
             }

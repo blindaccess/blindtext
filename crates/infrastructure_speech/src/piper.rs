@@ -236,7 +236,18 @@ fn order_speakers(
         let slot = place.and_then(|place| speakers.get_mut(place));
         *slot.ok_or(ErrorConfigurationPiper::SchemaNoSoportado)? = name;
     }
+    tell_apart(&mut speakers);
     Ok(speakers)
+}
+
+// Add its number to a name that an earlier speaker has, with these capitals or others.
+fn tell_apart(speakers: &mut [String]) {
+    let mut taken = std::collections::HashSet::new();
+    for (place, name) in speakers.iter_mut().enumerate() {
+        while !taken.insert(name.to_lowercase()) {
+            *name = format!("{name}-{}", place + 1);
+        }
+    }
 }
 
 // The phonemes of each cluster together, from the longest, which Piper prefers.
@@ -267,4 +278,25 @@ fn validate_table(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod speaker_names {
+    use std::collections::BTreeMap;
+
+    // Two speakers never share a name, so each one can be asked for.
+    #[test]
+    fn repeated_names_keep_their_speakers() {
+        for (names, expected) in [
+            (vec![("2", 0)], ["2", "2-2"]),
+            (vec![("Ana", 0), ("ANA", 1)], ["Ana", "ANA-2"]),
+        ] {
+            let names: BTreeMap<_, _> = names
+                .into_iter()
+                .map(|(name, number)| (name.to_owned(), number))
+                .collect();
+            let speakers = super::order_speakers(2, names);
+            assert_eq!(speakers.ok(), Some(expected.map(str::to_owned).to_vec()));
+        }
+    }
 }

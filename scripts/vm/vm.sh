@@ -1,5 +1,6 @@
 #!/bin/bash
 # Check the committed tree in the Linux VM: vm.sh copy, vm.sh tests, or vm.sh gate EVIDENCE.json
+set -o pipefail
 target=${BLINDTEXT_VM:?set BLINDTEXT_VM to user@host of the Linux test machine}
 tools=$(cd "$(dirname "$0")" && pwd) || exit 1
 cd "$(git -C "$tools" rev-parse --show-toplevel)" || exit 1
@@ -13,11 +14,12 @@ copy() {
     tree=$(git rev-parse 'HEAD^{tree}') || return 1
     # each run has its own folder there, with its lists and its helpers
     folder=$(vm 'mkdir -p ~/vm-runs && mktemp -d ~/vm-runs/run.XXXXXX') && [ -n "$folder" ] || return 1
-    git -c core.quotepath=false ls-files >"$work/tree-files.txt"
+    git -c core.quotepath=false ls-files >"$work/tree-files.txt" || return 1
     scp -q -o BatchMode=yes "$work/tree-files.txt" "$tools/tree.sh" "$tools/run-tree.sh" "$tools/gate.sh" \
         "$target:$folder/" || return 1
     git ls-files -z | COPYFILE_DISABLE=1 tar --no-xattrs --null -T - -cf - 2>/dev/null |
-        vm "flock ~/verificar.cerrojo bash $folder/tree.sh $folder" >"$work/tree.log"
+        vm "flock ~/verificar.cerrojo bash $folder/tree.sh $folder $tree" >"$work/tree.log" ||
+        { cat "$work/tree.log"; echo "The copy failed."; return 1; }
     [ "$(tail -1 "$work/tree.log")" = "$tree" ] || { cat "$work/tree.log"; echo "The trees differ."; return 1; }
     echo "The VM has this tree."
 }
@@ -34,18 +36,16 @@ tests() {
 }
 
 # Run the whole gate, which goes on if this connection ends, and bring its evidence.
+# Its log and its evidence are in the folder of this run, which no other run shares.
 gate() {
-    name=$(basename "$1" .json)
     copy || return 1
-    # shellcheck disable=SC2088 # the tilde of the message is only read
-    vm "test ! -e ~/$name.log" || { echo "~/$name.log exists in the VM: use another name."; return 1; }
-    vm "setsid nohup bash $folder/gate.sh $folder $tree $name >/dev/null 2>&1 </dev/null &"
+    vm "setsid nohup bash $folder/gate.sh $folder $tree >/dev/null 2>&1 </dev/null &" || return 1
     for _ in $(seq 120); do
         sleep 30
-        last=$(vm "tail -1 ~/$name.log" 2>/dev/null)
+        last=$(vm "tail -1 $folder/gate.log" 2>/dev/null)
         case $last in
-            "exit 0") scp -q -o BatchMode=yes "$target:$name.json" "$1" && echo "The gate passed: $1"; return ;;
-            "exit "*) vm "tail -40 ~/$name.log"; echo "The gate failed."; return 1 ;;
+            "exit 0") scp -q -o BatchMode=yes "$target:$folder/evidence.json" "$1" && echo "The gate passed: $1"; return ;;
+            "exit "*) vm "tail -40 $folder/gate.log"; echo "The gate failed."; return 1 ;;
         esac
     done
     echo "The gate did not finish in an hour."; return 1

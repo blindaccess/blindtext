@@ -6,7 +6,7 @@ use domain::{EditionConfirmed, TextFixed};
 
 use crate::{
     clipboard::text_shortened, indentation::write_blanks, language::SessionLanguage,
-    write_character_in,
+    lexicon::is_unseen, write_character_in,
 };
 
 /// The text that an edit wrote or removed.
@@ -76,7 +76,7 @@ fn is_mute(text: &str, language: SessionLanguage) -> bool {
         let _ = write_character_in(&mut name, only, language);
         return only.is_control() && name.is_empty();
     }
-    let has_no_letter = |character: char| character.is_control() || character.is_whitespace();
+    let has_no_letter = |character: char| character.is_control() || is_unseen(character);
     !text.trim().is_empty() && text.chars().all(has_no_letter)
 }
 
@@ -146,6 +146,9 @@ mod test_suite {
             ("\u{1b}\u{1b}", "Texto borrado"),
             ("\t\u{1b}", "Texto borrado"),
             ("a\u{1b}", "a "),
+            ("\u{200b}", "carácter invisible"),
+            ("\u{200b}\u{200b}", "Texto borrado"),
+            ("\u{200b} ", "Texto borrado"),
         ] {
             assert_eq!(phrase(EditionConfirmed::Erasure, text), anticipated);
         }

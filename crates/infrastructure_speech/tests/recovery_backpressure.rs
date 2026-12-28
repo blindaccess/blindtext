@@ -10,6 +10,15 @@ use domain::Priority;
 use ffi_espeak::PreparationEspeak;
 use infrastructure_speech::{ConfigurationEspeak, ErrorEngineSpeech, Espeak};
 
+// Wait, without reading audio, until the worker drops the first phrase.
+fn wait_for_drop(engine: &Espeak) {
+    let limit = Instant::now() + Duration::from_secs(60);
+    while !engine.dropped_announcement(1) {
+        assert!(Instant::now() < limit, "the phrase was never dropped");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn worker_survives_full_pcm_ring_and_accepts_new_phrase() {
     let preparation = PreparationEspeak::new_instance().unwrap();
@@ -28,7 +37,7 @@ fn worker_survives_full_pcm_ring_and_accepts_new_phrase() {
     // Do not read during the deadline: the long phrase forces the producer to fill the ring.
     let phrase_long = "contrapresion de audio. ".repeat(80);
     engine.launch(&phrase_long, Priority::Enqueue).unwrap();
-    thread::sleep(deadline + Duration::from_millis(500));
+    wait_for_drop(&engine);
 
     // It must still be possible to order a cut from the control thread.
     control.cut_off().unwrap();

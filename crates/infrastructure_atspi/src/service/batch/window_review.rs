@@ -19,6 +19,7 @@ use self::embedded::DocumentLinks;
 use self::incremental::DocumentExtent;
 use self::origin::AnchorCheck;
 use super::audit::{Awakening, ReviewScope};
+use super::selection_text::walk::counts_in_utf16;
 use super::{RequestReview, StateReview};
 use crate::access_path::AccessibleObject;
 use crate::input_event::ReferenceObject;
@@ -132,18 +133,29 @@ impl RequestWindowReview {
 
 // Associates the span with the object and the offset that the provider reported.
 fn source_fragments(source: &WindowReviewSource) -> impl Iterator<Item = ReviewFragment<'_>> {
+    measured_fragments(source).map(|(fragment, _)| fragment)
+}
+
+// The same spans, with whether the provider counts some of their characters as two.
+fn measured_fragments(
+    source: &WindowReviewSource,
+) -> impl Iterator<Item = (ReviewFragment<'_>, bool)> {
     source.content.iter().flat_map(move |content| {
-        content.fragments.iter().map(|fragment| ReviewFragment {
-            text: fragment.spoken_text.as_str(),
-            window_position: content
-                .x
-                .zip(fragment.strip_off)
-                .map(|(x, band)| ReviewCoordinates { x, y: band.y }),
-            source: ReviewPoint {
-                object: source.id,
-                offset: fragment.range_extent.startup_state(),
-            },
-            continues_line: false,
+        content.fragments.iter().map(|fragment| {
+            let span = ReviewFragment {
+                text: fragment.spoken_text.as_str(),
+                window_position: content
+                    .x
+                    .zip(fragment.strip_off)
+                    .map(|(x, band)| ReviewCoordinates { x, y: band.y }),
+                source: ReviewPoint {
+                    object: source.id,
+                    offset: fragment.range_extent.startup_state(),
+                },
+                continues_line: false,
+            };
+            let is_wide = counts_in_utf16(span.text, fragment.range_extent.sequence_length());
+            (span, is_wide)
         })
     })
 }

@@ -40,7 +40,7 @@ import math
 import struct
 
 A, B = (0.0625, 0.125), (0.125, 0.0625)
-MAX_FRAMES, MAX_ZEROS = 262144, 131072
+MAX_FRAMES, MAX_ZEROS = 480000, 131072
 
 
 def analyze_stereo(data: bytes, final: bool = True) -> tuple[int, int]:

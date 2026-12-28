@@ -84,6 +84,8 @@ impl MissingVoice {
 pub enum ReaderAnnouncement {
     Active,
     KeyboardOccupied,
+    /// Something that is not Orca has the keyboard.
+    KeyboardTaken,
     AudioWithoutRealtime,
     InvalidConfiguration,
     Closed,
@@ -100,6 +102,10 @@ impl ReaderAnnouncement {
             Self::KeyboardOccupied => (
                 ORCA_OCCUPIES_THE_KEYBOARD,
                 "Orca is active and has control of the keyboard. BlindText will take control when you close Orca.",
+            ),
+            Self::KeyboardTaken => (
+                "Otro programa tiene el teclado. BlindText lo tomará cuando quede libre.",
+                "Another program has control of the keyboard. BlindText will take control when it is free.",
             ),
             Self::AudioWithoutRealtime => (
                 crate::speak_focus::NOTICE_WITHOUT_TIME_REAL,
@@ -208,6 +214,12 @@ pub const fn audit_empty_row(language: SessionLanguage) -> &'static str {
         SessionLanguage::Spanish => "Línea vacía.",
         SessionLanguage::English => "Blank line.",
     }
+}
+
+/// Notice when the reviewed place comes after the last letter of a line.
+#[must_use]
+pub const fn review_line_end(language: SessionLanguage) -> &'static str {
+    language.text("Fin de la línea.", "End of the line.")
 }
 
 /// Notice when trying to leave the view's boundaries.

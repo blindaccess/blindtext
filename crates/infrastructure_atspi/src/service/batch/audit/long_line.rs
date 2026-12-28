@@ -144,6 +144,31 @@ mod test_suite {
         }
     }
 
+    // The line that comes again for its break is known by its whole range, and not by its last part.
+    #[test]
+    fn a_divided_line_goes_on_after_its_break() {
+        let mut request = request(1_204);
+        let text = |length: usize| {
+            let mut text = TextFixed::new_item();
+            let _ = text.write_str(&"a".repeat(length));
+            text
+        };
+        // it does not fit, so it is read by parts
+        request.save_line(VIEW, Some(range(0, 1_200)), &text(BYTES_FRAGMENT + 1));
+        while let Step::Part(_, rest) = request.step {
+            request.save_part(
+                VIEW,
+                rest,
+                &"a".repeat(rest.sequence_length().min(PART_BYTES)),
+            );
+        }
+        assert!(request.step == Step::Line(VIEW, 1_200));
+        assert!(request.skips_line_break(VIEW, 1_200, Some(range(0, 1_200))));
+        assert!(request.step == Step::Line(VIEW, 1_201));
+        // the next line is not the same one
+        assert!(!request.skips_line_break(VIEW, 1_201, Some(range(1_201, 1_204))));
+    }
+
     // A single word without end is cut where it no longer fits, and an empty answer ends the reading.
     #[test]
     fn a_line_without_spaces_is_cut_anywhere_and_never_repeats() {

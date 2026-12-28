@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used)]
 
+#[path = "../examples/support/consumer_hold.rs"]
+mod consumer_hold;
 #[path = "../examples/support/cutoff_trials.rs"]
 mod cutoff_trials;
 #[path = "../examples/support/ring_capacity.rs"]
@@ -77,11 +79,29 @@ fn each_press_only_gets_its_own_cuts() {
     assert_eq!(press(&passive, &desktop, Some(WAITS.answer * 2)), None);
     assert!(press(&passive, &desktop, soon).unwrap() >= 5_000);
     assert_eq!(press(&passive, &desktop, None), None);
-    // the cut of some other key is taken out before anybody counts it
+    // the cut of some other key is never seen by anybody who counts
+    let heard = Clock::default();
     let before = desktop.count();
-    desktop.stamp();
-    desktop.keep_first(before);
-    assert!(press(&passive, &desktop, soon).unwrap() >= 5_000);
+    heard.stamp();
+    assert_eq!(desktop.count(), before);
+    desktop.take_from(&heard, false);
+    assert_eq!((desktop.count(), heard.count()), (before, 0));
+    heard.stamp();
+    desktop.take_from(&heard, true);
+    assert_eq!((desktop.count(), heard.count()), (before + 1, 0));
+}
+
+// The callback gives silence while the consumption is held, and says that it has.
+#[test]
+fn a_held_consumer_is_confirmed_by_its_callback() {
+    let hold = consumer_hold::ConsumerHold::default();
+    assert!(!hold.keeps_silent());
+    let before = hold.hold();
+    assert!(!hold.is_confirmed(before));
+    assert!(hold.keeps_silent());
+    assert!(hold.is_confirmed(before));
+    hold.release();
+    assert!(!hold.keeps_silent());
 }
 
 // The cut of a press comes when the next one would be pressed, whose own cut never does. The series

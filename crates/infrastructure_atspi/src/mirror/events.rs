@@ -285,6 +285,9 @@ impl Mirror {
         };
         let Some((parent_node, external_item)) = solved_state else {
             r.invalidate_extents();
+            // it is in another place, and the window before must not be told as its own
+            r.leave_siblings();
+            r.parent_node = 0;
             r.option_flags |= option_flags::OBSOLETE_PARENT | option_flags::OBSOLETE_INDEX;
             return Effect::Stale(id);
         };

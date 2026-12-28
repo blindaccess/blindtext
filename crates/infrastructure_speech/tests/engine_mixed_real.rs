@@ -1,10 +1,11 @@
-//! Order, failures and cutoff with eSpeak and the real Piper models.
+//! Order, failures and cutoff with eSpeak and the real Piper models. It only runs when it is asked
+//! for: `cargo test -p infrastructure_speech --features models_by_hand --test engine_mixed_real`.
 
 #[cfg(target_os = "linux")]
 mod mixed_support;
 
 #[cfg(target_os = "linux")]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod linux {
     use std::thread;
     use std::time::{Duration, Instant};
@@ -45,13 +46,12 @@ mod linux {
         );
     }
 
-    // Models that somebody asked for and are not there are a failure, and not a reason to skip.
+    // Models that are not there are a failure, and not a reason to skip.
     #[test]
-    fn requested_models_have_to_be_there() {
+    fn absent_models_are_a_failure() {
         let house = std::path::Path::new("/nonexistent");
         let absent = || Some(house.join("absent"));
-        assert!(choose_models(house, None, None).is_none());
-        for (library, voice) in [(absent(), None), (None, absent())] {
+        for (library, voice) in [(None, None), (absent(), None), (None, absent())] {
             let chosen =
                 std::panic::catch_unwind(|| choose_models(house, library, voice).is_some());
             assert!(chosen.is_err());
@@ -60,9 +60,7 @@ mod linux {
 
     #[test]
     fn order_and_cutoff_are_shared_by_both_engines() {
-        let Some(models) = models() else {
-            return;
-        };
+        let models = models().expect("the models of Daniela");
         let preparation = PreparationEspeak::new_instance().unwrap();
         let espeak = Espeak::make(preparation, ConfigurationEspeak::default()).unwrap();
         let piper = Piper::create_for_ipa(models).unwrap();

@@ -18,11 +18,13 @@ use super::object_child::{children_method, copy_children, names_object};
 
 mod answers;
 pub(super) use answers::append_name;
-use answers::{can_read, has_popup_target, keep_names};
+#[cfg(test)]
+use answers::keep_names;
+use answers::{can_read, has_popup_target};
 
 // GNOME Shell places the notice body under several layers of panels.
-const MAXIMUM_CHILDREN: usize = 64;
-const MAXIMUM_NODES: usize = MAXIMUM_CHILDREN + 1;
+const MAXIMUM_CHILDREN: usize = 128;
+const MAXIMUM_NODES: usize = 2 * MAXIMUM_CHILDREN;
 const MAXIMUM_DURATION: Duration = Duration::from_millis(500);
 /// How long a notice without a name yet may go without an answer.
 const LONGEST_WITHOUT_NAME: Duration = Duration::from_secs(3);
@@ -93,6 +95,8 @@ pub struct RequestNotification {
     step: Step,
     /// The step had no room, because what the user does goes before.
     is_postponed: bool,
+    /// Some parts were left without being asked.
+    is_cut: bool,
     notice: AccessibleNotice,
     deadline: Instant,
     limit: Instant,
@@ -111,6 +115,7 @@ impl RequestNotification {
             length: 0,
             step: Step::Role,
             is_postponed: false,
+            is_cut: false,
             notice: AccessibleNotice::DesktopNotification,
             deadline: Instant::now(),
             limit: Instant::now(),
@@ -137,10 +142,19 @@ impl RequestNotification {
         self.sender.as_str() == sender
     }
 
+    /// Whether the notice may have words that were not read.
+    #[must_use]
+    pub const fn is_cut(&self) -> bool {
+        self.is_cut
+    }
+
     /// Keeps one complete reference per object.
     fn add_path(&mut self, file_path: &str, parent: usize) {
-        if self.length == MAXIMUM_NODES
-            || file_path.len() > CAPACITY_REFERENCE
+        if self.length == MAXIMUM_NODES {
+            self.is_cut = true;
+            return;
+        }
+        if file_path.len() > CAPACITY_REFERENCE
             || !names_object(file_path)
             || self.paths[..self.length]
                 .iter()
@@ -187,6 +201,7 @@ impl ServiceMirror {
         pending.next = 0;
         pending.length = 0;
         pending.notice = notice;
+        pending.is_cut = false;
         pending.add_path(source.file_path, 0);
         if pending.sender.trimmed() || pending.length == 0 {
             return Err(NotificationStartError::InvalidReference);
@@ -251,31 +266,13 @@ impl ServiceMirror {
         };
         pending.deadline = pending.limit.min(now + patience);
         if now >= pending.deadline {
+            pending.is_cut = true;
             return Ok(true);
         }
         if let Some(next) = next_step(pending, step, valid) {
             self.send_notification_step(pending, next)?;
         }
         Ok(!pending.active_state())
-    }
-
-    // Leave out the names of the parts that became private while the others were asked, and of all
-    // that they have inside.
-    fn leave_private_parts<const N: usize>(
-        &self,
-        pending: &RequestNotification,
-        text: &mut TextFixed<N>,
-    ) {
-        let bus = pending.sender.as_str();
-        let is_private = |part: usize| {
-            let path = pending.paths[part].as_str();
-            self.mirror
-                .took_private_role(pending.parts[part].role, bus, path)
-        };
-        let public = (0..pending.length)
-            .filter(|&part| !pending.is_under(part, is_private))
-            .map(|part| &pending.parts[part].name);
-        keep_names(text, public);
     }
 
     /// Cancels the request when the bus is lost.
@@ -354,9 +351,13 @@ impl ServiceMirror {
             Step::Children => {
                 let mut paths = vec![Path::new_item(); MAXIMUM_CHILDREN];
                 let sender = pending.sender.as_str();
+                let mut is_cut = false;
                 let result = self.advance_individual(&mut pending.request, |message| {
-                    copy_children(message, sender, &mut paths).is_some()
+                    let copied = copy_children(message, sender, &mut paths);
+                    is_cut = copied == Some(true);
+                    copied.is_some()
                 })?;
+                pending.is_cut |= is_cut;
                 if matches!(result, EndIndividual::Response(true)) {
                     for path in paths.iter().take_while(|path| !path.is_empty()) {
                         pending.add_path(path.as_str(), pending.next);

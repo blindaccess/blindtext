@@ -221,10 +221,15 @@ impl ReaderLoop {
             self.note_lost_events();
             return;
         };
-        if self
+        let was_taken = self
             .verification_batch
-            .handoff_focus_after(accessible_object, time_bus)
-        {
+            .handoff_focus_after(accessible_object, time_bus);
+        // the focus before may have lost its events too, and it goes on if this one is not real
+        self.note_lost_events();
+        let Some((accessible_object, _)) = self.verification_batch.rescued_focus() else {
+            return;
+        };
+        if was_taken {
             return;
         }
         let rescue_event = &mut self.announcement.rescue_focus;
@@ -239,7 +244,9 @@ impl ReaderLoop {
     }
 
     pub(super) fn advance_rescue_of_focus(&mut self) -> Result<(), Box<dyn Error>> {
-        self.advance_focus_recheck()?;
+        if self.announcement.rescue_focus.pending.is_none() {
+            self.advance_focus_recheck()?;
+        }
         let rescue_event = &mut self.announcement.rescue_focus;
         let Some(pending) = rescue_event.pending else {
             return Ok(());
@@ -263,7 +270,7 @@ impl ReaderLoop {
                 return Ok(());
             }
             Ok(StateFocusRescued::Discarded) | Err(_) => {
-                self.discard_rescue_of_focus();
+                self.leave_rescued_focus();
                 return Ok(());
             }
         }
@@ -273,6 +280,8 @@ impl ReaderLoop {
         self.file_path.clear();
         let _ = self.bus.write_str(accessible_object.sender);
         let _ = self.file_path.write_str(accessible_object.file_path);
+        // nothing is left to ask of the focus before
+        self.discard_focus_recheck();
         let filtered = self.indicator.now_ns();
         // The time since the event includes the answer of the application, which is not a delay.
         self.speak(pending.delivered_value, filtered, None)
@@ -294,7 +303,7 @@ impl ReaderLoop {
             rescue.ask(service);
             return Ok(());
         }
-        self.discard_rescue_of_focus();
+        self.leave_rescued_focus();
         if is_gone {
             return Ok(());
         }
@@ -304,6 +313,11 @@ impl ReaderLoop {
 
     pub(super) fn discard_rescue_of_focus(&mut self) {
         self.discard_focus_recheck();
+        self.leave_rescued_focus();
+    }
+
+    // Leave a focus that was not real. What was going to be asked of the one before goes on.
+    fn leave_rescued_focus(&mut self) {
         let rescue_event = &mut self.announcement.rescue_focus;
         if rescue_event.pending.take().is_some() {
             self.live

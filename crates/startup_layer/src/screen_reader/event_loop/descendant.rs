@@ -360,13 +360,15 @@ impl ReaderLoop {
     }
 
     // Leave a focus whose path does not fit, because its beginning would name another object, and
-    // even let the keys of the real one be said.
+    // even let the keys of the real one be said. Its application is known if its name fits.
     fn forget_cropped_focus(&mut self) -> bool {
         let is_cropped = self.bus.trimmed() || self.file_path.trimmed();
         if is_cropped {
             self.announcement.descendant.origin_state = None;
             self.announcement.displaced.clear();
-            self.bus.clear();
+            if self.bus.trimmed() {
+                self.bus.clear();
+            }
             self.file_path.clear();
         }
         is_cropped

@@ -78,6 +78,10 @@ impl ConnectionUnix {
                     last_error = ErrorConnection::Platform(io::Error::from_raw_os_error(
                         error.raw_os_error(),
                     ));
+                    // no address is tried once the time is over
+                    if Instant::now() >= upper_bound {
+                        break;
+                    }
                 }
             }
         }

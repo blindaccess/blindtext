@@ -92,7 +92,7 @@ pub fn write_battery(
         Charging::Charging => language.text(", cargando", ", charging"),
         Charging::Discharging => language.text(", descargando", ", discharging"),
         Charging::Full => language.text(", llena", ", full"),
-        Charging::Held => language.text(", enchufada sin cargar", ", plugged in, not charging"),
+        Charging::Held => language.text(", sin cargar", ", not charging"),
         Charging::Unknown => "",
     };
     let heading = language.text("Batería al", "Battery at");
@@ -101,7 +101,14 @@ pub fn write_battery(
         destination,
         "{heading} {} {percent}{state}",
         battery.percent
-    )
+    )?;
+    if battery.is_partial {
+        destination.write_str(language.text(
+            ". Hay otra que no se pudo leer",
+            ". Another one could not be read",
+        ))?;
+    }
+    Ok(())
 }
 
 /// Says the processor load and the memory in use.

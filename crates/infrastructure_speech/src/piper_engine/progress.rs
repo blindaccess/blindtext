@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 const LONGEST_SILENCE: Duration = Duration::from_secs(30);
 /// Time that the end of the reader gives to a thread that may be stuck.
 const LONGEST_END: Duration = Duration::from_secs(3);
+/// Sleep between two looks at a thread that ends.
+const NAP: Duration = Duration::from_millis(5);
 
 /// The last sign of the thread while it had work.
 pub(super) struct WorkerProgress {
@@ -39,9 +41,14 @@ impl WorkerProgress {
 
 /// Wait for a thread, unless a call to the device never returns.
 pub(super) fn join_in_time(lever: JoinHandle<()>) {
-    let limit = Instant::now() + LONGEST_END;
-    while !lever.is_finished() && Instant::now() < limit {
-        std::thread::sleep(Duration::from_millis(5));
+    join_before(lever, Instant::now, || std::thread::sleep(NAP));
+}
+
+// The same wait with the clock and the sleep given.
+fn join_before(lever: JoinHandle<()>, mut now: impl FnMut() -> Instant, mut nap: impl FnMut()) {
+    let limit = now() + LONGEST_END;
+    while !lever.is_finished() && now() < limit {
+        nap();
     }
     if lever.is_finished() {
         let _ = lever.join();
@@ -68,13 +75,34 @@ mod test_suite {
     }
 
     #[test]
-    fn a_stuck_thread_does_not_hold_the_end() {
-        let begin = Instant::now();
+    fn the_end_waits_no_more_than_its_limit() {
+        let start = Instant::now();
+        let clock = std::cell::Cell::new(start);
         let (hold, wait) = std::sync::mpsc::channel::<()>();
-        join_in_time(std::thread::spawn(move || {
+        let stuck = std::thread::spawn(move || {
             let _ = wait.recv();
-        }));
-        assert!(begin.elapsed() >= LONGEST_END);
+        });
+        let nap = || {
+            clock.set(clock.get() + NAP);
+            assert!(clock.get() - start <= LONGEST_END + NAP, "waits too long");
+        };
+        join_before(stuck, || clock.get(), nap);
+        assert!(clock.get() - start >= LONGEST_END);
         drop(hold);
+    }
+
+    #[test]
+    fn a_stuck_thread_does_not_hold_the_end() {
+        let (hold, wait) = std::sync::mpsc::channel::<()>();
+        let (ended, end) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            join_in_time(std::thread::spawn(move || {
+                let _ = wait.recv();
+            }));
+            let _ = ended.send(());
+        });
+        let returned = end.recv_timeout(LONGEST_END * 5);
+        drop(hold);
+        assert!(returned.is_ok());
     }
 }

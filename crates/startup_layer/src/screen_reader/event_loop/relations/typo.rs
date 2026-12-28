@@ -50,6 +50,13 @@ impl Typo {
         }
     }
 
+    // Leave a word whose object may be private by now.
+    pub(super) fn leave_private(&mut self, service: &ServiceMirror) {
+        if !self.word.is_empty() && !service.is_label_public(&self.request) {
+            self.word.clear();
+        }
+    }
+
     pub(super) fn cancel(&mut self, service: &mut ServiceMirror) {
         if self.pending {
             service.cancel_label_at(&mut self.request);

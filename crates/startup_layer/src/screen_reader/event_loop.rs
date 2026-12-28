@@ -370,8 +370,7 @@ impl ReaderLoop {
             .saturating_add(changes.saturating_sub(1));
         if cropped {
             // without the full bus name or path it cannot search the mirror
-            self.counters.references_recortadas += 1;
-            return Ok(false);
+            return self.meet_unreadable_focus();
         }
         // the batch is already filtered: the focus's cause is assigned inside `hablar`
         let filtered = self.indicator.now_ns();

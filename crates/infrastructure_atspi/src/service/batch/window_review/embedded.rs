@@ -7,6 +7,7 @@ use domain::{ObjectId, PositionCursor, ReviewPoint, Role, TextFixed, object_curr
 
 use super::super::OBJECT_REPLACEMENT;
 use super::super::hyperlink::{RequestLink, StateLink};
+use super::super::selection_text::walk::{counts_in_utf16, width};
 use super::WindowReviewSource;
 use crate::generated::constants::INTERFACE_ORG_A11Y_ATSPI_HYPERTEXT;
 use crate::input_event::ReferenceObject;
@@ -235,11 +236,14 @@ fn has_hypertext(mirror: &Mirror, object: ObjectId) -> bool {
 fn embedded_points(source: &WindowReviewSource) -> impl Iterator<Item = EmbeddedPoint> + '_ {
     source.content.iter().flat_map(move |content| {
         content.fragments.iter().flat_map(move |fragment| {
-            fragment
-                .spoken_text
-                .as_str()
-                .chars()
-                .enumerate()
+            let text = fragment.spoken_text.as_str();
+            let is_wide = counts_in_utf16(text, fragment.range_extent.sequence_length());
+            text.chars()
+                .scan(0, move |place, character| {
+                    let index = *place;
+                    *place += width(character, is_wide);
+                    Some((index, character))
+                })
                 .filter_map(move |(index, character)| {
                     if character != OBJECT_REPLACEMENT {
                         return None;
@@ -362,6 +366,35 @@ mod tests {
             })),
         };
         (mirror, source)
+    }
+
+    // An emoji takes two places in the text of some providers, and one in the others.
+    #[test]
+    fn a_mark_after_an_emoji_is_in_its_place() {
+        let (mut mirror, mut source) = paragraph();
+        for (length, place) in [(3, 2), (2, 1)] {
+            let mut spoken_text = TextFixed::new_item();
+            write!(spoken_text, "😀{OBJECT_REPLACEMENT}").unwrap();
+            source.content = Some(Arc::new(WindowReviewContent {
+                fragments: vec![FragmentReview {
+                    range_extent: RangeText::new_item(0, length, length).unwrap(),
+                    spoken_text,
+                    strip_off: None,
+                }],
+                x: None,
+                status: StateReview::CompleteState,
+            }));
+            let sources = std::slice::from_ref(&source);
+            let links = DocumentLinks::new(&mirror, sources, false);
+            let offsets: Vec<_> = links.pending.iter().map(|it| it.point.offset).collect();
+            assert_eq!(offsets, [place]);
+        }
+        mirror.invalidate_data(source.id, option_flags::OBSOLETE_INTERFACES);
+        assert!(
+            DocumentLinks::new(&mirror, &[source], false)
+                .pending
+                .is_empty()
+        );
     }
 
     // The objects of a text are looked for again when it changes, or when they change their name.

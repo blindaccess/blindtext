@@ -271,11 +271,13 @@ class AvailabilityProbe:
                f'binario terminó con código {self.child.returncode}: {spoken_text[-2000:]}')
         require(indicator in spoken_text.splitlines(), f'falta {indicator!r}: {spoken_text[-2000:]}')
         if self.operation_mode == 'identidad':
-            require(self.calls_no_authorized == 0,
-                   'el peer falso recibió llamadas antes del rechazo de identidad')
             print('peer falso sin Watch/Set/Grab; PID/UID suministrados por el bus real', flush=True)
         print(f'caso {self.operation_mode}: {indicator}', flush=True)
         self.require_name_monitor_free()
+        if self.operation_mode == 'identidad':
+            self.drain_calls(self.child.pid)
+            require(self.calls_no_authorized == 0,
+                    'el peer falso recibió llamadas antes del rechazo de identidad')
         self.clear_manager()
         self.invocations_pending.clear()
         self.node = None
@@ -287,6 +289,36 @@ class AvailabilityProbe:
             self.iteration_loop.quit()
         else:
             GLib.idle_add(self.start_case)
+
+    def ask_bus(self, method: str, argument: object, reply: str) -> object:
+        response = self.connection.call_sync(
+            'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+            method, argument, GLib.VariantType.new(reply), Gio.DBusCallFlags.NONE, 500, None,
+        )
+        return response.unpack()[0]
+
+    # El bus entrega las llamadas del hijo antes de darlo por ido; recién ahí se atienden y cuentan.
+    def drain_calls(self, child_pid: int) -> None:
+        upper_bound = min(self.upper_bound, time.monotonic() + 2.0)
+        while self.is_connected(child_pid):
+            require(time.monotonic() < upper_bound, 'el bus no soltó al hijo en 2 s')
+            time.sleep(0.01)
+        context = self.iteration_loop.get_context()
+        while context.iteration(False):
+            pass
+
+    # Si alguna conexión del bus es todavía de ese proceso.
+    def is_connected(self, process: int) -> bool:
+        for name in self.ask_bus('ListNames', None, '(as)'):
+            if not name.startswith(':'):
+                continue
+            owner = GLib.Variant('(s)', (name,))
+            try:
+                if self.ask_bus('GetConnectionUnixProcessID', owner, '(u)') == process:
+                    return True
+            except GLib.Error:
+                continue
+        return False
 
     def require_name_monitor_free(self):
         upper_bound = min(self.upper_bound, time.monotonic() + 2.0)

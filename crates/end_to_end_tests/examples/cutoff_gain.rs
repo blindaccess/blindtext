@@ -115,21 +115,23 @@ mod linux {
     }
 
     // Cut from the desktop monitor, woken by its notice as in the reader, until typing ends. It hears
-    // every keyboard, so the cuts of other keys are taken out.
+    // every keyboard, so a cut is only published once its key is known.
     fn read_monitor(
         monitor: &mut MonitorKeyboard,
         clock: &Clock,
         typing: &AtomicBool,
     ) -> Outcome<()> {
+        let heard = Clock::default();
         while typing.load(Ordering::Acquire) {
-            let before = clock.count();
             let received = monitor
-                .next_event_with_cutoff(AnyKeystroke, clock, &Ignored)
+                .next_event_with_cutoff(AnyKeystroke, &heard, &Ignored)
                 .map_err(|_| "the desktop monitor failed")?;
-            match received {
-                None => thread::park_timeout(Duration::from_millis(200)),
-                Some(received) if received.input_event.symbol != SYMBOL => clock.keep_first(before),
-                Some(_) => {}
+            let symbol = received
+                .as_ref()
+                .map(|received| received.input_event.symbol);
+            clock.take_from(&heard, symbol == Some(SYMBOL));
+            if received.is_none() {
+                thread::park_timeout(Duration::from_millis(200));
             }
         }
         Ok(())

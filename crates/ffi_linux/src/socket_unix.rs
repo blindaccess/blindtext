@@ -84,6 +84,10 @@ impl SocketUnix {
                     }
                     rejected();
                     std::thread::sleep(wait_period.min(remaining));
+                    // a busy computer may wake this thread much later
+                    if Instant::now() >= upper_bound {
+                        return Err(Errno::TIMEDOUT);
+                    }
                     wait_period = wait_period.saturating_mul(2).min(WAIT_MAXIMUM);
                 }
                 Err(error) => return Err(error),
@@ -238,6 +242,26 @@ mod test_suite {
         let _ = server.accept()?;
         assert!(client.confirm_connection()?);
 
+        std::fs::remove_file(file_path)?;
+        Ok(())
+    }
+
+    // A place that comes after the deadline is not taken.
+    #[test]
+    fn a_late_place_is_not_taken() -> Result<(), Box<dyn Error>> {
+        let (server, file_path) = server_with_the_queue_full()?;
+        let _first_client = SocketUnix::establish_connection(&file_path, in_a_second())?;
+        let limit = Instant::now() + Duration::from_millis(50);
+        let address = SocketAddrUnix::new(&file_path)?;
+        let mut accepted = None;
+        let late = SocketUnix::connect_noticing(&address, limit, || {
+            while Instant::now() < limit {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            accepted.get_or_insert_with(|| server.accept().map(|_| ()));
+        });
+        assert!(matches!(late, Err(rustix::io::Errno::TIMEDOUT)));
+        assert!(matches!(accepted, Some(Ok(()))));
         std::fs::remove_file(file_path)?;
         Ok(())
     }

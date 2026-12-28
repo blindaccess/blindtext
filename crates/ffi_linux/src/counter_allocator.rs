@@ -9,6 +9,8 @@ struct StateThread {
     measuring: Cell<bool>,
     reservations: Cell<usize>,
     generation: Cell<u64>,
+    /// How many `count_reservations` are running: they count whatever happens to the interval.
+    scopes: Cell<usize>,
 }
 
 impl StateThread {
@@ -17,6 +19,7 @@ impl StateThread {
             measuring: Cell::new(false),
             reservations: Cell::new(0),
             generation: Cell::new(0),
+            scopes: Cell::new(0),
         }
     }
 }
@@ -87,7 +90,7 @@ unsafe impl GlobalAlloc for AllocatorCounter {
 
 fn register_reserve() {
     let _ = STATE_THREAD.try_with(|current_status| {
-        if current_status.measuring.get() {
+        if current_status.measuring.get() || current_status.scopes.get() > 0 {
             current_status
                 .reservations
                 .set(current_status.reservations.get().wrapping_add(1));
@@ -170,6 +173,7 @@ pub fn start_count_thread() -> Option<GuardCountThread> {
 #[must_use]
 pub fn count_reservations<T>(operation: impl FnOnce() -> T) -> (T, usize) {
     let (startup_state, active_previous, generation) = STATE_THREAD.with(|current_status| {
+        current_status.scopes.set(current_status.scopes.get() + 1);
         (
             current_status.reservations.get(),
             current_status.measuring.replace(true),
@@ -202,6 +206,7 @@ struct GuardMeasurement {
 impl Drop for GuardMeasurement {
     fn drop(&mut self) {
         let _ = STATE_THREAD.try_with(|current_status| {
+            current_status.scopes.set(current_status.scopes.get() - 1);
             if current_status.generation.get() == self.generation {
                 current_status.measuring.set(self.active_previous);
             }
@@ -363,8 +368,10 @@ mod test_suite {
         let ((), reservations) = count_reservations(|| {
             black_box(Box::new(71_u64));
             assert_eq!(guard.complete(), 1);
+            // the rest of the operation is still counted
+            black_box(Box::new(72_u64));
         });
-        assert_eq!(reservations, 1);
+        assert_eq!(reservations, 2);
         let following = start_count_thread().expect("el anidado no reactivó el contador");
         assert_eq!(following.complete(), 0);
     }

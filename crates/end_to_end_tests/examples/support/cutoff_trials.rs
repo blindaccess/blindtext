@@ -23,9 +23,12 @@ impl Clock {
         self.with(|marks| marks.len())
     }
 
-    /// Forgets the cuts after the first ones, which some other key made.
-    pub(crate) fn keep_first(&self, count: usize) {
-        self.with(|marks| marks.truncate(count));
+    /// Takes what a provisional clock heard, and publishes it only if the expected key made it.
+    pub(crate) fn take_from(&self, heard: &Clock, expected: bool) {
+        let cuts = heard.with(std::mem::take);
+        if expected {
+            self.with(|marks| marks.extend(cuts));
+        }
     }
 
     fn get(&self, index: usize) -> Option<Instant> {

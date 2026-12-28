@@ -29,6 +29,8 @@ ffi_rubberband = { path = "../ffi_rubberband" }
 [features]
 # The tests of voices that few computers have. They ask for each voice by a variable.
 voices_by_hand = []
+# The tests that need the models of Daniela on this computer. They fail without them.
+models_by_hand = []
 
 [dev-dependencies]
 tempfile = "3.27.0"
@@ -36,6 +38,18 @@ tempfile = "3.27.0"
 [[test]]
 name = "engine_mixed_navigation"
 required-features = ["voices_by_hand"]
+
+[[test]]
+name = "engine_mixed_real"
+required-features = ["models_by_hand"]
+
+[[test]]
+name = "piper_engine_real"
+required-features = ["models_by_hand"]
+
+[[test]]
+name = "piper_engine_openvino"
+required-features = ["models_by_hand"]
 
 [[test]]
 name = "rhvoice_real"

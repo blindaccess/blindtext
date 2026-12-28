@@ -59,6 +59,10 @@ impl<'file> Fields<'file> {
         let mut number = 0_u64;
         for shift in (0..64).step_by(7) {
             let byte = *self.take(1)?.first()?;
+            // the last byte has room for one bit only
+            if shift == 63 && byte > 1 {
+                return None;
+            }
             number |= u64::from(byte & 0x7f) << shift;
             if byte < 0x80 {
                 return Some(number);
@@ -132,6 +136,26 @@ mod test_suite {
         assert!(matches!(fields[1].value, Value::Bytes(bytes) if bytes == [5; 200]));
         assert_eq!([fields[0].number, fields[1].number], [1, 7]);
         assert_eq!([fields[0].whole, fields[1].whole].concat(), message);
+    }
+
+    // The largest number is read, and one more is damage and not a small number.
+    #[test]
+    fn a_number_over_64_bits_is_damage() {
+        let number = |last| {
+            let mut bytes = vec![0xff; 9];
+            bytes.push(last);
+            bytes
+        };
+        let message = [vec![0x08], number(1)].concat();
+        let first = Fields::new(&message).next().flatten().unwrap();
+        assert!(matches!(first.value, Value::Number(u64::MAX)));
+        let mut over = vec![0x80; 9];
+        over.push(2);
+        for key in [0x08, 0x0a] {
+            let message = [vec![key], over.clone()].concat();
+            let read: Vec<_> = Fields::new(&message).collect();
+            assert!(read.len() == 1 && read[0].is_none(), "{key}");
+        }
     }
 
     // A message cut anywhere inside a field ends in one failure, without a panic.

@@ -7,12 +7,13 @@ use concurrency::latency::percentiles::Percentiles;
 use concurrency::latency::stages::SummaryStages;
 use infrastructure_audio::CutsAudio;
 use messages::latency::{
-    TYPE_CUTOFF_TOTAL, TYPE_CUTS_AUDIO, TYPE_ECHO_TOTAL, TYPE_LATENCY, TYPE_LATENCY_CUTOFF,
-    TYPE_LATENCY_ECHO, TYPE_LATENCY_STAGE, TYPE_LATENCY_TEXT, TYPE_LATENCY_TOTAL, TYPE_OVERLOAD,
-    TYPE_POLICY_AUDIO, TYPE_STAGE_CUTOFF, TYPE_STAGE_ECHO, TYPE_STAGE_TEXT, TYPE_TEXT_TOTAL,
+    TYPE_CUTOFF_TOTAL, TYPE_ECHO_TOTAL, TYPE_LATENCY, TYPE_LATENCY_CUTOFF, TYPE_LATENCY_ECHO,
+    TYPE_LATENCY_STAGE, TYPE_LATENCY_TEXT, TYPE_LATENCY_TOTAL, TYPE_STAGE_CUTOFF, TYPE_STAGE_ECHO,
+    TYPE_STAGE_TEXT, TYPE_TEXT_TOTAL,
 };
 use messages::speak_focus::STAGE_UNKNOWN;
 
+pub use super::extras::extra_lines;
 use super::reading::PolicyRead;
 use crate::diagnostics::text_line::{Data, Format, assemble};
 
@@ -97,51 +98,8 @@ pub fn line_count(
         );
         line_count.push(assemble(value_format, types.total, &data_fields));
     }
-    if let Some(cuts) = extras.cuts {
-        line_count.push(line_cuts(cuts, value_format));
-    }
-    if let Some(policy) = extras.policy {
-        line_count.push(line_policy(policy, value_format));
-    }
-    if let Some(drops) = extras.discarded_overload {
-        line_count.push(assemble(
-            value_format,
-            TYPE_OVERLOAD,
-            &[("descartes", integer(drops))],
-        ));
-    }
+    line_count.extend(extra_lines(extras, value_format));
     line_count
-}
-
-/// the audio thread policy line. without real-time priority the cycle target is not sustained, so
-/// it is reported separately and not averaged with the durations.
-fn line_policy(policy: &PolicyRead, value_format: Format) -> String {
-    if !policy.metric {
-        return assemble(value_format, TYPE_POLICY_AUDIO, &[("medida", false.into())]);
-    }
-    assemble(
-        value_format,
-        TYPE_POLICY_AUDIO,
-        &[
-            ("medida", true.into()),
-            ("politica", policy.policy.as_str().into()),
-            ("prioridad", Data::Number(policy.precedence)),
-            ("tiempo_real", policy.time_real.into()),
-        ],
-    )
-}
-
-/// the audio defect line: a cut is not averaged with latency, it is marked as a defect.
-fn line_cuts(cuts: CutsAudio, value_format: Format) -> String {
-    assemble(
-        value_format,
-        TYPE_CUTS_AUDIO,
-        &[
-            ("subcorridas", integer(cuts.subruns)),
-            ("tardios", integer(cuts.late_items)),
-            ("defecto", (cuts.subruns > 0 || cuts.late_items > 0).into()),
-        ],
-    )
 }
 
 fn fields_summary(summary: &SummaryStages) -> [(&'static str, Data); 3] {
@@ -171,7 +129,7 @@ fn object_name(names: &BTreeMap<u8, String>, stage: u8) -> Data {
     )
 }
 
-fn integer(input_value: u64) -> Data {
+pub(super) fn integer(input_value: u64) -> Data {
     Data::Number(i64::try_from(input_value).unwrap_or(i64::MAX))
 }
 

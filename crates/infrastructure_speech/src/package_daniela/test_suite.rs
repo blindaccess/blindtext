@@ -3,6 +3,7 @@ use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+const MANIFEST: &str = "version_formato=1\nvoz=es_AR-daniela-high\nformato=f32le\ncanales=1\nfrecuencia_hz=22050\nclaves=2\ntextos_unicos=1\n";
 struct FileFolder(std::path::PathBuf);
 impl FileFolder {
     fn new_instance() -> Self {
@@ -12,7 +13,7 @@ impl FileFolder {
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&file_path).unwrap();
-        fs::write(file_path.join("manifiesto.txt"), "version_formato=1\nvoz=es_AR-daniela-high\nformato=f32le\ncanales=1\nfrecuencia_hz=22050\nclaves=2\ntextos_unicos=1\n").unwrap();
+        fs::write(file_path.join("manifiesto.txt"), MANIFEST).unwrap();
         fs::write(
             file_path.join("indice.tsv"),
             "clave\toffset_muestras\tlongitud_muestras\nprimera\t0\t2\nalias\t0\t2\n",
@@ -60,7 +61,12 @@ fn valid_package_copies_in_parts_and_survives_file_removal() {
 #[test]
 fn rejects_corrupt_files_and_contents() {
     let cases = [
-        ("manifiesto.txt", "version_formato=2\n".as_bytes().to_vec()),
+        (
+            "manifiesto.txt",
+            MANIFEST
+                .replace("version_formato=1", "version_formato=2")
+                .into_bytes(),
+        ),
         (
             "indice.tsv",
             b"clave\toffset_muestras\tlongitud_muestras\nprimera\t0\t3\n".to_vec(),
@@ -72,10 +78,6 @@ fn rejects_corrupt_files_and_contents() {
         ("audio.f32le", vec![0; 8]),
         ("audio.f32le", f32::NAN.to_le_bytes().repeat(2)),
         ("audio.f32le", vec![1; 7]),
-        (
-            "manifiesto.txt",
-            vec![b'a'; usize::try_from(MAX_MANIFEST).unwrap() + 1],
-        ),
     ];
     for (object_name, contents_value) in cases {
         let folder = FileFolder::new_instance();
@@ -85,6 +87,25 @@ fn rejects_corrupt_files_and_contents() {
             "{object_name}"
         );
     }
+}
+
+// The limit itself is read and judged by its contents; one byte more is not opened.
+#[test]
+fn a_manifest_over_the_limit_is_not_opened() {
+    let error_of = |length| {
+        let folder = FileFolder::new_instance();
+        fs::write(folder.0.join("manifiesto.txt"), vec![b'a'; length]).unwrap();
+        PackageDaniela::open_resource(&folder.0).err().unwrap()
+    };
+    let limit = usize::try_from(MAX_MANIFEST).unwrap();
+    assert!(matches!(error_of(limit), ErrorPackageDaniela::Invalid));
+    assert!(matches!(
+        error_of(limit + 1),
+        ErrorPackageDaniela::Mapping {
+            file_item: "manifiesto.txt",
+            ..
+        }
+    ));
 }
 
 #[test]

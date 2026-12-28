@@ -113,26 +113,56 @@ fn apocopated_ordinals_and_rejections_normalize_without_reservations() {
     assert_eq!(reservations, 0);
 }
 
-#[test]
-fn loaded_dictionary_preserves_duplicate_silences_and_does_not_reserve_on_speech()
--> Result<(), Box<dyn std::error::Error>> {
-    use infrastructure_speech::DataDictionary;
+// Removes the file when the function that made it ends, however it ends.
+struct Removed<'a>(&'a std::path::Path);
+
+impl Drop for Removed<'_> {
+    fn drop(&mut self) {
+        // the failure that is being told matters more than a leftover
+        let _ = std::fs::remove_file(self.0);
+    }
+}
+
+type Loaded = Result<infrastructure_speech::DataDictionary, Box<dyn std::error::Error>>;
+
+// Write a dictionary of its own, load it, and leave no file behind.
+fn load_temporary(bytes: &[u8]) -> std::io::Result<(std::path::PathBuf, Loaded)> {
     use std::io::Write;
-    let seal = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_nanos();
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let file_path = std::env::temp_dir().join(format!(
-        "blindtext-diccionario-e2e-{}-{seal}.tsv",
-        std::process::id()
+        "blindtext-diccionario-e2e-{}-{}-{}.tsv",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos()),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let mut file_item = std::fs::OpenOptions::new()
         .create_new(true)
         .write(true)
         .open(&file_path)?;
-    file_item.write_all("C++\tce más más\nsilencio\t\nC++\tsegunda\nñ\teñe\n".as_bytes())?;
+    let removed = Removed(&file_path);
+    file_item.write_all(bytes)?;
     drop(file_item);
-    let project_data = DataDictionary::load_data(&file_path)?;
-    std::fs::remove_file(&file_path)?;
+    let loaded = infrastructure_speech::DataDictionary::load_data(removed.0).map_err(Into::into);
+    drop(removed);
+    Ok((file_path, loaded))
+}
+
+#[test]
+fn a_dictionary_that_does_not_load_leaves_no_file() -> std::io::Result<()> {
+    let (file_path, loaded) = load_temporary(b"\xff\xfe\tx\n")?;
+    assert!(loaded.is_err());
+    assert!(!file_path.exists());
+    Ok(())
+}
+
+#[test]
+fn loaded_dictionary_preserves_duplicate_silences_and_does_not_reserve_on_speech()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_, project_data) =
+        load_temporary("C++\tce más más\nsilencio\t\nC++\tsegunda\nñ\teñe\n".as_bytes())?;
+    let project_data = project_data?;
     let entries: Vec<_> = project_data
         .entries()
         .map(|(original, pronunciation)| DictionaryEntry {

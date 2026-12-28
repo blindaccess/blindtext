@@ -14,3 +14,12 @@ impl Espeak {
         }
     }
 }
+
+impl Espeak {
+    /// Whether the worker dropped this announcement for lack of room; reading it is not needed.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn dropped_announcement(&self, id: u64) -> bool {
+        self.shared_value.discarded(id)
+    }
+}

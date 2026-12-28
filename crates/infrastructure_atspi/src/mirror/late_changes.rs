@@ -4,6 +4,9 @@
 //! first, so an answer that was given before a change could undo it. Whatever changes later has
 //! an event of its own: what an event said after the question is always newer than the answer.
 
+use std::collections::VecDeque;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use domain::{Role, State};
 
 use super::events::{ActionEvent, states_of_change};
@@ -12,9 +15,23 @@ use super::table::{Slot, option_flags};
 use crate::input_event::AtspiEvent;
 use crate::states::value_of_detail;
 
+/// Private objects that are remembered after they go away.
+const LEFT_PRIVATE: usize = 32;
+
+/// The marks of the last private objects that went away.
+#[derive(Debug, Default)]
+pub(super) struct LeftPrivate(VecDeque<u64>);
+
 /// The number of a question, which tells its answer from those of the others in flight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Question(u32);
+
+/// What a page that loads again leaves old.
+const OF_A_PAGE: u16 = option_flags::OBSOLETE_ATTRIBUTES
+    | option_flags::OBSOLETE_CHILDREN
+    | option_flags::OBSOLETE_NAME
+    | option_flags::OBSOLETE_DESCRIPTION
+    | option_flags::OBSOLETE_RELATIONS;
 
 /// What the events have said of an object: first since the last question, and then before it.
 #[derive(Clone, Copy, Debug)]
@@ -96,7 +113,8 @@ impl LateChanges {
             ActionEvent::Parent => option_flags::OBSOLETE_PARENT,
             ActionEvent::Property => data_of_property(event.detail),
             ActionEvent::Children => option_flags::OBSOLETE_CHILDREN,
-            ActionEvent::Invalidate(old) => old & option_flags::OBSOLETE_ATTRIBUTES,
+            // the page before may still answer, and what it says has to be asked again
+            ActionEvent::Invalidate(old) => return self.note_data(old & OF_A_PAGE),
             _ => 0,
         };
         // Any other data without a value takes the answer that comes: it is better than nothing.
@@ -121,29 +139,46 @@ impl LateChanges {
         self.lost[0] = true;
     }
 
-    // Take the states of an answer, except those that an event has changed.
+    // Take the states of an answer, except those that an event has changed. The event that took the
+    // focus away may be among the lost ones.
     pub(super) const fn merge_states(&self, asked: Asked, answered: u64, current: u64) -> u64 {
         let changed = match asked {
             Asked::Last => self.states[0],
             Asked::Before => self.states[0] | self.states[1],
             Asked::Stranger => u64::MAX,
         };
+        let changed = if self.is_lost(asked) {
+            changed | 1 << State::Focused as u8
+        } else {
+            changed
+        };
         (answered & !changed) | (current & changed)
     }
 
     // The data of which an event has said something newer than the answer. The event of another
     // role may be among the lost ones, and without the right role a password could be read. The one of
-    // other attributes too, and an old answer could silence a live region.
+    // other attributes too, and an old answer could silence a live region. The states are asked again.
     pub(super) const fn newer_data(&self, asked: Asked) -> u16 {
-        let (data, lost) = match asked {
-            Asked::Last => (self.data[0], self.lost[0]),
-            Asked::Before => (self.data[0] | self.data[1], self.lost[0] || self.lost[1]),
-            Asked::Stranger => (u16::MAX, true),
+        let data = match asked {
+            Asked::Last => self.data[0],
+            Asked::Before => self.data[0] | self.data[1],
+            Asked::Stranger => u16::MAX,
         };
-        if lost {
-            data | option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_ATTRIBUTES
+        if self.is_lost(asked) {
+            data | option_flags::OBSOLETE_ROLE
+                | option_flags::OBSOLETE_ATTRIBUTES
+                | option_flags::OBSOLETE_STATES
         } else {
             data
+        }
+    }
+
+    // Whether some events were lost after a question.
+    const fn is_lost(&self, asked: Asked) -> bool {
+        match asked {
+            Asked::Last => self.lost[0],
+            Asked::Before => self.lost[0] || self.lost[1],
+            Asked::Stranger => true,
         }
     }
 
@@ -183,11 +218,49 @@ impl Mirror {
     }
 
     /// Tells whether an object may have taken a private role since a question about it. One that is
-    /// gone, as a notice that has closed, keeps the role that it answered.
+    /// gone, as a notice that has closed, keeps the role that it had.
     #[must_use]
     pub fn took_private_role(&self, question: Question, bus: &str, file_path: &str) -> bool {
+        self.slot_of(bus, file_path).map_or_else(
+            || self.left_private.0.contains(&mark_of(bus, file_path)),
+            |slot| is_private_since(slot, question),
+        )
+    }
+
+    /// The role of an object, if the last thing that was known of it still holds.
+    #[cfg(target_os = "linux")]
+    #[must_use]
+    pub(crate) fn current_role(&self, bus: &str, file_path: &str) -> Option<Role> {
         self.slot_of(bus, file_path)
-            .is_some_and(|slot| is_private_since(slot, question))
+            .filter(|slot| !slot.has(option_flags::OBSOLETE_ROLE))
+            .map(|slot| Role::from_value(slot.role))
+    }
+
+    /// Tells whether nobody can trust the states of an object until it answers again.
+    #[cfg(any(target_os = "linux", test))]
+    #[must_use]
+    pub(crate) fn doubts_states(&self, bus: &str, file_path: &str) -> bool {
+        self.slot_of(bus, file_path)
+            .is_none_or(|slot| slot.has(option_flags::OBSOLETE_STATES))
+    }
+
+    // Remember an object that goes away when it may have a private role.
+    pub(super) fn note_private_departure(&mut self, bus: &str, file_path: &str) {
+        let is_private = self.slot_of(bus, file_path).is_some_and(|slot| {
+            if slot.has(option_flags::OBSOLETE_ROLE) {
+                slot.late.newer_data(Asked::Before) & option_flags::OBSOLETE_ROLE != 0
+            } else {
+                Role::from_value(slot.role).is_private()
+            }
+        });
+        if !is_private {
+            return;
+        }
+        let left = &mut self.left_private.0;
+        if left.len() == LEFT_PRIVATE {
+            left.pop_front();
+        }
+        left.push_back(mark_of(bus, file_path));
     }
 
     fn slot_of(&self, bus: &str, file_path: &str) -> Option<&Slot> {
@@ -210,6 +283,13 @@ impl Mirror {
             slot.late.expect(question, order);
         }
     }
+}
+
+// A number for an object that is not in the mirror any more.
+fn mark_of(bus: &str, file_path: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (bus, file_path).hash(&mut hasher);
+    hasher.finish()
 }
 
 // Tell whether the role of an object is private, or may be since a question.
@@ -389,6 +469,29 @@ mod tests {
             let states = mirror.accessible_object(id).unwrap().states;
             assert!(domain::object_current(states), "{value_type}");
             assert!(states.includes(State::Visible) && !states.includes(State::Busy));
+        }
+    }
+
+    // The event that took the focus away may be among those that were lost.
+    #[test]
+    fn a_focus_from_before_a_loss_is_not_trusted() {
+        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        mirror.register_application(BUS).unwrap();
+        let focused = StateSet::desde_bits(1 << State::Focused as u8 | 1 << State::Visible as u8);
+        let ask = |mirror: &mut Mirror| {
+            let question = mirror.new_question();
+            mirror.expect_answers(question, BUS, "/field");
+            question
+        };
+        let before = ask(&mut mirror);
+        mirror.invalidate_per_loss(Some(BUS));
+        for (question, holds) in [(before, false), (ask(&mut mirror), true)] {
+            let field = mirror.edit(BUS, "/field").unwrap();
+            let states = field.of_question(question).states(focused);
+            assert_eq!(states.includes(State::Focused), holds);
+            assert!(states.includes(State::Visible));
+            assert_eq!(mirror.doubts_states(BUS, "/field"), !holds);
+            assert_eq!(mirror.plan_query(BUS, "/field", false).states, !holds);
         }
     }
 

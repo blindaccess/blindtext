@@ -252,3 +252,32 @@ fn each_query_reports_method_and_arguments() {
     assert_eq!(Query::EntryRecord.call_arguments().signature(), b"s");
     assert_eq!(Query::States.call_arguments().signature(), b"");
 }
+
+// An answer of another type says nothing, although it is empty and nothing in it is wrong.
+#[test]
+fn an_empty_answer_of_another_type_is_not_taken() {
+    let mut mirror = mirror();
+    apply(&mut mirror, Query::EntryRecord, &card(Some("/padre"))).unwrap();
+    say_what_it_is(&mut mirror);
+    let object = mirror.id_de(BUS, "/o").unwrap();
+    let known = |mirror: &Mirror| {
+        let view = mirror.accessible_object(object).unwrap();
+        (view.states, view.object_name.map(str::to_owned))
+    };
+    let before = known(&mirror);
+    let list = |signature: &str, element: &str| {
+        return_code(signature, |e| {
+            let listing = e.open_list(value_type(element)).unwrap();
+            e.close_list(listing).unwrap();
+        })
+    };
+    for (query, answer) in [
+        (Query::States, list("as", "s")),
+        (Query::EntryRecord, list("a{ss}", "(ss)")),
+        (Query::Attributes, list("a{sv}", "(sv)")),
+    ] {
+        let taken = apply(&mut mirror, query, &answer);
+        assert!(matches!(taken, Err(ErrorBatch::TypeUnexpected)));
+        assert_eq!(known(&mirror), before);
+    }
+}

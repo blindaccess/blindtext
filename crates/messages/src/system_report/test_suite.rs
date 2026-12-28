@@ -26,14 +26,12 @@ fn says_the_battery_or_its_absence() {
     let battery = BatteryLevel {
         percent: 80,
         charging: Charging::Charging,
+        is_partial: false,
     };
     write_battery(&mut spoken_text, Some(battery), Spanish).expect("escritor de cadena");
     assert_eq!(spoken_text, "Batería al 80 por ciento, cargando");
     for (charging, expected) in [
-        (
-            Charging::Held,
-            "Batería al 80 por ciento, enchufada sin cargar",
-        ),
+        (Charging::Held, "Batería al 80 por ciento, sin cargar"),
         (Charging::Unknown, "Batería al 80 por ciento"),
     ] {
         spoken_text.clear();
@@ -44,6 +42,24 @@ fn says_the_battery_or_its_absence() {
         write_battery(&mut spoken_text, Some(battery), Spanish).expect("escritor de cadena");
         assert_eq!(spoken_text, expected);
     }
+    spoken_text.clear();
+    // the state of the battery alone does not tell whether the computer is plugged in
+    let held = BatteryLevel {
+        charging: Charging::Held,
+        ..battery
+    };
+    write_battery(&mut spoken_text, Some(held), English).expect("escritor de cadena");
+    assert_eq!(spoken_text, "Battery at 80 percent, not charging");
+    spoken_text.clear();
+    let partial = BatteryLevel {
+        is_partial: true,
+        ..battery
+    };
+    write_battery(&mut spoken_text, Some(partial), Spanish).expect("escritor de cadena");
+    assert_eq!(
+        spoken_text,
+        "Batería al 80 por ciento, cargando. Hay otra que no se pudo leer"
+    );
     spoken_text.clear();
     write_battery(&mut spoken_text, None, English).expect("escritor de cadena");
     assert_eq!(spoken_text, "No battery");

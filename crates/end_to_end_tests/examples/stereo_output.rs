@@ -25,7 +25,8 @@ mod linux {
         create_stream_audio,
     };
 
-    const CAPACITY_TRACE: usize = 262_144; // cuadros, dos muestras por cuadro
+    // frames: the eight seconds of the gates and two of margin to close, at 48 kHz
+    const CAPACITY_TRACE: usize = 480_000;
     // the full ring fills before connecting, without refilling in rt.
     const SAMPLES_SOURCE: usize = 4096 * 256;
 

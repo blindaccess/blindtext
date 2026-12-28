@@ -3,10 +3,9 @@
 //!
 //! Needs ONNX Runtime 1.31.1 and the Daniela High voice installed. The paths come from
 //! `BLINDTEXT_ORT` (the .so library) and `BLINDTEXT_VOZ` (the voice folder); without those
-//! variables the test VM's paths are used. If they are not there, the test says so and ends without
-//! doing anything, so as not to break the gate of whoever does not have them; if the ones the
-//! variables point to are missing, it fails. The environment itself turns off ONNX Runtime
-//! telemetry when created, so no variable is needed in the environment.
+//! variables the test VM's paths are used. It only runs when it is asked for, and fails without
+//! them: `cargo test -p infrastructure_speech --features models_by_hand --test piper_engine_real`.
+//! The environment itself turns off ONNX Runtime telemetry when created, so no variable is needed.
 #![forbid(unsafe_code)]
 
 #[cfg(target_os = "linux")]
@@ -29,7 +28,7 @@ mod linux {
     const PHRASE: &str =
         "La ventana está abierta, el correo llegó esta mañana. Los documentos están listos.";
 
-    fn models() -> Option<ModelsDaniela> {
+    fn models() -> ModelsDaniela {
         let library = std::env::var_os("BLINDTEXT_ORT").map_or_else(
             || {
                 PathBuf::from(format!(
@@ -48,19 +47,13 @@ mod linux {
             },
             PathBuf::from,
         );
-        if !library.exists() || !voice.join("transmision").exists() {
-            // What somebody asked for by its path has to be there.
-            let asked = ["BLINDTEXT_ORT", "BLINDTEXT_VOZ"].map(std::env::var_os);
-            assert!(
-                asked.iter().all(Option::is_none),
-                "faltan {} o {}",
-                library.display(),
-                voice.display()
-            );
-            eprintln!("sin ONNX Runtime o sin la voz: no se prueba nada");
-            return None;
-        }
-        Some(ModelsDaniela {
+        assert!(
+            library.exists() && voice.join("transmision").exists(),
+            "faltan {} o {}",
+            library.display(),
+            voice.display()
+        );
+        ModelsDaniela {
             library,
             json: voice.join("es_AR-daniela-high.onnx.json").into(),
             parts: PartsModel::Split {
@@ -72,7 +65,7 @@ mod linux {
             speed: domain::DanielaSpeed::default(),
             duration: domain::DanielaDuration::default(),
             accelerator: None,
-        })
+        }
     }
 
     fn home_directory() -> String {
@@ -133,19 +126,17 @@ mod linux {
         greater.max(current_item)
     }
 
-    fn engine() -> Option<Piper> {
-        let models = models()?;
+    fn engine() -> Piper {
+        let models = models();
         let preparation =
             ffi_espeak::PreparationEspeak::new_with_chunk(60).expect("no se pudo preparar eSpeak");
-        Some(Piper::make(preparation, models).expect("no se pudo crear el motor"))
+        Piper::make(preparation, models).expect("no se pudo crear el motor")
     }
 
     // eSpeak starts once per process, so one test makes every check in order.
     #[test]
     fn speaks_whole_phrases_and_stops_at_once() {
-        let Some(mut engine) = engine() else {
-            return;
-        };
+        let mut engine = engine();
         assert_eq!(engine.frequency(), 22_050);
         a_phrase_is_complete_and_has_no_gaps(&mut engine);
         a_cut_stops_the_audio(&mut engine);

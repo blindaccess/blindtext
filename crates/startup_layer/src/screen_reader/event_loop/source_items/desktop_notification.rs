@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::error::Error;
+use std::fmt::Write as _;
 
 use domain::{ClassAnnouncement, Role, TextFixed, is_gnome_shell};
 use infrastructure_atspi::input_event::{AtspiEvent, ReferenceObject};
@@ -9,6 +10,7 @@ use infrastructure_atspi::mirror::table::option_flags;
 use infrastructure_atspi::service::{
     AccessibleNotice, LabelApplication, RequestNotification, ServiceMirror,
 };
+use messages::language::SessionLanguage;
 use messages::speak_focus::CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS;
 
 use super::super::{ReaderLoop, overview::name_application, relations::Destination};
@@ -76,6 +78,18 @@ struct NotificationSlot {
     text: TextFixed<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>,
     notice: AccessibleNotice,
     turn: u64,
+}
+
+impl NotificationSlot {
+    // Say at least that there is a notice, if its words did not come.
+    fn tell_missing_words(&mut self, language: SessionLanguage) {
+        if self.text.is_empty()
+            && self.request.is_cut()
+            && self.notice == AccessibleNotice::DesktopNotification
+        {
+            let _ = self.text.write_str(messages::notification_unread(language));
+        }
+    }
 }
 
 impl Default for NotificationSlot {
@@ -157,7 +171,9 @@ impl ReaderLoop {
                 Err(_) => service.cancel_notification(&mut slot.request),
                 Ok(true) => {}
             }
-            let (text, turn) = (slot.text, slot.turn);
+            let turn = slot.turn;
+            slot.tell_missing_words(self.voice.language());
+            let text = slot.text;
             let is_global = matches!(
                 slot.notice,
                 AccessibleNotice::DesktopNotification | AccessibleNotice::LegacyNotification

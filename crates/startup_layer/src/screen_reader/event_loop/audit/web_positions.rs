@@ -6,6 +6,7 @@ use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::navigation_target::{find_document, web_document};
 use infrastructure_atspi::service::{RelatedNameState, RequestUri, ServiceMirror};
 
+use super::AuditOrigin;
 use super::{AuditResponse, ReaderLoop, ReviewFlat};
 
 const MAXIMUM_DOCUMENT_POSITIONS: usize = 32;
@@ -103,6 +104,14 @@ impl WebReviewIdentity {
     }
 }
 
+impl ReviewFlat {
+    // The page, if it is what is being read. A field of it has a place of its own.
+    fn reviewed_page(&self) -> Option<ObjectId> {
+        self.web_document
+            .filter(|_| self.origin_state == AuditOrigin::WebDocument)
+    }
+}
+
 impl WebPositions {
     // Replace the saved point for a page and evict the oldest position.
     pub(super) fn remember(&mut self, position: SavedWebPosition) {
@@ -146,7 +155,7 @@ impl WebPositions {
             .web_identity
             .as_ref()
             .and_then(|identity| identity.page);
-        self.restore(audit.web_document, page, response)
+        self.restore(audit.reviewed_page(), page, response)
             .map(|mut saved| {
                 saved.point = saved
                     .point
@@ -178,7 +187,7 @@ fn position_matches(
 impl ReaderLoop {
     // Save the provider point and the fallback before discarding the review.
     pub(super) fn save_web_position(&mut self, audit: &ReviewFlat) {
-        let Some(document) = audit.web_document else {
+        let Some(document) = audit.reviewed_page() else {
             return;
         };
         let mirror = self.live.service_ref().mirror();

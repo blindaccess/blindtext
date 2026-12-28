@@ -3,10 +3,19 @@
 use domain::Role;
 
 use super::attributes::Attributes;
+use super::table::{Field, Slot, TableApplication, option_flags};
+
+// The role of an object. The attributes of before may name an edit that is over.
+pub(super) fn role_in(table: &TableApplication, position: u32, slot: &Slot) -> Role {
+    let attributes = table
+        .bytes(position, Field::Attributes)
+        .filter(|_| !slot.has(option_flags::OBSOLETE_ATTRIBUTES));
+    presented_role(slot.role, attributes)
+}
 
 // Chromium exposes `suggestion`, `insertion` and `deletion` as a section and names the ARIA role
 // separately.
-pub(super) fn presented_role(value: u32, attributes: Option<&[u8]>) -> Role {
+fn presented_role(value: u32, attributes: Option<&[u8]>) -> Role {
     let role = Role::from_value(value);
     if role != Role::Section {
         return role;

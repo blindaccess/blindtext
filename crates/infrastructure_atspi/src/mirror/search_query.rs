@@ -289,6 +289,9 @@ impl EditorObject<'_> {
 
     /// Stores the relations packet (see `atributos::agregar_relacion`).
     pub fn relations(&mut self, bundle: &[u8]) {
+        if self.is_late(option_flags::OBSOLETE_RELATIONS) {
+            return;
+        }
         self.bundle(Field::Relations, bundle, option_flags::OBSOLETE_RELATIONS);
     }
 }

@@ -354,12 +354,12 @@ impl Walk {
 
 // Tell whether an application counts the characters outside the basic plane as two: only so is the
 // text as long as what was asked.
-fn counts_in_utf16(text: &str, asked: usize) -> bool {
+pub(in crate::service::batch) fn counts_in_utf16(text: &str, asked: usize) -> bool {
     text.chars().count() != asked && text.encode_utf16().count() == asked
 }
 
 // The places that a character takes in the text of an application.
-const fn width(character: char, is_wide: bool) -> usize {
+pub(in crate::service::batch) const fn width(character: char, is_wide: bool) -> usize {
     if is_wide { character.len_utf16() } else { 1 }
 }
 

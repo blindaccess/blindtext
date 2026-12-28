@@ -233,6 +233,11 @@ impl ReaderLoop {
             self.announcement.hyperlink.notice = None;
             return Ok(());
         }
+        if !self.live.service_ref().is_link_public(&hyperlink.request) {
+            // it became private while the voice was busy
+            self.announcement.hyperlink.notice = None;
+            return Ok(());
+        }
         self.phrase.clear();
         write_link_selected(
             &mut self.phrase,

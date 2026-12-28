@@ -93,6 +93,10 @@ impl ServiceMirror {
 
 // Accepts the string dictionary of Accessible.GetAttributes.
 fn read_attributes(response: &MessageText<'_>, draft: &mut Vec<u8>) -> bool {
+    let signature = response.masthead().data_fields.signature_body();
+    if signature.bytes() != Query::Attributes.answer_signature() {
+        return false;
+    }
     let Some(Ok(Amount::Dictionary(entries))) = response.input_values().next() else {
         return false;
     };

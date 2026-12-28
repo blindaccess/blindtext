@@ -8,6 +8,7 @@ use super::document_collection::DocumentCollection;
 use super::error::ErrorMirror;
 use super::indices::IndexGlobal;
 use super::interfaces::Interfaces;
+use super::late_changes::LeftPrivate;
 use super::table::{Field, Shared, StatisticsTable, TableApplication, UNKNOWN, option_flags};
 use super::view::{ApplicationId, ViewObject};
 use super::web_role;
@@ -48,6 +49,8 @@ pub struct Mirror {
     tables: Vec<Option<TableApplication>>,
     /// How many questions have been numbered.
     pub(super) questions: u32,
+    /// The last private objects that went away, by a mark of their place.
+    pub(super) left_private: LeftPrivate,
 }
 
 impl Mirror {
@@ -82,6 +85,7 @@ impl Mirror {
             },
             tables,
             questions: 0,
+            left_private: LeftPrivate::default(),
         })
     }
 
@@ -298,7 +302,7 @@ impl Mirror {
         Some(ViewObject {
             id,
             application_layer,
-            role: web_role::presented_role(r.role, table.bytes(item_position, Field::Attributes)),
+            role: web_role::role_in(table, item_position, r),
             states: StateSet::desde_bits(r.states),
             object_name: table.arena().spoken_text(r.object_name),
             details: table.arena().spoken_text(r.details),
@@ -347,18 +351,6 @@ impl Mirror {
         table
             .bytes(slot_index, Field::Relations)
             .map(Relations::new_items)
-    }
-
-    /// `false` if the object manages its descendants (`ATSPI_STATE_MANAGES_DESCENDANTS`): asking it
-    /// for its children can create thousands of objects at once in virtual tables and trees. An
-    /// unknown object is not queried either.
-    #[must_use]
-    pub fn can_query_children(&self, id: ObjectId) -> bool {
-        let states = self
-            .accessible_object(id)
-            .filter(|view| !view.defunct() && !view.obsolete(option_flags::OBSOLETE_STATES))
-            .map(|view| view.states);
-        crate::states::can_request_children(states)
     }
 }
 

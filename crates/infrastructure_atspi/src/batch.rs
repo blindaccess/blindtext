@@ -116,6 +116,31 @@ pub enum Query {
 }
 
 impl Query {
+    /// Signature of the body that answers it. Another one says nothing of what was asked.
+    #[must_use]
+    pub const fn answer_signature(self) -> &'static [u8] {
+        match self {
+            Self::EntryRecord => b"a{sv}",
+            Self::TableIndex => b"i",
+            Self::Role => b"u",
+            Self::States => b"au",
+            Self::Interfaces => b"as",
+            Self::Attributes => b"a{ss}",
+            Self::Relations => b"a(ua(so))",
+            _ => self.signature_of_part(),
+        }
+    }
+
+    // Signature of the answer about one part of an object. Each property comes in a variant.
+    const fn signature_of_part(self) -> &'static [u8] {
+        match self {
+            Self::Link(_) | Self::FirstAnchor => b"(so)",
+            Self::Uri => b"s",
+            Self::Actions => b"a(sss)",
+            _ => b"v",
+        }
+    }
+
     /// Interface of the method.
     #[must_use]
     pub const fn interface(self) -> &'static str {
@@ -208,6 +233,18 @@ fn first_value<'a>(correspondence: &MessageText<'a>) -> Result<Amount<'a>, Error
         .map_err(ErrorBatch::from)
 }
 
+// The value that answers a query, only if the whole answer is of its type.
+fn expected_value<'a>(
+    search_query: Query,
+    correspondence: &MessageText<'a>,
+) -> Result<Amount<'a>, ErrorBatch> {
+    let signature = correspondence.masthead().data_fields.signature_body();
+    if signature.bytes() != search_query.answer_signature() {
+        return Err(ErrorBatch::TypeUnexpected);
+    }
+    first_value(correspondence)
+}
+
 pub(crate) fn reference(input_value: Amount<'_>) -> Option<(&str, &str)> {
     let Amount::Structure(mut data_fields) = input_value else {
         return None;
@@ -232,7 +269,7 @@ pub fn apply_response(
     editor: &mut EditorObject<'_>,
     draft: &mut Vec<u8>,
 ) -> Result<(), ErrorBatch> {
-    let input_value = first_value(correspondence)?;
+    let input_value = expected_value(search_query, correspondence)?;
     if apply_property(search_query, &input_value, editor)? {
         return Ok(());
     }

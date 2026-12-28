@@ -108,19 +108,29 @@ fn show(
     output_result: &mut dyn io::Write,
     language: SessionLanguage,
 ) -> Result<(), Box<dyn Error>> {
+    show_at(output_result, path_of_environment().as_deref(), language)
+}
+
+// Say the values of the file, whose state is only told when its path is known.
+fn show_at(
+    output_result: &mut dyn io::Write,
+    path: Option<&Path>,
+    language: SessionLanguage,
+) -> Result<(), Box<dyn Error>> {
     let messages = ConfigMessages::new(language);
-    let read_items = if let Some(file_path) = path_of_environment() {
+    let read_items = if let Some(file_path) = path {
         writeln!(
             output_result,
             "{}",
             messages.file(&file_path.to_string_lossy())
         )?;
-        read_file(&file_path)
+        let read_items = read_file(file_path);
+        write_file_status(output_result, &read_items, messages)?;
+        read_items
     } else {
         writeln!(output_result, "{}", messages.missing_path())?;
         PreferencesRead::per_omission()
     };
-    write_file_status(output_result, &read_items, messages)?;
     for keycode in PreferenceKey::ALL_FEMININE {
         writeln!(
             output_result,
@@ -310,6 +320,16 @@ mod test_suite {
             std::fs::read_to_string(&path).unwrap(),
             "maximum-pause-ms = 80\n"
         );
+    }
+
+    #[test]
+    fn show_without_a_path_does_not_call_the_file_absent() {
+        let mut output = Vec::new();
+        show_at(&mut output, None, ENGLISH).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let messages = ConfigMessages::new(ENGLISH);
+        assert!(text.starts_with(messages.missing_path()), "{text}");
+        assert!(!text.contains(messages.missing_file()), "{text}");
     }
 
     #[test]

@@ -73,11 +73,10 @@ impl Hits {
 /// focus events, hits and rate per thousand (integer: 966 is 96.6 %). without focus events there is
 /// no rate, and it says 0.
 fn fields_count(item_count: Count) -> [(&'static str, Data); 3] {
-    let rate = item_count
-        .zero_round_trips
-        .saturating_mul(1000)
-        .checked_div(item_count.focuses)
-        .unwrap_or(0);
+    // in 128 bits, so two large counters do not saturate before the division
+    let rate = (u128::from(item_count.zero_round_trips) * 1000)
+        .checked_div(u128::from(item_count.focuses))
+        .map_or(0, |rate| u64::try_from(rate).unwrap_or(u64::MAX));
     [
         ("focos", integer(item_count.focuses)),
         ("cero_viajes", integer(item_count.zero_round_trips)),

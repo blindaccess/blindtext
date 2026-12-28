@@ -43,6 +43,8 @@ import sys
 import time
 from array import array
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 FREQUENCY = 48000
 CHANNELS = 2
@@ -114,6 +116,32 @@ def traverse_segments(data: bytes, ns: int, pictures: int, current_status: dict,
                 current_status["inicio"] = None
 
 
+class Recorder(subprocess.Popen):
+    """Un pw-cat que dice cómo terminó."""
+
+    was_recording = False
+    closed_in_time = True
+
+
+# Lanza pw-cat y lo recoge con plazo por cualquier salida, también con una excepción.
+@contextmanager
+def running(order: list[str]) -> Iterator[Recorder]:
+    child = Recorder(order, stdout=subprocess.PIPE, stderr=sys.stderr, bufsize=0)
+    try:
+        yield child
+    finally:
+        child.was_recording = child.poll() is None
+        if child.was_recording:
+            child.terminate()
+            try:
+                child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=1)
+                child.closed_in_time = False
+        child.stdout.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("file_item", metavar='archivo')
@@ -135,7 +163,6 @@ def main() -> int:
         "--rate", str(FREQUENCY), "--channels", str(CHANNELS), "--format", "f32",
         "--latency", str(args.pictures), "-",
     ]
-    child = subprocess.Popen(order, stdout=subprocess.PIPE, stderr=sys.stderr, bufsize=0)
     stop_operation = {"si": False}
 
     def complete(*_):
@@ -149,11 +176,15 @@ def main() -> int:
     notified = False
     # leftover bytes of a read that did not fall on a frame multiple.
     remainder = b""
+    # every destination is opened before the child, so that a failure to open leaves nothing behind
     spans = open(args.spans, "w", buffering=1, encoding="utf-8") if args.spans else None
     state_segments = {"inicio": None, "fin": 0, "silencio": 0}
     raw_bytes = open(args.raw_bytes, "wb") if args.raw_bytes else None
     start_raw = False
-    with open(args.file_item, "w", buffering=1, encoding="utf-8") as output_result:
+    with (
+        open(args.file_item, "w", buffering=1, encoding="utf-8") as output_result,
+        running(order) as child,
+    ):
         fd = child.stdout.fileno()
         while not stop_operation["si"]:
             # The signal must also close if the monitor stopped sending data.
@@ -201,22 +232,14 @@ def main() -> int:
         spans.close()
     if raw_bytes is not None:
         raw_bytes.close()
-    continued_recording = child.poll() is None
-    if continued_recording:
-        child.terminate()
-        try:
-            child.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait(timeout=1)
-            if args.shutdown_strict:
-                print("Error: pw-cat no cerró en el plazo.", file=sys.stderr)
-                return 1
     # a remainder smaller than a frame is normal when cutting a live capture: it is discarded and
     # does not invalidate the close. What does invalidate it is not having received the signal, not
     # having warned, pw-cat not having closed on TERM, or it having exited on its own before.
+    if not child.closed_in_time and args.shutdown_strict:
+        print("Error: pw-cat no cerró en el plazo.", file=sys.stderr)
+        return 1
     if args.shutdown_strict and (
-        not stop_operation["si"] or not continued_recording or not notified
+        not stop_operation["si"] or not child.was_recording or not notified
         or child.returncode not in (0, -signal.SIGTERM)
     ):
         print("Error: el grabador terminó sin un cierre completo.", file=sys.stderr)

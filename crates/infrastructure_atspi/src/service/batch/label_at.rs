@@ -79,9 +79,27 @@ impl ServiceMirror {
             EndIndividual::Unsuccessful => return Ok(RelatedNameState::Unsuccessful),
         };
         label.step = step;
-        let (bus, path) = (label.bus.as_str(), label.path.as_str());
-        self.start_individual(&mut label.request, bus, path, question)?;
+        let source = ReferenceObject {
+            sender: label.bus.as_str(),
+            file_path: label.path.as_str(),
+        };
+        if matches!(step, Step::Role) {
+            self.start_kept_individual(&mut label.request, source, question)?;
+        } else {
+            let (bus, path) = (source.sender, source.file_path);
+            self.start_individual(&mut label.request, bus, path, question)?;
+        }
         Ok(RelatedNameState::InProgress)
+    }
+
+    /// Whether the object that gave the last name is still public, and it can be said.
+    #[must_use]
+    pub fn is_label_public(&self, label: &RequestLabelAt) -> bool {
+        let source = ReferenceObject {
+            sender: label.bus.as_str(),
+            file_path: label.path.as_str(),
+        };
+        !self.became_private(&label.request, source)
     }
 
     // Keep the path of the object, and ask what it is.
@@ -124,7 +142,9 @@ impl ServiceMirror {
             self.advance_individual(&mut label.request, |message| copy_name(message, name))?;
         Ok(match reply {
             EndIndividual::InProgress => RelatedNameState::InProgress,
-            EndIndividual::Response(true) => RelatedNameState::Completed,
+            EndIndividual::Response(true) if self.is_label_public(label) => {
+                RelatedNameState::Completed
+            }
             _ => RelatedNameState::Unsuccessful,
         })
     }

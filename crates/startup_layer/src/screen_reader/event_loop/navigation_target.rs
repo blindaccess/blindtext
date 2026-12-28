@@ -17,8 +17,10 @@ use infrastructure_speech::ErrorEngineSpeech;
 use super::super::overload::is_overload;
 use super::super::stages::Stage;
 use super::batch::Said;
+use super::source_items::unsaid::Scope;
 use super::spoken_text::FirstPart;
 use super::{MAXIMUM_ANCESTORS, WITHOUT_ANCESTOR};
+use messages::command_notice::CommandNotice;
 use messages::speak_focus::FocusParts;
 
 /// the focus to be announced: its object, its window, and whether the object is a window.
@@ -253,6 +255,23 @@ impl super::ReaderLoop {
             self.save_echo_inserted();
         }
         Ok(())
+    }
+
+    // Leave the focus before for one that cannot be named. Its application may sleep or not.
+    pub(super) fn meet_unreadable_focus(&mut self) -> Result<bool, Box<dyn Error>> {
+        self.counters.references_recortadas += 1;
+        self.voice.silence.sleeping = self.commands.sleeping_apps.contains(self.bus.as_str());
+        self.leave_previous_speech();
+        self.discard_batch();
+        self.revision_edit.discard_item();
+        self.retry.on_focus();
+        self.voice.cut_off()?;
+        if self.voice.silence.sleeping {
+            return Ok(false);
+        }
+        let notice = CommandNotice::UnknownFocus.text(self.voice.language());
+        self.queue_notice(Scope::of_application(self.bus.as_str()), notice)?;
+        Ok(false)
     }
 
     // Note what the user knows of the focus by now.

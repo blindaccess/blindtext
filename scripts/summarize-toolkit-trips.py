@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 ANALYZER = Path(__file__).with_name("analyze-external-measurement.py")
+AUDIBLE = "primer_cuadro_audible"
 
 
 class MissingMeasure(Exception):
@@ -66,7 +67,8 @@ def internal(name_prefix: Path, binary: str | None) -> list[str]:
     if binary:
         latency = analyzed([binary, "diagnostico", "latencia", str(file_path)])
         measured = [line for line in latency.splitlines() if line.startswith("punta_a_punta:")]
-        if not measured:
+        # A total that stops before the sound has measured no answer.
+        if not any(f" hasta={AUDIBLE} " in line for line in measured):
             raise MissingMeasure("la latencia interna no tiene ninguna punta a punta")
         outcome += measured
     return outcome
