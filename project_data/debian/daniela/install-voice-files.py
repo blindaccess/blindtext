@@ -6,15 +6,18 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tomllib
 from contextlib import ExitStack
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 from typing import NamedTuple
 
 from piper_profile_metadata import CPU_THREADS, VOICE_NAME, file_identity, machine_identity
 
 VOICE_CHECK = "blindtext-voice-check.service"
+# The mark of a folder whose copy could not go back.
+KEPT = "kept"
 
 
 # Keep a local copy of the old directory entry until activation succeeds.
@@ -27,9 +30,8 @@ class StagedFile(NamedTuple):
 # Prepare each replacement next to its destination for an atomic rename.
 def stage_file(cleanup, source, destination, file_mode):
     destination.parent.mkdir(parents=True, exist_ok=True)
-    directory = Path(cleanup.enter_context(
-        TemporaryDirectory(prefix=".daniela-stage-", dir=destination.parent)
-    ))
+    directory = Path(mkdtemp(prefix=".daniela-stage-", dir=destination.parent))
+    cleanup.callback(discard_stage, directory)
     replacement = directory / "new"
     shutil.copyfile(source, replacement)
     replacement.chmod(file_mode)
@@ -44,12 +46,27 @@ def stage_file(cleanup, source, destination, file_mode):
     return StagedFile(destination, replacement, backup)
 
 
-# Restore the original directory entry or remove a newly installed file.
+# Remove the copies of a file, unless one of them is the only one that is left of it.
+def discard_stage(directory: Path) -> None:
+    if not (directory / KEPT).exists():
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+# Restore the original directory entry or remove a newly installed file. One that cannot go back
+# does not stop the others, and its copy stays.
 def restore_file(staged):
-    if staged.backup is None:
-        staged.destination.unlink()
-    else:
-        staged.backup.replace(staged.destination)
+    try:
+        if staged.backup is None:
+            staged.destination.unlink()
+        else:
+            staged.backup.replace(staged.destination)
+    except OSError as error:
+        if staged.backup is None:
+            sys.stderr.write(f"No pude quitar {staged.destination}: {error}\n")
+        else:
+            (staged.backup.parent / KEPT).touch()
+            sys.stderr.write(f"No pude devolver {staged.destination}: {error}\n"
+                             f"El archivo de antes quedó en {staged.backup}\n")
 
 
 # Use only the installed paths expected by the reader. The ones that are measured go first.

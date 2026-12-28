@@ -1,13 +1,13 @@
 //! Reads the focus's text selection: how many there are, the range of the first, and its text.
 
 use std::error::Error;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use domain::{TextFixed, whole_words};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{
-    QuerySelectionText, RequestSelectionText, SelectionDifference, ServiceMirror,
-    StateSelectionText,
+    QuerySelectionText, RequestSelectionText, SelectionDifference, SelectionStartError,
+    ServiceMirror, StateSelectionText,
 };
 use messages::language::SessionLanguage;
 use messages::selection_text::{CurrentSelection, write_selection_current};
@@ -22,9 +22,24 @@ pub(in super::super) struct SelectionRequest {
     quantity: usize,
     focus: Option<domain::ObjectId>,
     cause: Option<u32>,
+    /// The step that did not fit among the questions in flight.
+    waiting: Option<QuerySelectionText>,
+    /// When the user asked.
+    since: Instant,
 }
 
+/// The longest time that a step waits for room, which other answers leave much before.
+const LONGEST_WAIT: Duration = Duration::from_secs(5);
+
 impl SelectionRequest {
+    // Tell whether the step goes on: it was sent, or it only has to wait for room.
+    fn follow(&mut self, step: QuerySelectionText, refusal: Option<&SelectionStartError>) -> bool {
+        let waits = refusal.is_some_and(SelectionStartError::lacks_room)
+            && self.since.elapsed() < LONGEST_WAIT;
+        self.waiting = waits.then_some(step);
+        refusal.is_none() || waits
+    }
+
     pub(in super::super) fn new_item() -> Self {
         Self {
             request: RequestSelectionText::new_item(),
@@ -32,6 +47,8 @@ impl SelectionRequest {
             quantity: 0,
             focus: None,
             cause: None,
+            waiting: None,
+            since: Instant::now(),
         }
     }
 
@@ -42,6 +59,7 @@ impl SelectionRequest {
 
     // Leave the question without an answer.
     pub(super) fn cancel(&mut self, service: &mut ServiceMirror) {
+        self.waiting = None;
         if self.cause.take().is_some() {
             service.cancel_selection_text(&mut self.request);
         }
@@ -55,6 +73,7 @@ impl ReaderLoop {
         let Some(focus) = self.focus_for_selection() else {
             return self.say_selection_without_text(cause, CurrentSelection::Nothing);
         };
+        self.commands.selection.since = Instant::now();
         if !self.ask_selection(QuerySelectionText::Quantity) {
             return self.say_selection_without_text(cause, CurrentSelection::Unavailable);
         }
@@ -63,17 +82,20 @@ impl ReaderLoop {
         Ok(())
     }
 
-    /// sends one step of the request to the focused object; `false` if it could not be sent.
+    /// sends one step of the request to the focused object, now or when there is room; `false` if it
+    /// cannot be sent.
     fn ask_selection(&mut self, search_query: QuerySelectionText) -> bool {
         let accessible_object = ReferenceObject {
             sender: self.bus.as_str(),
             file_path: self.file_path.as_str(),
         };
-        let request = &mut self.commands.selection.request;
-        self.live
-            .service()
-            .start_selection_text(request, accessible_object, search_query)
-            .is_ok()
+        let selection = &mut self.commands.selection;
+        let sent = self.live.service().start_selection_text(
+            &mut selection.request,
+            accessible_object,
+            search_query,
+        );
+        selection.follow(search_query, sent.as_ref().err())
     }
 
     /// collects each step without blocking and says the selection when it finishes.
@@ -85,6 +107,9 @@ impl ReaderLoop {
         if self.focus_for_selection() != self.commands.selection.focus {
             self.commands.selection.cancel(self.live.service());
             return Ok(());
+        }
+        if let Some(search_query) = self.commands.selection.waiting {
+            return self.go_on_with_selection(cause, search_query);
         }
         let pending = &mut self.commands.selection;
         let state = self
@@ -104,6 +129,15 @@ impl ReaderLoop {
                 return self.say_response_command(cause);
             }
         };
+        self.go_on_with_selection(cause, search_query)
+    }
+
+    // Ask for the next step, or say that the selection cannot be known.
+    fn go_on_with_selection(
+        &mut self,
+        cause: u32,
+        search_query: QuerySelectionText,
+    ) -> Result<(), Box<dyn Error>> {
         if self.ask_selection(search_query) {
             return Ok(());
         }
@@ -189,7 +223,28 @@ impl SelectionRequest {
 
 #[cfg(test)]
 mod test_suite {
+    use infrastructure_atspi::service::ErrorService;
+    use infrastructure_atspi::session::ErrorSession;
+    use infrastructure_dbus::EndRequest;
+
     use super::*;
+
+    // A step that does not fit waits, but not for ever, and one that is refused does not.
+    #[test]
+    fn a_step_without_room_goes_on() {
+        let room = ErrorSession::WithoutResponse(EndRequest::Denied);
+        let room = SelectionStartError::from(ErrorService::Session(room));
+        let mut selection = SelectionRequest::new_item();
+        for step in [QuerySelectionText::Quantity, QuerySelectionText::FirstRange] {
+            assert!(selection.follow(step, Some(&room)) && selection.waiting.is_some());
+            assert!(selection.follow(step, None) && selection.waiting.is_none());
+        }
+        let gone = SelectionStartError::from(ErrorService::Omitted);
+        assert!(!selection.follow(QuerySelectionText::Quantity, Some(&gone)));
+        selection.since = selection.since.checked_sub(LONGEST_WAIT).unwrap();
+        assert!(!selection.follow(QuerySelectionText::Quantity, Some(&room)));
+        assert!(selection.waiting.is_none());
+    }
 
     // Many numbers do not fit once they are words: the phrase then says that it was shortened.
     #[test]

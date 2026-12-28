@@ -23,6 +23,7 @@ state_orca="$HOME/.config/blindtext/orca-antes"
 state_toolkit="$HOME/.config/blindtext/toolkit-antes"
 directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
 . "$directory/orca-sesion.sh" || exit 2
+. "$directory/recorded-files.sh" || exit 2
 # shellcheck source=../plasma/plasma-session.sh
 . "$directory/plasma-session.sh" || exit 2
 . "$directory/own-keyboard.sh" || exit 2

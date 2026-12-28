@@ -5,10 +5,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from lib.script_tests import with_deadline
 from openvino_devices import openvino_devices
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -126,13 +129,47 @@ class DeviceChoiceTests(unittest.TestCase):
         self.assertEqual((state / "measured.toml").stat().st_mode & 0o777, 0o600)
         kinds = ("measured", "hardware_profile")
         names = {f"{kind}.{end}" for kind in kinds for end in ("new", "toml")}
+        names.add("measurement.lock")
         self.assertEqual({path.name for path in state.iterdir()}, names)
 
     # A pipe in the place of the model ends the check instead of holding it.
+    @with_deadline(30)
     def test_a_pipe_is_not_a_model(self) -> None:
         self.model.unlink()
         os.mkfifo(self.model)
         self.choose('{"native": 9000000}', status=2)
+
+    # Two measurements at once: the mark always describes the profile that is beside it.
+    @with_deadline(60)
+    def test_two_measurements_do_not_mix(self) -> None:
+        state = self.home / ".local/state/blindtext/voices" / VOICE
+        waiting, go_on = self.home / "waiting", self.home / "go-on"
+        self.executable(
+            "blindtext",
+            f'#!/bin/sh\n[ ! -e "{go_on}" ] || exit 0\n: >"{waiting}"\n'
+            f'while [ ! -e "{go_on}" ]; do sleep 0.05; done\n',
+        )
+        old = self.model.read_text()
+        times = '{"native": 9000000}', '{"cpu": 1000000, "native": 9000000}'
+        with ThreadPoolExecutor() as pool:
+            first = pool.submit(self.choose, times[0])
+            while not waiting.exists():
+                time.sleep(0.02)
+            self.model.write_text("another version")
+            second = pool.submit(self.choose, times[1])
+            time.sleep(1)
+            self.assertFalse(second.done())
+            go_on.touch()
+            first.result()
+            second.result()
+        profile = tomllib.loads((state / "hardware_profile.toml").read_text())
+        self.assertEqual(profile["winner"], "openvino-cpu")
+        # the new version is measured, and the old one has to be measured again
+        self.choose(times[1], "--if-changed")
+        self.assertEqual(self.ran(), [])
+        self.model.write_text(old)
+        self.choose(times[0], "--if-changed")
+        self.assertNotEqual(self.ran(), [])
 
     # Without a device that is fast enough the preferences stay as they were.
     def test_no_device_is_fast_enough(self):

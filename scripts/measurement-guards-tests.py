@@ -108,7 +108,8 @@ class MeasurementGuardTests(unittest.TestCase):
     def test_internal_marks_do_not_pass_the_gate(self) -> None:
         gate = load("gate-milestone1")
         for scenario in gate.SCENARIOS:
-            fast, slow = ({"n": 5, "p50_ms": value, "p95_ms": value} for value in (1.0, 9.0))
+            counters = {"n": 5, "sin_audio": 0, "descartados": 0}
+            fast, slow = (counters | {"p50_ms": value, "p95_ms": value} for value in (1.0, 9.0))
             (self.folder / f"{scenario}.json").write_text(
                 json.dumps({"escenario": scenario, "sujetos": {"blindtext": fast, "orca": slow}})
             )

@@ -10,14 +10,11 @@ use application_layer::AudioOutput;
 use super::super::{ControlAudio, ErrorStreamAudio, create_stream_audio};
 use super::*;
 
-/// short wait to check that there is no second `unpark` token.
-const WITHOUT_NOTICE: Duration = Duration::from_millis(60);
-
-/// `true` if the current thread returns from `park_timeout` without waiting for the deadline.
-fn woke_without_wait() -> bool {
-    let startup_state = Instant::now();
-    thread::park_timeout(WITHOUT_NOTICE);
-    startup_state.elapsed() < WITHOUT_NOTICE / 2
+/// takes one block and counts the times that the callback notified the writer.
+fn notices(processor: &mut ProcessorAudio<2>, output_result: &mut [f32]) -> u32 {
+    let mut quantity = 0;
+    processor.process_and(output_result, |_| quantity += 1);
+    quantity
 }
 
 fn waiting(control: &ControlAudio) -> bool {
@@ -75,12 +72,25 @@ fn callback_clears_flag_and_wakes_once() {
     assert_eq!(producer.author(&[1., 2., 3.]), Ok(2));
     assert!(waiting(&control));
     let mut output_result = [0.; 2];
-    processor.process_and_notify(&mut output_result);
+    assert_eq!(notices(&mut processor, &mut output_result), 1);
     assert_eq!(output_result, [1., 2.]);
     assert!(!waiting(&control));
-    assert!(woke_without_wait());
-    processor.process_and_notify(&mut output_result);
-    assert!(!woke_without_wait());
+    assert_eq!(notices(&mut processor, &mut output_result), 0);
+}
+
+// The writer that sleeps is the one that wakes up, without waiting for its limit.
+#[test]
+fn the_notice_reaches_the_registered_thread() {
+    const LIMIT: Duration = Duration::from_secs(20);
+    let (_control, mut producer, mut processor) = scenario();
+    assert_eq!(producer.author(&[1., 2., 3.]), Ok(2));
+    let start = Instant::now();
+    thread::spawn(move || processor.process_and_notify(&mut [0.; 2]));
+    while producer.author(&[3.]) == Ok(0) {
+        assert!(start.elapsed() < LIMIT);
+        thread::park_timeout(LIMIT);
+    }
+    assert!(start.elapsed() < LIMIT);
 }
 
 #[test]
@@ -88,9 +98,8 @@ fn callback_does_not_wake_without_flag() {
     let (_control, mut producer, mut processor) = scenario();
     assert_eq!(producer.author(&[1.]), Ok(1));
     let mut output_result = [0.; 2];
-    processor.process_and_notify(&mut output_result);
-    processor.process_and_notify(&mut output_result);
-    assert!(!woke_without_wait());
+    assert_eq!(notices(&mut processor, &mut output_result), 0);
+    assert_eq!(notices(&mut processor, &mut output_result), 0);
 }
 
 #[test]
@@ -100,7 +109,6 @@ fn flag_clears_even_without_registered_thread() {
         .prepare_generation(&control.current_item().unwrap())
         .unwrap();
     assert_eq!(producer.author(&[1., 2., 3.]), Ok(2));
-    processor.process_and_notify(&mut [0.; 2]);
+    assert_eq!(notices(&mut processor, &mut [0.; 2]), 0);
     assert!(!waiting(&control));
-    assert!(!woke_without_wait());
 }

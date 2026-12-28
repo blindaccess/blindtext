@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use application_layer::AudioOutput;
 use application_layer::CutoffImmediate;
 
-use concurrency::{CounterGeneration, MarkGeneration, create_ring};
+use concurrency::{CounterGeneration, MarkGeneration, MarkSlot, create_ring};
 
 mod consumption;
 mod error;
@@ -38,9 +38,10 @@ struct State {
     space: NoticeSpace,
     /// blocks that the consumer withdrew from the ring, current or obsolete; only it writes it.
     incoming: AtomicU64,
-    /// the writer still has samples to deliver of the current phrase: the producer writes it and
-    /// the callback reads it to tell an underrun apart from the end of the phrase.
-    phrase_pending: AtomicBool,
+    /// the phrase of which the writer still has samples to deliver, by its generation: the producer
+    /// writes it and the callback reads it to tell an underrun apart from the end of the phrase. a cut
+    /// may come between the block and its note, which is then of an old generation.
+    phrase_pending: MarkSlot,
     /// callbacks that filled with silence while having an unfinished current phrase.
     subruns: AtomicU64,
     /// callbacks that arrived more than once and a half the quantum period after the previous one.
@@ -110,7 +111,7 @@ impl ControlAudio {
             return Err(ErrorStreamAudio::GenerationExhausted);
         }
         // the cut invalidates the phrase in progress: the silence that follows is not an underrun.
-        self.0.phrase_pending.store(false, Ordering::Relaxed);
+        self.0.phrase_pending.clear();
         if let Some(generation) = self.0.generation.move_ahead() {
             Ok(MarkAudio {
                 current_status: Arc::clone(&self.0),
@@ -219,7 +220,7 @@ pub fn create_stream_audio<const N: usize>(
         exhausted: AtomicBool::new(false),
         space: NoticeSpace::default(),
         incoming: AtomicU64::new(0),
-        phrase_pending: AtomicBool::new(false),
+        phrase_pending: MarkSlot::default(),
         subruns: AtomicU64::new(0),
         late_items: AtomicU64::new(0),
         policy: AtomicU64::new(0),

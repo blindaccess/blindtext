@@ -27,6 +27,12 @@ gi.require_version("Atk", "1.0")
 from gi.repository import Atk, Gtk
 
 
+# Leave the time of what happens beside the steps of the check.
+def note(name):
+    with open(os.environ["PASO_ARCHIVO"], "a", encoding="utf-8") as steps:
+        steps.write(f"{time.monotonic_ns()} {name}\n")
+
+
 class LateCursor(Gtk.EntryAccessible, Atk.Text):
     """The accessible of an entry that tells once more where the cursor is before giving a text."""
 
@@ -36,6 +42,7 @@ class LateCursor(Gtk.EntryAccessible, Atk.Text):
         entry = self.get_widget()
         if entry.get_selection_bounds():
             self.emit("text-caret-moved", entry.get_position())
+            note("late-cursor")
         text = entry.get_text()
         return text[start:] if end < 0 else text[start:end]
 
@@ -50,8 +57,7 @@ entry = Field(text="hola mundo")
 window.add(entry)
 window.connect("destroy", Gtk.main_quit)
 window.show_all()
-with open(os.environ["PASO_ARCHIVO"], "a", encoding="utf-8") as steps:
-    steps.write(f"{time.monotonic_ns()} texto-ventana\n")
+note("texto-ventana")
 Gtk.main()
 PY
 cat >"$lab/drive-text.py" <<'PY'
@@ -64,14 +70,17 @@ driver = import_module("drive-text")
 
 
 # Select the whole text and leave it, ten times.
-def steps(fifo, _steps_file, _interval_ms):
+def steps(fifo, steps_file, _interval_ms):
     driver.wait_until_ready(6000)
-    for _ in range(10):
+    for turn in range(10):
+        driver.note(steps_file, f"leave-{turn}")
         driver.transmit_message(fifo, "tecla FF57")
         driver.wait_until_ready(900)
+        driver.note(steps_file, f"select-{turn}")
         for order in ("pulsar FFE1", "tecla FF50", "soltar FFE1"):
             driver.transmit_message(fifo, order)
         driver.wait_until_ready(1500)
+    driver.note(steps_file, "close")
     driver.with_reader(fifo, driver.KEY_Q)
     driver.wait_until_ready(1500)
 
@@ -83,6 +92,4 @@ timeout -k 10s 120s "$lab/measure-text.sh" --modo pasos --tecla-lector "${3:-ins
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$lab/live" >"$lab/live.log" 2>&1 || measured=$?
 [ "$measured" -eq 0 ] || { tail -n 3 "$lab/live.log"; exit "$measured"; }
 cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"
-said=$(grep -c "Seleccionado, hola mundo$" "$BLINDTEXT_REGISTRAR_DICHOS" || true)
-echo "selections said: $said of 10"
-[ "$said" = 10 ]
+python3 -I "$code/scripts/acceptance/lib/judge.py" late-cursor "$BLINDTEXT_REGISTRAR_DICHOS" "$lab/live"

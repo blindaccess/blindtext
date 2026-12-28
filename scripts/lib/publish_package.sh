@@ -42,13 +42,19 @@ publish_package() { # STAGING NAME OUTPUT
   return 1
 }
 
+# Print the kind, the permissions and the name of everything in a folder.
+kinds_of() { # FOLDER
+  (cd -- "$1" && find . -printf '%y %m %p\n' | sort)
+}
+
 # Tell whether the folder that is there is only what its archive has.
 is_unpacked_archive() { # STAGING NAME OUTPUT
   [ -f "$3/$2.tar.gz" ] || return 1
   mkdir "$1/check" || return 1
-  tar -xzf "$3/$2.tar.gz" -C "$1/check" 2>/dev/null && diff -r -- "$1/check/$2" "$3/$2" >/dev/null 2>&1
+  tar -xzpf "$3/$2.tar.gz" -C "$1/check" 2>/dev/null && diff -r --no-dereference -- "$1/check/$2" "$3/$2" \
+    >/dev/null 2>&1 && kinds_of "$1/check/$2" >"$1/kinds" && kinds_of "$3/$2" | cmp -s - "$1/kinds"
   is_same=$?
-  rm -rf -- "$1/check"
+  rm -rf -- "$1/check" "$1/kinds"
   return "$is_same"
 }
 

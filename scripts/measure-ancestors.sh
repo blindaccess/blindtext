@@ -131,8 +131,7 @@ while [ "$attempt" -le 4 ]; do
   if wait_file "$XDG_RUNTIME_DIR/teclado-virtual.log" '^listo' 300; then
     break
   fi
-  kill -TERM "$keyboard" 2>/dev/null
-  wait "$keyboard" 2>/dev/null
+  end_child "$keyboard" 50
   keyboard=""
   sleep 1
   attempt=$((attempt + 1))
@@ -186,14 +185,13 @@ until grep -q ' fin$' "$output_result.pasos" 2>/dev/null; do
   sleep 0.1
   wait_period=$((wait_period + 1))
 done
-kill -TERM "$application_layer" 2>/dev/null
-wait "$application_layer" 2>/dev/null
+failed=0
+close_child "$application_layer" 100 "la aplicación" || failed=1
 sleep 1
-kill -TERM "$screen_reader" 2>/dev/null
-wait "$screen_reader" 2>/dev/null
-echo "$?" >"$output_result.estado"
-kill -TERM "$recorder" 2>/dev/null
-wait "$recorder" 2>/dev/null
+close_child "$screen_reader" 100 "el lector" || failed=1
+echo "$child_status" >"$output_result.estado"
+close_child "$recorder" 100 "el grabador" || failed=1
+[ "$failed" -eq 0 ] || exit 1
 
 echo "listo: pasos en $output_result.pasos, audio en $output_result.pcm"
 cat "$output_result.pasos"

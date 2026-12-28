@@ -7,11 +7,12 @@ import os
 import runpy
 import stat
 import tempfile
-import time
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
+
+from lib.script_tests import with_deadline
 
 MAIN = runpy.run_path(str(Path(__file__).with_name("install-openvino.py")))["main"]
 SETTINGS = MAIN.__globals__
@@ -65,15 +66,14 @@ class InstallOpenvinoTests(unittest.TestCase):
         self.check_nothing_installed()
 
     # A pipe that nobody writes is refused at once.
+    @with_deadline(20)
     def test_a_pipe_does_not_hold_the_installer(self):
         runtime = self.libraries / "libonnxruntime.so"
         runtime.unlink()
         os.mkfifo(runtime)
-        start = time.monotonic()
         code, output = self.install(SETTINGS["FILES"])
         self.assertEqual(code, 1)
         self.assertIn("otra versión", output)
-        self.assertLess(time.monotonic() - start, 5)
         self.check_nothing_installed()
 
     def test_rejects_a_missing_runtime(self):

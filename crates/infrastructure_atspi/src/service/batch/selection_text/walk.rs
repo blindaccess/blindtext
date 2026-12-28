@@ -105,7 +105,9 @@ impl Walk {
         if !self.is_inside {
             self.known.clear();
             if let Some(plain) = self.plain {
-                self.known.add(identity(path), plain);
+                // nobody has read it, so its places are all that is known of its characters
+                self.known
+                    .add(identity(path), plain, plain.sequence_length());
             }
         }
         self.push(&Selected {
@@ -284,11 +286,13 @@ impl Walk {
             if self.count(object, end) && !out.trimmed() {
                 let _ = out.write_char(character);
             }
-            // the second half of a character comes and goes with the first one
-            self.kept += (width(character, is_wide) - 1) * usize::from(self.known.has(object, end));
+            // of a range that nobody read only the places are known, and this one takes two of them
+            if !self.is_inside && self.known.has(object, end) {
+                self.kept += width(character, is_wide) - 1;
+            }
             end += width(character, is_wide);
         }
-        self.note(object, start, end);
+        self.note(object, start, end, text.chars().count());
     }
 
     // Count one character, and tell whether it is new.
@@ -302,9 +306,9 @@ impl Walk {
         !is_known
     }
 
-    fn note(&mut self, object: u64, start: usize, end: usize) {
+    fn note(&mut self, object: u64, start: usize, end: usize, characters: usize) {
         if let Ok(range) = RangeText::new_item(start, end, end) {
-            self.found.add(object, range);
+            self.found.add(object, range, characters);
         }
     }
 

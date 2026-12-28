@@ -26,6 +26,8 @@ PERCENTILES = ("p50_ns", "p95_ns", "p99_ns")
 # percentiles the gate watches; p50 is only stored to read the baseline.
 MONITORED = ("p95_ns", "p99_ns")
 TIP_TO_TIP = "punta_a_punta"
+# the one of a baseline that does not say its own.
+USUAL_SCENARIO = "caliente"
 
 
 class ErrorGate(Exception):
@@ -226,6 +228,12 @@ def write_line(run_instances, margin_relative, margin_absolute_ns, causes_minimu
     return "\n".join(line_count) + "\n"
 
 
+def line_of(scenario: str, *figures: object) -> str:
+    """la línea base con el escenario que se midió, que también dice la descripción por omisión."""
+    line = write_line(*figures)
+    return line.replace("\ncorridas = ", f'\nescenario = "{scenario}"\ncorridas = ', 1)
+
+
 def dispersion(run_instances):
     """por etapa y percentil vigilado: mínimo, mediana, máximo y la separación relativa."""
     line_count = []
@@ -252,9 +260,11 @@ def read_arguments(call_arguments):
     writing_text.add_argument("--margen-relativo", type=float, required=True, dest='margin_relative')
     writing_text.add_argument("--margen-absoluto-ns", type=int, required=True, dest='margin_absolute_ns')
     writing_text.add_argument("--causas-minimas", type=int, required=True, dest='causes_minimum')
-    writing_text.add_argument("--descripcion", default="banco sintético caliente", dest='details')
+    writing_text.add_argument("--descripcion", dest='details')
     writing_text.add_argument("--anterior", dest='previous', help="línea cuyas etapas tienen que seguir")
     orders.add_parser("dispersion")
+    for order in (comparing, writing_text):
+        order.add_argument("--escenario", default=USUAL_SCENARIO, dest='scenario')
     for sub in orders.choices.values():
         sub.add_argument("run_instances", nargs="+", metavar='corridas')
     return parser.parse_args(call_arguments)
@@ -276,17 +286,23 @@ def execute(options):
             print("\n".join(f"falla: {problem}" for problem in problems), file=sys.stderr)
             return 1
         print(
-            write_line(
+            line_of(
+                options.scenario,
                 run_instances,
                 options.margin_relative,
                 options.margin_absolute_ns,
                 options.causes_minimum,
-                options.details,
+                options.details or f"banco sintético {options.scenario}",
             ),
             end="",
         )
         return 0
-    report, issues = compare(run_instances, read_line_base(options.line_base))
+    line_base = read_line_base(options.line_base)
+    measured = line_base["meta"].get("escenario", USUAL_SCENARIO)
+    if measured != options.scenario:
+        raise ErrorGate(f"la línea base es del escenario {measured} y las corridas, "
+                        f"de {options.scenario}")
+    report, issues = compare(run_instances, line_base)
     print("\n".join(report))
     print(f"resultado: {issues} fallas" if issues else "resultado: la latencia está dentro del margen")
     return 1 if issues else 0

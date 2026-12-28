@@ -149,3 +149,6 @@ pantallas no están los atajos del lector: movete con Tab. Para volver a la
 pantalla original, deshacé ese cambio de greetd y ejecutá:
 
   sudo ./login-screens/install-login-reader.sh disable
+
+Si otra cuenta de la computadora también pidió esa voz, sigue hasta que la
+quite. Para sacarla de una vez para todas, poné «disable all».

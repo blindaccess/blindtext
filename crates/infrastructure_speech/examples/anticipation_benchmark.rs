@@ -86,7 +86,7 @@ mod linux {
         let name = "es_AR-daniela-high";
         ModelsDaniela {
             library,
-            json: voice.join(format!("{name}.onnx.json")),
+            json: voice.join(format!("{name}.onnx.json")).into(),
             parts: PartsModel::Split {
                 encoder: voice.join(format!("transmision/{name}.encoder.onnx")),
                 decoder: voice.join(format!("transmision/{name}.decoder.onnx")),

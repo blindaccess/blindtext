@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install and uninstall a package with the real Orca, in a GNOME session of a new account.
 # Usage, as root in the VM: check-uninstall.sh <unpacked package>
-# The account `tester` is created for this and deleted at the end.
+# The account `tester` is created for this, with a folder that nobody had, and both are deleted at the end.
 set -u
 package=$(cd "$1" && pwd) || exit 2
 account=tester
@@ -21,8 +21,12 @@ finish() {
     loginctl terminate-user "$account" 2>/dev/null
     sleep 2; pkill -KILL -u "$account"; sleep 1
     userdel -r "$account" 2>/dev/null
+    rmdir -- "$place"
 }
-useradd -m -s /bin/bash "$account" || exit 1
+# A folder of an old account with this name is not touched.
+place=$(mktemp -d /home/blindtext-check.XXXXXX) && chmod 755 "$place" || exit 1
+home=$place/$account
+useradd -m -d "$home" -s /bin/bash "$account" || { rmdir -- "$place"; exit 1; }
 trap finish EXIT
 number=$(id -u "$account")
 # With Cinnamon in the computer the installer asks for the keyboard, as an administrator.
@@ -30,11 +34,11 @@ number=$(id -u "$account")
 permitted=1
 loginctl enable-linger "$account"
 for _ in $(seq 50); do [ -S "/run/user/$number/bus" ] && break; sleep 0.1; done
-cp -R "$package" "/home/$account/package"; chown -R "$account:" "/home/$account/package"
+cp -R "$package" "$home/package"; chown -R "$account:" "$home/package"
 
 # Run a line of shell in the session of the account.
 as() {
-    sudo -u "$account" env -i HOME="/home/$account" USER="$account" LANG=es_AR.UTF-8 \
+    sudo -u "$account" env -i HOME="$home" USER="$account" LANG=es_AR.UTF-8 \
         PATH="${1}/usr/local/bin:/usr/bin:/bin" XDG_RUNTIME_DIR="/run/user/$number" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$number/bus" WAYLAND_DISPLAY=wayland-0 \
         DISPLAY="${bridge:-}" XAUTHORITY="${cookie:-}" \
@@ -46,7 +50,7 @@ state() {
     owner=$(as "" 'gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetConnectionUnixProcessID org.gnome.Orca.KeyboardMonitor' | grep -oE '[0-9]+,' | tr -d ,)
     keyboard=$(ps -o args= -p "${owner:-0}" 2>/dev/null | cut -c1-60)
     active=$(as "" 'systemctl --user is-active blindtext.service')
-    echo "[$1] orca: $(pgrep -u "$account" -x orca | wc -l), blindtext: $active, program: $([ -e "/home/$account/.local/bin/blindtext" ] && echo installed || echo removed), keyboard: $keyboard"
+    echo "[$1] orca: $(pgrep -u "$account" -x orca | wc -l), blindtext: $active, program: $([ -e "$home/.local/bin/blindtext" ] && echo installed || echo removed), keyboard: $keyboard"
 }
 
 as "" 'setsid gnome-shell --headless --wayland --virtual-monitor 1280x720 >~/shell.log 2>&1 &'
@@ -66,14 +70,14 @@ as "" 'systemctl --user restart blindtext.service'; sleep 4
 state "only blindtext"
 
 echo "== an Orca that falls at once"
-mkdir "/home/$account/broken"; printf '#!/bin/sh\nexit 1\n' >"/home/$account/broken/orca"; chmod 755 "/home/$account/broken/orca"
-as "/home/$account/broken:" './desinstalar.sh'; refused=$?
+mkdir "$home/broken"; printf '#!/bin/sh\nexit 1\n' >"$home/broken/orca"; chmod 755 "$home/broken/orca"
+as "$home/broken:" './desinstalar.sh'; refused=$?
 echo "exit $refused"
 sleep 1; state "after refusing"
 # nobody else can read, so the reader stays with its keyboard
 case $keyboard in */blindtext*) kept_keyboard=1 ;; *) kept_keyboard=0 ;; esac
 if [ "$refused" -eq 0 ] || [ "$active" != active ] || [ "$kept_keyboard" -eq 0 ] ||
-    [ ! -e "/home/$account/.local/bin/blindtext" ]; then
+    [ ! -e "$home/.local/bin/blindtext" ]; then
     echo "the reader did not stay when Orca failed"; exit 1
 fi
 
@@ -83,5 +87,5 @@ as "" './desinstalar.sh'; removed=$?
 echo "exit $removed, $(($(date +%s) - start)) s"
 sleep 1; state "after uninstalling"
 as "" 'ls ~/.config/autostart ~/.config/systemd/user 2>/dev/null; gsettings get org.gnome.desktop.a11y.applications screen-reader-enabled'
-[ "$installed" -eq 0 ] && [ "$removed" -eq 0 ] && [ ! -e "/home/$account/.local/bin/blindtext" ] &&
+[ "$installed" -eq 0 ] && [ "$removed" -eq 0 ] && [ ! -e "$home/.local/bin/blindtext" ] &&
     [ "$(pgrep -u "$account" -x orca | wc -l)" -ge 1 ] && case $keyboard in *orca*) true ;; *) false ;; esac

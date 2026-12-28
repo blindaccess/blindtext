@@ -14,6 +14,8 @@ use super::relations::Destination;
 
 /// The wait for a question that does not fit among those in flight.
 const PAUSE_WITHOUT_ROOM: Duration = Duration::from_millis(20);
+/// Times that an application without an answer is asked again. After them the link has no name.
+const MAXIMUM_LATE: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Disambiguation {
@@ -58,6 +60,8 @@ pub(super) struct SelectionOfLink {
     request: RequestLink,
     notice: Option<Notice>,
     object_name: TextFixed<MAXIMUM_TEXT>,
+    /// Times that the application did not answer in time about the same notice.
+    late: u8,
     /// What was said last, with the mark of the link that was there.
     declared_value: Option<(Disambiguation, u64)>,
 }
@@ -68,8 +72,24 @@ impl SelectionOfLink {
             request: RequestLink::new_item(),
             notice: None,
             object_name: TextFixed::new_item(),
+            late: 0,
             declared_value: None,
         }
+    }
+
+    // Go on after a question of the way to the link that did not bring it. No other event would.
+    fn after_failure(&mut self, selection: Disambiguation, refusal: Option<&ErrorService>) {
+        let now = Instant::now();
+        self.object_name.clear();
+        self.notice = match refusal {
+            Some(refusal) => Notice::after_question(selection, Some(refusal), now),
+            None if self.request.is_final() => None,
+            None if self.late < MAXIMUM_LATE => {
+                self.late += 1;
+                Some(Notice::Waiting(selection, now))
+            }
+            None => Some(Notice::Resolved(selection)),
+        };
     }
 
     // When the reader has to wake up to ask again.
@@ -149,6 +169,7 @@ impl ReaderLoop {
         };
 
         // The same place may have another link by now, so what waits for the voice is asked again.
+        self.announcement.hyperlink.late = 0;
         self.ask_link(selection);
     }
 
@@ -238,10 +259,10 @@ impl ReaderLoop {
                         true
                     }
                     Ok(StateLink::InProgress) => false,
-                    Ok(StateLink::Unsuccessful) | Err(_) => {
+                    outcome => {
                         service.cancel_link(&mut hyperlink.request);
-                        hyperlink.notice = None;
-                        false
+                        hyperlink.after_failure(selection, outcome.as_ref().err());
+                        matches!(hyperlink.notice, Some(Notice::Resolved(_)))
                     }
                 }
             }
@@ -281,6 +302,16 @@ mod test_suite {
         link.notice = Notice::after_question(selection, None, now);
         assert_eq!(link.notice, Some(Notice::InProgress(selection)));
         assert_eq!(link.deadline(), None);
+        // an answer that does not come is asked again, and in the end the link is said without it
+        for late in 1..=MAXIMUM_LATE {
+            link.after_failure(selection, None);
+            assert!(link.deadline().is_some());
+            assert_eq!(link.late, late);
+        }
+        link.after_failure(selection, None);
+        assert_eq!(link.notice, Some(Notice::Resolved(selection)));
+        link.after_failure(selection, Some(&room));
+        assert!(link.deadline().is_some());
         let gone = ErrorService::Omitted;
         assert_eq!(Notice::after_question(selection, Some(&gone), now), None);
     }

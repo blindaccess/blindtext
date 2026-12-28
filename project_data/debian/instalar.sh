@@ -26,6 +26,7 @@ destination_autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/blindtext-aut
 state_orca="$HOME/.config/blindtext/orca-antes"
 state_toolkit="$HOME/.config/blindtext/toolkit-antes"
 . "$directory/orca-sesion.sh" || exit 2
+. "$directory/recorded-files.sh" || exit 2
 # shellcheck source=../plasma/plasma-session.sh
 . "$directory/plasma-session.sh" || exit 2
 . "$directory/package-platform.sh" || exit 2

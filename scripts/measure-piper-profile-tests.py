@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -280,6 +281,37 @@ class ProfileMeasurementTests(unittest.TestCase):
         self.assertIn("returned non-zero exit status", result.stderr)
         self.assertEqual({path: path.read_bytes() for path in installed_files}, original_files)
         self.assertFalse(list(account.rglob(".daniela-stage-*")))
+
+        # One file that cannot go back does not stop the others, and its only copy stays.
+        stuck = installed_voice / "es_AR-daniela-high.onnx.json"
+        failing = package / "benchmark/failing.py"
+        failing.write_text(f"""import pathlib, runpy, sys
+replace = pathlib.Path.replace
+def refuse(self, target):
+    if self.name == "old" and str(target) == {str(stuck)!r}:
+        raise OSError("stuck")
+    return replace(self, target)
+pathlib.Path.replace = refuse
+sys.argv = sys.argv[1:]
+sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent))
+runpy.run_path(sys.argv[0], run_name="__main__")
+""", encoding="utf-8")
+        # the measurement of the files of the package, with the preference that cannot be written
+        found = (account / "state").rglob("measurement.*/results/hardware_profile.toml")
+        profile = next(found, None)
+        command = [*activation_command[:3], str(failing), *activation_command[3:]]
+        command[command.index(str(installed_profile))] = str(profile)
+        failing_run = subprocess.run(
+            command, env=environment, capture_output=True, text=True, check=False)
+        self.assertEqual(failing_run.returncode, 1, failing_run.stderr)
+        self.assertIn("quedó en", failing_run.stderr)
+        [copy] = account.rglob(".daniela-stage-*/old")
+        self.assertIn(str(copy), failing_run.stderr)
+        self.assertEqual(copy.read_bytes(), original_files[stuck])
+        copy.replace(stuck)
+        shutil.rmtree(copy.parent)
+        failing.unlink()
+        self.assertEqual({path: path.read_bytes() for path in installed_files}, original_files)
 
         # A non-file destination must fail before any installed files are replaced.
         installed_profile.unlink()

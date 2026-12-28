@@ -11,6 +11,8 @@ pub enum VoiceLack<'a> {
     Language(&'a str),
     Damaged,
     Unsupported,
+    /// Its name does not fit in the preferences.
+    Name,
 }
 
 /// Said by a voice as soon as it is chosen.
@@ -65,6 +67,16 @@ pub fn incomplete(name: &str, lack: VoiceLack<'_>, language: SessionLanguage) ->
         }
         (SessionLanguage::Spanish, VoiceLack::Unsupported) => {
             format!("La voz {name} es de un tipo que el lector no conoce.")
+        }
+        (SessionLanguage::Spanish, VoiceLack::Name) => {
+            format!(
+                "El nombre del archivo de la voz {name} no sirve. Ponele uno de hasta 63 letras."
+            )
+        }
+        (SessionLanguage::English, VoiceLack::Name) => {
+            format!(
+                "The file name of the voice {name} cannot be used. Give it one of up to 63 letters."
+            )
         }
         (SessionLanguage::English, VoiceLack::File(file)) => {
             format!("The voice {name} lacks the file {file}.")

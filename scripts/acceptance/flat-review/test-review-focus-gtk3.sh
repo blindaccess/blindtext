@@ -95,6 +95,8 @@ export BLINDTEXT_REGISTRAR_DICHOS="$output/focus.speech"
 timeout -k 15s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/focus" \
     >"$output/focus.log" 2>&1
+# a reader that fails while it closes has said the same
+grep -Fxq 0 "$output/focus.estado"
 
 python3 - "$output" <<'PY'
 from pathlib import Path

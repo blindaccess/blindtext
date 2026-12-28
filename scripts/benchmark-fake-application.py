@@ -12,7 +12,7 @@ otra es la aplicación (un marco con botones, el caché `GetItems` y las interfa
 imprime `listo:` cuando todo está publicado. al recibir SIGUSR1 empieza a emitir, cada pausa más un
 jitter con semilla fija, `object:state-changed:focused` sobre el objeto siguiente, y cada emisión deja
 una línea `emitido: causa=N objeto=RUTA nanos=T` con la hora de `CLOCK_MONOTONIC` justo antes de
-mandar la señal. termina con `fin:` al emitir todos los eventos.
+mandar la señal. termina con `fin:` cuando se lo piden con SIGTERM o pasado un plazo del último.
 
 escenarios: `caliente` enfoca los botones que el caché ya trajo (el espejo los conoce: cero viajes);
 `frio` enfoca un botón distinto por evento que el caché no trae, así que blindtext hace su lote de
@@ -43,6 +43,7 @@ EVENTS_TABLE = {
         for value_type in ("Inserted", "Reordered", "Deleted")
     },
 }
+LAST_ANSWER_MS = 30_000
 ROLE_APPLICATION = 75
 ROLE_FRAME = 23
 ROLE_ANIMATION = 3
@@ -738,8 +739,9 @@ class ApplicationFalse:
             if self.call_arguments.scenario == "flujo-inverso":
                 GLib.timeout_add(1000, self.complete)
                 return GLib.SOURCE_REMOVE
-            # A final deadline so blindtext finishes speaking its last words before closing the bus.
-            GLib.timeout_add(self.call_arguments.pause_ms, self.complete)
+            # The reader still asks about the last object, whatever the pace was. The bench ends the
+            # application when the reader has ended, and this deadline is for whoever does not.
+            GLib.timeout_add(max(self.call_arguments.pause_ms, LAST_ANSWER_MS), self.complete)
         elif self.call_arguments.scenario == "flujo-inverso":
             GLib.timeout_add(13500 if self.dispatched == 1 else 1000, self.emit)
         elif self.call_arguments.scenario == "cancelacion-logica" and self.dispatched == 1:

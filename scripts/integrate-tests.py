@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 if not __debug__:
@@ -118,8 +119,10 @@ environment = dict(os.environ, PATH=str(binaries) + os.pathsep + os.environ['PAT
 
 
 # Integrates with packages that state this version.
-def integrate_packages(version):
-    cargo.write_text('#!/bin/sh\n[ "$1" != metadata ] || echo \'{"packages":[{"version":"%s"}]}\'\n' % version)
+def integrate_packages(version: str, meanwhile: str = '') -> subprocess.CompletedProcess:
+    cargo.write_text('#!/bin/sh\n' + meanwhile)
+    with cargo.open('a') as told:
+        told.write('[ "$1" != metadata ] || echo \'{"packages":[{"version":"%s"}]}\'\n' % version)
     cargo.chmod(0o755)
     return subprocess.run(['/bin/bash', SCRIPT, 'prueba normal (f09.035)'], cwd=agent,
                           text=True, capture_output=True, timeout=15, env=environment)
@@ -130,12 +133,36 @@ assert outcome.returncode == 1 and 'los paquetes dicen 1.1.35' in outcome.stdout
 assert git(main, 'rev-parse', 'HEAD') == base and not git(agent, 'tag', '--list', 'v1.01.36')
 print('versión distinta en los paquetes aprobado')
 git(agent, 'checkout', '-q', '--', 'VERSION')
-outcome = integrate_packages('1.1.36')
+
+
+# Somebody prepares a change at this moment, and it is neither tagged nor lost.
+def late_edit(moment: str, order: Callable) -> None:
+    before = git(agent, 'rev-parse', 'HEAD')
+    late.write_text(f'llegó durante {moment}\n')
+    result = order()
+    assert result.returncode == 1, (moment, result.stdout, result.stderr)
+    assert git(main, 'rev-parse', 'HEAD') == base and not git(agent, 'tag', '--list', 'v1.01.36')
+    git(agent, 'reset', '-q', '--hard', before)
+    print('cambio durante', moment, 'aprobado')
+
+
+late = ROOT / 'tarde'
+verify = agent / 'scripts/verify_project.sh'
+verify.write_text(
+    f'#!/bin/sh\n[ ! -f "{late}" ] || {{ cp "{late}" código.rs; git add código.rs; }}\n')
+git(agent, 'commit', '-qam', 'la verificación deja un cambio')
+late_edit('la verificación', lambda: integrate_packages('1.1.36'))
+late.unlink()
+# What comes after the verification stays in the index, out of the version.
+cargo_edit = 'printf "tarde\\n" >código.rs; git add código.rs\n'
+outcome = integrate_packages('1.1.36', cargo_edit)
 assert outcome.returncode == 0, (outcome.stdout, outcome.stderr)
 assert git(main, 'rev-parse', 'HEAD') == git(agent, 'rev-parse', 'v1.01.36^{commit}')
 assert not git(main, 'status', '--porcelain')
+assert git(agent, 'diff', '--cached', '--name-only', '-z').strip('\0') == 'código.rs'
+assert 'código.rs' not in git(agent, 'ls-tree', '-r', '-z', '--name-only', 'v1.01.36')
 print('camino normal aprobado')
 import shutil
 
 shutil.rmtree(ROOT)
-print('12 escenarios aprobados; repositorios aislados eliminados')
+print('13 escenarios aprobados; repositorios aislados eliminados')

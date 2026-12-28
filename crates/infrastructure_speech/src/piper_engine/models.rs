@@ -25,11 +25,25 @@ pub enum PartsModel {
     },
 }
 
+/// The card of a voice, which says how its phonemes become numbers.
+#[derive(Clone, Debug)]
+pub enum CardVoice {
+    Path(PathBuf),
+    /// Already read by whoever chose the language of the phonemes, which has to be of the same card.
+    Contents(Vec<u8>),
+}
+
+impl From<PathBuf> for CardVoice {
+    fn from(path: PathBuf) -> Self {
+        Self::Path(path)
+    }
+}
+
 /// Daniela's paths and the inference threads.
 #[derive(Clone, Debug)]
 pub struct ModelsDaniela {
     pub library: PathBuf,
-    pub json: PathBuf,
+    pub json: CardVoice,
     pub parts: PartsModel,
     /// Intra-operator threads for ONNX; zero uses [`HILOS_POR_OMISION`].
     pub threads: u8,

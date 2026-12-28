@@ -57,19 +57,5 @@ PY
 timeout -k 10s 115s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/edits" >"$output/edits.log" 2>&1
 grep -Fxq 0 "$output/edits.estado"
-python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
-from pathlib import Path
-from sys import argv
-
-said = [line.split("\t", 1)[1].lower() for line in Path(argv[1]).read_text().splitlines()]
-expected = (
-    ("sugerencia del itinerario", "sugerencia"),
-    ("agregado el tren expreso", "texto insertado"),
-    ("suprimido el viaje nocturno", "texto eliminado"),
-)
-remaining = iter(said)
-for name, role in expected:
-    assert any(name + ", " + role in phrase for phrase in remaining), (role, said)
-assert said[-1] == "lector cerrado.", said
-print("\n".join(said))
-PY
+cut -f2- "$BLINDTEXT_REGISTRAR_DICHOS"
+python3 -I "$code/scripts/acceptance/lib/judge.py" web-edit "$BLINDTEXT_REGISTRAR_DICHOS" "$output/edits"

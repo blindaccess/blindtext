@@ -13,6 +13,8 @@ TAB_KEYS = {"ffe3+74", "ffe3+ff09"}
 SWITCHED = ("Editor de prueba", "Calculadora de prueba")
 # The document of the Writer check, which has a blank paragraph and one of two lines.
 LONG_LINE = "La tarde larga " + "sigue despacio por el camino del río " * 4 + "hasta el final."
+# The voice of the check that lacks its language on purpose.
+HALF_VOICE = "A la voz Half le falta el idioma Nowhere de RHVoice."
 WRITER_PARAGRAPHS = ["El primer día.", "Horizonte claro.", "", LONG_LINE, "Última nota."]
 
 
@@ -64,7 +66,9 @@ def notification(session: Session) -> None:
     notices = [phrase for phrase in session.phrases if "Descarga terminada" in phrase.text]
     require(first and start <= first[0].at, "the reading did not begin")
     require(notices and "El archivo está listo" in notices[0].text, f"the notice: {notices}")
-    require(notices[0].at - shown < 4 * SECOND, "the notice came late")
+    delay = notices[0].at - shown
+    require(delay >= 0, "the notice was said before it was sent")
+    require(delay < 4 * SECOND, "the notice came late")
     require(any("El regreso tarda cuatro horas." in text for text in session.texts()), "the end")
     # the first line alone takes about eight seconds, and the notice comes at its beginning
     after = session.heard(notices[0].at, notices[0].at + 30 * SECOND)
@@ -109,10 +113,10 @@ def password_gtk(session: Session) -> None:
     refuse_secret(session.texts())
 
 
-# No phrase has the letters of the secret, together nor apart from other words.
+# No phrase has the letters of the secret, together nor apart, whatever is between them.
 def refuse_secret(said: list[str]) -> None:
     for text in said:
-        words = text.lower().replace(",", " ").split()
+        words = re.findall(r"[^\W_]+", text.lower())
         require(not {"ab", "abc", "bc"} & set(words), f"the secret was said: {text!r}")
         spelled = "".join(word for word in words if len(word) == 1)
         require("ab" not in spelled, f"the secret was spelled: {text!r}")
@@ -192,10 +196,14 @@ def orca_leaves(session: Session) -> None:
 # what the reader would have said, so the sound tells it.
 def orca_first(session: Session) -> None:
     start, _ = session.span("use-a")
-    beside = session.heard(start, start + 3 * SECOND)
+    left, _ = session.span("orca-left")
+    # the driver looks for the end of Orca twice in a second, so the reader may already have begun
+    beside = session.heard(start, left - SECOND)
     require(beside == 0, f"the reader sounded over Orca for {beside / SECOND:.2f} s")
     used = session.during("use-b")
     require("b" in used and any("Notas" in text for text in used), f"after Orca: {used}")
+    alone = session.heard(*session.span("use-b"))
+    require(alone > SECOND // 2, f"only {alone / SECOND:.2f} s were heard after Orca")
 
 
 # Each change of tab says the title of the tab that it goes to, while the bar keeps the focus.
@@ -251,14 +259,22 @@ def echo_of_each_press(session: Session) -> None:
     require(not silent, f"keys without echo: {silent}")
 
 
-# Only what happened after the keys counts: a menu that is silent has said nothing since then.
+# The keys with a second for them bring each one another program. In a burst only the last answer
+# has to come.
 def slow_menu(session: Session) -> None:
     keys = [step for step in session.steps if step.text.startswith("key-")]
     require(keys, "no key was pressed")
-    start = keys[0].at
-    said = [phrase for phrase in session.phrases if phrase.at >= start]
-    answered = [phrase.text for phrase in said if phrase.text != CLOSED]
-    require(len(answered) >= 4, f"the menu answered with {answered}")
+    answered, spaced = [], 0
+    for key, following in pairwise([*keys, None]):
+        end = following.at if following else sys.maxsize
+        said = [phrase.text for phrase in session.phrases if key.at <= phrase.at < end]
+        said = [text for text in said if text != CLOSED]
+        if end - key.at >= SECOND:
+            spaced += 1
+            answered += said[-1:]
+    changes = 1 + sum(before != after for before, after in pairwise(answered))
+    wanted = min(4, spaced)
+    require(answered and changes >= wanted, f"the menu answered to {spaced} keys with {answered}")
 
 
 # Each turn says its selection and then how much leaves it: with the letter d and without it.
@@ -314,7 +330,8 @@ def lock_keys(session: Session) -> None:
     require(session.during("close")[-1:] == [CLOSED], "the reader did not say that it closed")
 
 
-# Each press says another voice, or what one lacks, and the last one goes round to the first.
+# Each press says another voice, and only the one that is half there says its lack. The last press
+# goes round to the first one.
 def voice_key(session: Session) -> None:
     presses = [step.text for step in session.steps if step.text.startswith("press-")]
     require(presses, "no key was pressed")
@@ -324,14 +341,18 @@ def voice_key(session: Session) -> None:
         said = [text for text in session.answers(press) if about.match(text)]
         require(len(said) == 1, f"{press}: {session.answers(press)}")
         answers += said
-    require(len(set(answers)) >= len(answers) - 1, f"the voices do not go round: {answers}")
-    require("Voz eSpeak." in answers, f"eSpeak did not come back: {answers}")
+    *turn, again = answers
+    require(turn and again == turn[0], f"the last press is not the first voice: {answers}")
+    require(len(set(turn)) == len(turn), f"a voice came twice: {answers}")
+    lacks = [text for text in turn if "le falta" in text]
+    require(lacks == [HALF_VOICE], f"these voices are not whole: {lacks}")
+    require("Voz eSpeak." in turn, f"eSpeak did not come back: {answers}")
     require(session.during("close")[-1:] == [CLOSED], "the reader did not say that it closed")
 
 
 # The only voice of the folder lacks its language, and eSpeak goes on speaking.
 def voice_key_alone(session: Session) -> None:
-    lack = "A la voz Half le falta el idioma Nowhere de RHVoice."
+    lack = HALF_VOICE
     for press, answer in (("press-0", lack), ("press-1", "Voz eSpeak."), ("press-2", lack)):
         expect(session, press, answer)
     voice_key(session)

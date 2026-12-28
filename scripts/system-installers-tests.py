@@ -85,7 +85,7 @@ class UninstallerTests(ScriptTests):
         self.package = self.home / "package"
         self.package.mkdir()
         for name in ("desinstalar.sh", "orca-sesion.sh", "own-keyboard.sh", "cinnamon-menu.sh",
-                     "voices.sh", "login-voice.sh", "vscode-accessibility.py"):
+                     "recorded-files.sh", "voices.sh", "login-voice.sh", "vscode-accessibility.py"):
             shutil.copy(DEBIAN / name, self.package)
         shutil.copy(PLASMA, self.package)
         self.reader = self.home / ".local/bin/blindtext"
@@ -272,6 +272,33 @@ exec {shutil.which("rm")} "$@"''')
         self.program("kreadconfig6", 'cat "$HOME/plasma"')
         self.program("kwriteconfig6", '[ ! -e "$HOME/stuck" ] || exit 1\nfor value; do :; done\necho "$value" >"$HOME/plasma"')
 
+    # Without Plasma nothing was installed, and the files with those names are of the user.
+    def test_the_files_of_plasma_of_the_user_stay(self) -> None:
+        launcher = self.home / ".local/share/blindtext/plasma/orca"
+        drop_in = self.home / ".config/systemd/user/plasma-kaccess.service.d/blindtext.conf"
+        for path in (launcher, drop_in):
+            self.write(path, "mine")
+        self.uninstall("false", ["false"])
+        self.assertEqual({launcher.read_text(), drop_in.read_text()}, {"mine"})
+        # with Plasma they are not replaced, and the switch does not point to them
+        self.plasma("false")
+        for name in ("plasma-orca", "plasma-kaccess.conf"):
+            self.write(self.package / name, "new")
+        script = self.home / "plasma.sh"
+        self.write(script, f'''. "{self.package}/recorded-files.sh"
+. "{self.package}/plasma-session.sh"
+"$1"_plasma_switch "{self.package}"
+''')
+        self.run_script(script, "install", status=1)
+        self.assertEqual((self.home / "plasma").read_text(), "false")
+        launcher.unlink()
+        drop_in.unlink()
+        self.run_script(script, "install", status=0)
+        self.assertEqual({launcher.read_text(), drop_in.read_text()}, {"new"})
+        self.write(drop_in, "changed")
+        self.run_script(script, "remove", status=0)
+        self.assertEqual((launcher.exists(), drop_in.read_text()), (False, "changed"))
+
     # The switch that was on comes back on, although it was turned off meanwhile.
     def test_the_switch_of_plasma_comes_back(self):
         note = self.home / ".config/blindtext/plasma-before"
@@ -332,7 +359,8 @@ touch "$HOME/asked" """)
         self.assertFalse(access.exists())
         orders = (self.home / "sudo").read_text()
         self.assertIn("gpasswd -d ana blindtext", orders)
-        self.assertIn("rm -f -- /etc/udev/rules.d/90-blindtext-input.rules", orders)
+        # there is no rule in this computer, so there is nothing to remove
+        self.assertNotIn("rm ", orders)
 
     # The voice of the login screen goes away with the reader, or is left to try again.
     def test_the_voice_of_the_login_screen_goes_away(self) -> None:
@@ -421,7 +449,7 @@ if [ "$1" = install ]; then install_menu_extension '{source}'; else remove_menu_
 
     # A code that somebody has changed is not deleted, and a first copy that fails leaves nothing.
     def test_a_changed_extension_stays(self):
-        self.fail_program("install", 2)
+        self.fail_program("install", 1)
         self.run_script(self.script, "install", status=1)
         self.assertFalse(self.copied.exists())
         self.fail_program("install", 9)
@@ -434,7 +462,7 @@ if [ "$1" = install ]; then install_menu_extension '{source}'; else remove_menu_
     def test_a_copy_that_fails_leaves_the_extension(self):
         self.run_script(self.script, "install", status=0)
         self.write(self.copied / "extension.js", "old")
-        self.fail_program("install", 2)
+        self.fail_program("install", 1)
         self.run_script(self.script, "install", status=1)
         self.assertEqual((self.copied / "extension.js").read_text(), "old")
 
@@ -454,6 +482,32 @@ if [ "$1" = install ]; then install_menu_extension '{source}'; else remove_menu_
                 self.assertEqual(contents(self.copied), before)
         self.run_script(self.script, "install", status=0)
         self.assertEqual(set(contents(self.copied).values()), {b"newer"})
+
+    # What the user keeps beside the extension, with any name, is not a copy of the installer.
+    def test_the_copies_of_the_user_stay(self) -> None:
+        self.run_script(self.script, "install", status=0)
+        names = "metadata.json.old", "metadata.json.new", "extension.js.new"
+        own = {name: name.encode() for name in names}
+        for name in own:
+            self.write(self.copied / name, name)
+        for failure in (2, 9):
+            self.fail_program("mv", failure)
+            self.run_script(self.script, "install", status=0 if failure == 9 else 1)
+            self.assertLessEqual(own.items(), contents(self.copied).items())
+        self.run_script(self.script, "remove", status=0)
+        self.assertEqual(contents(self.copied), own)
+
+    # The file of before cannot go back, so its only copy stays and is told.
+    def test_a_copy_that_cannot_go_back_is_told(self) -> None:
+        self.run_script(self.script, "install", status=0)
+        before = (self.copied / "metadata.json").read_text()
+        self.program("mv", f"""count=$(($(cat "$HOME/count" 2>/dev/null || echo 0) + 1))
+echo "$count" > "$HOME/count"
+[ "$count" -eq 1 ] || exit 1
+exec {shutil.which("mv")} "$@\"""")
+        output = self.run_script(self.script, "install", status=1)
+        kept = Path(output.split("quedó en ")[1].split("\n")[0].rstrip("."))
+        self.assertEqual(kept.read_text(), before)
 
     # A copy made by hand, or one whose name or description the user has changed, is of the user.
     def test_an_extension_of_the_user_is_not_replaced(self):
@@ -510,7 +564,9 @@ echo "blindtext:x:9:$(paste -sd, "$HOME/members")" """)
   usermod) grep -qx ana "$HOME/members" || echo ana >>"$HOME/members" ;;
   gpasswd) grep -vx ana "$HOME/members" >"$HOME/rest"; mv "$HOME/rest" "$HOME/members" ;;
   udevadm) [ ! -e "$HOME/broken-udev" ] ;;
-  rm) rm -f "$HOME/rule" ;;
+  rm) for path; do :; done
+    case "$path" in */keyboard-rule) rm -f "$path" ;; *) rm -f "$HOME/rule" ;; esac ;;
+  sh) exec "$@" ;;
 esac""")
         for tool in ("paste", "grep", "cp", "mv", "rm", "cat", "mkdir", "dirname"):
             if not (self.programs / tool).exists():
@@ -518,6 +574,7 @@ esac""")
         self.script = self.home / "keyboard.sh"
         self.write(self.script, f""". '{DEBIAN / "own-keyboard.sh"}'
 keyboard_rule="$HOME/rule"
+keyboard_rule_note="$HOME/shared/keyboard-rule"
 case $1 in
   prepare) prepare_own_keyboard "$HOME/source" ;;
   undo) prepare_own_keyboard "$HOME/source" && undo_own_keyboard ;;
@@ -557,6 +614,30 @@ esac
         self.run_script(self.script, "remove", status=0)
         self.assertEqual(self.state(), ([], False))
         self.assertFalse(note.exists())
+
+    # The rule is of all the accounts: it goes away with the last one, whoever installed it. A
+    # rule that somebody has changed stays.
+    def test_the_last_account_removes_the_rule(self) -> None:
+        note = self.home / ".config/blindtext/keyboard-access"
+        for first, changed in (("ana", False), ("eva", False), ("eva", True)):
+            with self.subTest(first=first, changed=changed):
+                self.write(self.members, "")
+                self.run_script(self.script, "prepare", status=0)
+                other = note.read_text()
+                # the other account joins, and only finds the rule
+                self.write(self.members, "ana\neva\n")
+                self.write(note, other if first == "ana" else "member\n")
+                if changed:
+                    self.write(self.rule, "mine")
+                self.run_script(self.script, "remove", status=0)
+                self.assertEqual(self.state(), (["eva"], True))
+                # now the script is the one of the account that is left
+                self.write(self.members, "ana\n")
+                self.write(note, "member\n" if first == "ana" else other)
+                self.run_script(self.script, "remove", status=0)
+                self.assertEqual(self.state(), ([], changed))
+                self.rule.unlink(missing_ok=True)
+                (self.home / "shared/keyboard-rule").unlink(missing_ok=True)
 
     # An account that has the group as its own still needs the rule.
     def test_a_group_may_have_members_that_it_does_not_name(self):
@@ -601,6 +682,7 @@ class InstallerTests(ScriptTests):
             shutil.copy(path, self.package)
         shutil.copy(DEBIAN / "own-keyboard.sh", self.package)
         shutil.copy(DEBIAN / "cinnamon-menu.sh", self.package)
+        shutil.copy(DEBIAN / "recorded-files.sh", self.package)
         shutil.copy(DEBIAN / "voices.sh", self.package)
         shutil.copy(DEBIAN / "login-voice.sh", self.package)
         self.write(self.package / "90-blindtext-input.rules", "rule")
@@ -835,6 +917,32 @@ class PackageTests(ScriptTests):
                 self.list_voices()
         self.assertEqual(contents(self.output), before)
 
+    # A library that changes while the reader is built is not published.
+    def test_a_package_has_what_was_checked(self) -> None:
+        before = contents(self.output)
+        library = self.voices / VOICE_FILES[0]
+        # the output folder is made after the check and before the copy
+        self.program("mkdir", f"""case "$*" in *packages*) : >'{library}' ;; esac
+exec {shutil.which("mkdir")} "$@\"""")
+        self.assertIn("cambiaron", self.build(1))
+        self.assertEqual(contents(self.output), before)
+
+    # The same bytes behind a link, or with other permissions, are a change of somebody.
+    def test_links_and_permissions_are_changes_too(self) -> None:
+        self.build(0)
+        self.build(0)
+        folder = self.output / self.name
+        copy = self.home / "copy"
+        shutil.copy(folder / "LEEME.txt", copy)
+        (folder / "LEEME.txt").unlink()
+        (folder / "LEEME.txt").symlink_to(copy)
+        self.assertIn("tenía cambios", self.build(0))
+        self.assertTrue((self.output / f"{self.name}.changed.2/LEEME.txt").is_symlink())
+        (folder / "LEEME.txt").chmod(0o600)
+        self.assertIn("tenía cambios", self.build(0))
+        mode = (self.output / f"{self.name}.changed.3/LEEME.txt").stat().st_mode & 0o777
+        self.assertEqual(mode, 0o600)
+
     def test_a_package_takes_the_place_of_the_one_before(self):
         self.build(0)
         self.assertEqual((self.output / self.name / "blindtext").read_text(), "new")
@@ -990,6 +1098,14 @@ esac''')
         self.write(record, f"sum  {library}\n")
         self.run_script(self.package / "desinstalar.sh", status=0)
         self.assertTrue(library.exists())
+        # the bytes that stay are from now on of the package of the reader
+        line = subprocess.check_output(["sha256sum", library], text=True)
+        self.assertIn(line, record.read_text().splitlines(keepends=True))
+        # nobody knows whether the others need it, so it stays
+        self.program("grep", f"""[ "$1" != -qF ] || exit 2
+exec {shutil.which("grep")} "$@\"""")
+        self.run_script(self.package / "desinstalar.sh", status=1)
+        self.assertTrue(library.exists())
         record.unlink()
         self.run_script(self.package / "desinstalar.sh", status=0)
         self.assertFalse(library.exists())
@@ -1018,7 +1134,8 @@ class VoiceSupportTests(ScriptTests):
     # Run one of the functions with the package.
     def support(self, action: str, status: int = 0, **environment: str) -> None:
         script = self.home / "voices-test.sh"
-        self.write(script, f'. "{DEBIAN}/voices.sh"\n{action}_voice_support "{self.package}"\n')
+        self.write(script, f'. "{DEBIAN}/recorded-files.sh"\n. "{DEBIAN}/voices.sh"\n'
+                   f'{action}_voice_support "{self.package}"\n')
         self.run_script(script, status=status, **environment)
 
     # An update replaces everything, and nothing of the version before stays in the language.
@@ -1053,18 +1170,38 @@ class VoiceSupportTests(ScriptTests):
     # A note and a dictionary of the user are not replaced by an installation, nor removed after it.
     def test_an_installation_replaces_nothing_of_the_user(self) -> None:
         names = ("userdict/mine.txt", "language.info")
-        own = [self.folder / "LEEME.txt", *(self.language / name for name in names)]
-        for path in own:
-            self.write(path, "mine")
-        # nothing was installed, so there is nothing to remove
-        self.write(self.libraries / "libonnxruntime.so", "of Daniela")
+        own = [self.folder / "LEEME.txt", *(self.language / name for name in names),
+               self.libraries / "libRHVoice.so.5"]
+        # one with the same bytes, or a link to them, was there too
+        same = self.libraries / "libonnxruntime.so"
+        for text in ("mine", None):
+            for path in own:
+                [source] = self.package.rglob(path.name) if path.name != "mine.txt" else [None]
+                self.write(path, text or (source.read_text() if source else "mine"))
+            self.write(self.home / "elsewhere", (self.package / same.name).read_text())
+            same.unlink(missing_ok=True)
+            same.symlink_to(self.home / "elsewhere")
+            before = [path.read_text() for path in (*own, same)]
+            for action in ("remove", "install", "install", "remove", "remove"):
+                self.support(action)
+                self.assertEqual([path.read_text() for path in (*own, same)], before)
+                self.assertTrue(same.is_symlink())
+            self.assertEqual(set(contents(self.language)), set(names))
+            self.assertEqual(set(contents(self.libraries)), {"libRHVoice.so.5", same.name})
+
+    # A file that cannot be read now is left with its note, and the next removal ends.
+    def test_what_cannot_be_known_is_left_pending(self) -> None:
+        self.support("install")
+        record = self.home / ".config/blindtext/voice-files"
+        lines = record.read_text()
+        self.program("sha256sum", "exit 1")
+        self.support("remove", status=1)
+        self.assertEqual(record.read_text(), lines)
+        self.assertTrue((self.language / "language.info").exists())
+        (self.programs / "sha256sum").unlink()
+        (self.programs / "sha256sum").symlink_to(shutil.which("sha256sum"))
         self.support("remove")
-        self.assertEqual((self.libraries / "libonnxruntime.so").read_text(), "of Daniela")
-        for action in ("install", "install", "remove", "remove"):
-            self.support(action)
-            self.assertEqual([path.read_text() for path in own], ["mine"] * 3)
-        self.assertEqual(set(contents(self.language)), {"language.info", "userdict/mine.txt"})
-        self.assertFalse(self.libraries.exists())
+        self.assertFalse(record.exists() or self.language.exists() or self.libraries.exists())
 
     # An installation that is cut knows its files the next time, also if that one has others.
     def test_an_installation_that_is_cut_goes_on(self) -> None:
@@ -1185,6 +1322,27 @@ class ServiceScriptTests(ScriptTests):
         [copy] = binary.parent.glob("blindtext.old.*")
         self.assertEqual(copy.read_text(), "old")
         self.assertIn(str(copy), output)
+
+    # A removal that ends half way can be tried again, and what somebody has put there since stays.
+    def test_half_a_removal_can_be_finished(self) -> None:
+        binary, unit, command = self.prepare_update()
+        for stuck, gone in ((binary, unit), (unit, binary)):
+            for changed in (False, True):
+                self.run_script(*command, status=0)
+                self.program("rm", f"""for path; do
+  [ "$path" != '{stuck}' ] || [ -e "$HOME/free" ] || continue
+  case "$path" in -*) ;; *) {shutil.which("rm")} -f -- "$path" ;; esac
+done""")
+                (self.home / "free").unlink(missing_ok=True)
+                with self.subTest(stuck=stuck.name, changed=changed):
+                    self.run_script(command[0], "--desinstalar", status=1)
+                    self.assertEqual((stuck.exists(), gone.exists()), (True, False))
+                    self.write(self.home / "free", "")
+                    if changed:
+                        self.write(stuck, "mine")
+                    self.run_script(command[0], "--desinstalar", status=int(changed))
+                    self.assertEqual(stuck.exists(), changed)
+                stuck.unlink(missing_ok=True)
 
     # A signal while the files go back does not lose the copy of the other one.
     def test_a_signal_does_not_cut_the_way_back(self) -> None:
@@ -1310,8 +1468,31 @@ exec {shutil.which("cp")} "$@\"""")
         self.install("first")
         (self.system / "usr/local/libexec/blindtext-login/accounts").unlink()
         self.install("first", "1000")
-        self.assertEqual(set(self.disable("1000")), everything)
-        self.assertEqual(set(self.disable()), {"run/lock/blindtext-login.lock"})
+        # who leaves it by hand only takes away their own part
+        self.assertEqual(set(self.disable()), everything)
+        self.assertEqual(set(self.disable()), everything)
+        self.assertEqual(set(self.disable("1000")), {"run/lock/blindtext-login.lock"})
+        self.install("first", "1000")
+        self.assertEqual(set(self.disable("all")), {"run/lock/blindtext-login.lock"})
+
+    # An account that cannot be read now is still one that asked for it.
+    def test_accounts_that_cannot_be_read_are_not_lost(self) -> None:
+        self.install("first", "1000")
+        accounts = self.system / "usr/local/libexec/blindtext-login/accounts"
+        before = contents(self.system)
+        script = self.package / "install-login-reader.sh"
+        for program, action in (("cat", "enable"), ("cat", "disable"), ("grep", "disable")):
+            question = '"$*" = "-- ' + str(accounts) + '"' if program == "cat" else '"$1" = -vxF'
+            self.program(program, f"""[ ! {question} ] || exit 2
+exec {shutil.which(program)} "$@\"""")
+            options = ("disable", "1000")
+            if action == "enable":
+                options = ("enable", str(self.home / "reader"), "1001")
+            with self.subTest(program=program, action=action):
+                self.run_script(script, *options, status=1, DESTDIR=str(self.system))
+                self.assertEqual(contents(self.system), before)
+            (self.programs / program).unlink()
+            (self.programs / program).symlink_to(shutil.which(program))
 
     # A first installation that fails leaves nothing.
     def test_a_failed_installation_leaves_nothing(self):

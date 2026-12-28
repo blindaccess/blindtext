@@ -13,7 +13,7 @@ use ffi_espeak::{InitialVoice, PreparationEspeak, SettingEspeak};
 use infrastructure_speech::engine_reader::combine_engines;
 use infrastructure_speech::piper_engine::PolicyMemoryOrt;
 use infrastructure_speech::{
-    ConfigurationEspeak, EngineReader, Espeak, ModelsDaniela, PartsModel, Piper,
+    CardVoice, ConfigurationEspeak, EngineReader, Espeak, ModelsDaniela, PartsModel, Piper,
     can_shorten_daniela,
 };
 
@@ -101,7 +101,7 @@ fn mount_navigation(config: &ReaderConfig) -> Option<Piper> {
     let voice = PathBuf::from(config.navigation_voice.as_ref()?.as_text());
     let name = voice.file_name()?.to_str()?.to_owned();
     let models = ModelsDaniela {
-        json: voice.join(format!("{name}.onnx.json")),
+        json: voice.join(format!("{name}.onnx.json")).into(),
         parts: PartsModel::Split {
             encoder: voice.join(format!("transmision/{name}.encoder.onnx")),
             decoder: voice.join(format!("transmision/{name}.decoder.onnx")),
@@ -180,8 +180,7 @@ fn configuration_blocks(config: &ReaderConfig) -> ConfigurationEspeak {
 /// Daniela where her package leaves her, or in the folder of the user as Piper publishes her.
 fn find_daniela(config: &ReaderConfig) -> ModelsDaniela {
     let models = models_daniela(config);
-    let is_there = matches!(&models.parts, PartsModel::Split { encoder, .. } if encoder.is_file());
-    if is_there || config.voices.is_some() {
+    if is_whole(&models) || config.voices.is_some() {
         return models;
     }
     let shelf = voices::shelf();
@@ -191,6 +190,15 @@ fn find_daniela(config: &ReaderConfig) -> ModelsDaniela {
     voice
         .and_then(|source| models_installed(config, source))
         .map_or(models, |(models, _)| models)
+}
+
+// A file that somebody left alone does not hide another copy of the voice.
+fn is_whole(models: &ModelsDaniela) -> bool {
+    let has_card = matches!(&models.json, CardVoice::Path(card) if card.is_file());
+    let PartsModel::Split { encoder, decoder } = &models.parts else {
+        return false;
+    };
+    has_card && encoder.is_file() && decoder.is_file()
 }
 
 /// The ONNX library and the voice that the configuration requests.
@@ -206,7 +214,7 @@ fn models_daniela(config: &ReaderConfig) -> ModelsDaniela {
     let (speed, duration) = pace_daniela(config);
     ModelsDaniela {
         library,
-        json: voice.join("es_AR-daniela-high.onnx.json"),
+        json: voice.join("es_AR-daniela-high.onnx.json").into(),
         parts: PartsModel::Split {
             encoder: voice.join("transmision/es_AR-daniela-high.encoder.onnx"),
             decoder: voice.join("transmision/es_AR-daniela-high.decoder.onnx"),
@@ -247,8 +255,9 @@ fn speed_espeak(speed: DanielaSpeed) -> i32 {
 #[cfg(test)]
 mod tests_threshold {
     use super::{
-        DanielaDuration, DanielaSpeed, InitialVoice, ReaderConfig, ReaderVoice, SessionLanguage,
-        SpeechRate, initial_voice, pace_daniela, speed_espeak,
+        CardVoice, DanielaDuration, DanielaSpeed, InitialVoice, PartsModel, ReaderConfig,
+        ReaderVoice, SessionLanguage, SpeechRate, initial_voice, is_whole, models_daniela,
+        pace_daniela, speed_espeak,
     };
 
     #[test]
@@ -289,6 +298,24 @@ mod tests_threshold {
         assert_eq!(pace_daniela(&config), own);
         let usual = (DanielaSpeed::default(), DanielaDuration::default());
         assert_eq!(pace_daniela(&ReaderConfig::default()), usual);
+    }
+
+    // Only the three files together are a voice.
+    #[test]
+    fn a_file_alone_is_not_a_voice() {
+        let folder = tempfile::tempdir().unwrap();
+        let [card, encoder, decoder] =
+            ["card", "encoder", "decoder"].map(|it| folder.path().join(it));
+        let mut models = models_daniela(&ReaderConfig::default());
+        models.json = CardVoice::Path(card.clone());
+        models.parts = PartsModel::Split {
+            encoder: encoder.clone(),
+            decoder: decoder.clone(),
+        };
+        for (file, whole) in [(encoder, false), (decoder, false), (card, true)] {
+            std::fs::write(file, "x").unwrap();
+            assert_eq!(is_whole(&models), whole);
+        }
     }
 
     #[test]

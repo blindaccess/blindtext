@@ -49,11 +49,17 @@ administrator() {
 # installer of the package uses the same places.
 installed_files="${XDG_STATE_HOME:-$HOME/.local/state}/blindtext/service-files"
 
-# Tell whether the record is of both files, and both are as it says. A sum that cannot be read is not one.
+# Tell whether the record is of both files, and the ones that are there are as it says. A removal that did not
+# end may have left only one. A sum that cannot be read is not one.
 are_ours() {
   recorded=$(sed 's/^[0-9a-f]\{64\} [ *]//' "$installed_files" 2>/dev/null) || return 1
   [ "$recorded" = "$destination_binary
-$destination_unit" ] && sha256sum --check --strict --status -- "$installed_files" 2>/dev/null
+$destination_unit" ] || return 1
+  for file_item in "$destination_binary" "$destination_unit"; do
+    if [ -e "$file_item" ] || [ -L "$file_item" ]; then
+      grep -F -- " $file_item" "$installed_files" | sha256sum --check --strict --status - 2>/dev/null || return 1
+    fi
+  done
 }
 
 if [ "$uninstall" -eq 1 ]; then

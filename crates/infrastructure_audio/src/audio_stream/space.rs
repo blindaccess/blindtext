@@ -122,11 +122,20 @@ impl<const N: usize> ProcessorAudio<N> {
     /// what the callback does: fills the output and, if the producer was waiting for space, wakes
     /// it.
     pub fn process_and_notify(&mut self, output_result: &mut [f32]) -> SummaryAudio {
+        self.process_and(output_result, Thread::unpark)
+    }
+
+    /// the same, with what to do to the waiting thread.
+    fn process_and(
+        &mut self,
+        output_result: &mut [f32],
+        notify: impl FnOnce(&Thread),
+    ) -> SummaryAudio {
         let summary = self.execute_processing(output_result);
         if self.control.0.space.record()
             && let Some(threadlet) = &self.wake
         {
-            threadlet.unpark();
+            notify(threadlet);
         }
         summary
     }

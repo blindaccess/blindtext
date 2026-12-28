@@ -188,8 +188,13 @@ def stop_voice(fifo):
     helper = Path(__file__).with_name("freeze.py")
     subprocess.Popen(["sudo", "-n", "/usr/bin/python3", "-I", str(helper), threads[0].name, "60"],
                      stdout=log.open("a"), stderr=subprocess.STDOUT)
-    driver.wait_until_ready(700)
-    note("voice stopped")
+    for _ in range(100):
+        driver.wait_until_ready(100)
+        if "stopped\n" in log.read_text():
+            break
+    else:
+        raise SystemExit("the thread of the voice was not stopped")
+    note("without voice")
     driver.with_reader(fifo, driver.TABULATOR)
     for _ in range(50):
         driver.wait_until_ready(1000)
@@ -197,6 +202,7 @@ def stop_voice(fifo):
             return
     note("the reader never ended")
     os.kill(reader, signal.SIGKILL)
+    raise SystemExit("the reader did not notice that it has no voice")
 
 
 # Let Orca come and go, and use the reader when nobody else speaks.
@@ -216,6 +222,7 @@ def follow_first_orca(fifo):
     use(fifo, "a")
     while "Orca1.Service left" not in log.read_text():
         driver.wait_until_ready(500)
+    note("orca left")
     driver.wait_until_ready(1500)
     note("the reader is used alone")
     use(fifo, "b")
@@ -243,7 +250,13 @@ cat "$LOST_LOG"
 tail -n 5 "$lab/live.interno"
 # The reader without a voice ends by itself, and leaves nothing to judge.
 case $LOST_PART in
-    voice) [ ! -s "$BLINDTEXT_REGISTRAR_DICHOS" ] || cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"; exit ;;
+    voice)
+        [ ! -s "$BLINDTEXT_REGISTRAR_DICHOS" ] || cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS"
+        # by itself, after the voice was stopped, and with an error for the service to start it again
+        awk '/without voice$/ { stopped = 1 } /reader ended with [1-9]/ && stopped { ended = 1 }
+            /never ended/ { ended = 0; exit } END { exit !ended }' "$LOST_LOG"
+        exit
+        ;;
     bus) judged=lost-bus ;;
     orca) judged=orca-leaves ;;
     first) judged=orca-first ;;

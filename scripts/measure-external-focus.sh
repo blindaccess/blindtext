@@ -49,6 +49,7 @@
 set -u
 
 directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
+. "$directory_script/lib/session_processes.sh" || exit 2
 subject=
 output_result=
 scenario=foco
@@ -361,9 +362,9 @@ esac
 # shellcheck disable=SC2086 # the application's environment is split by words on purpose
 if [ -n "$application_command" ]; then
   # the application output goes to PREFIJO.app, with its exit code at the end.
-  setsid sh -c 'timeout "$1" sh -c "$2"; status=$?; echo "salida: $status"; exit "$status"' sh "$seconds" "$application_command" >"$output_result.app" 2>&1 &
+  setsid sh -c 'timeout -k 5 "$1" sh -c "$2"; status=$?; echo "salida: $status"; exit "$status"' sh "$seconds" "$application_command" >"$output_result.app" 2>&1 &
 else
-  env $environment_app setsid timeout "$seconds" python3 "$directory_script/test-application-gtk.py" 4 "$seconds" >"$XDG_RUNTIME_DIR/gtk4.log" 2>&1 &
+  env $environment_app setsid timeout -k 5 "$seconds" python3 "$directory_script/test-application-gtk.py" 4 "$seconds" >"$XDG_RUNTIME_DIR/gtk4.log" 2>&1 &
 fi
 application_layer=$!
 groups="$groups $application_layer"
@@ -373,6 +374,7 @@ record_reader_resources begin >>"$notes"
 sleep 2
 kill -USR1 "$keyboard" 2>/dev/null
 # the virtual keyboard driver sends the scenario's keys through the fifo.
+driver=
 if [ "$scenario" != foco ]; then
   interval_conduction=
   case "$scenario" in
@@ -384,7 +386,8 @@ if [ "$scenario" != foco ]; then
   # shellcheck disable=SC2086 # the typing interval is split by words on purpose
   setsid python3 "$directory_script/drive-keys.py" "$fifo_keyboard" "$mode_conduction" \
     --teclas "$events" $interval_conduction >"$XDG_RUNTIME_DIR/conductor.log" 2>&1 &
-  groups="$groups $!"
+  driver=$!
+  groups="$groups $driver"
 fi
 
 # the effective quantum and the audio nodes, with the series running.
@@ -418,6 +421,15 @@ if [ -n "$cpu_ticks" ] && [ -n "$ticks_start" ]; then
   echo "cpu_lector: ticks=$((cpu_ticks - ticks_start)) segundos=$(LC_ALL=C awk -v i="$start_series" 'NR == 1 { printf "%.1f", $1 - i }' /proc/uptime) clk_tck=$(getconf CLK_TCK)" >>"$notes"
 fi
 current_status=0
+# Every key that was asked for has been sent. The window is changed with keys that are not orders.
+if [ -n "$driver" ]; then
+  wait_child "$driver" 50 "el conductor de teclas" ||
+    { echo "error: falló el conductor de teclas" >&2; cat "$XDG_RUNTIME_DIR/conductor.log" >&2; current_status=1; }
+  sent_pattern='^orden '
+  [ "$scenario" != eco ] || sent_pattern='^tecla .*simbolo=\(9[7-9]\|1[01][0-9]\|12[0-2]\)$'
+  sent=$(grep -c "$sent_pattern" "$output_result.teclas")
+  [ "$sent" -ge "$events" ] || { echo "error: se mandaron $sent teclas de $events" >&2; current_status=1; }
+fi
 if [ "$subject" = blindtext ]; then
   # The exit shortcut is left out of the scenario keys. A normal shutdown dumps marks.
   printf '%s\n' 'escenario: fin' >>"$output_result.teclas"
@@ -427,10 +439,9 @@ if [ "$subject" = blindtext ]; then
       kill -0 "$screen_reader" 2>/dev/null || break
       sleep 0.5
     done
-    kill -TERM "$screen_reader" 2>/dev/null
   fi
-  wait "$screen_reader"
-  current_status=$?
+  close_child "$screen_reader" 100 "el lector" || current_status=1
+  [ "$child_status" -eq 0 ] || [ "$current_status" -ne 0 ] || current_status=$child_status
 fi
 if [ "$subject" = orca ]; then
   kill -0 "$screen_reader" 2>/dev/null || { echo "error: orca terminó antes que el escenario" >&2; current_status=1; }
@@ -461,11 +472,7 @@ for registration in gnome-shell gtk4 wireplumber grabador.err observador.err; do
 done
 # orderly shutdown of the two observers so they write their summary.
 for watcher in "$recorder" "$observer"; do
-  kill -TERM "$watcher" 2>/dev/null
-  (sleep 10; kill -KILL "$watcher" 2>/dev/null) &
-  limiter=$!
-  wait "$watcher" || { echo "error: un observador de la serie falló al cerrar" >&2; current_status=1; }
-  kill "$limiter" 2>/dev/null
+  end_child "$watcher" 100 || { echo "error: un observador de la serie falló al cerrar" >&2; current_status=1; }
 done
 # The application ends by its own time limit, or well.
 case "$application_status" in

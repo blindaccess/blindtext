@@ -11,6 +11,8 @@ struct Part {
     object: u64,
     start: usize,
     end: usize,
+    /// Its characters. An application may count some of them as two places.
+    characters: usize,
 }
 
 /// The stretches of a selection that goes through several objects.
@@ -29,6 +31,7 @@ impl SelectedParts {
             object: 0,
             start: 0,
             end: 0,
+            characters: 0,
         };
         Self {
             parts: [empty; MAXIMUM_PARTS],
@@ -54,8 +57,8 @@ impl SelectedParts {
         self.complete
     }
 
-    /// Adds a stretch, which may continue another one of the same object.
-    pub fn add(&mut self, object: u64, range: RangeText) {
+    /// Adds a stretch of so many characters, which may continue another one of the same object.
+    pub fn add(&mut self, object: u64, range: RangeText, characters: usize) {
         if range.is_empty_value() {
             return;
         }
@@ -65,8 +68,14 @@ impl SelectedParts {
             .find(|part| part.object == object && part.end == start);
         if let Some(part) = continued {
             part.end = end;
+            part.characters += characters;
         } else if let Some(free) = self.parts.get_mut(self.count) {
-            *free = Part { object, start, end };
+            *free = Part {
+                object,
+                start,
+                end,
+                characters,
+            };
             self.count += 1;
         } else {
             self.complete = false;
@@ -86,7 +95,7 @@ impl SelectedParts {
     pub fn total(&self) -> usize {
         self.parts[..self.count]
             .iter()
-            .map(|part| part.end - part.start)
+            .map(|part| part.characters)
             .sum()
     }
 }
@@ -109,11 +118,11 @@ mod test_suite {
     #[test]
     fn joins_the_stretches_that_continue() {
         let mut parts = SelectedParts::new_item();
-        parts.add(1, range(0, 1));
-        parts.add(7, range(3, 5));
-        parts.add(1, range(1, 2));
-        parts.add(9, range(4, 4));
-        assert_eq!((parts.count, parts.total()), (2, 4));
+        parts.add(1, range(0, 1), 1);
+        parts.add(7, range(3, 5), 1);
+        parts.add(1, range(1, 2), 1);
+        parts.add(9, range(4, 4), 0);
+        assert_eq!((parts.count, parts.total()), (2, 3));
         assert!(parts.has(1, 1) && parts.has(7, 4));
         assert!(!parts.has(1, 2) && !parts.has(7, 2) && !parts.has(9, 4));
         parts.clear();
@@ -125,10 +134,10 @@ mod test_suite {
     fn notes_when_it_does_not_fit() {
         let mut parts = SelectedParts::new_item();
         for object in 0..MAXIMUM_PARTS as u64 {
-            parts.add(object, range(0, 1));
+            parts.add(object, range(0, 1), 1);
         }
         assert!(parts.is_complete());
-        parts.add(u64::MAX, range(0, 1));
+        parts.add(u64::MAX, range(0, 1), 1);
         assert!(!parts.is_complete());
         assert_eq!(parts.total(), MAXIMUM_PARTS);
     }

@@ -11,7 +11,11 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
+from importlib.util import find_spec
 from pathlib import Path
+from types import MappingProxyType
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
@@ -70,6 +74,32 @@ class AnswerTests(unittest.TestCase):
         self.assertIn("n=1 p50_ms=20.00", text)
 
 
+    # A letter that sounds after the next key is not the answer of the one before it.
+    @unittest.skipUnless(find_spec("numpy"), "the correlation needs numpy")
+    def test_an_echo_answers_before_the_next_key(self) -> None:
+        import correlation
+        import numpy
+
+        noise = numpy.random.default_rng(7).uniform(-1, 1, 48 * 200).astype(numpy.float32)
+
+        def template(*arguments: object) -> object:
+            return noise[:48 * int(arguments[3])]
+
+        keys = [{"n": n, "ns": n * 83 * MS, "simbolo": 97} for n in range(3)]
+        measure = load("analyze-external-measurement.py")["measure_correlation"]
+        for scenario, first, found in (
+                ("eco", 90, None), ("eco", 20, 20), ("flecha", 90, None), ("flecha", 20, 20)):
+            sound = numpy.zeros(48 * 2000, dtype=numpy.float32)
+            sound[48 * first:48 * (first + 200)] = noise
+            setting = {"voz": "es-419", "plantilla_ms": 45}
+            with self.subTest(scenario=scenario, first=first), \
+                    patch.object(correlation, "synthesize", template), \
+                    patch.object(correlation, "read_raw", lambda *_, sound=sound: sound), \
+                    patch.object(correlation, "time_start", lambda *_: 0):
+                [(_, start, _)] = measure(keys[:1], "", scenario, setting, keys)
+                self.assertEqual(start, None if found is None else found * MS)
+
+
 class CutTests(unittest.TestCase):
     # A recording with a sound that starts at each of these times and lasts these milliseconds.
     def recording(self, folder, sounds):
@@ -115,6 +145,8 @@ class SeriesTests(unittest.TestCase):
 
 
 class GateTests(unittest.TestCase):
+    COUNTERS = MappingProxyType({"n": 24, "sin_audio": 0, "descartados": 0})
+
     # Write the analysis of each scenario and give whether the gate passes.
     def passes(self, analyses):
         with tempfile.TemporaryDirectory() as folder:
@@ -124,8 +156,8 @@ class GateTests(unittest.TestCase):
 
     def analysis(self, scenario, **figures):
         return {"escenario": scenario, "sujetos": {
-            "blindtext": {"n": 10, "p50_ms": 5.0, "p95_ms": 8.0} | figures,
-            "orca": {"n": 10, "p50_ms": 50.0, "p95_ms": 80.0}}}
+            "blindtext": dict(self.COUNTERS) | {"p50_ms": 5.0, "p95_ms": 8.0} | figures,
+            "orca": dict(self.COUNTERS) | {"p50_ms": 50.0, "p95_ms": 80.0}}}
 
     def test_each_scenario_needs_its_own_figures(self):
         names = ("corte", "eco", "flecha")
@@ -136,6 +168,24 @@ class GateTests(unittest.TestCase):
             with self.subTest(wrong=wrong):
                 analyses = {name: self.analysis(name) for name in names}
                 self.assertFalse(self.passes(analyses | {"eco": self.analysis("eco", **wrong)}))
+
+    # A few quick answers do not win a series whose other keys had none, and that is told.
+    def test_the_keys_without_an_answer_are_told(self) -> None:
+        gate = load("gate-milestone1.py")
+        for counters, passes in (((24, 0, 0), True), ((23, 1, 0), True), ((1, 23, 0), False),
+                                 ((20, 0, 4), True), ((2, 0, 22), False), ((2, None, 0), False)):
+            figures = dict(zip(("n", "sin_audio", "descartados"), counters))
+            with self.subTest(figures=figures), tempfile.TemporaryDirectory() as folder:
+                for name in gate["SCENARIOS"]:
+                    text = json.dumps(self.analysis(name, **(figures if name == "eco" else {})))
+                    (Path(folder) / f"{name}.json").write_text(text)
+                outcome = gate["evaluate"](Path(folder))
+                self.assertEqual(outcome["pasa"], passes)
+                if None not in counters:
+                    told = outcome["escenarios"]["eco"]["blindtext"]
+                    self.assertEqual(told["sin_audio"], counters[1])
+                    _, text = printed(gate["spoken_text"], outcome)
+                    self.assertEqual("faltan respuestas" in text, not passes)
 
 
 class RecorderTests(unittest.TestCase):
@@ -183,17 +233,46 @@ class RecorderTests(unittest.TestCase):
 
 
 class ComparisonTests(unittest.TestCase):
+    def command(self, folder: Path, clock_ns: int) -> list[str]:
+        return [sys.executable, str(SCRIPTS / "compare-steps.py"),
+                "--orca-debug", str(folder / "orca"),
+                "--pasos-orca", str(folder / "steps"), "--reloj-ns", str(clock_ns),
+                "--dichos", str(folder / "said"), "--pasos", str(folder / "steps"),
+                "--salida", str(folder / "report")]
+
+    # The same phrase answers two keys, one of them already in the next day.
+    def test_a_phrase_belongs_to_the_step_of_its_time(self) -> None:
+        midnight = int(datetime(2026, 3, 4).timestamp()) * 1_000_000_000
+        answer = "Lista, elemento seleccionado"
+        steps = {"ir-a-lista": 5000 * MS, "donde-estoy-lista": 9000 * MS}
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "steps").write_text(
+                "".join(f"{time} {name}\n" for name, time in steps.items()))
+            (folder / "orca").write_text(
+                "23:59:58 - SPEECH OUTPUT: 'antes'{}\n"
+                "23:59:59.200000 - SPEECH OUTPUT: 'Lista, elemento seleccionado'{}\n"
+                "00:00:03.300000 - SPEECH OUTPUT: 'Lista, elemento seleccionado'{}\n")
+            (folder / "said.times").write_text(
+                "".join(f"{time + 100 * MS}\t{answer}\n" for time in steps.values()))
+            subprocess.run(self.command(folder, midnight - 6000 * MS), check=True)
+            report = (folder / "report").read_text()
+        said = "  - Lista, elemento seleccionado\n"
+        for name in steps:
+            self.assertIn(f"## {name}\n\norca:\n{said}\nblindtext:\n{said}", report)
+        self.assertIn("## antes del recorrido\n\norca:\n  - antes\n", report)
+
     # A reader that said nothing is a result. One without a journal is a run that did not end.
     def test_a_missing_journal_is_not_silence(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
             (folder / "orca").write_text("10:00:00.1 - SPEECH OUTPUT: 'uno'{}\n")
-            command = [sys.executable, str(SCRIPTS / "compare-steps.py"), "--orca-debug", str(folder / "orca"),
-                       "--dichos", str(folder / "said"), "--salida", str(folder / "report")]
+            (folder / "steps").write_text("1000 ir-a-lista\n")
+            command = self.command(folder, 0)
             missing = subprocess.run(command, capture_output=True, text=True, check=False)
             self.assertEqual((missing.returncode, (folder / "report").exists()), (1, False))
             self.assertIn("said", missing.stderr)
-            (folder / "said").write_text("")
+            (folder / "said.times").write_text("")
             subprocess.run(command, check=True)
             self.assertIn("blindtext:\n  (nada)", (folder / "report").read_text())
 

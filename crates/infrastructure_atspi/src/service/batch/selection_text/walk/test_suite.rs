@@ -49,6 +49,40 @@ fn an_emoji_may_count_as_two() {
     assert_eq!(out.as_str(), "😀a");
 }
 
+// Taking a crab out of a selection is one character less, although its application counts two.
+#[test]
+fn a_wide_character_leaves_as_one() {
+    let mut walk = Walk::new_item();
+    // the text of the focus, whose mark is a link with one letter
+    let mut select = |end, text: &str| {
+        let mut out = TextFixed::<64>::new_item();
+        walk.begin("/text", range((0, end)));
+        walk.need(&mut out);
+        walk.take_text(text, &mut out);
+        assert_eq!(walk.need(&mut out), Need::Object(0));
+        let link = Selected {
+            path: "/link",
+            range: range((0, 1)),
+            is_block: false,
+            role: None,
+        };
+        walk.enter(&link, &mut out);
+        walk.need(&mut out);
+        walk.take_text("x", &mut out);
+        if let Need::Text(_) = walk.need(&mut out) {
+            walk.take_text(text.trim_start_matches(MARK), &mut out);
+        }
+        assert_eq!(walk.need(&mut out), Need::Nothing);
+        let difference = walk.difference();
+        walk.remember();
+        difference
+    };
+    let characters = |added, withdrawn| SelectionDifference::Characters { added, withdrawn };
+    assert_eq!(select(4, "\u{fffc}a🦀"), characters(3, 0));
+    assert_eq!(select(2, "\u{fffc}a"), characters(0, 1));
+    assert_eq!(select(4, "\u{fffc}a🦀"), characters(1, 0));
+}
+
 fn find<'a>(root: &'a Node, path: &str) -> Option<&'a Node> {
     if root.path == path {
         return Some(root);

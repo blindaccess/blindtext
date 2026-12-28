@@ -152,7 +152,7 @@ python3 "$directory_script/link-null-stream.py" "$screen_reader" >>"$notes" 2>&1
 }
 
 kill -USR1 "$false_flag"
-# the fake app ends after emitting everything; hablar-foco, after saying the last focus.
+# hablar-foco ends after saying the last focus.
 anticipated=0
 upper_bound=$(( (events * (pause_ms + jitter_ms)) / 100 + 300 ))
 while kill -0 "$screen_reader" 2>/dev/null; do
@@ -163,10 +163,10 @@ while kill -0 "$screen_reader" 2>/dev/null; do
 done
 wait "$screen_reader"
 current_status=$?
-# The application waits one more pause after its last event before it ends.
+# The application goes on answering until the reader has ended.
+kill -TERM "$false_flag" 2>/dev/null
 anticipated=0
-upper_bound=$((pause_ms / 100 + 100))
-while kill -0 "$false_flag" 2>/dev/null && [ "$anticipated" -lt "$upper_bound" ]; do
+while kill -0 "$false_flag" 2>/dev/null && [ "$anticipated" -lt 100 ]; do
   sleep 0.1
   anticipated=$((anticipated + 1))
 done
@@ -177,7 +177,9 @@ else
   wait "$false_flag" || { echo "error: la aplicación falsa falló" >&2; current_status=1; }
 fi
 focuses=$(sed -n 's/^hablar_foco_fin:.* focos=\([0-9][0-9]*\).*/\1/p' "$output_result" | tail -1)
-[ "${focuses:-0}" -ge "$events" ] || {
+# A focus that another one replaced before it was read is counted apart.
+replaced=$(sed -n 's/^hablar_foco_fin:.* reemplazados=\([0-9][0-9]*\).*/\1/p' "$output_result" | tail -1)
+[ "$((${focuses:-0} + ${replaced:-0}))" -ge "$events" ] || {
   echo "error: hablar-foco informó ${focuses:-0} focos y hacían falta $events" >&2
   current_status=1
 }

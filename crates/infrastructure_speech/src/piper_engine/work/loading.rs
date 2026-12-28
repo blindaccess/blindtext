@@ -4,7 +4,7 @@ use ffi_onnxruntime::{ModelOrtMapped, PolicyMemoryOrt, RuntimeOnnx};
 
 use super::{ErrorPiperEngine, ModelsDaniela};
 use crate::piper::{MAX_BYTES_JSON, split_voice};
-use crate::piper_engine::PartsModel;
+use crate::piper_engine::{CardVoice, PartsModel};
 
 /// More than ten times the longest model.
 const LONGEST_MODEL: u64 = 1 << 31;
@@ -19,13 +19,14 @@ impl ModelLoaded {
     fn open_resource(
         file_path: &std::path::Path,
         policy: PolicyMemoryOrt,
+        longest: u64,
     ) -> Result<Self, ErrorPiperEngine> {
         if policy == PolicyMemoryOrt::Normal {
-            return ffi_linux::read_regular(file_path, LONGEST_MODEL)
+            return ffi_linux::read_regular(file_path, longest)
                 .map(Self::Normal)
                 .map_err(|_| ErrorPiperEngine::Model);
         }
-        ModelOrtMapped::from_file(file_path, policy)
+        ModelOrtMapped::from_file_with_limit(file_path, policy, longest)
             .map(Self::Mapped)
             .map_err(ErrorPiperEngine::Mapping)
     }
@@ -55,8 +56,11 @@ pub(super) fn load_data(
     models: &ModelsDaniela,
     policy: PolicyMemoryOrt,
 ) -> Result<Load, ErrorPiperEngine> {
-    let json = ffi_linux::read_regular(&models.json, MAX_BYTES_JSON as u64)
-        .map_err(|_| ErrorPiperEngine::Model)?;
+    let json = match &models.json {
+        CardVoice::Contents(card) => card.clone(),
+        CardVoice::Path(path) => ffi_linux::read_regular(path, MAX_BYTES_JSON as u64)
+            .map_err(|_| ErrorPiperEngine::Model)?,
+    };
     let (encoder, decoder) = open_parts(&models.parts, policy)?;
     let runtime =
         ffi_onnxruntime::RuntimeOnnx::load_data(&models.library).map_err(ErrorPiperEngine::Onnx)?;
@@ -70,8 +74,8 @@ fn open_parts(
 ) -> Result<(ModelLoaded, ModelLoaded), ErrorPiperEngine> {
     match parts {
         PartsModel::Split { encoder, decoder } => Ok((
-            ModelLoaded::open_resource(encoder, policy)?,
-            ModelLoaded::open_resource(decoder, policy)?,
+            ModelLoaded::open_resource(encoder, policy, LONGEST_MODEL)?,
+            ModelLoaded::open_resource(decoder, policy, LONGEST_MODEL)?,
         )),
         PartsModel::Whole { model, speaker } => {
             let file = ffi_linux::read_regular(model, LONGEST_MODEL)
@@ -82,5 +86,25 @@ fn open_parts(
                 ModelLoaded::keep(parts.decoder, policy)?,
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod test_suite {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    // A file that is too long is refused before its memory is taken, whatever the policy is.
+    #[test]
+    fn both_policies_have_a_limit() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("model");
+        std::fs::write(&path, b"12345").unwrap();
+        for policy in [PolicyMemoryOrt::Normal, PolicyMemoryOrt::Blocked] {
+            assert!(ModelLoaded::open_resource(&path, policy, 4).is_err());
+        }
+        let model = ModelLoaded::open_resource(&path, PolicyMemoryOrt::Normal, 5).unwrap();
+        assert_eq!(model.bytes(), b"12345");
     }
 }

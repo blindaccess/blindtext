@@ -1,6 +1,8 @@
 # shellcheck shell=sh
 # The access to the keyboard that a reader needs in the desktops that do not give the keys to readers.
 keyboard_rule=/etc/udev/rules.d/90-blindtext-input.rules
+# The sum of the rule that an installation left, for all the accounts: the one that leaves last removes it.
+keyboard_rule_note=/var/lib/blindtext/keyboard-rule
 state_keyboard="$HOME/.config/blindtext/keyboard-access"
 
 # Tell whether this computer has one of those desktops.
@@ -50,7 +52,7 @@ prepare_own_keyboard() { # RULE
   has_own_keyboard && return 0
   note_keyboard_access || return 1
   if sudo groupadd --system --force blindtext &&
-    { [ -f "$keyboard_rule" ] || sudo install -D -m 644 "$1" "$keyboard_rule"; } &&
+    { [ -f "$keyboard_rule" ] || { sudo install -D -m 644 "$1" "$keyboard_rule" && note_keyboard_rule; }; } &&
     sudo usermod -aG blindtext "$(id -un)" &&
     sudo udevadm control --reload-rules; then
     return 0
@@ -70,7 +72,20 @@ remove_own_keyboard() {
   changed=$(cat "$state_keyboard") && take_back_keyboard "$changed" && write_keyboard_note ""
 }
 
-# Undo some changes. The installers from before wrote one word for both.
+# Leave for all the accounts that the rule was installed, and how.
+note_keyboard_rule() {
+  sha256sum <"$keyboard_rule" | sudo sh -c 'mkdir -p -- "${1%/*}" && cat >"$1.new" && chmod 644 "$1.new" &&
+    mv -f -- "$1.new" "$1"' sh "$keyboard_rule_note"
+}
+
+# Tell whether an installation left the rule that is there. 2 says that nobody can know.
+is_rule_noted() {
+  [ -e "$keyboard_rule_note" ] || return 1
+  rule_noted=$(cat -- "$keyboard_rule_note") && rule_now=$(sha256sum <"$keyboard_rule") || return 2
+  [ "$rule_noted" = "$rule_now" ]
+}
+
+# Undo some changes. The installers from before wrote one word for both, and only this account knew of the rule.
 take_back_keyboard() { # CHANGES
   changed=$1
   case " $changed " in
@@ -83,7 +98,12 @@ take_back_keyboard() { # CHANGES
       esac
       ;;
   esac
-  case " $changed " in *" rule "* | *" prepared "*) remove_keyboard_rule || return 1 ;; esac
+  [ -e "$keyboard_rule" ] || return 0
+  case " $changed " in
+    *" rule "* | *" prepared "*) [ -e "$keyboard_rule_note" ] || note_keyboard_rule || return 1 ;;
+  esac
+  is_rule_noted
+  case $? in 0) remove_keyboard_rule ;; 1) ;; *) return 1 ;; esac
 }
 
 # Delete the rule when nobody else is in the group. If that cannot be known, it stays.
@@ -100,5 +120,6 @@ remove_keyboard_rule() {
     accounts=$(getent passwd) || return 1
     ! printf '%s\n' "$accounts" | cut -d: -f4 | grep -qxF -- "$number" || return 0
   fi
-  sudo rm -f -- /etc/udev/rules.d/90-blindtext-input.rules && sudo udevadm control --reload-rules
+  sudo rm -f -- /etc/udev/rules.d/90-blindtext-input.rules && sudo rm -f -- "${keyboard_rule_note:?}" &&
+    sudo udevadm control --reload-rules
 }

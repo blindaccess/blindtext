@@ -88,13 +88,14 @@ while [ "$number" -le "$run_instances" ]; do
 done
 
 case "$operation_mode" in
-  comparar) python3 -B "$directory_script/latency_gate.py" comparar --linea-base "$line_base" "$@" ;;
+  comparar) python3 -B "$directory_script/latency_gate.py" comparar --linea-base "$line_base" \
+    --escenario "$scenario" "$@" ;;
   dispersion) python3 -B "$directory_script/latency_gate.py" dispersion "$@" ;;
   linea)
     # The previous baseline stays until the new one is complete.
     new_line=$(mktemp "$destination_line.XXXXXX") || exit 2
     [ ! -f "$destination_line" ] || set -- --anterior "$destination_line" "$@"
-    python3 -B "$directory_script/latency_gate.py" linea --margen-relativo "$margin_relative" \
+    python3 -B "$directory_script/latency_gate.py" linea --escenario "$scenario" --margen-relativo "$margin_relative" \
       --margen-absoluto-ns "$margin_absolute" --causas-minimas "$causes_minimum" "$@" >"$new_line" &&
       chmod 644 "$new_line" && mv -f -- "$new_line" "$destination_line" || {
       rm -f -- "$new_line"

@@ -24,3 +24,21 @@ end_child() { # PID TENTHS
   ! kill -0 "$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null
   wait "$1" 2>/dev/null
 }
+
+# The same, and tell when it had to be forced. `child_status` keeps the status of the process.
+close_child() { # PID TENTHS NAME
+  end_child "$1" "$2"
+  child_status=$?
+  [ "$child_status" -ne 137 ] || { echo "error: $3 no terminó cuando se le pidió" >&2; return 1; }
+}
+
+# Wait for a process that ends by itself, and force it if it does not in this many tenths of a second.
+wait_child() { # PID TENTHS NAME
+  child_naps=$2
+  while [ "$child_naps" -gt 0 ] && kill -0 "$1" 2>/dev/null; do
+    sleep 0.1
+    child_naps=$((child_naps - 1))
+  done
+  ! kill -0 "$1" 2>/dev/null || { echo "error: $3 no terminó a tiempo" >&2; kill -KILL "$1" 2>/dev/null; }
+  wait "$1" 2>/dev/null
+}

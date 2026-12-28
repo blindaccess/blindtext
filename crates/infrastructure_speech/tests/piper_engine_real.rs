@@ -62,7 +62,7 @@ mod linux {
         }
         Some(ModelsDaniela {
             library,
-            json: voice.join("es_AR-daniela-high.onnx.json"),
+            json: voice.join("es_AR-daniela-high.onnx.json").into(),
             parts: PartsModel::Split {
                 encoder: voice.join("transmision/es_AR-daniela-high.encoder.onnx"),
                 decoder: voice.join("transmision/es_AR-daniela-high.decoder.onnx"),

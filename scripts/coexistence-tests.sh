@@ -6,7 +6,8 @@
 #
 # Runs in an isolated session (its own session bus, PipeWire with a null sink, and headless
 # gnome-shell). `suelta`: a stand-in process holds org.gnome.Orca.KeyboardMonitor and then releases
-# it; blindtext starts silently and must take the keyboard and say «Lector activo.». `orca-aparece`:
+# it; blindtext says once that another reader has it, is silent until then, and must take the
+# keyboard and say «Lector activo.». `orca-aparece`:
 # blindtext holds the keyboard and then a process appears with Orca's service name; blindtext must
 # yield and release the name.
 #
@@ -139,6 +140,7 @@ claim() { # reclamar NOMBRE [ESPERA_MS]
 }
 
 outcome=falla
+released_ns=
 case "$scenario" in
   suelta)
     claim org.gnome.Orca.KeyboardMonitor
@@ -147,10 +149,12 @@ case "$scenario" in
       exit 1
     }
     echo "con tenedor: $(account_owner)" | tee -a "$registration"
+    started_ns=$(python3 -c 'import time; print(time.monotonic_ns())')
     setsid "$binary" >"$output_result.lector" 2>&1 &
     screen_reader=$!
     groups="$groups $screen_reader"
-    sleep 5
+    # the notice has time to end, and then there is silence
+    sleep 11
     kill -0 "$screen_reader" 2>/dev/null || { echo "error: el lector murió antes de tiempo" >&2; exit 1; }
     echo "blindtext corriendo: $(account_owner)" | tee -a "$registration"
     released_ns=$(python3 -c 'import time; print(time.monotonic_ns())')
@@ -215,6 +219,17 @@ wait "$screen_reader" 2>/dev/null
 sleep 1
 kill -TERM "$recorder" 2>/dev/null
 wait "$recorder" 2>/dev/null
+# Whoever has the keyboard is the one that speaks: after its notice the reader does not talk over it,
+# nor says that it is active.
+if [ -n "$released_ns" ]; then
+  early=$(sed -n 's/^bloque ns=\([0-9]*\) .*/\1/p' "$output_result.bloques" | awk \
+    -v released="$released_ns" '$1 < released && $1 > released - 3e9 { early++ } END { print early + 0 }')
+  echo "bloques con sonido justo antes de soltar: $early" | tee -a "$registration"
+  greeted=$(python3 "$directory_script/correlate-phrase.py" "$output_result.pcm" "Lector activo." \
+    --desde-ns "$started_ns" --hasta-ns "$released_ns" --umbral 0.4)
+  echo "saludo antes de soltar: $greeted" | tee -a "$registration"
+  case "$early $greeted" in "0 sin_correlacion "*) ;; *) outcome=falla ;; esac
+fi
 echo "escenario: $scenario" | tee -a "$registration"
 echo "resultado: $outcome" | tee -a "$registration"
 [ "$outcome" = ok ]

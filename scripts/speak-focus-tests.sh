@@ -126,9 +126,20 @@ fi
 
 # From here it runs inside the session bus and the PipeWire of audio-null.sh.
 groups=
+helpers=
+# Start a helper that signals the keyboard, in a group of its own with whatever it waits for.
+start_helper() { # PROGRAM ARGUMENT...
+  setsid sh -c "$@" &
+  helpers="$helpers $!"
+}
 # shellcheck disable=SC2329 # the trap calls it
 clean_up() {
   trap '' HUP INT TERM
+  # the helpers end before the keyboard, whose number may be of another process later
+  for helper in $helpers; do
+    /bin/kill -KILL -- "-$helper" "$helper" 2>/dev/null
+    wait "$helper" 2>/dev/null
+  done
   for object_group in $groups; do
     /bin/kill -TERM -- "-$object_group" 2>/dev/null
   done
@@ -236,34 +247,31 @@ sleep 2
 kill -USR1 "$keyboard" 2>/dev/null
 # with --activar-cada-ms, Alt+Tab is repeated so there are window activations during the series.
 if [ "$activate_each_ms" -gt 0 ]; then
-  (
-    while kill -0 "$keyboard" 2>/dev/null; do
-      sleep "$(LC_ALL=C awk -v ms="$activate_each_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
-      kill -USR1 "$keyboard" 2>/dev/null
-    done
-  ) &
-  groups="$groups $!"
+  # shellcheck disable=SC2016 # the helper expands it
+  start_helper 'while kill -0 "$1" 2>/dev/null; do
+    sleep "$2"
+    kill -USR1 "$1" 2>/dev/null
+  done' activation "$keyboard" "$(LC_ALL=C awk -v ms="$activate_each_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
 fi
 # the key cutoff test sends a key when hablar-foco announces that its pause starts.
 if [ -n "$key_in_mark" ]; then
-  (
-    rounds=0
-    while [ "$rounds" -lt 300 ]; do
-      if grep -q "^$key_in_mark:" "$output_result.errores" 2>/dev/null; then
-        kill -USR1 "$keyboard" 2>/dev/null
-        break
-      fi
-      sleep 0.05
-      rounds=$((rounds + 1))
-    done
-  ) &
+  # shellcheck disable=SC2016 # the helper expands it
+  start_helper 'rounds=0
+  while [ "$rounds" -lt 300 ]; do
+    if grep -q "^$2:" "$3" 2>/dev/null; then
+      kill -USR1 "$1" 2>/dev/null
+      break
+    fi
+    sleep 0.05
+    rounds=$((rounds + 1))
+  done' mark "$keyboard" "$key_in_mark" "$output_result.errores"
 fi
 # the echo measurement sends letters at 12 per second a while after activating the window.
 if [ "$type_ms" -gt 0 ]; then
-  (
-    sleep "$(LC_ALL=C awk -v ms="$type_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
-    kill -USR2 "$keyboard" 2>/dev/null
-  ) &
+  # shellcheck disable=SC2016 # the helper expands it
+  start_helper 'sleep "$2"
+  kill -USR2 "$1" 2>/dev/null' typing "$keyboard" \
+    "$(LC_ALL=C awk -v ms="$type_ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
 fi
 
 # if the app ends before the requested events, an orderly close is requested (it prints the

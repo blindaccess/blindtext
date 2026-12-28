@@ -22,6 +22,7 @@
 set -u
 
 directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
+. "$directory_script/lib/session_processes.sh" || exit 2
 output_result=
 binary=
 repetitions=3
@@ -126,14 +127,16 @@ number=1
 while [ "$number" -le "$repetitions" ]; do
   name_prefix="$output_result-$number"
   : >"$name_prefix.interno"
+  # A repetition only waits for its own recorder, also with what an earlier run left.
+  : >"$name_prefix.grabador"
   setsid python3 "$directory_script/recording-sink.py" "$name_prefix.bloques" \
     --tramos "$name_prefix.tramos" --crudo "$name_prefix.pcm" --silencio-ms 1 \
-    >"$XDG_RUNTIME_DIR/grabador.out" 2>"$XDG_RUNTIME_DIR/grabador.err" &
+    >"$name_prefix.grabador" 2>"$name_prefix.grabador.err" &
   recorder=$!
   groups="$groups $recorder"
-  wait_file "$XDG_RUNTIME_DIR/grabador.out" '^listo' 150 || {
+  wait_file "$name_prefix.grabador" '^listo' 150 || {
     echo "error: el grabador no recibió audio del sumidero" >&2
-    cat "$XDG_RUNTIME_DIR/grabador.err" >&2
+    cat "$name_prefix.grabador.err" >&2
     exit 1
   }
   # the monotonic time is recorded just before the reader's exec.
@@ -156,10 +159,9 @@ os.execv(binary, [binary])
     cat "$task"
   done | sort >"$name_prefix.hilos"
   kill -"$event_signal" "$screen_reader" 2>/dev/null
-  wait "$screen_reader" 2>/dev/null
+  wait_child "$screen_reader" 100 "el lector"
   echo "$?" >"$name_prefix.estado"
-  kill -TERM "$recorder" 2>/dev/null
-  wait "$recorder" 2>/dev/null
+  end_child "$recorder" 100 || { echo "error: el grabador falló en la repetición $number" >&2; exit 1; }
   number=$((number + 1))
 done
 

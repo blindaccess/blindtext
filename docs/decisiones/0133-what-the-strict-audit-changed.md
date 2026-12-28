@@ -168,6 +168,11 @@ The last readings added these:
 - An installer takes away only the files whose sums it noted.
 - A paragraph that gets the focus is told by its text, not by its role. An arrow asks for its own unit, and
   Tab, Enter or a click for the line. What is new of the way to it, such as a table, goes before.
+- A selection that changed and cannot be read is told without its text.
+- A check judges each answer in its own step, in order. The same words in another step prove nothing.
+- A measurement counts the keys that had no answer. Without most of them there is no comparison.
+- What is measured belongs to one run: its own marks, its own files, and processes that end on time.
+- The commit of a version only has the version. What came during the verification was not verified.
 
 ## Why
 

@@ -91,6 +91,20 @@ def summarize(name_prefix: Path, binary: str | None) -> bool:
     return whole
 
 
+# The runs of a folder: only the ones that the last launch completed, if it left its list.
+def completed_runs(directory: Path) -> list[Path]:
+    completed = directory / "corridas.txt"
+    if completed.exists():
+        return [directory / name for name in sorted(completed.read_text(encoding="utf-8").split())]
+    return [keycaps.with_suffix("") for keycaps in sorted(directory.glob("*.teclas"))]
+
+
+# What the last launch could not measure.
+def told_failures(directory: Path) -> list[str]:
+    path = directory / "fallos.txt"
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
 def main() -> int:
     call_arguments = sys.argv[1:]
     if not call_arguments:
@@ -98,12 +112,14 @@ def main() -> int:
         return 2
     directory = Path(call_arguments[0])
     binary = call_arguments[2] if len(call_arguments) >= 3 and call_arguments[1] == "--blindtext" else None
-    runs = [keycaps.with_suffix("") for keycaps in sorted(directory.glob("*.teclas"))]
+    runs, failures = completed_runs(directory), told_failures(directory)
+    for failure in failures:
+        print(f"error: {failure}", file=sys.stderr)
     if not runs:
         print(f"error: {directory} no tiene ninguna corrida", file=sys.stderr)
         return 1
     results = [summarize(run, binary) for run in runs]
-    return 0 if all(results) else 1
+    return 0 if all(results) and not failures else 1
 
 
 if __name__ == "__main__":

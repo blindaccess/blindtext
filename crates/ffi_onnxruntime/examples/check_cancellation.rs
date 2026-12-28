@@ -12,6 +12,9 @@ mod probe {
         DataTensorOnnx, ErrorOnnx, ExecutionOnnx, RuntimeOnnx, SessionOnnx, ThreadsSession,
     };
 
+    /// Cuts that are tried before saying that none came in time.
+    const ATTEMPTS: u8 = 20;
+
     fn run_loop(
         session: &SessionOnnx<'_>,
         order: &mut ExecutionOnnx<'_>,
@@ -41,10 +44,27 @@ mod probe {
         detail
     }
 
+    // Cut while the operator runs. Another program may take the processor from either thread, and then
+    // the cut comes before or after it: that attempt measures nothing, so there is another one.
     fn cut_in_progress(session: &SessionOnnx<'_>) -> Result<(), ErrorOnnx> {
+        for attempt in 1..=ATTEMPTS {
+            if let Err(ErrorOnnx::Operation { detail, .. }) = cut_once(session)? {
+                assert!(detail.contains("terminate flag"), "{detail}");
+                // the executor adds the operator when it is already running
+                if detail.contains("bucle_de_prueba") {
+                    eprintln!("Corte en curso, intento {attempt}. {detail}");
+                    return Ok(());
+                }
+            }
+        }
+        panic!("la medición falló: ningún corte llegó con el operador en curso");
+    }
+
+    // Run the loop with a cut a bit later, and give how the loop ended.
+    fn cut_once(session: &SessionOnnx<'_>) -> Result<Result<f32, ErrorOnnx>, ErrorOnnx> {
         let (mut long_form, mut cutoff) = session.prepare_execution()?;
         let ready_items = Barrier::new(2);
-        let during = thread::scope(|scope_range| {
+        thread::scope(|scope_range| {
             let fiber = scope_range.spawn(|| {
                 ready_items.wait();
                 thread::sleep(Duration::from_millis(25));
@@ -56,12 +76,8 @@ mod probe {
                 Ok(cutoff) => cutoff?,
                 Err(crash) => std::panic::resume_unwind(crash),
             }
-            Ok::<_, ErrorOnnx>(verify_cutoff(outcome))
-        })?;
-        // The error context is added by the executor when the Loop operator is already running.
-        eprintln!("Corte en curso. {during}");
-        assert!(during.contains("bucle_de_prueba"), "{during}");
-        Ok(())
+            Ok(outcome)
+        })
     }
 
     pub(super) fn inspect_state() -> Result<(), Box<dyn std::error::Error>> {

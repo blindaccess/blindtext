@@ -29,8 +29,8 @@ pub use espeak::{
 };
 #[cfg(target_os = "linux")]
 pub use piper_engine::{
-    AcceleratorDaniela, ControlPiper, ErrorPiperEngine, ModelsDaniela, OpenVinoDevice, PartsModel,
-    Piper, can_shorten_daniela,
+    AcceleratorDaniela, CardVoice, ControlPiper, ErrorPiperEngine, ModelsDaniela, OpenVinoDevice,
+    PartsModel, Piper, can_shorten_daniela,
 };
 #[cfg(target_os = "linux")]
 pub use rhvoice::{Rhvoice, RhvoiceVoice};

@@ -9,6 +9,8 @@ use messages::voices::{VoiceLack, incomplete, unknown};
 
 /// The folder in plain sight where the user leaves the voices, inside the one of the user.
 const PLAIN_FOLDER: &str = "BlindText";
+/// The voice that has an engine of its own, and a mix with eSpeak after it.
+const DANIELA: &str = "daniela";
 /// The data of `RHVoice` that the installer of Mateo names.
 const RHVOICE_DATA: &str = "BLINDTEXT_RHVOICE_DATOS";
 /// Where the packages of the distributions leave the data of `RHVoice`.
@@ -80,9 +82,14 @@ pub fn next_voice(
 fn order(shelf: &VoiceShelf) -> Vec<(ReaderVoice, Option<&ShelfVoice>)> {
     let mut all = vec![(ReaderVoice::Espeak, None)];
     for found in shelf.voices() {
-        let named = infrastructure_config::speech_per_name(&found.name);
-        let Some(voice) = named.filter(|voice| *voice != ReaderVoice::Espeak) else {
-            continue;
+        let voice = if found.name == DANIELA {
+            ReaderVoice::Daniela
+        } else {
+            ReaderVoice::Installed(
+                found
+                    .saved_name()
+                    .unwrap_or_else(|| VoiceName::cut(&found.name)),
+            )
         };
         all.push((voice, Some(found)));
         if voice == ReaderVoice::Daniela && found.source.is_ok() {
@@ -90,6 +97,16 @@ fn order(shelf: &VoiceShelf) -> Vec<(ReaderVoice, Option<&ShelfVoice>)> {
         }
     }
     all
+}
+
+/// The voice with the name that it has now, which is the one to hear.
+pub fn as_heard(voice: ReaderVoice, shelf: &VoiceShelf) -> ReaderVoice {
+    let ReaderVoice::Installed(name) = &voice else {
+        return voice;
+    };
+    let shown = shelf.voice(name.as_text());
+    let shown = shown.and_then(|found| VoiceName::new(&found.name));
+    shown.map_or(voice, ReaderVoice::Installed)
 }
 
 /// Tells whether two voices are the same one of the folder, whatever each one calls it.
@@ -112,11 +129,12 @@ fn lack_text(found: &ShelfVoice, language: SessionLanguage) -> Option<String> {
         Lack::Language(spoken) => VoiceLack::Language(spoken),
         Lack::Damaged => VoiceLack::Damaged,
         Lack::Unsupported => VoiceLack::Unsupported,
+        Lack::Name => VoiceLack::Name,
     };
     Some(incomplete(&found.name, lack, language))
 }
 
-/// The voice with the name as its files have it, or why it cannot be chosen.
+/// The name that is kept for a voice, or why it cannot be chosen.
 pub fn check_name(
     name: &VoiceName,
     shelf: &VoiceShelf,
@@ -129,13 +147,13 @@ pub fn check_name(
         others.extend(
             whole
                 .map(|voice| voice.name.as_str())
-                .filter(|name| *name != "daniela"),
+                .filter(|name| *name != DANIELA),
         );
         return Err(unknown(name.as_text(), &others, language));
     };
     match lack_text(found, language) {
         Some(text) => Err(text),
-        None => Ok(VoiceName::new(&found.name).unwrap_or(*name)),
+        None => Ok(found.saved_name().unwrap_or(*name)),
     }
 }
 
@@ -187,6 +205,48 @@ mod test_suite {
         assert_eq!(next(&installed("deleted")).0, ReaderVoice::Espeak);
         let empty = VoiceShelf::default();
         assert!(next_voice(&empty, &ReaderVoice::Espeak, SPANISH).is_none());
+    }
+
+    // Files called like an engine do not stop the key, and each voice opens by its own name.
+    #[test]
+    fn the_key_goes_out_of_every_voice() {
+        let folder = tempfile::tempdir().unwrap();
+        let long = "b".repeat(64);
+        for name in [
+            "es_AR-daniela-high",
+            "es_ES-mixta-medium",
+            "es_MX-ald-low",
+            &long,
+        ] {
+            let card = r#"{"audio":{"sample_rate":22050},"espeak":{"voice":"es"},"num_symbols":256,
+                "num_speakers":1,"phoneme_id_map":{"_":[0],"^":[1],"$":[2]}}"#;
+            std::fs::write(folder.path().join(format!("{name}.onnx")), "x").unwrap();
+            std::fs::write(folder.path().join(format!("{name}.onnx.json")), card).unwrap();
+        }
+        let shelf = look_for_voices(&[folder.path().to_owned()], None);
+        let mut told = ReaderVoice::Espeak;
+        let mut round = Vec::new();
+        for _ in 0..6 {
+            told = match next_voice(&shelf, &told, SPANISH).unwrap() {
+                NextVoice::Whole(voice) => voice,
+                NextVoice::Incomplete(voice, text) => {
+                    assert!(text.contains(&long) && text.contains("63"));
+                    voice
+                }
+            };
+            round.push(told);
+        }
+        let ald = installed("es_MX-ald-low");
+        assert_eq!(as_heard(ald, &shelf), installed("ald"));
+        let expected = [
+            ald,
+            installed(&long[..63]),
+            ReaderVoice::Daniela,
+            ReaderVoice::Mixed,
+            installed("es_ES-mixta-medium"),
+            ReaderVoice::Espeak,
+        ];
+        assert_eq!(round, expected);
     }
 
     // The terminal takes a name with or without capitals, and says which ones there are.

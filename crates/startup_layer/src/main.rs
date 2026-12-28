@@ -65,10 +65,11 @@ fn main() -> ExitCode {
 // The chosen voice says its name, or eSpeak tells that it speaks in its place.
 fn greeting_of_choice(configuration: &ReaderConfig) -> screen_reader::Greeting {
     let chosen = configuration.voice;
+    let heard = voices::as_heard(chosen, &voices::shelf());
     if configuration.speech_effective() == chosen {
-        screen_reader::Greeting::VoiceChosen(chosen)
+        screen_reader::Greeting::VoiceChosen(heard)
     } else {
-        screen_reader::Greeting::VoiceTooSlow(chosen)
+        screen_reader::Greeting::VoiceTooSlow(heard)
     }
 }
 

@@ -87,18 +87,19 @@ class TrialRecovery(tracking.Trial):
             return False
         return self.wait_until_ready(search_query, seconds=12)
 
-    def pcm_new(self, capture, phase):
-        data = self.read_pcm(capture)
-        if not data:
+    def pcm_new(self, capture, phase, final: bool = False):
+        data = self.read_pcm(capture, final)
+        if not data and not final:
             return 0
         # after rebuilding, not even one frame of an old phrase may appear.
         anticipated = VALUES_PHASE[phase - 1]
-        require(all(couple in ((0.0, 0.0), anticipated) for couple in struct.iter_unpack('<ff', data)),
+        whole = data[:len(data) // 8 * 8]
+        require(all(couple in ((0.0, 0.0), anticipated) for couple in struct.iter_unpack('<ff', whole)),
                'se reprodujo pcm obsoleto después de la reconexión')
         try:
             return analyze_pcm(data, phase, final=True)
         except ErrorCapture as error:
-            if 'menos de 512' in str(error):
+            if not final and 'menos de 512' in str(error):
                 return 0
             raise
 
@@ -154,7 +155,8 @@ class TrialRecovery(tracking.Trial):
             require(text_line == f'fase {phase} muestras 16384 obsoletas {int(phase > 1)} resets {phase - 1}', 'productor o generación sustituidos')
             self.wait_until_ready(lambda: self.pcm_new(capture, phase) >= 512)
             self.halt(capture['proceso'])
-            pictures.append(self.pcm_new(capture, phase))
+            # what was recorded has ended, so half a frame or a short phrase is a failure
+            pictures.append(self.pcm_new(capture, phase, final=True))
             if phase < 3:
                 self.halt(self.administrator)
                 self.halt(self.server)

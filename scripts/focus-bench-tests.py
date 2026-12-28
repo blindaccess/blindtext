@@ -96,6 +96,23 @@ esac""",
                 self.assertEqual((self.home / "application").read_text(), "1000 48\n")
         self.bench("--segundos", 0, status=2)
 
+    # What signals the keyboard does not outlive it.
+    def test_the_helpers_end_with_the_bench(self) -> None:
+        self.program(
+            "sleep",
+            f"""case "$1" in
+  60.000) echo "$$" >>"$HOME/helpers"; exec {SLEEP} 60 ;;
+  0.05) echo "$PPID" >>"$HOME/helpers" ;;
+esac
+exec {SLEEP} 0.01""",
+        )
+        options = ("--activar-cada-ms", 60000, "--teclear-ms", 60000, "--tecla-en-marca", "never")
+        self.bench(*options, "--aplicacion", f"exec {SLEEP} 0.3", status=0)
+        helpers = {int(line) for line in (self.home / "helpers").read_text().split()}
+        self.assertEqual(len(helpers), 3)
+        for helper in helpers:
+            self.assert_gone(helper)
+
     # An application that fails, or that brings no focus, is not a success of the reader.
     def test_the_failure_of_the_application_is_told(self) -> None:
         self.assertIn("estado 17", self.bench("--aplicacion", "exit 17", status=1))
@@ -170,7 +187,7 @@ class BenchTests(ScriptTests):
                 self.run_script(script, *options, self.folder / "report", status=0)
                 (self.home / "started").unlink()
 
-    # The application ends one pause after its last event, when the reader may have ended already.
+    # The application goes on until the reader has ended, and then it is asked to end.
     def test_the_application_ends_after_the_reader(self) -> None:
         self.copy("synthetic-benchmark.sh")
         self.shorten_waits()
@@ -195,7 +212,8 @@ exec {SLEEP} 60""",
             self.program(
                 "python3",
                 f"""case "$1" in
-  *benchmark-fake-application.py) echo listo:; trap '{SLEEP} 1; echo "{ending}"; exit 0' USR1
+  *benchmark-fake-application.py) echo listo:; trap : USR1
+    trap '{SLEEP} 1; echo "{ending}"; exit 0' TERM
     while :; do {SLEEP} 0.05; done ;;
 esac""",
             )

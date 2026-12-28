@@ -14,7 +14,7 @@ pub use shelf::{Lack, RhvoiceSource, ShelfVoice, VoiceShelf, VoiceSource};
 use std::path::{Path, PathBuf};
 
 use rhvoice_info::InfoRhvoice;
-use shelf::Candidate;
+use shelf::{Candidate, is_reserved};
 
 use crate::piper::{ConfigurationPiper, MAX_BYTES_JSON};
 
@@ -117,11 +117,22 @@ impl Found {
         self.installed = (self.languages.len(), self.voices.len());
     }
 
-    // The folders that RHVoice does not know by itself, without repeating any.
+    // Tell whether the language of a voice of `RHVoice` is there.
+    fn can_speak(&self, voice: &InfoRhvoice) -> bool {
+        let language = voice.language.as_deref().unwrap_or_default();
+        self.languages
+            .iter()
+            .any(|(known, _)| known.name == language)
+    }
+
+    // The folders that `RHVoice` does not know by itself, without repeating any. Of several copies of a
+    // voice it gets the one that the shelf gives as whole.
     fn resources(&self) -> Vec<PathBuf> {
-        let languages = new_ones(&self.languages, self.installed.0);
+        let languages = new_ones(&self.languages, self.installed.0, |_| true);
         languages
-            .chain(new_ones(&self.voices, self.installed.1))
+            .chain(new_ones(&self.voices, self.installed.1, |voice| {
+                self.can_speak(voice)
+            }))
             .cloned()
             .collect()
     }
@@ -134,10 +145,7 @@ impl Found {
             .collect();
         for (info, _) in &self.voices {
             let language = info.language.as_deref().unwrap_or_default();
-            let known = self
-                .languages
-                .iter()
-                .any(|(known, _)| known.name == language);
+            let known = self.can_speak(info);
             candidates.push(Candidate {
                 name: info.name.clone(),
                 full_name: info.name.clone(),
@@ -156,32 +164,45 @@ impl Found {
     }
 }
 
-// The ones after the installed ones whose name is not there yet.
-fn new_ones(all: &[(InfoRhvoice, PathBuf)], installed: usize) -> impl Iterator<Item = &PathBuf> {
-    all.iter()
+// The ones after the installed ones that can be used and whose name is not there yet.
+fn new_ones(
+    all: &[(InfoRhvoice, PathBuf)],
+    installed: usize,
+    is_usable: impl Fn(&InfoRhvoice) -> bool,
+) -> impl Iterator<Item = &PathBuf> {
+    let mut taken = std::collections::HashSet::new();
+    let usable = all
+        .iter()
         .enumerate()
-        .skip(installed)
-        .filter(|(index, (info, _))| {
-            all[..*index]
-                .iter()
-                .all(|(other, _)| other.name != info.name)
-        })
+        .filter(move |(_, (info, _))| is_usable(info) && taken.insert(info.name.to_lowercase()));
+    usable
+        .filter(move |(index, _)| *index >= installed)
         .map(|(_, (_, path))| path)
 }
 
 // One voice for each speaker of the file, or what the file lacks.
 fn piper_candidates(base: &Path, files: &FilesPiper, candidates: &mut Vec<Candidate>) {
-    let full_name = base.file_name().unwrap_or_default().to_string_lossy();
-    let name = short_name(&full_name);
+    let file = base.file_name().unwrap_or_default().to_string_lossy();
+    // a file called like an engine keeps its extension, to be told from it
+    let mut full_name = file.to_string();
+    if is_reserved(&full_name, &file) {
+        full_name.push_str(".onnx");
+    }
+    let short = short_name(&file);
+    let name = if is_reserved(short, &file) {
+        &full_name
+    } else {
+        short
+    };
     let mut add = |speaker: &str, source| {
         candidates.push(Candidate {
             name: format!("{name}{speaker}"),
             full_name: format!("{full_name}{speaker}"),
-            file: full_name.to_string(),
+            file: file.to_string(),
             source,
         });
     };
-    match piper_source(base, &full_name, files) {
+    match piper_source(base, &file, files) {
         Ok((source, speakers)) if speakers.is_empty() => add("", Ok(source)),
         Ok((source, speakers)) => {
             for (number, speaker) in (0..).zip(speakers.iter().take(MOST_SPEAKERS)) {

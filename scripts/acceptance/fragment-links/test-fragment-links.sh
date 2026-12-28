@@ -45,8 +45,10 @@ def steps(fifo, output, _interval_ms):
         driver.note(output, destination)
         driver.transmit_message(fifo, "tecla FF09")
         driver.wait_until_ready(1300)
+        driver.note(output, f"{destination}-open")
         driver.transmit_message(fifo, "tecla FF0D")
         driver.wait_until_ready(2200)
+        driver.note(output, f"{destination}-line")
         driver.with_reader(fifo, 0xFF57)
         driver.wait_until_ready(1300)
     driver.with_reader(fifo, driver.KEY_Q)
@@ -64,15 +66,5 @@ timeout -k 10s 105s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile
 grep -Fxq 0 "$output/fragments.estado"
 
 # Require focus and review to land on each target in activation order.
-python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
-from pathlib import Path
-import sys
-
-said = [line.split("\t", 1)[1] for line in Path(sys.argv[1]).read_text().splitlines()]
-remaining = iter(said)
-for target in ("River destination", "Harbor destination"):
-    assert any(target in phrase and "título" in phrase for phrase in remaining), said
-    assert any(phrase == target for phrase in remaining), said
-assert said[-1] == "Lector cerrado.", said
-print("\n".join(said))
-PY
+cut -f2- "$BLINDTEXT_REGISTRAR_DICHOS"
+python3 -I "$code/scripts/acceptance/lib/judge.py" fragment-links "$BLINDTEXT_REGISTRAR_DICHOS" "$output/fragments"

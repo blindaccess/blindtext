@@ -61,7 +61,7 @@ PC viniendo de Orca.
 sumidero nulo y gnome-shell headless) y tiene dos escenarios:
 
 - `suelta`: `scripts/tenedor-nombre.py` reclama `org.gnome.Orca.KeyboardMonitor` como Orca
-  (`RequestName` sin cola) y a los 5 s se lo mata. Blindtext arranca en silencio sin pelear; al
+  (`RequestName` sin cola) y a los 11 s, con el aviso ya dicho, se lo mata. Blindtext arranca en silencio sin pelear; al
   soltarse el nombre, el dueño pasa a la conexión del lector y el audio del sumidero tiene el aviso
   y «Lector activo.».
 - `orca-aparece`: blindtext tiene el monitor y aparece un proceso con `org.gnome.Orca1.Service`;

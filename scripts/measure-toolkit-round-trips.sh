@@ -46,6 +46,8 @@ trap 'rm -rf "$pages"' 0
 
 failed=0
 : >"$directory/fallos.txt" || exit 2
+# The runs of this time that ended well: the folder may have others from before.
+: >"$directory/corridas.txt" || exit 2
 for toolkit in $toolkits; do
   for traversal in $traversals; do
     case "$traversal" in tab) operation_mode=controles ;; flecha) operation_mode=lista ;; *) echo "error: recorrido $traversal" >&2; exit 2 ;; esac
@@ -77,6 +79,8 @@ for toolkit in $toolkits; do
       if [ "$current_status" -ne 0 ]; then
         failed=1
         echo "$object_name: falló con código $current_status (intentos: $attempt)" >>"$directory/fallos.txt"
+      else
+        echo "$object_name" >>"$directory/corridas.txt"
       fi
       # no browser or application from the run should be left behind (the VM is small).
       sleep 3

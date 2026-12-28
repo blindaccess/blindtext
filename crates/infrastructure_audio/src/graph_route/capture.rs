@@ -152,14 +152,18 @@ fn wait_for_graph(
         else {
             break;
         };
-        if ready.iter().any(|event| event.token == CANCEL_READY) {
-            break;
-        }
-        if !ready.is_empty() {
-            return true;
+        match next_step(ready.iter().map(|event| event.token)) {
+            Some(CANCEL_READY) => break,
+            Some(_) => return true,
+            None => {}
         }
     }
     false
+}
+
+// What to attend of all that is ready at once: the cancellation before anything else.
+fn next_step(ready: impl Iterator<Item = u64>) -> Option<u64> {
+    ready.reduce(|first, other| if other == CANCEL_READY { other } else { first })
 }
 
 // Observe the exit status without exceeding the capture deadline.
@@ -181,9 +185,8 @@ mod test_suite {
 
     use super::*;
 
-    // A pending cancellation takes precedence over already readable graph data.
-    #[test]
-    fn graph_wait_prioritizes_cancellation() -> io::Result<()> {
+    // Give a graph through a pipe, and count the times that it was read.
+    fn read_with(is_cancelled: bool) -> io::Result<(Option<Vec<u8>>, u32)> {
         let (reader, mut writer) = UnixStream::pair()?;
         writer.write_all(b"graph")?;
         drop(writer);
@@ -191,8 +194,48 @@ mod test_suite {
             cancelled: AtomicBool::new(false),
             alarm: Alarm::new_item()?,
         };
-        cancellation.alarm.wake()?;
-        assert!(read_graph(reader, &cancellation, Instant::now() + CAPTURE_TIMEOUT).is_none());
+        if is_cancelled {
+            cancellation.alarm.wake()?;
+        }
+        let mut reader = Counted { reader, reads: 0 };
+        // far more than what a slow computer takes, so that the limit does not answer for the alarm
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let graph = read_graph(&mut reader, &cancellation, deadline);
+        assert!(Instant::now() < deadline);
+        Ok((graph, reader.reads))
+    }
+
+    // A pipe that counts its reads.
+    struct Counted {
+        reader: UnixStream,
+        reads: u32,
+    }
+
+    impl Read for &mut Counted {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.reads += 1;
+            self.reader.read(buffer)
+        }
+    }
+
+    impl AsFd for &mut Counted {
+        fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+            self.reader.as_fd()
+        }
+    }
+
+    // A pending cancellation goes before a graph that can already be read, which is not touched.
+    #[test]
+    fn graph_wait_prioritizes_cancellation() -> io::Result<()> {
+        for both in [[GRAPH_READY, CANCEL_READY], [CANCEL_READY, GRAPH_READY]] {
+            assert_eq!(next_step(both.into_iter()), Some(CANCEL_READY));
+        }
+        assert_eq!(next_step([GRAPH_READY].into_iter()), Some(GRAPH_READY));
+        assert_eq!(next_step([].into_iter()), None);
+        assert_eq!(read_with(true)?, (None, 0));
+        let (graph, reads) = read_with(false)?;
+        assert_eq!(graph.as_deref(), Some(b"graph".as_slice()));
+        assert!(reads > 0);
         Ok(())
     }
 }

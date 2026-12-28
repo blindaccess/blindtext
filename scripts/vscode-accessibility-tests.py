@@ -109,6 +109,13 @@ class Helper(unittest.TestCase):
                 removed = helper.remove_key(changed, "b")
                 self.assertEqual(helper.read_object(removed), helper.read_object(original))
 
+    # A comment that the user puts before the comma of the setting is not part of it.
+    def test_a_comment_before_the_comma_stays(self) -> None:
+        text = '{\n\t"a": "on" /* mine */,\n\t"b": 1\n}\n'
+        removed = helper.remove_key(text, "a")
+        self.assertIn("/* mine */", removed)
+        self.assertEqual(helper.read_object(removed), {"b": 1})
+
     def test_a_nested_key_with_the_same_name_is_not_touched(self):
         nested = '{"[markdown]": {"k": 1}, "k": 2}'
         self.assertEqual(helper.set_key(nested, "k", 3), '{"[markdown]": {"k": 1}, "k": 3}')

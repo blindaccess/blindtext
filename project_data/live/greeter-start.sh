@@ -22,16 +22,23 @@ end_process() {
 
 # Forward the greeter's stop request to the active reader, and end one that hangs.
 stop_reader() {
+  is_ending=1
+  # the reader that has just been started is told once its number is known
+  [ "$is_launching" -eq 0 ] || return 0
   trap '' HUP INT TERM
   [ -z "$reader_pid" ] || end_process "$reader_pid" "$READER_GRACE"
   exit 0
 }
+is_ending=0
+is_launching=1
 trap stop_reader HUP INT TERM
 
 # Keep one direct reader until the session disables it or it fails.
 directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
 "$directory/blindtext" --compatibilidad orca &
 reader_pid=$!
+is_launching=0
+[ "$is_ending" -eq 0 ] || stop_reader
 if wait "$reader_pid"; then
   exit 0
 fi

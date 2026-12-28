@@ -307,10 +307,14 @@ impl ReaderLoop {
             application: Scope::of_application(self.bus.as_str()),
             focus: self.focus_current(),
         };
-        let mut unsaid = std::mem::take(&mut self.announcement.unsaid);
+        // an empty queue reserves nothing, and this is done in every turn while something waits
+        let mut unsaid = UnsaidAnnouncements {
+            waiting: std::mem::take(&mut self.announcement.unsaid.waiting),
+            urgent: None,
+        };
         unsaid.leave_windows(|window| self.is_window_shown(window));
         unsaid.stay_in(here, Instant::now());
-        self.announcement.unsaid = unsaid;
+        self.announcement.unsaid.waiting = unsaid.waiting;
         while let Some(unsaid) = self.announcement.unsaid.take_next(key, place) {
             if !self.send_announcement(unsaid.phrase.as_str(), unsaid.class_kind, 0)? {
                 self.announcement.unsaid.waiting.push_front(unsaid);

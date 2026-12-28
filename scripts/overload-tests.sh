@@ -19,7 +19,6 @@ root=$(CDPATH='' cd -- "$directory_script/.." && pwd) || exit 2
 binary="$root/target/debug/blindtext"
 directory=
 loading=0
-cpu_core=3
 pids=
 
 while [ "$#" -gt 0 ]; do
@@ -69,6 +68,8 @@ test_operation() {
   }
   end_point=$(grep '^hablar_foco_fin:' "$output_result" | tail -1)
   focuses=$(input_value "$end_point" focos)
+  # The ones that another focus replaced before they were read, which happens in a stop.
+  replaced=$(input_value "$end_point" reemplazados)
   # A warning of the reader has no cause.
   sayings=$(grep -c '^dicho: causa=[1-9]' "$output_result")
   # The last one in the order in which they were said, and not the greatest.
@@ -90,17 +91,18 @@ test_operation() {
       for (k in n)
         printf "%s: causas_%s=%d atraso_medio_ms=%.1f atraso_max_ms=%.1f audibles=%d latencia_audible_media_ms=%.1f\n", e, k, n[k], ma[k] / n[k], mx[k], m[k], (m[k] ? l[k] / m[k] : 0)
     }' "$output_result"
-  echo "$accessible_label: focos=$focuses dichos=$sayings ultimo_dicho=$last_said segundos_dichos=$seconds descartes_sobrecarga=$drops rechazadas=$declined_items"
-  [ "$focuses" = "$events" ] || fail_operation "$accessible_label recibió $focuses focos de $events"
+  echo "$accessible_label: focos=$focuses reemplazados=${replaced:-0} dichos=$sayings ultimo_dicho=$last_said segundos_dichos=$seconds descartes_sobrecarga=$drops rechazadas=$declined_items"
+  [ "$((focuses + ${replaced:-0}))" -eq "$events" ] || fail_operation "$accessible_label recibió $focuses focos de $events"
   # a phrase that was only prepared is silence for the user
   grep -Eq "^marca: .*nombre=primer_cuadro_audible causa=$last_said( |\$)" "$output_result" ||
     fail_operation "$accessible_label: el último foco no llegó a sonar"
-  R_FOCUSES=$focuses; R_SAYINGS=$sayings; R_LAST=$last_said; R_DISCARDED=$drops
+  R_REPLACED=${replaced:-0}; R_FOCUSES=$focuses; R_SAYINGS=$sayings; R_LAST=$last_said; R_DISCARDED=$drops
 }
 
 # 1. Without overload the counter stays at zero and all focus events are spoken.
 test_operation sin-carga frio 40 100 ""
 [ "$R_DISCARDED" = 0 ] || fail_operation "sin sobrecarga hubo $R_DISCARDED descartes"
+[ "$R_REPLACED" = 0 ] || fail_operation "sin sobrecarga se reemplazaron $R_REPLACED focos"
 [ "$R_SAYINGS" = "$R_FOCUSES" ] || fail_operation "sin sobrecarga $R_SAYINGS dichos de $R_FOCUSES focos"
 
 # 2. Core stopped for 400 ms with the first stage having text (hot mirror): the second stage of the
@@ -117,6 +119,8 @@ test_operation ultimo-atrasado-frio frio 3 150 "--detener-nucleo-ms 400"
 
 # 4. CPU load on the same processor as the core, if requested.
 if [ "$loading" -gt 0 ]; then
+  # The core of the reader goes to the processor of the loads, and not to the one it would choose.
+  cpu_core=$(python3 -c 'import os; print(max(os.sched_getaffinity(0)))') || exit 1
   taskset -c "$cpu_core" true 2>/dev/null || fail_operation "no se puede usar el procesador $cpu_core para la carga"
   i=0
   while [ "$i" -lt "$loading" ]; do
@@ -134,7 +138,9 @@ if [ "$loading" -gt 0 ]; then
     sleep 0.1
     waited=$((waited + 1))
   done
-  test_operation con-carga caliente 40 100 ""
+  test_operation con-carga caliente 40 100 "--core-cpu $cpu_core"
+  grep -q "^afinidad: fijada=1 cpu=$cpu_core " "$directory/con-carga.txt" ||
+    fail_operation "el núcleo no quedó en el procesador $cpu_core, el de la carga"
   for pid in $pids; do
     kill -0 "$pid" 2>/dev/null || fail_operation "una carga terminó antes que la medición"
   done

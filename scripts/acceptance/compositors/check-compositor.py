@@ -31,7 +31,9 @@ COMPOSITORS = {
     "xfce": {
         "start": "sh /mnt/new/xfce.sh", "sessions": "xsessions",
         "client": "env $(systemctl --user show-environment | grep -E '^(DISPLAY|XAUTHORITY|XDG_CURRENT_DESKTOP)=')",
-        "spanish": "setxkbmap -layout es", "launch": "sh -c 'blindtext >/dev/null 2>&1 &'",
+        "spanish": "setxkbmap -layout es",
+        # the console of the check logged in before it had the group of the keyboards
+        "launch": "systemd-run --user --quiet sh -c 'exec blindtext'",
     },
 }
 
@@ -107,8 +109,10 @@ def check_profile(seat, name, preference, modifier):
     results["home"] = (home, active_terminal(seat))
     results["return"] = step(seat, "return", "d", f"{modifier}-t")
     results["speech"] = seat.command(f"pkill -TERM -x -f blindtext; until_check test -s {SPEECH}; cut -f2 {SPEECH}")
-    seat.command(f"{compositor['client']} {compositor['launch']}; until_check {READER} 2>/dev/null; sleep 2; "
-                 "pkill -KILL -x -f blindtext; sleep 1")
+    # the second reader has to be there and to take a key, or its end would show nothing
+    seat.command(f"{compositor['client']} {compositor['launch']}; until_check {READER} && sleep 2")
+    results["captured"] = step(seat, "captured", f"{modifier}-t")
+    seat.command(f"{READER} && pkill -KILL -x -f blindtext && sleep 1 && ! pgrep -x -f blindtext")
     results["killed"] = step(seat, "killed", "e")
     return results
 
@@ -126,7 +130,7 @@ def verify(results, modifier):
         "typing": "press a release a press Shift_L press B release B release Shift_L",
         "command": "", "after": "press c release c",
         "double": f"press {named} release {named}", "layout": "press ntilde release ntilde",
-        "return": "press d release d", "killed": "press e release e",
+        "return": "press d release d", "captured": "", "killed": "press e release e",
         # another terminal has its own keys, and the window behind it gets none
         "terminal": "",
     }

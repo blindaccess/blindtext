@@ -41,7 +41,9 @@ impl ReaderLoop {
         let hour = pending.hour;
         let selection = &mut self.announcement.selection;
         let before = std::mem::replace(&mut selection.current_state, current_item);
-        let mut previous = before;
+        // too many questions took the place of the text of a change, so it is said without it
+        let without_text = selection.unsaid.take();
+        let mut previous = without_text.unwrap_or(before);
         if selection.request.is_inside() {
             return self.resolve_objects(current_item, pending);
         }
@@ -63,12 +65,14 @@ impl ReaderLoop {
             ChangeSelectionText::entre(previous.range_extent(), current_item.range_extent());
         selection.spoken_text.clear();
         selection.request.compare_with(previous.range_extent());
-        if let Some(search_query) = self.text_to_ask(current_item, change_event)
+        if without_text.is_none()
+            && let Some(search_query) = self.text_to_ask(current_item, change_event)
             && self.request_selection(search_query, pending.with_change(change_event))
         {
             self.announcement.selection.unsaid = Some(before);
             return Ok(());
         }
+        self.announcement.selection.settle_change();
         self.say_selection(hour, Notice::Change(change_event))
     }
 

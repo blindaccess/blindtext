@@ -28,7 +28,7 @@ mod work;
 pub use accelerator::{AcceleratorDaniela, OpenVinoDevice};
 pub use control::ControlPiper;
 use control::{Cancellers, drop_hint};
-pub use models::{ModelsDaniela, PartsModel, can_shorten_daniela};
+pub use models::{CardVoice, ModelsDaniela, PartsModel, can_shorten_daniela};
 pub use tone_pcm::ErrorTone;
 
 use std::num::NonZeroUsize;
@@ -366,7 +366,7 @@ mod test_suite {
             preparation,
             ModelsDaniela {
                 library: "/no/existe/libonnxruntime.so".into(),
-                json: "/no/existe/voz.json".into(),
+                json: std::path::PathBuf::from("/no/existe/voz.json").into(),
                 parts: PartsModel::Whole {
                     model: "/no/existe/voz.onnx".into(),
                     speaker: None,

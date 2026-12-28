@@ -31,9 +31,25 @@ if [ -x "$blindtext" ]; then
   "$blindtext" config set voice espeak >/dev/null || leave_pending "No se pudo volver la preferencia a eSpeak."
   "$blindtext" config set daniela-device cpu >/dev/null || leave_pending "No se pudo volver el dispositivo de Daniela al procesador."
 fi
-# The package of the reader notes this library when it brings it for the other voices of Piper.
+# The package of the reader notes this library when it brings it for the other voices of Piper. Then it is of
+# that package from now on, with the bytes that it has.
 runtime="$HOME/.local/lib/blindtext/libonnxruntime.so"
-grep -qsF -- "  $runtime" "$HOME/.config/blindtext/voice-files" || remove "$runtime"
+voice_record="$HOME/.config/blindtext/voice-files"
+shared=1
+if [ -e "$voice_record" ]; then
+  grep -qF -- "  $runtime" "$voice_record"
+  shared=$?
+fi
+case "$shared" in
+  0)
+    if [ -f "$runtime" ] && sum=$(sha256sum <"$runtime"); then
+      printf '%s  %s\n' "${sum%% *}" "$runtime" >>"$voice_record"
+    fi
+    ;;
+  1) remove "$runtime" ;;
+  # without knowing it, the other voices keep it
+  *) leave_pending "No pude leer $voice_record, así que dejé la biblioteca de las voces." ;;
+esac
 # Remove the check that repeats the measurement and its tools.
 systemctl --user disable --quiet blindtext-voice-check.service 2>/dev/null
 remove "$HOME/.config/systemd/user/blindtext-voice-check.service"

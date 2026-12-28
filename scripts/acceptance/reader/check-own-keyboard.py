@@ -99,6 +99,18 @@ def volume_ignored(lines: list[str]) -> bool:
     return seen.get("volume") == "[]" and came
 
 
+# What the keys of the scene bring, in order: F8 with the reader key asks for both locks.
+LOCKS = [
+    "Caps Lock off. Num Lock off.",
+    "Caps Lock on.",
+    "Caps Lock on. Num Lock off.",
+    "Caps Lock off.",
+    "Num Lock on.",
+    "Caps Lock off. Num Lock on.",
+    "Num Lock off.",
+]
+
+
 # Compare the result of each scene with what the user needs of it. The live image speaks English.
 def verify(results: dict[str, object]) -> list[str]:
     letter = "press a release a"
@@ -108,9 +120,8 @@ def verify(results: dict[str, object]) -> list[str]:
     got, _ = results["wheels"]
     held_typed, held_said = results["nothing_captured"]
     without_keys = [phrase for phrase in held_said if "shortcuts are not available" in phrase]
-    locks_on = ("Caps Lock on", "Num Lock on")
     right = {
-        "locks": all(any(lock in phrase for phrase in locked) for lock in locks_on),
+        "locks": [phrase.partition(" Scroll")[0] for phrase in locked if "Lock" in phrase] == LOCKS,
         "terminal_stop": "T" not in state and stopped == letter,
         "terminal_of_root": root_typed == letter and "a" in root_said,
         "wheels": turns_kept(got),

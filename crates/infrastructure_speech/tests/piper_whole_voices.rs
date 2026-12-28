@@ -48,7 +48,7 @@ fn whole_voices_speak() {
 fn speak(library: &Path, model: &Path, speaker: Option<i64>) {
     let models = ModelsDaniela {
         library: library.to_owned(),
-        json: model.with_added_extension("json"),
+        json: model.with_added_extension("json").into(),
         parts: PartsModel::Whole {
             model: model.to_owned(),
             speaker,

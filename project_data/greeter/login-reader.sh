@@ -35,13 +35,26 @@ end_process() {
 
 # Keep one reader and recover with Orca when it fails.
 run_reader() {
-  trap '[ -z "$child_pid" ] || end_process "$child_pid" "$READER_GRACE"; exit 0' HUP INT TERM
+  trap end_child HUP INT TERM
   "$directory/blindtext" --compatibilidad orca &
   child_pid=$!
+  [ "$is_ending" -eq 0 ] || end_child
   wait "$child_pid" && exit 0
+  child_pid=
+  [ "$is_ending" -eq 0 ] || exit 0
   /usr/bin/orca --enable speech &
   child_pid=$!
+  [ "$is_ending" -eq 0 ] || end_child
   wait "$child_pid"
+}
+
+# End the reader that runs. A request that comes while one starts waits until it can be told.
+is_ending=0
+end_child() {
+  is_ending=1
+  [ -n "$child_pid" ] || return 0
+  end_process "$child_pid" "$READER_GRACE"
+  exit 0
 }
 
 # Release the keyboard and the sound card before the user session starts.
@@ -55,6 +68,11 @@ stop_reader() {
 # Forward the login manager's stop request to both processes.
 # shellcheck disable=SC2329 # the trap calls it
 stop_all() {
+  # what has just been started has no number yet, and it would be left alone
+  if [ "$is_launching" -eq 1 ]; then
+    is_stopping=1
+    return 0
+  fi
   trap '' HUP INT TERM
   if [ -n "$greeter_pid" ]; then
     kill -TERM "$greeter_pid" 2>/dev/null || true
@@ -62,11 +80,21 @@ stop_all() {
   stop_reader
   exit 0
 }
+is_launching=0
+is_stopping=0
 trap stop_all HUP INT TERM
 
+# Attend the request that came during a start.
+end_launch() {
+  is_launching=0
+  [ "$is_stopping" -eq 0 ] || stop_all
+}
+
 start_reader() {
+  is_launching=1
   run_reader &
   reader_pid=$!
+  end_launch
 }
 
 # Follow a greeter to its end with a reader that speaks. One that ended well is not wanted any more,
@@ -116,9 +144,11 @@ export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
 start_reader
 # The shell takes the input away from what it runs in the background, and some greeters read there.
 exec 3<&0
+is_launching=1
 "$@" <&3 3<&- &
 greeter_pid=$!
 exec 3<&-
+end_launch
 follow_greeter "$greeter_pid"
 wait "$greeter_pid"
 status=$?

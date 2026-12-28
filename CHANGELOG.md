@@ -1,5 +1,21 @@
 # Cambios
 
+## 1.08.14
+
+- Al cambiar de voz con Insert+0 el teclado no espera a que se guarde la elección.
+- Un cambio de selección que no se pudo leer se dice igual, sin el texto, y no queda callado.
+- El destino de un enlace se vuelve a preguntar si el programa tarda en contestar.
+- Una selección nueva olvida las opciones de la anterior.
+- Una voz de Piper cuyo nombre de archivo es demasiado largo lo avisa y dice qué hacer.
+- Una voz de Piper con varias personas solo ofrece las que su archivo puede usar de verdad.
+- El instalador anota cada archivo que deja y al desinstalar quita solo esos. Una copia que no puede volver a su lugar se conserva.
+- `install-login-reader.sh disable all` saca la voz de la pantalla de ingreso para todas las cuentas.
+- Si se detiene el lector de la pantalla de ingreso mientras arranca, termina bien.
+- El ajuste de VS Code conserva los comentarios del archivo.
+- Dos mediciones de Daniela a la vez ya no mezclan sus resultados.
+- Las pruebas con programas reales exigen cada respuesta en su paso, y las mediciones terminan a tiempo.
+- Corregidos los primeros 81 hallazgos de la lectura entera de la 1.08.13.
+
 ## 1.08.13
 
 - Al cambiar de voz con Insert+0 el teclado sigue andando mientras se descomprimen las voces nuevas.

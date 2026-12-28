@@ -13,7 +13,8 @@
 # JSONL, blindtext's utterances, the steps of each run and the side-by-side report built by
 # scripts/compare-steps.py.
 #
-# Files: PREFIJO.orca.jsonl, .dichos, .pasos-orca, .pasos, .comparacion.txt and the .log files.
+# Files: PREFIJO.orca.debug, .dichos, .recorrido-orca and .recorrido (the time of each step),
+# .pasos-orca and .pasos (what the application did), .comparacion.txt and the .log files.
 
 set -u
 
@@ -97,7 +98,8 @@ unset DISPLAY
 mkdir -p "$XDG_RUNTIME_DIR/gtk"
 gsettings set org.gnome.desktop.interface toolkit-accessibility true 2>/dev/null
 # What an earlier run left would be taken for this one.
-rm -f -- "$output_result.orca.debug" "$output_result.dichos" "$output_result.comparacion.txt" || exit 1
+rm -f -- "$output_result.orca.debug" "$output_result.dichos" "$output_result.dichos.times" \
+  "$output_result.recorrido-orca" "$output_result.recorrido" "$output_result.comparacion.txt" || exit 1
 
 setsid wireplumber >"$XDG_RUNTIME_DIR/wireplumber.log" 2>&1 &
 groups="$groups $!"
@@ -233,9 +235,11 @@ wait_file "$output_result.pasos-orca" 'texto-ventana' 200 || { echo "error: la a
 sleep 1
 kill -USR1 "$keyboard" 2>/dev/null
 sleep 1
-python3 "$directory_script/drive-text.py" "$fifo_keyboard" "$output_result.pasos-orca" \
+python3 "$directory_script/drive-text.py" "$fifo_keyboard" "$output_result.recorrido-orca" \
   --modo atajos-orca --intervalo-ms "$interval_ms" || { echo "error: falló el recorrido con orca" >&2; exit 1; }
 sleep 2
+# Orca notes the hour of the day, and the steps the monotonic clock.
+clock_ns=$(python3 -c 'import time; print(time.time_ns() - time.monotonic_ns())') || exit 1
 # Orca does not die to TERM on the first try: it is killed so as not to wait for it.
 end_child "$the_orca" 10
 end_child "$application_layer" 10
@@ -254,7 +258,7 @@ groups="$groups $screen_reader"
 sleep 1.5
 kill -USR1 "$keyboard" 2>/dev/null
 sleep 1
-python3 "$directory_script/drive-text.py" "$fifo_keyboard" "$output_result.pasos" \
+python3 "$directory_script/drive-text.py" "$fifo_keyboard" "$output_result.recorrido" \
   --modo atajos --intervalo-ms "$interval_ms" || { echo "error: falló el recorrido con blindtext" >&2; exit 1; }
 sleep 2
 # What was said is written on close: without a complete close there is nothing to compare with.
@@ -268,6 +272,7 @@ kill -KILL "$pid_speechd" 2>/dev/null
 wait "$pid_speechd" 2>/dev/null
 
 python3 "$directory_script/compare-steps.py" --orca-debug "$output_result.orca.debug" \
-  --dichos "$output_result.dichos" --salida "$output_result.comparacion.txt" || exit 1
+  --pasos-orca "$output_result.recorrido-orca" --reloj-ns "$clock_ns" \
+  --dichos "$output_result.dichos" --pasos "$output_result.recorrido" --salida "$output_result.comparacion.txt" || exit 1
 cat "$output_result.comparacion.txt"
 echo "listo: crudo en $output_result.orca.debug y $output_result.dichos; informe en $output_result.comparacion.txt"

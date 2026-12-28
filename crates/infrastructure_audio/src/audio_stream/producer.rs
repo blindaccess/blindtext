@@ -81,10 +81,7 @@ impl<const N: usize> ProducerAudio<N> {
     /// synthesis has finished and nothing is pending; a cut does it by itself, and a later write
     /// marks the phrase as pending again.
     pub fn finish_phrase(&mut self) {
-        self.control
-            .0
-            .phrase_pending
-            .store(false, Ordering::Relaxed);
+        self.control.0.phrase_pending.clear();
     }
 
     /// whether the callback still has current blocks to take.
@@ -133,7 +130,7 @@ impl<const N: usize> ProducerAudio<N> {
                 self.lead.delivered_message();
                 let counter = &self.control.0.blocks_in_zero;
                 counter.fetch_add(u64::from(in_zero), Ordering::Relaxed);
-                self.control.0.phrase_pending.store(true, Ordering::Relaxed);
+                self.control.0.phrase_pending.put(mark);
                 let incoming = self.control.0.incoming.load(Ordering::Relaxed);
                 let block_segment = u64::try_from(N).unwrap_or(u64::MAX);
                 let depth = self
@@ -187,10 +184,7 @@ impl<const N: usize> AudioOutput for ProducerAudio<N> {
             return Err(ErrorStreamAudio::GenerationExhausted);
         }
         // the cut invalidates the phrase in progress: the silence that follows is not an underrun.
-        self.control
-            .0
-            .phrase_pending
-            .store(false, Ordering::Relaxed);
+        self.control.0.phrase_pending.clear();
         let Some(mark) = self.generation else {
             return Ok(());
         };

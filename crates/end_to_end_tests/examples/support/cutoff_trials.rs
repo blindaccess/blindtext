@@ -60,6 +60,16 @@ pub(crate) fn trial<E>(
     waits: &Waits,
     press: impl FnOnce() -> Result<(), E>,
 ) -> Result<Option<[Instant; 3]>, E> {
+    trial_with(clocks, waits, press, thread::sleep)
+}
+
+/// The same, with another way to wait in silence, for the tests.
+pub(crate) fn trial_with<E>(
+    clocks: [&Clock; 2],
+    waits: &Waits,
+    press: impl FnOnce() -> Result<(), E>,
+    mut rest: impl FnMut(Duration),
+) -> Result<Option<[Instant; 3]>, E> {
     let before = clocks.map(Clock::count);
     let cuts = || clocks[0].get(before[0]).zip(clocks[1].get(before[1]));
     let sent = Instant::now();
@@ -71,7 +81,7 @@ pub(crate) fn trial<E>(
     let mut counts = clocks.map(Clock::count);
     let noise = Instant::now();
     while noise.elapsed() < LONGEST_NOISE.max(waits.silence * 2) {
-        thread::sleep(waits.silence);
+        rest(waits.silence);
         let now = clocks.map(Clock::count);
         if now == counts {
             return Ok(answered);

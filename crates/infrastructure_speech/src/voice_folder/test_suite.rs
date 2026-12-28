@@ -218,9 +218,13 @@ fn a_saved_name_outlives_the_other_qualities() {
     add("es_MX-ald-medium");
     let medium = Some(folder.path().join("es_MX-ald-medium.onnx"));
     assert_eq!(model_of("ald"), medium);
+    let shelf = look_for_voices(&[folder.path().to_owned()], None);
+    let saved = shelf.voice("ald").unwrap().saved_name().unwrap();
     add("es_MX-ald-low");
-    assert!(model_of("ald").is_some());
+    assert_eq!(model_of(saved.as_text()), medium);
     assert_eq!(model_of("es_mx-ald-medium"), medium);
+    // what somebody wrote by hand is still a voice of that name
+    assert!(model_of("ald").is_some());
     fs::remove_file(folder.path().join("es_MX-ald-low.onnx")).unwrap();
     // what is left of the other one does not take the short name from the whole one
     assert_eq!(model_of("ald"), medium);
@@ -233,21 +237,73 @@ fn a_saved_name_outlives_the_other_qualities() {
 #[test]
 fn a_whole_copy_of_a_voice_wins() {
     const NAME: &str = "es_AR-daniela-high";
-    let (one, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     for (whole, alone) in [("a", "z"), ("z", "a")] {
-        let folders = [one.path().join(whole), other.path().join(alone)];
-        for folder in &folders {
-            write(folder, &format!("{NAME}.onnx.json"), card(&["M", "F"]));
+        let folder = tempfile::tempdir().unwrap();
+        // both are in one folder, so that their names decide the order
+        let model = folder.path().join(whole).join(format!("{NAME}.onnx"));
+        for copy in [whole, alone] {
+            write(
+                folder.path(),
+                &format!("{copy}/{NAME}.onnx.json"),
+                card(&["M", "F"]),
+            );
         }
-        write(&folders[0], &format!("{NAME}.onnx"), "x");
-        for folders in [folders.clone(), [folders[1].clone(), folders[0].clone()]] {
-            let shelf = look_for_voices(&folders, None);
-            assert_eq!(told(&shelf), [("daniela F", None), ("daniela M", None)]);
-        }
-        // two whole copies are the same voice, with its short name
-        write(&folders[1], &format!("{NAME}.onnx"), "x");
-        let shelf = look_for_voices(&folders, None);
+        fs::write(&model, "x").unwrap();
+        let shelf = look_for_voices(&[folder.path().to_owned()], None);
         assert_eq!(told(&shelf), [("daniela F", None), ("daniela M", None)]);
+        let source = shelf.voice("daniela F").unwrap().source.clone();
+        assert!(matches!(source, Ok(VoiceSource::Piper { model: found, .. }) if found == model));
+        // two whole copies are the same voice, with its short name
+        write(folder.path(), &format!("{alone}/{NAME}.onnx"), "x");
+        let shelf = look_for_voices(&[folder.path().to_owned()], None);
+        assert_eq!(told(&shelf), [("daniela F", None), ("daniela M", None)]);
+    }
+}
+
+// RHVoice gets the copy of a voice whose language is there, which is the one that is offered.
+#[test]
+fn rhvoice_gets_the_copy_that_can_speak() {
+    let system = tempfile::tempdir().unwrap();
+    write(system.path(), "languages/Spanish/language.info", SPANISH);
+    let broken = MATEO.replace("Spanish", "Nowhere");
+    for (good, bad) in [("a", "z"), ("z", "a")] {
+        let folder = tempfile::tempdir().unwrap();
+        write(folder.path(), &format!("{good}/voice.info"), MATEO);
+        write(folder.path(), &format!("{bad}/voice.info"), &broken);
+        let shelf = look_for_voices(&[folder.path().to_owned()], Some(system.path()));
+        assert_eq!(told(&shelf), [("Mateo", None)]);
+        assert_eq!(shelf.rhvoice().resources, [folder.path().join(good)]);
+    }
+}
+
+// A file does not take the name of an engine, and one whose name cannot be saved says so.
+#[test]
+fn every_name_can_be_saved_and_is_of_one_voice() {
+    let folder = tempfile::tempdir().unwrap();
+    let (fits, long) = ("a".repeat(63), "b".repeat(64));
+    let files = [
+        "es_ES-mixta-medium",
+        "es_ES-daniela-low",
+        "espeak",
+        &fits,
+        &long,
+    ];
+    for name in files {
+        write(folder.path(), &format!("{name}.onnx"), "x");
+        write(folder.path(), &format!("{name}.onnx.json"), card(&[]));
+    }
+    let shelf = look_for_voices(&[folder.path().to_owned()], None);
+    let expected = [
+        (fits.as_str(), None),
+        (long.as_str(), Some(&Lack::Name)),
+        ("es_ES-daniela-low", None),
+        ("es_ES-mixta-medium", None),
+        ("espeak.onnx", None),
+    ];
+    assert_eq!(told(&shelf), expected);
+    for (name, _) in expected.iter().filter(|(_, lack)| lack.is_none()) {
+        let saved = shelf.voice(name).unwrap().saved_name().unwrap();
+        assert_eq!(saved.as_text(), *name);
     }
 }
 

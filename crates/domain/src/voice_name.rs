@@ -27,6 +27,17 @@ impl VoiceName {
         Some(Self { bytes, length })
     }
 
+    /// The beginning of a name that does not fit, to tell it from the others.
+    #[must_use]
+    pub fn cut(name: &str) -> Self {
+        let clean: String = name.chars().filter(|it| !it.is_control()).collect();
+        let end = clean.floor_char_boundary(Self::MAXIMUM);
+        Self::new(clean[..end].trim()).unwrap_or(Self {
+            bytes: [b'?'; Self::MAXIMUM],
+            length: 1,
+        })
+    }
+
     #[must_use]
     pub fn as_text(&self) -> &str {
         // the bytes come from a text and are never changed
@@ -55,6 +66,14 @@ mod test_suite {
         }
         for name in ["", " mateo", "mateo ", "ma\nteo", &"a".repeat(64)] {
             assert_eq!(VoiceName::new(name), None, "{name:?}");
+        }
+        for (name, cut) in [
+            ("a".repeat(64), "a".repeat(63)),
+            (format!("{}ñ", "a".repeat(62)), "a".repeat(62)),
+            (" ma\nteo ".to_owned(), "mateo".to_owned()),
+            (" ".to_owned(), "?".to_owned()),
+        ] {
+            assert_eq!(VoiceName::cut(&name).as_text(), cut);
         }
     }
 }

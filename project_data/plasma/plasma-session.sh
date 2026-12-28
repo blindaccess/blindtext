@@ -2,6 +2,8 @@
 plasma_drop_in="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/plasma-kaccess.service.d/blindtext.conf"
 plasma_launcher="$HOME/.local/share/blindtext/plasma/orca"
 state_plasma="$HOME/.config/blindtext/plasma-before"
+# The files that were installed. It needs recorded-files.sh.
+record_plasma="$HOME/.config/blindtext/plasma-files"
 
 has_plasma() {
   command -v plasmashell >/dev/null 2>&1 && command -v kwriteconfig6 >/dev/null 2>&1
@@ -28,27 +30,41 @@ install_plasma_switch() {
   has_plasma || return 0
   mkdir -p "$(dirname -- "$plasma_drop_in")" "$(dirname -- "$plasma_launcher")" \
     "$(dirname -- "$state_plasma")" || return 1
+  # from here on, a file without a record is of the user
+  adopt_plasma_files && : >>"$record_plasma" || return 1
   if ! is_plasma_noted; then
     before_plasma=$(read_plasma_switch) && printf '%s\n' "$before_plasma" >"$state_plasma.new" &&
       mv -f -- "$state_plasma.new" "$state_plasma" || return 1
   fi
-  install -m 755 "$1/plasma-orca" "$plasma_launcher" &&
-    install -m 644 "$1/plasma-kaccess.conf" "$plasma_drop_in" &&
+  offer_file "$record_plasma" 755 "$1/plasma-orca" "$plasma_launcher" &&
+    offer_file "$record_plasma" 644 "$1/plasma-kaccess.conf" "$plasma_drop_in" &&
+    is_recorded "$record_plasma" "$plasma_launcher" && is_recorded "$record_plasma" "$plasma_drop_in" &&
     write_plasma_switch true
+}
+
+# The installations from before noted the switch but not the files, which are theirs.
+adopt_plasma_files() {
+  [ -f "$state_plasma" ] && [ ! -e "$record_plasma" ] || return 0
+  for file_plasma in "$plasma_launcher" "$plasma_drop_in"; do
+    [ ! -f "$file_plasma" ] || record_line "$file_plasma" "$file_plasma" >>"$record_plasma" || return 1
+  done
 }
 
 # Give the switch back to Orca with its previous value, which is kept until everything is done.
 remove_plasma_switch() {
-  rm -f -- "$plasma_drop_in" "$plasma_launcher" || return 1
+  adopt_plasma_files && remove_recorded "$record_plasma" || return 1
   rmdir -- "$(dirname -- "$plasma_drop_in")" "$(dirname -- "$plasma_launcher")" 2>/dev/null
-  [ -f "$state_plasma" ] || return 0
+  if [ ! -f "$state_plasma" ]; then
+    rm -f -- "$record_plasma"
+    return
+  fi
   # Without a clear note the switch stays on, because nobody may be left without a voice.
   before_plasma=true
   plasma_had_reader || before_plasma=false
   if has_plasma; then
     write_plasma_switch "$before_plasma" && [ "$(read_plasma_switch)" = "$before_plasma" ] || return 1
   fi
-  rm -f -- "$state_plasma"
+  rm -f -- "$state_plasma" "$record_plasma"
 }
 
 # Tell whether Plasma had its screen reader on before BlindText. What cannot be known counts as on.

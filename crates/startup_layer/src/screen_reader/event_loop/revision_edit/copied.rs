@@ -55,6 +55,7 @@ impl ReaderLoop {
         match pending.phase {
             Phase::WaitState => self.wait_change_of_copy(pending),
             Phase::ValueRange => self.advance_range_copied(),
+            Phase::Text(range_extent) => self.request_content_copied(range_extent),
             Phase::Disambiguation => self.advance_selection_copied(),
             Phase::Clipboard => return self.advance_clipboard_copied(pending.key_button),
         }
@@ -82,28 +83,29 @@ impl ReaderLoop {
     fn wait_change_of_copy(&mut self, pending: CopyPending) {
         let last_item = self.value_copy.last_change;
         if last_item.is_some_and(|hour| hour >= pending.key_button.arrival_ns) {
-            if self.request_selection_copied(QuerySelectionText::FirstRange) {
-                self.value_copy.advance_to(Phase::ValueRange);
-            } else {
-                self.cancel_copy();
-            }
+            self.request_selection_copied(QuerySelectionText::FirstRange, Phase::ValueRange);
         }
     }
 
-    fn request_selection_copied(&mut self, search_query: QuerySelectionText) -> bool {
+    // Ask for something and go to the phase that waits for it. A question without room is asked again
+    // in the next turn, while the copy is still recent.
+    fn request_selection_copied(&mut self, search_query: QuerySelectionText, next: Phase) {
         let (sender, file_path) = (self.bus.as_str(), self.file_path.as_str());
         let accessible_object = ReferenceObject { sender, file_path };
         let service = self.live.service();
         let request = &mut self.value_copy.selection;
-        service
-            .start_selection_text(request, accessible_object, search_query)
-            .is_ok()
+        match service.start_selection_text(request, accessible_object, search_query) {
+            Ok(()) => self.value_copy.advance_to(next),
+            Err(error) if error.lacks_room() => {}
+            Err(_) => self.cancel_copy(),
+        }
     }
 
     fn advance_range_copied(&mut self) {
         match self.collect_selection_copied() {
             Some(StateSelectionText::InProgress) => {}
             Some(StateSelectionText::ValueRange(range_extent)) => {
+                self.value_copy.advance_to(Phase::Text(range_extent));
                 self.request_content_copied(range_extent);
             }
             _ => self.cancel_copy(),
@@ -115,11 +117,7 @@ impl ReaderLoop {
             asked: range_extent,
             whole: range_extent,
         };
-        if self.request_selection_copied(search_query) {
-            self.value_copy.advance_to(Phase::Disambiguation);
-        } else {
-            self.cancel_copy();
-        }
+        self.request_selection_copied(search_query, Phase::Disambiguation);
     }
 
     fn advance_selection_copied(&mut self) {

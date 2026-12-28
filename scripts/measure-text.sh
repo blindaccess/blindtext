@@ -24,6 +24,7 @@
 set -u
 
 directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
+. "$directory_script/lib/session_processes.sh" || exit 2
 output_result=
 reader_command=lector
 operation_mode=pasos
@@ -178,8 +179,7 @@ while [ "$attempt" -le 4 ]; do
   if wait_file "$XDG_RUNTIME_DIR/teclado-virtual.log" '^listo' 300; then
     break
   fi
-  kill -TERM "$keyboard" 2>/dev/null
-  wait "$keyboard" 2>/dev/null
+  end_child "$keyboard" 50
   keyboard=""
   sleep 1
   attempt=$((attempt + 1))
@@ -317,8 +317,7 @@ case "$operation_mode" in
       exit 1
     }
     wait "$screen_reader" || exit 1
-    kill -TERM "$recorder" 2>/dev/null
-    wait "$recorder" 2>/dev/null
+    close_child "$recorder" 100 "el grabador" || exit 1
     # each value is said in its own step while the slider has the focus, and the last one is not
     python3 -I "$directory_script/acceptance/lib/judge.py" value-slider \
       "$output_result.dichos" "$output_result" || exit 1
@@ -349,6 +348,7 @@ if [ "$event_signal" = KILL ]; then
   # the reader dies abruptly: the compositor must release its captures.
   kill -KILL "$screen_reader" 2>/dev/null
   wait "$screen_reader" 2>/dev/null
+  echo "$?" >"$output_result.estado"
   sleep 1
 fi
 if [ -n "$provider" ]; then
@@ -363,14 +363,16 @@ BLINDTEXT_FOCOS_BANCO="$output_result.proveedor" python3 "$directory_script/driv
   exit 1
 }
 sleep 1
-kill -TERM "$application_layer" 2>/dev/null
-wait "$application_layer" 2>/dev/null
+failed=0
+close_child "$application_layer" 100 "la aplicación" || failed=1
 sleep 1
-kill -TERM "$screen_reader" 2>/dev/null
-wait "$screen_reader" 2>/dev/null
-echo "$?" >"$output_result.estado"
-kill -TERM "$recorder" 2>/dev/null
-wait "$recorder" 2>/dev/null
+# A reader that was killed has already ended, and its number may be of another process.
+if [ "$event_signal" != KILL ]; then
+  close_child "$screen_reader" 100 "el lector" || failed=1
+  echo "$child_status" >"$output_result.estado"
+fi
+close_child "$recorder" 100 "el grabador" || failed=1
+[ "$failed" -eq 0 ] || exit 1
 
 echo "listo: pasos en $output_result.pasos, audio en $output_result.pcm"
 cat "$output_result.pasos"

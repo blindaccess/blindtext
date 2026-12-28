@@ -5,12 +5,15 @@ runtime changed since the last time.
 """
 
 import argparse
+import contextlib
+import fcntl
 import math
 import os
 import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 from openvino_devices import PREFERENCES
@@ -99,11 +102,31 @@ def without_winner():
     return 1
 
 
+# Only one process at a time checks, measures and publishes: the installer and the start of a
+# session may come together, and each one would leave its mark beside the profile of the other.
+@contextlib.contextmanager
+def alone(state: Path) -> Iterator[None]:
+    state.mkdir(parents=True, exist_ok=True)
+    flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW
+    with os.fdopen(os.open(state / "measurement.lock", flags, 0o600), "wb") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Hay otra medición de Daniela en marcha. Espero a que termine.", flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 # Measure again only if it is needed, and keep the previous profile after a failure. The mark of
 # what was measured goes last, so that anything that fails before is tried again next time.
 def choose(options):
     args = installation(options.benchmark)
     state = user_folder("XDG_STATE_HOME", ".local/state") / "blindtext/voices" / VOICE_NAME
+    with alone(state):
+        return choose_alone(options, args, state)
+
+
+def choose_alone(options: argparse.Namespace, args: argparse.Namespace, state: Path) -> int:
     profile, measured = state / "hardware_profile.toml", state / "measured.toml"
     unchanged = measured.is_file() and measured.read_text(encoding="utf-8") == production_metadata(args)
     if options.if_changed and unchanged:
@@ -114,13 +137,14 @@ def choose(options):
             return without_winner()
         save_preferences(read_profile(profile), options.blindtext, True)
         return 0
-    state.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="measurement.", dir=state) as run:
         results = Path(run) / "results"
         print("Mido a Daniela. Tarda unos dos minutos por dispositivo.", flush=True)
         status = measure(args, results)
         if status not in (0, 1):
             raise ValueError("La medición no pudo terminar.")
+        if (results / "measured.toml").read_text(encoding="utf-8") != production_metadata(args):
+            raise ValueError("La voz, sus bibliotecas o el equipo cambiaron durante la medición.")
         # the mark of the last measurement never describes the profile of another one
         measured.unlink(missing_ok=True)
         if status == 0:

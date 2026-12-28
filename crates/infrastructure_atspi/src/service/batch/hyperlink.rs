@@ -39,6 +39,8 @@ pub struct RequestLink {
     file_path: TextFixed<CAPACITY_REFERENCE>,
     item_index: Option<IndexLink>,
     only_object: bool,
+    /// The application answered, and its answer has no link.
+    is_final: bool,
 }
 
 impl RequestLink {
@@ -51,7 +53,15 @@ impl RequestLink {
             file_path: TextFixed::new_item(),
             item_index: None,
             only_object: false,
+            is_final: false,
         }
+    }
+
+    /// Whether an unsuccessful request would end in the same way if it were repeated. One without an
+    /// answer in its time may still have it.
+    #[must_use]
+    pub const fn is_final(&self) -> bool {
+        self.is_final || self.individual.is_refused()
     }
 
     /// Anchor path of a finished request.
@@ -73,6 +83,7 @@ impl RequestLink {
         self.item_index = None;
         self.step = step;
         self.only_object = only_object;
+        self.is_final = false;
     }
 }
 
@@ -199,9 +210,11 @@ impl ServiceMirror {
         match end_point {
             EndIndividual::InProgress => return Ok(StateLink::InProgress),
             EndIndividual::Response(true) => {}
-            EndIndividual::Response(false) | EndIndividual::Unsuccessful => {
+            EndIndividual::Response(false) => {
+                request.is_final = true;
                 return Ok(StateLink::Unsuccessful);
             }
+            EndIndividual::Unsuccessful => return Ok(StateLink::Unsuccessful),
         }
         if request.only_object && request.step == Step::Anchor {
             return Ok(StateLink::Completed);
@@ -240,7 +253,11 @@ impl ServiceMirror {
         Ok(match end {
             EndIndividual::InProgress => StateLink::InProgress,
             EndIndividual::Response(true) => StateLink::Completed,
-            EndIndividual::Response(false) | EndIndividual::Unsuccessful => StateLink::Unsuccessful,
+            EndIndividual::Response(false) => {
+                request.is_final = true;
+                StateLink::Unsuccessful
+            }
+            EndIndividual::Unsuccessful => StateLink::Unsuccessful,
         })
     }
 

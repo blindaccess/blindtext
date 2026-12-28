@@ -143,11 +143,17 @@ fn a_speaker_that_the_model_cannot_choose_is_refused() {
     let mut alone = NODES;
     alone[1].2 = &["emb.weight"];
     let whole = voice(&NODES, 192, 8);
-    let alone = voice_without_speakers(&alone);
+    // without the input, and with one that nothing uses
+    let alone = [voice_without_speakers(&alone), voice(&alone, 192, 8)];
     for speaker in [None, Some(0), Some(1)] {
         assert!(split_voice(&whole, speaker).is_ok());
-        assert_eq!(split_voice(&alone, speaker).is_ok(), speaker.is_none());
+        for alone in &alone {
+            assert_eq!(split_voice(alone, speaker).is_ok(), speaker.is_none());
+        }
     }
+    let decoder_of = |speaker| split_voice(&whole, Some(speaker)).map(|parts| parts.decoder);
+    assert_eq!(decoder_of(1).ok(), decoder_of(1).ok());
+    assert_ne!(decoder_of(0).ok(), decoder_of(1).ok());
 }
 
 // A file cut at any byte is refused without a panic.

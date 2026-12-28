@@ -64,15 +64,5 @@ PY
 timeout -k 10s 140s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/document" >"$output/document.log" 2>&1
 grep -Fxq 0 "$output/document.estado"
-python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PYCODE'
-from pathlib import Path
-from sys import argv
-
-said = [line.split("\t", 1)[1] for line in Path(argv[1]).read_text().splitlines()]
-expected = ["Naranjo", "Olivo", "Sauce", "Mapa del estuario, imagen", "Salir del recorrido"]
-pending = iter(said)
-for item in expected:
-    assert any(item in phrase for phrase in pending), (item, said)
-assert all("Adorno oculto" not in phrase for phrase in said), said
-print("\n".join(said))
-PYCODE
+cut -f2- "$BLINDTEXT_REGISTRAR_DICHOS"
+python3 -I "$code/scripts/acceptance/lib/judge.py" active-descendant "$BLINDTEXT_REGISTRAR_DICHOS" "$output/document"

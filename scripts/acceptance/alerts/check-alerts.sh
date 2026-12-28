@@ -58,6 +58,8 @@ PY
 
 timeout -k 10s 160s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$lab/live" >"$lab/live.log" 2>&1
+# a reader that fails while it closes has said the same
+grep -Fxq 0 "$lab/live.estado"
 cut -f2- "$BLINDTEXT_REGISTRAR_DICHOS"
 
 # Every change is said once, in its own step and in the order of the page.

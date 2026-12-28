@@ -40,26 +40,28 @@ driver = import_module("drive-text")
 
 
 # Check jumps and the heading list before and after dismissal.
-def steps(fifo, _output, _interval_ms):
+def steps(fifo, output, _interval_ms):
     driver.wait_until_ready(10000)
-    driver.transmit_message(fifo, "tecla FF0D")
-    driver.wait_until_ready(2600)
+
+    # Send one ordinary key, with a mark before it.
+    def press(name, key, wait):
+        driver.note(output, name)
+        driver.transmit_message(fifo, f"tecla {key:X}")
+        driver.wait_until_ready(wait)
+
+    press("open", 0xFF0D, 2600)
+    driver.note(output, "browse")
     driver.with_reader(fifo, ord(" "))
     driver.wait_until_ready(2200)
+    driver.note(output, "back")
     driver.combination(fifo, 0xFFE1, ord("h"))
     driver.wait_until_ready(1200)
-    driver.transmit_message(fifo, "tecla 68")
-    driver.wait_until_ready(1200)
-    driver.transmit_message(fifo, "tecla 6F")
-    driver.wait_until_ready(1800)
-    driver.transmit_message(fifo, "tecla FF54")
-    driver.wait_until_ready(1500)
-    driver.transmit_message(fifo, "tecla 6F")
-    driver.wait_until_ready(1300)
-    driver.transmit_message(fifo, "tecla FF1B")
-    driver.wait_until_ready(2100)
-    driver.transmit_message(fifo, "tecla 6F")
-    driver.wait_until_ready(1500)
+    press("next", ord("h"), 1200)
+    press("list", ord("o"), 1800)
+    press("list-down", 0xFF54, 1500)
+    press("list-close", ord("o"), 1300)
+    press("escape", 0xFF1B, 2100)
+    press("list-outside", ord("o"), 1500)
     driver.with_reader(fifo, driver.KEY_Q)
     driver.wait_until_ready(1600)
 
@@ -75,28 +77,16 @@ timeout -k 10s 110s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile
 grep -Fxq 0 "$output/modal.estado"
 
 # The modal limits the heading list to its own heading.
-python3 - "$BLINDTEXT_REGISTRAR_DICHOS" "$output/modal.app.log" <<'PY'
+cut -f2- "$BLINDTEXT_REGISTRAR_DICHOS"
+python3 -I "$code/scripts/acceptance/lib/judge.py" modal-review "$BLINDTEXT_REGISTRAR_DICHOS" "$output/modal"
+python3 - "$output/modal.app.log" <<'PY'
 from pathlib import Path
 import json
 import sys
 
-said = [line.split("\t", 1)[1] for line in Path(sys.argv[1]).read_text().splitlines()]
-opened = next((i for i, phrase in enumerate(said) if "Close review dialog, botón" in phrase), None)
-assert opened is not None, said
-closed = next((i for i, phrase in enumerate(said[opened + 1:], start=opened + 1)
-               if phrase == "Before the dialog, título, 1 de 2"), None)
-assert closed is not None, said
-inside = said[opened:closed]
-assert "Dialog heading, título" in inside, said
-assert "No hay otro elemento de ese tipo." in inside, said
-assert any("Dialog heading, título, 1 de 1" in phrase for phrase in inside), said
-assert all("Outside the dialog" not in phrase and "Before the dialog" not in phrase
-           for phrase in inside), said
-events = [json.loads(line) for line in Path(sys.argv[2]).read_text().splitlines()
+events = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()
           if line.startswith("{")]
 focus = [event["focus"] for event in events if "focus" in event]
 assert focus[-2:] == ["Close review dialog", "Open review dialog"], focus
 assert any(event.get("role") == "dialog" and event.get("modal") for event in events), events
-assert said[-1] == "Lector cerrado.", said
-print("\n".join(said))
 PY

@@ -93,6 +93,10 @@ impl ReaderLoop {
             }
             let from = event.accessible_object;
             if let Some(scope) = selection_scope(mirror, focus, &ancestors, from) {
+                if matches!(scope, SelectionScope::Local) {
+                    // the title that waits for the voice is of the choice before
+                    self.announcement.unsaid.leave_choices();
+                }
                 let place = usize::from(matches!(scope, SelectionScope::Asked(_)));
                 arrived = arrived.wrapping_add(1);
                 sources[place] = Some((from, scope, arrived));

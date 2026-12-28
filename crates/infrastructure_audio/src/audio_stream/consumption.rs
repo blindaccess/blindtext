@@ -295,7 +295,8 @@ impl<const N: usize> ProcessorAudio<N> {
             .late_items
             .fetch_add(u64::from(is_late), Ordering::Relaxed);
         self.previous = Some((begun, pictures));
-        let pending = self.control.0.phrase_pending.load(Ordering::Relaxed);
+        let current_item = self.control.generation_current();
+        let pending = current_item.is_some_and(|mark| self.control.0.phrase_pending.has(mark));
         if classify_padding(there_was_silence, pending, disconnected) == Padding::Subrun {
             self.control.0.subruns.fetch_add(1, Ordering::Relaxed);
         }
@@ -402,6 +403,28 @@ mod test_suite {
     #[test]
     fn silence_with_current_phrase_counts_as_subrun() {
         assert_eq!(classify_padding(true, true, false), Padding::Subrun);
+    }
+
+    // A writer that is held between its block and its note is overtaken by a cut of the keyboard.
+    #[test]
+    fn the_note_of_a_cut_phrase_is_not_a_subrun() {
+        use application_layer::AudioOutput as _;
+
+        let (control, mut producer, mut processor) =
+            super::super::create_stream_audio::<2>(4).unwrap();
+        let old = control.current_item().unwrap();
+        producer.prepare_generation(&old).unwrap();
+        assert_eq!(producer.author(&[1., 1.]), Ok(2));
+        let new = control.cut_off().unwrap();
+        control.0.phrase_pending.put(old.generation);
+        let mut output_result = [9.; 4];
+        processor.process_and_notify(&mut output_result);
+        assert_eq!((output_result, control.cuts_audio().subruns), ([0.; 4], 0));
+        // the same gap in the phrase that is still being written is a defect
+        producer.prepare_generation(&new).unwrap();
+        assert_eq!(producer.author(&[1., 1.]), Ok(2));
+        processor.process_and_notify(&mut output_result);
+        assert_eq!(control.cuts_audio().subruns, 1);
     }
 
     #[test]

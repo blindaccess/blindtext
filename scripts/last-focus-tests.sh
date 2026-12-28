@@ -54,6 +54,8 @@ test_operation() {
   end_point=$(grep '^hablar_foco_fin:' "$output_result" | tail -1)
   input_value() { printf '%s\n' "$end_point" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1; }
   focuses=$(input_value focos)
+  # The ones that another focus replaced before they were read.
+  replaced=$(input_value reemplazados)
   # A warning of the reader has no cause.
   sayings=$(grep -c '^dicho: causa=[1-9]' "$output_result")
   audible_events=$(grep -c 'nombre=primer_cuadro_audible' "$output_result")
@@ -68,8 +70,8 @@ test_operation() {
   rejections_queue=$(input_value rechazos_cola)
   retries=$(input_value reintentos_ok)
   overload=$(input_value descartes_sobrecarga)
-  echo "$accessible_label: focos=$focuses dichos=$sayings audibles=$audible_events ultimo_dicho=$last_said segundos_dichos=$seconds segundos_descartados=$discarded_items lotes_iniciados=$lots lotes_cancelados=$cancelled_items lotes_fallidos=$failed_items rechazadas=$declined_items rechazos_cola=$rejections_queue reintentos_ok=$retries descartes_sobrecarga=$overload"
-  [ "$focuses" = "$events" ] || { echo "error: $accessible_label: se esperaban $events focos y hubo $focuses" >&2; exit 1; }
+  echo "$accessible_label: focos=$focuses reemplazados=${replaced:-0} dichos=$sayings audibles=$audible_events ultimo_dicho=$last_said segundos_dichos=$seconds segundos_descartados=$discarded_items lotes_iniciados=$lots lotes_cancelados=$cancelled_items lotes_fallidos=$failed_items rechazadas=$declined_items rechazos_cola=$rejections_queue reintentos_ok=$retries descartes_sobrecarga=$overload"
+  [ "$((focuses + ${replaced:-0}))" -eq "$events" ] || { echo "error: $accessible_label: se esperaban $events focos y hubo $focuses" >&2; exit 1; }
   # at most one synthesis started per focus: the new focus cuts the previous one, it does not queue
   # it.
   [ "$sayings" -le "$focuses" ] || { echo "error: $accessible_label: dichos=$sayings supera los focos=$focuses" >&2; exit 1; }

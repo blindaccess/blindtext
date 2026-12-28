@@ -73,10 +73,19 @@ fn rejects_fifo_without_writer() {
             .unwrap()
             .success()
     );
-    assert!(matches!(
-        ModelOrtMapped::from_file(&fifo, PolicyMemoryOrt::Normal),
-        Err(ErrorMappingOrt::FileNoRegular)
-    ));
+    // an opening that waits for a writer would never come back, so it goes apart
+    let (sender, opened) = std::sync::mpsc::channel();
+    let path = fifo.clone();
+    let opening = std::thread::spawn(move || {
+        let outcome = ModelOrtMapped::from_file(&path, PolicyMemoryOrt::Normal);
+        let _ = sender.send(matches!(outcome, Err(ErrorMappingOrt::FileNoRegular)));
+    });
+    let is_refused = opened.recv_timeout(std::time::Duration::from_secs(20));
+    if is_refused.is_err() {
+        drop(OpenOptions::new().write(true).open(&fifo));
+    }
+    opening.join().unwrap();
+    assert_eq!(is_refused, Ok(true));
 }
 
 #[test]
@@ -155,24 +164,34 @@ fn kernel_reflects_requested_advice_and_lock() {
         (Blocked, false, true),
         (PagesLargeBlocked, true, true),
     ]
-    .map(|(policy, vast, blocked)| check_policy_linux(&file_path, policy, vast, blocked));
+    .map(|(policy, vast, blocked)| {
+        let from_file = ModelOrtMapped::from_file(&file_path, policy);
+        let in_memory = ModelOrtMapped::from_bytes(b"pesos de prueba", policy);
+        let measured = check_policy_linux(from_file, policy, vast, blocked);
+        // a model made in memory has the same policy as one of a file
+        assert_eq!(
+            check_policy_linux(in_memory, policy, vast, blocked),
+            measured
+        );
+        measured
+    });
     assert!(measured[0]);
-    // a kernel that refuses all the others leaves their flags without a test
+    // the one that the reader offers has to be measured; a kernel may lack huge pages
     assert!(
-        measured[1..].contains(&true),
-        "no special policy was measured"
+        measured[2],
+        "this system does not let a process lock its memory"
     );
 }
 
 // Compare the flags of the kernel, and tell whether it accepted the policy.
 #[cfg(target_os = "linux")]
 fn check_policy_linux(
-    file_path: &Path,
+    opened: Result<ModelOrtMapped, ErrorMappingOrt>,
     policy: PolicyMemoryOrt,
     vast: bool,
     blocked_item: bool,
 ) -> bool {
-    let model = match ModelOrtMapped::from_file(file_path, policy) {
+    let model = match opened {
         Ok(model) => model,
         // If the kernel lacks THP or the process cannot pin memory, the contract is to fail with
         // the corresponding cause and not return a degraded mapping.
@@ -218,16 +237,15 @@ fn enforces_limit_before_reserving() {
     );
 }
 
-// A model made in memory has the same policy as one of a file.
 #[test]
-fn a_model_in_memory_takes_the_policy() {
+fn a_model_in_memory_keeps_its_bytes() {
     let model = ModelOrtMapped::from_bytes(b"pesos", PolicyMemoryOrt::Normal).unwrap();
     assert_eq!(model.bytes(), b"pesos");
     let empty = ModelOrtMapped::from_bytes(&[], PolicyMemoryOrt::Normal);
     assert!(matches!(empty, Err(ErrorMappingOrt::LengthInvalidates)));
-    let blocked = ModelOrtMapped::from_bytes(b"pesos", PolicyMemoryOrt::Blocked);
-    #[cfg(target_os = "linux")]
-    assert_eq!(blocked.unwrap().bytes(), b"pesos");
     #[cfg(not(target_os = "linux"))]
-    assert!(matches!(blocked, Err(ErrorMappingOrt::PolicyNoAvailable)));
+    assert!(matches!(
+        ModelOrtMapped::from_bytes(b"pesos", PolicyMemoryOrt::Blocked),
+        Err(ErrorMappingOrt::PolicyNoAvailable)
+    ));
 }

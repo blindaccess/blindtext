@@ -161,10 +161,11 @@ impl ReaderLoop {
     }
     /// Advances asynchronous notices after handling the keyboard.
     fn advance_background_announcements(&mut self) -> Result<(), Box<dyn Error>> {
+        // what the batch brings may be instead of what waits
+        self.start_selection_change();
         self.advance_unsaid()?;
         self.start_notifications();
         self.start_app_switcher();
-        self.start_selection_change();
         self.collect_progress_event();
         self.collect_live_regions();
         self.advance_notifications()?;

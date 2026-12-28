@@ -125,6 +125,9 @@ class JudgeTests(unittest.TestCase):
             ("notify", ["x"] * 9 + [notice]),
             sounds=[(11, 24)],
         )
+        # one that was said before it was sent is of something else
+        early = (("say-all", [*reading, notice]), ("notify", []))
+        self.fails("notification", *early, sounds=[(0, 9), (11, 24)])
 
     # Two short noises far from each other are not a window that was heard.
     def test_a_window_is_heard_whole(self) -> None:
@@ -149,7 +152,8 @@ class JudgeTests(unittest.TestCase):
         field = "Clave, campo de contraseña"
         end = [("back-to-plain", ["Nombre, texto"]), ("plain-z", ["z", CLOSED])]
         self.passes("password-gtk", *plain, ("to-password", [field]), *silent, *end)
-        for entered, after in ((f"{field}, abc", "z"), (field, "abc"), ("Otro campo", "z")):
+        told = ((f"{field}, abc", "z"), (f"{field}. abc.", "z"), (field, "abc"), (field, "a-b-c"))
+        for entered, after in (*told, ("Otro campo", "z")):
             with self.subTest(entered=entered, after=after):
                 last = [end[0], ("plain-z", ["z", after] if after != "z" else ["z"])]
                 self.fails("password-gtk", *plain, ("to-password", [entered]), *silent, *last)
@@ -173,6 +177,8 @@ class JudgeTests(unittest.TestCase):
         self.passes("password-web", *page.items())
         for step, said in (
             ("enter", [f"{protected}, abc"]),
+            ("enter", [f"{protected}. abc."]),
+            ("leave", ["Complete, texto. a. b. c."]),
             ("leave", ["Complete, texto", "abc"]),
             ("secret-b", ["b"]),
             ("leave", ["Unknown"]),
@@ -190,8 +196,11 @@ class JudgeTests(unittest.TestCase):
         self.passes("orca-leaves", ("use-a", ["a", window]), alone)
         self.fails("orca-leaves", ("use-a", ["a", window]), ("use-b", [CLOSED]))
         # what the capture has beside Orca was not heard
-        self.passes("orca-first", ("use-a", ["a"]), alone, sounds=[(5, 6), (10, 12)])
-        self.fails("orca-first", ("use-a", []), alone, sounds=[(1, 2)])
+        beside = (("use-a", ["a"]), ("orca-left", []))
+        self.passes("orca-first", *beside, alone, sounds=[(10, 12), (21, 23)])
+        # silence after Orca, and a sound while it was there
+        self.fails("orca-first", *beside, alone)
+        self.fails("orca-first", *beside, alone, sounds=[(5, 6), (21, 23)])
 
     def test_every_key_of_the_bar_has_its_echo(self) -> None:
         bar = ("ffe3+6c", ["Search or enter address, cuadro combinado"])
@@ -280,9 +289,123 @@ class JudgeTests(unittest.TestCase):
         self.fails("voice-key-alone", *at_once, ("close", [CLOSED]))
         real = ("Voz Daniela.", lack, "Voz Mateo.", "Voz eSpeak.", "Voz Daniela.")
         self.passes("voice-key", *presses(*real))
+        # a whole turn in which no other voice works, or that does not come back to the first
+        other = "A la voz Mateo le falta el idioma Spanish de RHVoice."
+        broken = "A la voz Daniela le falta el archivo x.onnx."
+        self.fails("voice-key", *presses(broken, lack, other, "Voz eSpeak.", broken))
+        self.fails("voice-key", *presses(*real[:4], "Voz Mateo."))
+        self.fails("voice-key", *presses(*real[:4]))
         self.fails("voice-key", *presses(*real)[:-1], ("close", []))
         self.fails("voice-key", *presses("Lector activo.", *real[1:]))
         self.fails("voice-key", *presses("Voz eSpeak.", "Voz eSpeak.", "Voz eSpeak."))
+
+    # Each answer belongs to its key: the same phrases, all of them before, are a silent reader.
+    def test_each_step_has_its_own_answer(self) -> None:
+        help_text = "Usá el código del recibo"
+        heading, behind = "Dialog heading, título", "Before the dialog, título, 1 de 2"
+        checks = {
+            "active-descendant": {
+                "descendant-1": ["Cuadro de lista. Naranjo, elemento de lista"],
+                "descendant-2": ["Olivo, elemento de lista", "seleccionado"],
+                "descendant-3": ["Sauce, elemento de lista"],
+                "image": ["Mapa del estuario, imagen"],
+                "exit-button": ["Salir del recorrido, botón", CLOSED],
+            },
+            "web-edit": {
+                "suggestion": ["Sugerencia del itinerario, sugerencia"],
+                "insertion": ["Agregado el tren expreso, texto insertado"],
+                "deletion": ["Suprimido el viaje nocturno, texto eliminado"],
+                "end": ["Fin de los cambios, botón", CLOSED],
+            },
+            "web-metadata": {
+                "current": [
+                    "Viaje vigente, enlace",
+                    "página actual, Descripción del rol ruta del mes, Atajo Alt+T",
+                ],
+                "popup": ["Abrir ayuda, botón", "con menú, abre diálogo"],
+                "invalid": [
+                    "Código de reserva, campo de texto",
+                    "valor inválido, El código debe tener seis letras.",
+                ],
+                "details": ["Condiciones del viaje, botón"],
+                "where-am-i": [
+                    (
+                        "Condiciones del viaje, tiene detalles en "
+                        "El pasaje permite un cambio gratuito."
+                    ),
+                    CLOSED,
+                ],
+            },
+            "popup": {
+                "show-popup": [help_text],
+                "describe-entry": ["Código de entrega, texto, editable"],
+                "second-row": ["Entrega sur, celda"],
+                "third-row": ["Entrega oeste, celda", CLOSED],
+            },
+            "selection-changed": {
+                "down-1": ["Manzana"],
+                "down-2": ["Naranja"],
+                "up-1": ["Manzana"],
+            },
+            "fragment-links": {
+                "river-open": ["River destination, título"],
+                "river-line": ["River destination"],
+                "harbor-open": ["Harbor destination, título"],
+                "harbor-line": ["Harbor destination", CLOSED],
+            },
+            "modal-review": {
+                "open": ["Dialog heading, diálogo, modal. Close review dialog, botón"],
+                "back": [heading],
+                "next": ["No hay otro elemento de ese tipo."],
+                "list": [f"{heading}, 1 de 1"],
+                "escape": ["Open review dialog, botón"],
+                "list-outside": [behind, CLOSED],
+            },
+            "pass-through": {
+                "pass": ["La próxima tecla va a la aplicación."],
+                "second-arrow": ["La corriente baja despacio."],
+                "report": ["Texto abc. Flechas de la página 1, 0, 0, 0., botón", CLOSED],
+            },
+        }
+        silent = {"pass-through": ("pass", "first-arrow", "second-arrow", "report")}
+        for name, right in checks.items():
+            steps = silent.get(name, tuple(right))
+            with self.subTest(name=name):
+                self.passes(name, *((step, right.get(step, [])) for step in steps))
+                everything = [text for said in right.values() for text in said]
+                early = [("start", everything), *((step, []) for step in steps)]
+                self.fails(name, *early)
+                # and none of the steps can be silent
+                for quiet in right:
+                    said = [(step, [] if step == quiet else right.get(step, [])) for step in steps]
+                    self.fails(name, *said)
+        swapped = checks["popup"] | {
+            "second-row": ["Entrega oeste, celda"],
+            "third-row": ["Entrega sur, celda", CLOSED],
+        }
+        self.fails("popup", *swapped.items())
+        read = checks["modal-review"] | {"list": [f"{heading}, 1 de 1", behind]}
+        self.fails("modal-review", *read.items())
+        arrows = checks["pass-through"]
+        taken = [("pass", arrows["pass"]), ("first-arrow", arrows["second-arrow"])]
+        self.fails("pass-through", *taken, ("second-arrow", []), ("report", arrows["report"]))
+
+    # Ten answers are not one for each selection, and the cursor has to move late in every one.
+    def test_each_selection_with_a_late_cursor(self) -> None:
+        text = "Seleccionado, hola mundo"
+
+        def turns(counts: list[int], late: int = 10) -> Session:
+            steps = [(f"select-{place}", [text] * count) for place, count in enumerate(counts)]
+            made = session(*steps, ("close", [CLOSED]))
+            marks = [Phrase(place * 10 * SECOND + 1, "late-cursor") for place in range(late)]
+            made.steps.extend(marks)
+            made.steps.sort(key=lambda step: step.at)
+            return made
+
+        CHECKS["late-cursor"](turns([1] * 10))
+        for wrong in (turns([0, 2, *[1] * 8]), turns([1] * 10, late=9), turns([1] * 9)):
+            with self.assertRaises(Wrong):
+                CHECKS["late-cursor"](wrong)
 
     # A value is said in its own step, and the number of a cause or the next value do not count.
     def test_each_value_of_the_slider(self) -> None:
@@ -373,7 +496,15 @@ class JudgeTests(unittest.TestCase):
         self.passes("slow-menu", *((f"key-{place}", [name]) for place, name in enumerate(names)))
         self.fails("slow-menu", ("start", names), ("key-Down", [CLOSED]))
         # one name said three times before the key and once after it is one answer
-        self.fails("slow-menu", ("start", names[:1] * 3), ("key-Down", names[:1]))
+        rest = [(f"key-{place}", []) for place in range(3)]
+        self.fails("slow-menu", ("start", names[:1] * 3), ("key-Down", names[:1]), *rest)
+        # and so are all of them after the first key, or the same one after each key
+        self.fails("slow-menu", ("key-Down", names), *rest)
+        self.fails("slow-menu", *((f"key-{place}", names[:1]) for place in range(4)))
+        # in a burst the last answer is enough
+        burst = session(("start", []), ("key-end", names[3:]))
+        burst.steps[1:1] = [Phrase(burst.steps[1].at - place, "key-Down") for place in (3, 2, 1)]
+        CHECKS["slow-menu"](burst)
 
     def test_a_page_is_read_to_its_end(self) -> None:
         units = [
@@ -516,6 +647,7 @@ class ProgramTests(unittest.TestCase):
             "double": both("Insert"),
             "layout": both("ntilde"),
             "return": both("d"),
+            "captured": "",
             "killed": both("e"),
             "terminal": "",
             "toggle": both("ntilde", "semicolon"),
@@ -529,6 +661,8 @@ class ProgramTests(unittest.TestCase):
         for name, value in (
             ("keypad", "release KP_1 release KP_End"),
             ("terminal", both("x")),
+            # the second reader was not there, so its key came to the window
+            ("captured", both("t")),
             ("left", "1"),
             ("toggle", both("semicolon", "semicolon")),
         ):
@@ -554,7 +688,8 @@ class ProgramTests(unittest.TestCase):
         word = trace.replace("0\tpassword", "1\tLive\n0\tpassword")
         late = [f"{trace}{letters}" for letters in ("9\tl\n9\ti\n9\tv\n9\te\n", "9\te\n")]
         crossed = trace.replace("0\tCheck after", "1\tl\n1\ti\n0\tCheck after")
-        for said in (letters, word, f"{trace}9\tlive\n", *late, crossed):
+        apart = [f"{trace}9\tl i v e\n", f"{trace}9\tCampo, l-i-v-e.\n", f"{trace}9\tdice «live»\n"]
+        for said in (letters, word, f"{trace}9\tlive\n", *late, crossed, *apart):
             with self.subTest(said=said), self.assertRaises(SystemExit):
                 profile(said)
 
@@ -563,7 +698,7 @@ class SetupTests(unittest.TestCase):
     # The K alone, empty lists or the volume axis are not the behaviour that is asked.
     def test_the_wheels_and_the_volume_axis_are_compared(self) -> None:
         check = load_functions(
-            "reader/check-own-keyboard.py", "verify", "turns_kept", "volume_ignored"
+            "reader/check-own-keyboard.py", "verify", "turns_kept", "volume_ignored", "LOCKS"
         )
         sent = ((1, 37, 1), (1, 37, 0), (2, 8, 1), (2, 6, -1))
         got = [f"got type={kind} code={code} value={value}" for kind, code, value in sent]
@@ -582,7 +717,9 @@ class SetupTests(unittest.TestCase):
         for wrong in (empty, [f"{after} volume: [300]", *axis[1:]]):
             self.assertFalse(check["volume_ignored"](wrong))
         results = {
-            "locks": ["Caps Lock on", "Num Lock on"],
+            "locks": [
+                f"{said} Scroll Lock off." if ". " in said else said for said in check["LOCKS"]
+            ],
             "terminal_stop": ("S", "press a release a"),
             "terminal_of_root": ("press a release a", ["a"]),
             "wheels": (got[:2], []),
@@ -633,7 +770,10 @@ def load_functions(path: str, *names: str) -> dict[str, object]:
 
     tree = ast.parse((ACCEPTANCE / path).read_text(encoding="utf-8"))
     tree.body = [
-        node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names
+        node
+        for node in tree.body
+        if (isinstance(node, ast.FunctionDef) and node.name in names)
+        or (isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) in names)
     ]
     space: dict[str, object] = {"re": __import__("re")}
     exec(compile(tree, path, "exec"), space)  # noqa: S102

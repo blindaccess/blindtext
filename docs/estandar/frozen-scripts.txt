@@ -28,7 +28,7 @@ ANN001 | scripts/acceptance/terminals/sondear-atspi.py | 15 | from before this c
 ANN001 | scripts/acceptance/web-context/probe-web-context.py | 1 | from before this check
 ANN001 | scripts/acceptance/web-lines/probe-document-tree.py | 9 | from before this check
 ANN001 | scripts/acceptance/writer/fixture-lector-writer.py | 4 | from before this check
-ANN001 | scripts/analyze-external-measurement.py | 56 | from before this check
+ANN001 | scripts/analyze-external-measurement.py | 55 | from before this check
 ANN001 | scripts/analyze-shortcuts.py | 8 | from before this check
 ANN001 | scripts/analyze-speak-focus-series.py | 5 | from before this check
 ANN001 | scripts/application-toolkit.py | 2 | from before this check
@@ -68,7 +68,7 @@ ANN001 | scripts/ingles/paths.py | 39 | from before this check
 ANN001 | scripts/ingles/rust_strings.py | 6 | from before this check
 ANN001 | scripts/ingles/script_sources.py | 38 | from before this check
 ANN001 | scripts/install-openvino-tests.py | 1 | from before this check
-ANN001 | scripts/integrate-tests.py | 5 | from before this check
+ANN001 | scripts/integrate-tests.py | 4 | from before this check
 ANN001 | scripts/kwin-doubletap-probe.py | 23 | from before this check
 ANN001 | scripts/latency-gate-tests.py | 7 | from before this check
 ANN001 | scripts/latency_gate.py | 31 | from before this check
@@ -79,7 +79,7 @@ ANN001 | scripts/measure-first-pcm.py | 10 | from before this check
 ANN001 | scripts/measure-piper-profile-tests.py | 4 | from before this check
 ANN001 | scripts/measure-piper-profile.py | 12 | from before this check
 ANN001 | scripts/measurement-analysis-tests.py | 8 | from before this check
-ANN001 | scripts/measurement-scripts-tests.py | 6 | from before this check
+ANN001 | scripts/measurement-scripts-tests.py | 4 | from before this check
 ANN001 | scripts/normalization-benchmark.py | 6 | from before this check
 ANN001 | scripts/normalization-gate-tests.py | 14 | from before this check
 ANN001 | scripts/observer-focus-atspi.py | 9 | from before this check
@@ -118,7 +118,7 @@ ANN002 | scripts/flatten-daniela-decoder-tests.py | 3 | from before this check
 ANN002 | scripts/ingles/inventory.py | 1 | from before this check
 ANN002 | scripts/integrate-tests.py | 1 | from before this check
 ANN002 | scripts/measurement-analysis-tests.py | 1 | from before this check
-ANN002 | scripts/measurement-scripts-tests.py | 2 | from before this check
+ANN002 | scripts/measurement-scripts-tests.py | 1 | from before this check
 ANN002 | scripts/pipewire-profile-tests.py | 1 | from before this check
 ANN002 | scripts/recording-sink.py | 1 | from before this check
 ANN002 | scripts/summarize-piper-benchmark-tests.py | 1 | from before this check
@@ -127,7 +127,6 @@ ANN003 | scripts/awake-driver-tests.py | 1 | from before this check
 ANN003 | scripts/driver-consumption-tests.py | 1 | from before this check
 ANN003 | scripts/latency-gate-tests.py | 1 | from before this check
 ANN003 | scripts/measurement-analysis-tests.py | 1 | from before this check
-ANN003 | scripts/measurement-scripts-tests.py | 1 | from before this check
 ANN003 | scripts/output-tests.py | 1 | from before this check
 ANN003 | scripts/pipewire-profile-tests.py | 1 | from before this check
 ANN003 | scripts/split-daniela-tests.py | 2 | from before this check
@@ -203,7 +202,7 @@ ANN201 | scripts/ingles/rust_strings.py | 5 | from before this check
 ANN201 | scripts/ingles/script_sources.py | 22 | from before this check
 ANN201 | scripts/ingles/test_migration.py | 19 | from before this check
 ANN201 | scripts/install-openvino-tests.py | 8 | from before this check
-ANN201 | scripts/integrate-tests.py | 3 | from before this check
+ANN201 | scripts/integrate-tests.py | 2 | from before this check
 ANN201 | scripts/kwin-doubletap-probe.py | 9 | from before this check
 ANN201 | scripts/latency-gate-tests.py | 22 | from before this check
 ANN201 | scripts/latency-reinjection-tests.py | 10 | from before this check
@@ -216,7 +215,7 @@ ANN201 | scripts/measure-first-pcm.py | 8 | from before this check
 ANN201 | scripts/measure-piper-profile-tests.py | 16 | from before this check
 ANN201 | scripts/measure-piper-profile.py | 6 | from before this check
 ANN201 | scripts/measurement-analysis-tests.py | 17 | from before this check
-ANN201 | scripts/measurement-scripts-tests.py | 27 | from before this check
+ANN201 | scripts/measurement-scripts-tests.py | 25 | from before this check
 ANN201 | scripts/normalization-benchmark.py | 3 | from before this check
 ANN201 | scripts/normalization-gate-tests.py | 22 | from before this check
 ANN201 | scripts/openvino_devices.py | 3 | from before this check
@@ -317,12 +316,12 @@ C901 | scripts/udev-rule-tests.py | 1 | from before this check
 E501 | docs/pruebas/xkb/contrastar-wayland.py | 5 | from before this check
 E501 | project_data/debian/daniela/install-voice-files.py | 1 | from before this check
 E501 | scripts/acceptance/alerts/probe.py | 1 | from before this check
-E501 | scripts/acceptance/compositors/check-compositor.py | 13 | from before this check
+E501 | scripts/acceptance/compositors/check-compositor.py | 12 | from before this check
 E501 | scripts/acceptance/compositors/check-seat.py | 2 | from before this check
 E501 | scripts/acceptance/minimized-window/minimized-window-browser.py | 2 | from before this check
 E501 | scripts/acceptance/reader/check-cinnamon.py | 6 | from before this check
 E501 | scripts/acceptance/reader/check-own-keyboard.py | 6 | from before this check
-E501 | scripts/acceptance/reader/check-two-keyboards.py | 14 | from before this check
+E501 | scripts/acceptance/reader/check-two-keyboards.py | 13 | from before this check
 E501 | scripts/acceptance/reader/fake-keyboard.py | 3 | from before this check
 E501 | scripts/acceptance/terminals/sondear-atspi.py | 1 | from before this check
 E501 | scripts/acceptance/writer/fixture-lector-writer.py | 1 | from before this check
@@ -337,7 +336,6 @@ E501 | scripts/check-emojis-tests.py | 1 | from before this check
 E501 | scripts/check-emojis.py | 2 | from before this check
 E501 | scripts/choose-daniela-device-tests.py | 13 | from before this check
 E501 | scripts/choose-daniela-device.py | 3 | from before this check
-E501 | scripts/compare-steps.py | 1 | from before this check
 E501 | scripts/correlate-phrase.py | 2 | from before this check
 E501 | scripts/correlate-steps.py | 3 | from before this check
 E501 | scripts/correlation-tests.py | 3 | from before this check
@@ -366,18 +364,17 @@ E501 | scripts/ingles/paths.py | 3 | from before this check
 E501 | scripts/ingles/script_sources.py | 12 | from before this check
 E501 | scripts/ingles/test_migration.py | 7 | from before this check
 E501 | scripts/install-openvino.py | 1 | from before this check
-E501 | scripts/integrate-tests.py | 6 | from before this check
+E501 | scripts/integrate-tests.py | 5 | from before this check
 E501 | scripts/kwin-doubletap-probe.py | 10 | from before this check
 E501 | scripts/latency-gate-tests.py | 8 | from before this check
 E501 | scripts/latency_gate.py | 12 | from before this check
 E501 | scripts/linux-evidence-tests.py | 7 | from before this check
 E501 | scripts/linux_evidence.py | 15 | from before this check
-E501 | scripts/login-reader-tests.py | 1 | from before this check
 E501 | scripts/measure-first-pcm.py | 5 | from before this check
 E501 | scripts/measure-piper-profile-tests.py | 11 | from before this check
 E501 | scripts/measure-piper-profile.py | 4 | from before this check
-E501 | scripts/measurement-analysis-tests.py | 4 | from before this check
-E501 | scripts/measurement-scripts-tests.py | 44 | from before this check
+E501 | scripts/measurement-analysis-tests.py | 3 | from before this check
+E501 | scripts/measurement-scripts-tests.py | 43 | from before this check
 E501 | scripts/normalization-benchmark.py | 3 | from before this check
 E501 | scripts/normalization-gate-tests.py | 11 | from before this check
 E501 | scripts/normalization_gate.py | 9 | from before this check
@@ -474,7 +471,6 @@ PTH123 | scripts/acceptance/writer/fixture-lector-writer.py | 1 | from before th
 PTH123 | scripts/analyze-external-measurement.py | 8 | from before this check
 PTH123 | scripts/analyze-shortcuts.py | 5 | from before this check
 PTH123 | scripts/analyze-speak-focus-series.py | 2 | from before this check
-PTH123 | scripts/compare-steps.py | 4 | from before this check
 PTH123 | scripts/correlation.py | 1 | from before this check
 PTH123 | scripts/drive-text.py | 2 | from before this check
 PTH123 | scripts/gnome-virtual-keyboard.py | 1 | from before this check
@@ -524,7 +520,6 @@ S314 | scripts/generate-symbols.py | 1 | from before this check
 S604 | scripts/measurement-scripts-tests.py | 1 | from before this check
 S606 | scripts/acceptance/live-regions/live-region-browser.py | 1 | from before this check
 S606 | scripts/probe-piper-output-null.py | 1 | from before this check
-SC2015 | project_data/debian/cinnamon-menu.sh | 1 | any step that fails cleans the copies
 SC2015 | scripts/latency-benchmark.sh | 1 | any step that fails leaves the baseline of before
 SC2015 | scripts/measure-milestone1.sh | 1 | any step that fails ends the measurement
 SC2016 | scripts/acceptance/reader/check-failed-update.sh | 1 | the shell of the sandbox expands it
@@ -597,7 +592,6 @@ format | scripts/check-emojis.py | 1 | from before this check
 format | scripts/check-tests.py | 1 | from before this check
 format | scripts/choose-daniela-device-tests.py | 1 | from before this check
 format | scripts/choose-daniela-device.py | 1 | from before this check
-format | scripts/compare-steps.py | 1 | from before this check
 format | scripts/correlate-phrase.py | 1 | from before this check
 format | scripts/correlate-steps.py | 1 | from before this check
 format | scripts/correlation-tests.py | 1 | from before this check

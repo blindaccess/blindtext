@@ -45,6 +45,17 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
+# Tell whether the last commit follows this one and only changes versions.
+only_the_version() { # COMMIT
+  local changed
+  [ "$(git rev-parse HEAD^)" = "$1" ] || return 1
+  changed=$(git diff --name-only "$1" HEAD -- . ':!VERSION' ':!Cargo.toml' ':!Cargo.lock') || return 1
+  [ -z "$changed" ] || return 1
+  changed=$(git diff -U0 "$1" HEAD -- Cargo.toml Cargo.lock) || return 1
+  changed=$(sed -E '/^[+-]/!d; /^(---|\+\+\+) /d; /^[+-][[:space:]]*version = "[0-9.]+"/d' <<<"$changed")
+  [ -z "$changed" ]
+}
+
 advance_main() {
   local ref=$1 data_field candidate="" file_path anticipated current_item assistance
   git worktree list --porcelain -z > "$latch/worktrees" || return 1
@@ -110,7 +121,12 @@ else
     git rebase --abort
     echo 'error: hay conflictos con main. corré git rebase main, resolvelos y reintentá'; exit 1
   fi
+  verified=$(git rev-parse HEAD) || exit 1
   scripts/verify_project.sh || { echo 'error: la verificación falló. no se integró nada'; exit 1; }
+  # What somebody left meanwhile was not verified, and it stays as it is.
+  [ "$(git rev-parse HEAD)" = "$verified" ] && [ -z "$(git status --porcelain)" ] || {
+    echo 'error: el árbol cambió durante la verificación. no se integró nada'; exit 1;
+  }
   scripts/version.sh "$value_type" >/dev/null || exit 1
   version=$(cat VERSION)
   cargo check --workspace --quiet || exit 1
@@ -126,8 +142,11 @@ print(" ".join(sorted({package["version"] for package in json.load(sys.stdin)["p
   # The version is signed as the last commit of the branch.
   coauthor=$(git log -1 --format='%(trailers:key=Co-Authored-By,valueonly)' "$branch" | sed -n 1p)
   if [ -n "$coauthor" ]; then message_body=$'\n\n'"Co-Authored-By: $coauthor"; fi
-  git add VERSION Cargo.toml Cargo.lock || exit 1
-  git commit -q -m "$version: $details$message_body" || exit 1
+  git commit -q -m "$version: $details$message_body" -- VERSION Cargo.toml Cargo.lock || exit 1
+  only_the_version "$verified" || {
+    echo "error: el commit de versión trae otros cambios; no se etiquetó. para deshacerlo: git reset --soft $verified"
+    exit 1
+  }
   git tag -a "v$version" -m "build $version" || exit 1
   destination=$(git rev-parse "refs/tags/v$version^{commit}") || exit 1
 fi

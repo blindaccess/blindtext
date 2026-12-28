@@ -388,7 +388,7 @@ awk '/Morning service/ { first=NR }
      /Message body.*editable/ && previous { editor=NR }
      /Seleccionado, abc$/ && editor { draft++ }
      /￼/ && editor { marker=1 }
-     /Un carácter fuera de la selección|Seleccionado, bc$/ && draft >= 2 { reduced=1 }
+     /Un carácter fuera de la selección$|Seleccionado, bc$/ && draft >= 2 { reduced=1 }
      /Seleccionado, a$/ && reduced { extended=1 }
-     /3 caracteres fuera de la selección/ && extended { cleared=1 }
+     /(^|[^0-9.,])3 caracteres fuera de la selección$/ && extended { cleared=1 }
      END { exit !cleared || marker }' "$BLINDTEXT_REGISTRAR_DICHOS"

@@ -17,7 +17,21 @@ printf 'name=Half\nlanguage=Nowhere\n' >"$home/BlindText/half/voice.info"
 if [ -n "${3:-}" ]; then
     cp -R -- "$3"/. "$home/BlindText/"
     ln -s "${BLINDTEXT_LIBRARIES:?}" "$home/.local/lib/blindtext"
-    VOICE_PRESSES=$(($(find "$home/BlindText" -name '*.onnx' -o -name '*-voice-*.zip' | wc -l) + 3))
+    # the whole turn has eSpeak, the half voice and each speaker, and then the first one again
+    VOICE_PRESSES=$(python3 -I - "$home/BlindText" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+folder, turn = Path(sys.argv[1]), 2
+for card in folder.rglob("*.onnx.json"):
+    speakers = json.loads(card.read_text(encoding="utf-8")).get("num_speakers", 1)
+    # after Daniela comes her mix with eSpeak
+    turn += min(speakers, 8) + (card.name == "es_AR-daniela-high.onnx.json")
+turn += len([path for path in folder.rglob("*.zip") if "-voice-" in path.name])
+print(turn + 1)
+PY
+)
 fi
 for source in "$code"/scripts/*; do
     case "${source##*/}" in
@@ -63,7 +77,7 @@ def steps(fifo, steps_file, _interval_ms):
 driver.steps = steps
 raise SystemExit(driver.main())
 PY
-timeout -k 10s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector insert --binario "$lab/reader" \
+timeout -k 10s 220s "$lab/measure-text.sh" --modo pasos --tecla-lector insert --binario "$lab/reader" \
     --salida "$lab/live" >"$lab/live.log" 2>&1 || { tail -5 "$lab/live.log"; exit 1; }
 rm -rf -- "$home/BlindText"
 cat "$output"/*.speech | cut -f2- | tee "$output/said.txt"

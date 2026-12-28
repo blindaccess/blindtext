@@ -1,160 +1,105 @@
 #!/usr/bin/env python3
 """Arma el informe lado a lado de una corrida de scripts/compare-with-orca.sh.
 
-Lee el jsonl de `output_recorder.py` de orca (un registro por presentación
-de voz) y el volcado de `BLINDTEXT_REGISTRAR_DICHOS` de blindtext (una frase
-por línea, causa y texto separados por tabulación), y escribe un informe de
-texto con los dos lados ordenados y agrupados por paso del recorrido.
+Lee lo que presentó Orca de su `--debug-file` y lo que dijo blindtext del archivo de horas que deja
+`BLINDTEXT_REGISTRAR_DICHOS` (`ARCHIVO.times`: hora monotónica y frase), y junta cada frase con el
+paso del recorrido en el que se dijo: el último que empezó antes. La hora de cada paso la anota
+`drive-text.py`. Orca escribe la hora del día, que se pasa a la monotónica con `--reloj-ns`, la
+diferencia entre los dos relojes durante la corrida.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
+from bisect import bisect_right
+from datetime import datetime, time, timedelta
+from pathlib import Path
 
-# An Orca announcement in its debug output: `HH:MM:SS.micro - SPEECH OUTPUT: '<texto>'{...}`
-_PRESENTATION = re.compile(r" - SPEECH OUTPUT: '(.*)'\{")
-
-
-def read_orca_debug(file_path: str) -> list[str]:
-    """Devuelve los textos presentados por orca, en orden, leídos de su --debug-file."""
-    texts = []
-    with open(file_path, encoding="utf-8", errors="replace") as file_item:
-        for text_line in file_item:
-            match_result = _PRESENTATION.search(text_line)
-            if match_result is None:
-                continue
-            spoken_text = match_result.group(1).strip()
-            if spoken_text:
-                texts.append(spoken_text)
-    return texts
+# An Orca announcement in its debug output: `HH:MM:SS.micro - SPEECH OUTPUT: '<text>'{...}`
+PRESENTATION = re.compile(r"(\d\d:\d\d:\d\d(?:\.\d+)?) - SPEECH OUTPUT: '(.*)'\{")
+BEFORE = "antes del recorrido"
+Timed = list[tuple[int, str]]
 
 
-def read_orca(file_path: str) -> list[str]:
-    """Devuelve los textos de voz del jsonl de orca, en orden.
-
-    Los registros con `kind` distinto de `speech` (por ejemplo `interrupt`)
-    no dicen nada: se descartan.
-    """
-    texts = []
-    with open(file_path, encoding="utf-8") as file_item:
-        for text_line in file_item:
-            text_line = text_line.strip()
-            if not text_line:
-                continue
-            try:
-                registration = json.loads(text_line)
-            except json.JSONDecodeError:
-                continue
-            if registration.get("kind") != "speech":
-                continue
-            spoken_text = (registration.get("text") or "").strip()
-            if spoken_text:
-                texts.append(spoken_text)
-    return texts
+# The steps of a run, or the phrases of blindtext: a monotonic time and a text in each line.
+def read_timed(path: str, separator: str) -> Timed:
+    timed = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        moment, _, text = line.partition(separator)
+        if text.strip():
+            timed.append((int(moment), text.strip()))
+    return timed
 
 
-def read_blindtext(file_path: str) -> list[str]:
-    """Devuelve las frases dichas por blindtext, en orden."""
-    phrases = []
-    with open(file_path, encoding="utf-8") as file_item:
-        for text_line in file_item:
-            text_line = text_line.rstrip("\n")
-            if not text_line:
-                continue
-            _, _, phrase = text_line.partition("\t")
-            if phrase:
-                phrases.append(phrase)
-    return phrases
+# The monotonic time of an hour of the day, on the day that leaves it next to this other time.
+def monotonic_of(hour: str, near_ns: int, clock_ns: int) -> int:
+    near = datetime.fromtimestamp((near_ns + clock_ns) / 1e9)
+    found = datetime.combine(near.date(), time.fromisoformat(hour))
+    if found - near > timedelta(hours=12):
+        found -= timedelta(days=1)
+    elif near - found > timedelta(hours=12):
+        found += timedelta(days=1)
+    return near_ns + round((found - near).total_seconds() * 1e9)
 
 
-def is_output(spoken_text: str) -> bool:
-    """El cierre del lector."""
-    return "Lector cerrado" in spoken_text
+# What Orca presented, with its monotonic time.
+def read_orca(path: str, near_ns: int, clock_ns: int) -> Timed:
+    said = []
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        match = PRESENTATION.search(line)
+        if match and match[2].strip():
+            said.append((monotonic_of(match[1], near_ns, clock_ns), match[2].strip()))
+    return said
 
 
-def is_say_all(spoken_text: str) -> bool:
-    """Una línea del texto de la app que lee decir todo."""
-    return bool(
-        re.match(
-            r"^(linea uno|linea tres|linea de relleno (uno|dos|tres)|en blanco)$",
-            spoken_text.strip(" .;,"),
-        )
-    )
+# The phrases of each step, by the time at which they were said and not by their words.
+def by_step(steps: Timed, said: Timed) -> dict[str, list[str]]:
+    groups: dict[str, list[str]] = {BEFORE: []}
+    groups.update((name, []) for _, name in steps)
+    starts = [start for start, _ in steps]
+    for moment, phrase in said:
+        place = bisect_right(starts, moment)
+        groups[steps[place - 1][1] if place else BEFORE].append(phrase)
+    return groups
 
 
-def is_where_i_am(spoken_text: str) -> bool:
-    """Un dónde estoy del campo de texto, la lista o la casilla."""
-    bajo = spoken_text.lower()
-    return (
-        ("texto de prueba" in bajo or "editable" in bajo)
-        and ("editable" in bajo or "seleccionado" in bajo or "casilla" in bajo or "marcada" in bajo)
-    )
-
-
-def group_items(phrases: list[str]) -> list[tuple[str, list[str]]]:
-    """Agrupa por paso: ventana y foco, decir todo, dónde estoy, recorrido, salida."""
-    steps: dict[str, list[str]] = {
-        "ventana y foco": [],
-        "decir todo": [],
-        "dónde estoy": [],
-        "recorrido con Tab": [],
-        "salida": [],
-    }
-    for phrase in phrases:
-        if is_output(phrase):
-            steps["salida"].append(phrase)
-        elif is_say_all(phrase):
-            steps["decir todo"].append(phrase)
-        elif is_where_i_am(phrase):
-            steps["dónde estoy"].append(phrase)
-        elif steps["decir todo"]:
-            steps["recorrido con Tab"].append(phrase)
-        else:
-            steps["ventana y foco"].append(phrase)
-    return list(steps.items())
-
-
-def write_report(orca: list[str], blindtext: list[str], output_result: str) -> None:
-    """Escribe el informe agrupado de los dos lados."""
-    line_count = ["# lo presentado por orca y lo dicho por blindtext, por paso", ""]
-    sides = [("orca", group_items(orca)), ("blindtext", group_items(blindtext))]
-    names = [object_name for object_name, _ in sides[0][1]]
-    for item_index, object_name in enumerate(names):
-        line_count.append(f"## {object_name}")
-        line_count.append("")
-        for accessible_label, groups in sides:
-            line_count.append(f"{accessible_label}:")
-            phrases = groups[item_index][1]
-            if not phrases:
-                line_count.append("  (nada)")
-            for phrase in phrases:
-                line_count.append(f"  - {phrase}")
-            line_count.append("")
-    with open(output_result, "w", encoding="utf-8") as file_item:
-        file_item.write("\n".join(line_count) + "\n")
+# Both sides of each step. One that only a reader has is empty in the other one.
+def report(orca: dict[str, list[str]], blindtext: dict[str, list[str]]) -> str:
+    lines = ["# lo presentado por orca y lo dicho por blindtext, por paso", ""]
+    for name in dict.fromkeys([*blindtext, *orca]):
+        lines += [f"## {name}", ""]
+        for label, groups in (("orca", orca), ("blindtext", blindtext)):
+            phrases = groups.get(name) or []
+            lines += [f"{label}:", *(f"  - {phrase}" for phrase in phrases)]
+            lines += [] if phrases else ["  (nada)"]
+            lines.append("")
+    return "\n".join(lines) + "\n"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--orca", default=None, help="jsonl del output_recorder")
-    parser.add_argument("--orca-debug", dest="orca_debug", default=None,
-                        help="debug de orca; de ahí salen las líneas SPEECH OUTPUT")
-    parser.add_argument("--dichos", required=True, dest='sayings')
-    parser.add_argument("--salida", required=True, dest='output_result')
+    parser.add_argument("--orca-debug", required=True, help="el --debug-file de orca")
+    parser.add_argument("--pasos-orca", required=True, dest="orca_steps")
+    parser.add_argument("--reloj-ns", required=True, type=int, dest="clock_ns")
+    parser.add_argument("--dichos", required=True, dest="sayings")
+    parser.add_argument("--pasos", required=True, dest="steps")
+    parser.add_argument("--salida", required=True, dest="output")
     options = parser.parse_args()
-    if not options.orca_debug and not options.orca:
-        parser.error("falta --orca o --orca-debug")
     # An empty file is a reader that said nothing. A missing one is a run that did not end.
     try:
-        orca = read_orca_debug(options.orca_debug) if options.orca_debug else read_orca(options.orca)
-        blindtext = read_blindtext(options.sayings)
+        orca_steps, steps = (read_timed(path, " ") for path in (options.orca_steps, options.steps))
+        if not orca_steps or not steps:
+            print("error: un recorrido no tiene pasos", file=sys.stderr)
+            return 1
+        orca = read_orca(options.orca_debug, orca_steps[0][0], options.clock_ns)
+        blindtext = read_timed(f"{options.sayings}.times", "\t")
     except FileNotFoundError as error:
         print(f"error: falta {error.filename}: esa corrida no terminó", file=sys.stderr)
         return 1
-    write_report(orca, blindtext, options.output_result)
+    text = report(by_step(orca_steps, orca), by_step(steps, blindtext))
+    Path(options.output).write_text(text, encoding="utf-8")
     return 0
 
 

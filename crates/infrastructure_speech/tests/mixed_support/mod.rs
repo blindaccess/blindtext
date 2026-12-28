@@ -52,7 +52,7 @@ pub fn models_of(library: PathBuf, voice: &Path, name: &str) -> Option<ModelsDan
         .all(|file_path| file_path.is_file());
     let models = ModelsDaniela {
         library,
-        json,
+        json: json.into(),
         parts: PartsModel::Split { encoder, decoder },
         threads: 2,
         tone: domain::DanielaPitch::default(),

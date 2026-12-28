@@ -3,7 +3,8 @@
 Usage, as root in the VM: check-two-keyboards.py READER_BINARY NEW_OUTPUT_FOLDER
 
 It opens a real session of the user on the terminal 2, holds keys on both keyboards, unplugs one
-and goes to the terminal 3 and back. At the end it leaves the machine on the terminal 1.
+and goes to the terminal 3, where a program of its own reads what is typed, and back. At the end it
+leaves the machine on the terminal 1.
 """
 
 import fcntl
@@ -18,7 +19,9 @@ import time
 from pathlib import Path
 
 USER, UNIT, HOME_TERMINAL, OTHER_TERMINAL = "blindtext", f"two-keyboards-{os.getpid()}", 2, 3
-PROMPTS = [f"{name}@tty{HOME_TERMINAL}.service" for name in ("getty", "autovt")]
+TERMINALS = (HOME_TERMINAL, OTHER_TERMINAL)
+OTHER_UNIT = f"{UNIT}-other"
+PROMPTS = [f"{name}@tty{number}.service" for number in TERMINALS for name in ("getty", "autovt")]
 WINDOW = Path(__file__).resolve().parents[1] / "compositors/key-window.py"
 EV_SYN, EV_KEY = 0, 1
 CTRL, SHIFT, INSERT = 29, 42, 110
@@ -130,11 +133,12 @@ def take_back_permissions():
         raise SystemExit(f"the permissions of {' '.join(failed)} were not restored")
 
 
-# Tell the sessions that are on the terminal of the test.
+# Tell the sessions that are on the terminals of the test.
 def sessions_there():
     # without an answer nobody knows whose terminal it is
     sessions = subprocess.run(["loginctl", "--no-legend", "list-sessions"], check=True, capture_output=True, text=True)
-    return [line.split()[0] for line in sessions.stdout.splitlines() if f"tty{HOME_TERMINAL}" in line.split()]
+    names = {f"tty{number}" for number in TERMINALS}
+    return [line.split()[0] for line in sessions.stdout.splitlines() if names & set(line.split())]
 
 
 # Remember the session that our unit opened, by the process that leads it.
@@ -157,7 +161,36 @@ def remember_session() -> None:
 def refuse_busy_terminal():
     is_active = subprocess.run(["systemctl", "is-active", "--quiet", UNIT], check=False).returncode == 0
     if is_active or sessions_there():
-        raise SystemExit(f"tty{HOME_TERMINAL} is in use")
+        raise SystemExit(f"tty{HOME_TERMINAL} or tty{OTHER_TERMINAL} is in use")
+    # a program may be there without a session
+    for number in TERMINALS:
+        command = ["fuser", f"/dev/tty{number}"]
+        users = subprocess.run(command, check=False, capture_output=True, text=True)
+        processes = users.stdout.split()
+        names = {Path(f"/proc/{process}/comm").read_text().strip() for process in processes}
+        if names - {"agetty", "systemd-logind", "systemd"}:
+            raise SystemExit(f"tty{number} is in use by {names}")
+
+
+# Read what is typed on the other terminal with a program of ours: no key goes to anybody else.
+def take_other_terminal(output: Path) -> Path:
+    typed = output / "other.txt"
+    subprocess.run(["systemd-run", "--quiet", f"--unit={OTHER_UNIT}", "-p",
+                    f"TTYPath=/dev/tty{OTHER_TERMINAL}", "-p", "StandardInput=tty-force",
+                    "-p", "TTYReset=yes",
+                    "/bin/sh", "-c", 'stty raw -echo; : >"$1"; exec cat >>"$1"',
+                    "sh", str(typed)], check=True)
+
+    def is_ours() -> bool:
+        command = ["fuser", f"/dev/tty{OTHER_TERMINAL}"]
+        users = subprocess.run(command, check=False, capture_output=True, text=True)
+        shown = subprocess.run(["systemctl", "show", OTHER_UNIT, "-p", "MainPID", "--value"],
+                               check=False,
+                               capture_output=True, text=True)
+        return typed.exists() and shown.stdout.strip() in users.stdout.split()
+
+    wait_for(is_ours, 10, "the program of the other terminal")
+    return typed
 
 
 # Start Sway, the reader and the window on the terminal of the user.
@@ -229,7 +262,7 @@ def do_all(steps: list) -> None:
 
 # Only the session of our unit ends, because somebody else may be on that terminal by now.
 def stop_session() -> None:
-    subprocess.run(["systemctl", "stop", UNIT], check=False, stderr=subprocess.DEVNULL)
+    subprocess.run(["systemctl", "stop", UNIT, OTHER_UNIT], check=False, stderr=subprocess.DEVNULL)
     for session in SESSIONS:
         subprocess.run(["systemctl", "kill", "-s", "KILL", f"session-{session}.scope"], check=False,
                        stderr=subprocess.DEVNULL)
@@ -238,6 +271,22 @@ def stop_session() -> None:
 def unmask_prompts() -> None:
     if MASKED:
         subprocess.run(["systemctl", "unmask", "--quiet", "--runtime", *MASKED], check=False)
+
+
+# Compare what each key did and what was said with what they have to be.
+def judge(results: dict[str, str]) -> int:
+    ctrl_s = "press Control_L press s release s release Control_L"
+    expected = {
+        "typing": "press a release a press Shift_L press S release S release Shift_L", "command": "",
+        "both": ctrl_s, "unplugged": ctrl_s, "elsewhere": "", "other": "xy",
+        "return": "press d release d",
+    }
+    wrong = {name: results.get(name) for name, keys in expected.items() if results.get(name) != keys}
+    said = results.get("speech", "").split(" | ")
+    wrong.update({key: "not said" for key in "ad" if key not in said})
+    wrong.update({key: "said" for key in "xy" if key in said})
+    print("wrong:", wrong or "nothing")
+    return 1 if wrong else 0
 
 
 def main():
@@ -273,11 +322,13 @@ def main():
         received("unplugged", lambda: (first.change(CTRL, 1), second.change(CTRL, 1), second.unplug(),
                                        first.tap(LETTERS["s"]), first.change(CTRL, 0)))
         # another terminal frees the keyboard before anyone types there
+        other = take_other_terminal(output)
         start = time.monotonic()
         show_terminal(OTHER_TERMINAL)
         wait_for(lambda: not first.is_captured(), 5, "the keyboard for the other terminal")
         results["freed"] = f"{(time.monotonic() - start) * 1000:.0f} ms"
         received("elsewhere", lambda: first.tap(LETTERS["x"], LETTERS["y"]))
+        results["other"] = "".join(sorted(other.read_text()))
         show_terminal(HOME_TERMINAL)
         wait_for(first.is_captured, 5, "the keyboard after coming back")
         time.sleep(1)
@@ -292,19 +343,7 @@ def main():
         close_session()
         for name, result in results.items():
             print(f"{name}: {result}")
-
-    # Compare with what each key has to do.
-    ctrl_s = "press Control_L press s release s release Control_L"
-    expected = {
-        "typing": "press a release a press Shift_L press S release S release Shift_L", "command": "",
-        "both": ctrl_s, "unplugged": ctrl_s, "elsewhere": "", "return": "press d release d",
-    }
-    wrong = {name: results.get(name) for name, keys in expected.items() if results.get(name) != keys}
-    said = results.get("speech", "").split(" | ")
-    wrong.update({key: "not said" for key in "ad" if key not in said})
-    wrong.update({key: "said" for key in "xy" if key in said})
-    print("wrong:", wrong or "nothing")
-    return 1 if wrong else 0
+    return judge(results)
 
 
 if __name__ == "__main__":

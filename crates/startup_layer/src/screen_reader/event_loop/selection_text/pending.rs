@@ -47,10 +47,12 @@ impl Pending {
 
 impl SelectionText {
     // A new question takes the place of the text of a change, so it has to find that change again.
-    // It ends even if the application moves its cursor with every answer.
+    // It ends even if the application moves its cursor with every answer: what was selected before is
+    // kept, and the change is said without its text.
     pub(super) fn recall_unsaid(&mut self) {
-        let is_first = self.recalled < MAXIMUM_ATTEMPTS;
-        if let Some(before) = self.unsaid.take().filter(|_| is_first) {
+        if self.recalled < MAXIMUM_ATTEMPTS
+            && let Some(before) = self.unsaid.take()
+        {
             self.current_state = before;
             self.recalled += 1;
         }
@@ -173,6 +175,7 @@ mod test_suite {
             assert!(ask_twice(&mut selection));
         }
         assert!(!ask_twice(&mut selection));
+        assert!(selection.unsaid == Some(Disambiguation::NoSelection));
         // once it is said, another question does not say it again
         selection.settle_change();
         selection.recall_unsaid();

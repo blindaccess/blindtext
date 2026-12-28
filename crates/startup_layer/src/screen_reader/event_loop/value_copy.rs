@@ -1,4 +1,4 @@
-use domain::{ObjectId, TextFixed};
+use domain::{ObjectId, RangeText, TextFixed};
 use infrastructure_atspi::service::{RequestSelectionText, SelectionDifference};
 use infrastructure_wayland::coexistence::{
     CAPACITY_COPY, RequestClipboard, StateClipboard, Watcher,
@@ -18,6 +18,8 @@ const MARK_OF_FIREFOX: &str = "*";
 pub(super) enum Phase {
     WaitState,
     ValueRange,
+    /// The range is known, and its text has to be asked.
+    Text(RangeText),
     Disambiguation,
     Clipboard,
 }

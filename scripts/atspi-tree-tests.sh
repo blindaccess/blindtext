@@ -36,6 +36,7 @@
 set -u
 
 directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
+. "$directory_script/lib/session-isolated.sh" || exit 2
 seconds=15
 output_result=
 binary=
@@ -104,6 +105,11 @@ if [ "$internal" -eq 0 ]; then
   output_absolute="$output_folder/$(basename -- "$output_result")"
   binary_folder=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd) || exit 2
   binary_absolute="$binary_folder/$(basename -- "$binary")"
+  for written in "$output_absolute" "$output_absolute.notas"; do
+    session_output_apart "$written" "$binary_absolute" "$0" "$directory_script/test-application-gtk.py"
+  done
+  # The notes are only the ones of this run.
+  : >"$output_absolute.notas" || exit 2
   if [ -n "$name_prefix" ]; then
     export LD_LIBRARY_PATH="$name_prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export XDG_DATA_DIRS="$name_prefix/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
@@ -127,7 +133,8 @@ if [ "$internal" -eq 0 ]; then
     fi
     echo "aviso: gnome-shell no respondió a at-spi en el intento $attempt de $attempts; se repite la sesión" >&2
     attempt=$((attempt + 1))
-    rm -f "$output_absolute" "$output_absolute.notas"
+    : >"$output_absolute"
+    : >"$output_absolute.notas"
     sleep 2
   done
   echo "intentos: $attempt" >>"$output_absolute.notas"

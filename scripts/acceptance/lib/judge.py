@@ -14,9 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import judge_desktop
 import judge_reading
+import judge_steps
 from heard import Session, Wrong
 
-CHECKS = {**judge_desktop.CHECKS, **judge_reading.CHECKS}
+CHECKS = {**judge_desktop.CHECKS, **judge_reading.CHECKS, **judge_steps.CHECKS}
 
 
 def main() -> int:

@@ -223,6 +223,8 @@ impl Seat {
             }
             (false, Some(id)) => {
                 self.objects.keyboard = None;
+                // a layout that nobody has taken yet says nothing of the next keyboard
+                self.layout = None;
                 self.is_current = false;
                 let version = self.offers.first().map_or(0, |offer| offer.1);
                 if version >= RELEASE_VERSION {
@@ -295,6 +297,12 @@ mod test_suite {
 
     // Give the seat a layout, as the compositor does, and take it out as the monitor does.
     fn bring_layout(seat: &mut Seat, folder: &std::path::Path) {
+        send_layout(seat, folder);
+        assert_eq!(seat.take_layout().as_deref(), Some(b"text".as_slice()));
+    }
+
+    // Give the seat a layout that waits for the end of the turn.
+    fn send_layout(seat: &mut Seat, folder: &std::path::Path) {
         let path = folder.join("layout");
         File::create(&path).unwrap().write_all(b"text\0").unwrap();
         let layout = OwnedFd::from(File::open(path).unwrap());
@@ -304,14 +312,13 @@ mod test_suite {
             size: 5,
         })
         .unwrap();
-        assert_eq!(seat.take_layout().as_deref(), Some(b"text".as_slice()));
     }
 
     // A layout that is read but refused leaves the new keyboard unknown, and the old one as it was.
     #[test]
     fn only_a_layout_in_force_makes_a_new_keyboard_known() {
-        let folder = std::env::temp_dir().join(format!("blindtext-seat-{}", std::process::id()));
-        std::fs::create_dir(&folder).unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let folder = temporary.path();
         let path = folder.join("socket");
         let _compositor = UnixListener::bind(&path).unwrap();
         let limit = Instant::now() + Duration::from_secs(5);
@@ -322,20 +329,28 @@ mod test_suite {
         }
         seat.apply(Event::Capabilities(KEYBOARD_CAPABILITY))
             .unwrap();
-        bring_layout(&mut seat, &folder);
+        bring_layout(&mut seat, folder);
         assert!(!seat.has_keyboard());
         seat.accept_layout();
         assert!(seat.has_keyboard());
         // another layout of the same keyboard may be refused, and the one of before goes on
-        bring_layout(&mut seat, &folder);
+        bring_layout(&mut seat, folder);
         assert!(seat.has_keyboard());
         seat.apply(Event::Removed { name: 1 }).unwrap();
         seat.apply(Event::Capabilities(KEYBOARD_CAPABILITY))
             .unwrap();
-        bring_layout(&mut seat, &folder);
+        bring_layout(&mut seat, folder);
         assert!(!seat.has_keyboard());
         seat.accept_layout();
         assert!(seat.has_keyboard());
-        std::fs::remove_dir_all(&folder).unwrap();
+        // the keyboard goes and comes in the same turn that brought the layout of the old one
+        send_layout(&mut seat, folder);
+        for capabilities in [0, KEYBOARD_CAPABILITY] {
+            seat.apply(Event::Capabilities(capabilities)).unwrap();
+        }
+        assert!(seat.take_layout().is_none() && !seat.has_keyboard());
+        bring_layout(&mut seat, folder);
+        seat.accept_layout();
+        assert!(seat.has_keyboard());
     }
 }

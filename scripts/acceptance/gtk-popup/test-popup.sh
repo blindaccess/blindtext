@@ -72,12 +72,6 @@ grep -Fxq 0 "$output/popup.estado"
 grep '^popup role=.* related=1 focused=1$' "$output/popup.app.log"
 cut -f2 "$BLINDTEXT_REGISTRAR_DICHOS" >"$output/popup.spoken"
 cat "$output/popup.spoken"
-grep -Fxq 'Lector cerrado.' "$output/popup.spoken"
-grep -Fq 'Código de entrega' "$output/popup.spoken"
 if [[ ${4:-verify} == verify ]]; then
-    test "$(grep -Fc 'Usá el código del recibo' "$output/popup.spoken")" -eq 1
-    if grep -Fq 'Detalles internos' "$output/popup.spoken"; then exit 1; fi
-    grep -Fq 'Código de entrega, texto, editable' "$output/popup.spoken"
-    grep -Fq 'Entrega sur' "$output/popup.spoken"
-    grep -Fq 'Entrega oeste' "$output/popup.spoken"
+    python3 -I "$root/scripts/acceptance/lib/judge.py" popup "$BLINDTEXT_REGISTRAR_DICHOS" "$output/popup"
 fi

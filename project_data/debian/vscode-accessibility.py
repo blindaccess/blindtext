@@ -107,7 +107,8 @@ def remove_key(text, key):
     following = re.compile(r"\s*,").match(plain, end)
     before = text[:start].rstrip()
     if following:
-        end = following.end()
+        # a comment of the user may be between the value and its comma
+        text = text[: following.end() - 1] + text[following.end() :]
     else:
         comma = len(plain[:start].rstrip()) - 1
         before = before[:comma] + before[comma + 1 :] if plain[comma] == "," else before

@@ -318,26 +318,28 @@ def phrases_per_arrow(file_path):
     return stated_values
 
 
-def measure_correlation(keycaps, pcm, scenario, setting, phrases=None):
+def measure_correlation(keycaps, pcm, scenario, setting, everything: list | None = None):
     """Para cada tecla: (tecla, hora del arranque de la frase nueva por correlación, False).
 
     Sintetiza el texto esperado con la voz del lector y busca su posición en el audio crudo del
     sumidero con correlación cruzada normalizada. Encuentra el arranque aunque no haya silencio
     antes: la plantilla es la forma de onda de la frase, no un umbral de energía. `ajuste` trae la
-    voz de espeak-ng y, si se pidió, los milisegundos de plantilla.
+    voz de espeak-ng y, si están, los milisegundos de plantilla y las frases que dijo el lector.
     """
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from correlation import FREQUENCY_GRAPH, correlation, read_raw, synthesize, time_start
 
-    voice = setting["voz"]
+    voice, phrases = setting["voz"], setting.get("frases")
     startup_state = time_start(pcm, None)
     event_signal = read_raw(pcm, FREQUENCY_GRAPH)
     # The typing rhythm decides how long the audible letter lasts: at 12 per second the previous one
     # is cut at 83 ms, so the template and the search have to fit in that gap.
-    intervals = [b["ns"] - a["ns"] for a, b in zip(keycaps, keycaps[1:])]
+    everything = everything or keycaps
+    intervals = [b["ns"] - a["ns"] for a, b in zip(everything, everything[1:])]
     step = sorted(intervals)[len(intervals) // 2] if intervals else 0
     results = []
-    for number, key_button in enumerate(keycaps, start=1):
+    following_times = next_times(keycaps, everything)
+    for number, (key_button, following) in enumerate(zip(keycaps, following_times), start=1):
         t = key_button["ns"]
         if scenario == "eco":
             # The typed letter is noted: if the composer loses one, the count is not shifted.
@@ -358,6 +360,10 @@ def measure_correlation(keycaps, pcm, scenario, setting, phrases=None):
         template = synthesize(phrase, "espeak-ng", FREQUENCY_GRAPH, template_ms, voice)
         desde = max(0, round((t - startup_state) * FREQUENCY_GRAPH / 1_000_000_000))
         hasta = min(len(event_signal), round((t + pane - startup_state) * FREQUENCY_GRAPH / 1_000_000_000))
+        if following is not None:
+            # An answer starts before the next key, also when that key is out of the series.
+            starts = round((following - startup_state) * FREQUENCY_GRAPH / 1_000_000_000) - desde
+            hasta = min(hasta, desde + starts + template.size - 1)
         if template.size == 0 or hasta - desde < template.size:
             results.append((key_button, None, False))
             continue
@@ -486,7 +492,8 @@ def analyze_one_series(name_prefix, scenario, greatest, setting=None):
             enough = len(stated_values) >= len(every_key)
             aligned = stated_values[-len(every_key):] if enough else None
             phrases = aligned[:len(keycaps)] if aligned else None
-        quantified = measure_correlation(keycaps, str(pcm_path), scenario, setting, phrases)
+        expected = setting | {"frases": phrases}
+        quantified = measure_correlation(keycaps, str(pcm_path), scenario, expected, every_key)
     elif scenario in ("eco", "flecha", "tab") and segments_path.exists():
         quantified = measure_segments(keycaps, read_segments(str(segments_path)), every_key)
     else:

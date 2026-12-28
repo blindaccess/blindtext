@@ -17,3 +17,6 @@ ffi_linux = { path = "../ffi_linux" }
 ffi_xkbcommon = { path = "../ffi_xkbcommon" }
 domain = { path = "../domain" }
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

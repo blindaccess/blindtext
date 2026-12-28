@@ -6,6 +6,31 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MarkGeneration(u64);
 
+/// a place for one mark, which another thread compares with the current one.
+///
+/// what a late thread writes there about an old mark says nothing of the new one.
+#[derive(Debug, Default)]
+pub struct MarkSlot(AtomicU64);
+
+impl MarkSlot {
+    /// leaves this mark in the place of any other one.
+    pub fn put(&self, mark: MarkGeneration) {
+        // zero is the empty place; the last mark of all, which cannot be used any more, is too
+        self.0.store(mark.0.wrapping_add(1), Ordering::Relaxed);
+    }
+
+    /// leaves the place empty.
+    pub fn clear(&self) {
+        self.0.store(0, Ordering::Relaxed);
+    }
+
+    /// whether the place has this mark.
+    #[must_use]
+    pub fn has(&self, mark: MarkGeneration) -> bool {
+        self.0.load(Ordering::Relaxed).checked_sub(1) == Some(mark.0)
+    }
+}
+
 /// result of advancing only if the mark is still the current one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgressGeneration {

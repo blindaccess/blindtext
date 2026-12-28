@@ -22,6 +22,7 @@
 set -u
 
 directory_script=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 2
+. "$directory_script/lib/session_processes.sh" || exit 2
 root=$(CDPATH='' cd -- "$directory_script/.." && pwd) || exit 2
 output_result=
 binary="$root/target/release/blindtext"
@@ -47,6 +48,9 @@ done
 
 [ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
 [ -n "$output_result" ] || { echo "error: falta --salida PREFIJO" >&2; exit 2; }
+for number in "$repetitions" "$panics"; do
+  case "$number" in '' | *[!0-9]*) echo "error: número inválido: $number" >&2; exit 2 ;; esac
+done
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
 binary=$(CDPATH='' cd -- "$(dirname -- "$binary")" && pwd)/$(basename -- "$binary")
 mkdir -p "$(dirname -- "$output_result")" || exit 2
@@ -278,7 +282,8 @@ cycle=1
 while [ "$cycle" -le "$panics" ]; do
   prior_state=$(administrator show -p ExecMainExitTimestampMonotonic --value "$measured_unit")
   : >"$indicator"
-  administrator restart "$measured_unit" || exit 1
+  # this start fails on purpose, so nobody waits for it
+  administrator restart --no-block "$measured_unit" || exit 1
   wait_period=0
   output_ns=""
   while [ "$wait_period" -lt 100 ]; do
@@ -309,17 +314,17 @@ after=$(grep -c '^[0-9]* cursor' "$output_result.pasos" 2>/dev/null); after=${af
 [ "$after" -le "$before" ] || released=si
 echo "capturas_soltadas=$released cursores_antes=$before cursores_despues=$after" >>"$output_result.notas"
 
-kill -TERM "$recorder" 2>/dev/null
-wait "$recorder" 2>/dev/null
-kill -TERM "$application_layer" 2>/dev/null
-wait "$application_layer" 2>/dev/null
+close_child "$recorder" 100 "el grabador" || exit 1
+close_child "$application_layer" 100 "la aplicación" || exit 1
 
-python3 - "$output_result.ciclos" <<'PY'
+python3 - "$output_result.ciclos" "$repetitions" "$panics" <<'PY' || exit 1
 import sys
 
 line_count = [text_line.split() for text_line in open(sys.argv[1], encoding="utf-8") if text_line.strip()]
-for value_type in ("sigkill", "panico"):
+for value_type, requested in zip(("sigkill", "panico"), map(int, sys.argv[2:])):
     input_values = sorted(int(row_entry[3]) for row_entry in line_count if row_entry[0] == value_type)
+    if len(input_values) != requested:
+        sys.exit(f"error: {value_type}: hay {len(input_values)} ciclos y se pidieron {requested}")
     if not input_values:
         continue
     p50 = input_values[len(input_values) // 2]

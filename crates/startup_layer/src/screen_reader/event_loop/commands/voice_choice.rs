@@ -1,8 +1,9 @@
 //! Changes to the next voice with a key. The reader starts again with it, and the voice says its
 //! own name.
 //!
-//! The folder is read on another thread: a voice that has just been downloaded may take seconds to
-//! be unpacked, and the keys and the rest of the speech do not wait for it.
+//! The folder is read on another thread, and the choice is saved there too: a voice that has just been
+//! downloaded may take seconds to be unpacked, and another program may hold the preferences. The keys
+//! and the rest of the speech do not wait for it.
 
 use std::error::Error;
 use std::fmt::Write as _;
@@ -14,7 +15,7 @@ use infrastructure_speech::voice_folder::VoiceShelf;
 use messages::command_notice::CommandNotice;
 
 use super::ReaderLoop;
-use crate::voices::{NextVoice, next_voice, same_voice, shelf};
+use crate::voices::{NextVoice, as_heard, next_voice, same_voice, shelf};
 
 /// The voice that speaks and the one where the key is.
 #[derive(Default)]
@@ -26,7 +27,7 @@ pub(in super::super) struct VoiceChoice {
     pub saved: bool,
     /// A diagnostic measures one voice, and does not touch the preferences of the user.
     is_fixed: bool,
-    search: Option<Search>,
+    work: Option<Work>,
 }
 
 impl VoiceChoice {
@@ -39,23 +40,42 @@ impl VoiceChoice {
     }
 }
 
-/// The voices of the folder, which come from another thread.
-struct Search(Receiver<VoiceShelf>);
+/// What another thread is doing for the key.
+enum Work {
+    Looking(Receiver<VoiceShelf>),
+    /// Whether the preference was written.
+    Saving(Receiver<bool>),
+}
 
-impl Search {
-    // Look on another thread, which wakes this one when it ends.
-    fn start(look: impl FnOnce() -> VoiceShelf + Send + 'static) -> Option<Self> {
-        let (sender, receiver) = sync_channel(1);
-        let reader = thread::current();
-        let look = move || {
-            let _ = sender.send(look());
-            reader.unpark();
+/// What has come from the other thread.
+enum Done {
+    Found(VoiceShelf),
+    Saved(bool),
+}
+
+impl Work {
+    // Tell what is done, or that nothing will come. Nothing while it is still going on.
+    fn take(&self) -> Option<Result<Done, TryRecvError>> {
+        let done = match self {
+            Self::Looking(found) => found.try_recv().map(Done::Found),
+            Self::Saving(saved) => saved.try_recv().map(Done::Saved),
         };
-        let spawned = thread::Builder::new()
-            .name("blindtext-voices".into())
-            .spawn(look);
-        spawned.ok().map(|_| Self(receiver))
+        Some(done).filter(|done| !matches!(done, Err(TryRecvError::Empty)))
     }
+}
+
+// Work on another thread, which wakes this one when it ends.
+fn apart<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<Receiver<T>> {
+    let (sender, receiver) = sync_channel(1);
+    let reader = thread::current();
+    let work = move || {
+        let _ = sender.send(work());
+        reader.unpark();
+    };
+    let spawned = thread::Builder::new()
+        .name("blindtext-voices".into())
+        .spawn(work);
+    spawned.ok().map(|_| receiver)
 }
 
 impl ReaderLoop {
@@ -71,30 +91,37 @@ impl ReaderLoop {
         if self.commands.voice.is_fixed {
             return self.answer_voice(messages::voices::not_in_a_diagnostic(language));
         }
-        if self.commands.voice.search.is_some() {
+        if self.commands.voice.work.is_some() {
             return self.answer_voice(messages::voices::still_looking(language));
         }
-        self.commands.voice.search = Search::start(shelf);
-        if self.commands.voice.search.is_none() {
+        self.go_on_with(apart(shelf).map(Work::Looking))
+    }
+
+    // Wait for the other thread, or say that there is none.
+    fn go_on_with(&mut self, work: Option<Work>) -> Result<(), Box<dyn Error>> {
+        self.commands.voice.work = work;
+        if self.commands.voice.work.is_none() {
             return self.say_command_notice(CommandNotice::Unavailable);
         }
         Ok(())
     }
 
-    /// Goes to the next voice once the folder has been read.
+    /// Goes to the next voice once the folder has been read, and starts again once it is saved.
     pub(in super::super) fn advance_voice_choice(&mut self) -> Result<(), Box<dyn Error>> {
-        let Some(Search(found)) = &self.commands.voice.search else {
+        let Some(done) = self.commands.voice.work.as_ref().and_then(Work::take) else {
             return Ok(());
         };
-        let found = match found.try_recv() {
-            Ok(voices) => Some(voices),
-            Err(TryRecvError::Empty) => return Ok(()),
-            Err(TryRecvError::Disconnected) => None,
-        };
-        self.commands.voice.search = None;
-        match found {
-            Some(voices) => self.go_to_next_voice(&voices),
-            None => self.say_command_notice(CommandNotice::Unavailable),
+        self.commands.voice.work = None;
+        match done {
+            Ok(Done::Found(voices)) => self.go_to_next_voice(&voices),
+            Ok(Done::Saved(true)) => {
+                self.commands.voice.saved = true;
+                Ok(())
+            }
+            Ok(Done::Saved(false)) => {
+                self.answer_voice(messages::voices::not_saved(self.voice.language()))
+            }
+            Err(_) => self.say_command_notice(CommandNotice::Unavailable),
         }
     }
 
@@ -109,13 +136,10 @@ impl ReaderLoop {
             Some(NextVoice::Whole(voice)) => {
                 self.commands.voice.told = voice;
                 if same_voice(&voice, &self.commands.voice.speaking, voices) {
-                    return self.answer_voice(&messages::voices::chosen(&voice, language));
+                    let heard = as_heard(voice, voices);
+                    return self.answer_voice(&messages::voices::chosen(&heard, language));
                 }
-                if save(voice) {
-                    self.commands.voice.saved = true;
-                    return Ok(());
-                }
-                self.answer_voice(messages::voices::not_saved(language))
+                self.go_on_with(apart(move || save(voice)).map(Work::Saving))
             }
         }
     }
@@ -144,18 +168,32 @@ mod test_suite {
 
     use super::*;
 
-    // A file that takes long to be unpacked does not hold the reader, which can also close.
+    // Neither a file that takes long to be unpacked nor another program with the preferences holds the
+    // reader, which can also close.
     #[test]
-    fn the_reader_does_not_wait_for_the_folder() {
+    fn the_reader_does_not_wait_for_the_other_thread() {
+        const PATIENCE: Duration = Duration::from_secs(20);
         let (release, barrier) = sync_channel::<()>(1);
-        let search = Search::start(move || {
-            let _ = barrier.recv();
-            VoiceShelf::default()
-        });
-        let Search(found) = search.unwrap();
-        assert_eq!(found.try_recv().err(), Some(TryRecvError::Empty));
+        // without another thread the barrier ends by itself, and the work would already be done
+        let saving = apart(move || barrier.recv_timeout(PATIENCE).is_ok()).unwrap();
+        let work = Work::Saving(saving);
+        assert!(work.take().is_none());
         release.send(()).unwrap();
-        let shelf = found.recv_timeout(Duration::from_secs(30)).unwrap();
-        assert_eq!(shelf.voices(), []);
+        let limit = std::time::Instant::now() + PATIENCE;
+        let done = loop {
+            if let Some(done) = work.take() {
+                break done;
+            }
+            assert!(std::time::Instant::now() < limit);
+            thread::park_timeout(Duration::from_millis(50));
+        };
+        assert!(matches!(done, Ok(Done::Saved(true))));
+        // a thread that dies is an end too
+        let work = Work::Looking(apart(|| panic!("a thread that dies")).unwrap());
+        while work.take().is_none() {
+            assert!(std::time::Instant::now() < limit);
+            thread::park_timeout(Duration::from_millis(50));
+        }
+        assert!(matches!(work.take(), Some(Err(TryRecvError::Disconnected))));
     }
 }

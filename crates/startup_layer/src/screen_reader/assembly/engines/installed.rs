@@ -7,7 +7,7 @@ use ffi_espeak::{InitialVoice, LabelEspeak, PreparationEspeak};
 use infrastructure_speech::piper::{ConfigurationPiper, MAX_BYTES_JSON};
 use infrastructure_speech::voice_folder::{ShelfVoice, VoiceShelf, VoiceSource};
 use infrastructure_speech::{
-    EngineReader, ModelsDaniela, PartsModel, Piper, Rhvoice, RhvoiceVoice,
+    CardVoice, EngineReader, ModelsDaniela, PartsModel, Piper, Rhvoice, RhvoiceVoice,
 };
 use messages::language::SessionLanguage;
 use messages::screen_reader::MissingVoice;
@@ -40,10 +40,12 @@ pub(super) fn mount_installed(
         }
         _ => preparation,
     };
-    mount_backup(backup, config, language, MissingVoice::Installed(name))
+    let shown = MissingVoice::Installed(own_name(found, name));
+    mount_backup(backup, config, language, shown)
 }
 
-// `RHVoice` only knows its voices with their own capitals, and the preference may have others.
+// The name that the voice has now: `RHVoice` only knows its voices with their own capitals, and the
+// preference has the whole name of a file, which is long to hear.
 fn own_name(found: Option<&ShelfVoice>, name: VoiceName) -> VoiceName {
     found
         .and_then(|voice| VoiceName::new(&voice.name))
@@ -72,7 +74,8 @@ pub(super) fn models_installed(
     let voice = ConfigurationPiper::desde_json(&bytes).ok()?;
     let spoken = LabelEspeak::new(voice.speech_espeak())?;
     let models = ModelsDaniela {
-        json,
+        // the same card gives the language and the numbers, also if somebody replaces it now
+        json: CardVoice::Contents(bytes),
         parts,
         accelerator: None,
         ..models_daniela(config)

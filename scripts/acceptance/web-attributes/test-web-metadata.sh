@@ -60,20 +60,5 @@ PY
 timeout -k 10s 115s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/metadata" >"$output/metadata.log" 2>&1
 grep -Fxq 0 "$output/metadata.estado"
-python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
-from pathlib import Path
-from sys import argv
-
-said = [line.split("\t", 1)[1] for line in Path(argv[1]).read_text().splitlines()]
-joined = "\n".join(said).lower()
-expected = ("viaje vigente", "página actual", "descripción del rol ruta del mes", "atajo alt+t",
-            "abrir ayuda", "abre diálogo", "código de reserva", "inválid",
-            "el código debe tener seis letras", "condiciones del viaje",
-            "el pasaje permite un cambio gratuito", "lector cerrado")
-position = 0
-for phrase in expected:
-    location = joined.find(phrase, position)
-    assert location >= 0, (phrase, said)
-    position = location + len(phrase)
-print("\n".join(said))
-PY
+cut -f2- "$BLINDTEXT_REGISTRAR_DICHOS"
+python3 -I "$code/scripts/acceptance/lib/judge.py" web-metadata "$BLINDTEXT_REGISTRAR_DICHOS" "$output/metadata"

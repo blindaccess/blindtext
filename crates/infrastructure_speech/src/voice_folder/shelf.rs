@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use domain::VoiceName;
+
 /// Where a voice is and how to load it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VoiceSource {
@@ -42,6 +44,8 @@ pub enum Lack {
     Damaged,
     /// A voice of another kind.
     Unsupported,
+    /// A name that a preference cannot carry, such as one that is too long.
+    Name,
 }
 
 /// A voice of the folder.
@@ -76,6 +80,26 @@ pub(super) struct Candidate {
     pub source: Result<VoiceSource, Lack>,
 }
 
+/// The names that the preferences give to the engines, which no file can take.
+const ENGINES: [&str; 3] = ["espeak", "mixta", "rhvoice"];
+/// The voice that has an engine of its own, by the name of her file.
+const DANIELA: (&str, &str) = ("daniela", "es_AR-daniela-high");
+
+/// Tells whether the name of a file is of an engine, and would be taken for it.
+pub(super) fn is_reserved(name: &str, file: &str) -> bool {
+    let is = |other: &str| same_name(name, other);
+    ENGINES.iter().any(|engine| is(engine)) || is(DANIELA.0) && !same_name(file, DANIELA.1)
+}
+
+impl ShelfVoice {
+    /// The name that a preference keeps. It is the one of the file, which does not change when
+    /// another quality of the voice comes.
+    #[must_use]
+    pub fn saved_name(&self) -> Option<VoiceName> {
+        VoiceName::new(&self.full_name).or_else(|| VoiceName::new(&self.name))
+    }
+}
+
 impl Candidate {
     pub(super) fn incomplete(name: String, lack: Lack) -> Self {
         Self {
@@ -107,12 +131,16 @@ impl VoiceShelf {
                 &voice.name
             };
             if voices.iter().all(|other| !same_name(&other.name, name)) {
-                voices.push(ShelfVoice {
+                let mut found = ShelfVoice {
                     name: name.clone(),
                     source: voice.source,
                     short_name: voice.name,
                     full_name: voice.full_name,
-                });
+                };
+                if found.saved_name().is_none() {
+                    found.source = Err(Lack::Name);
+                }
+                voices.push(found);
             }
         }
         voices.sort_by_cached_key(|voice| voice.name.to_lowercase());

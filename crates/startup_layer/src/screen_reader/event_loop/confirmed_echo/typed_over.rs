@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use domain::{RangeText, TextFixed};
 use infrastructure_atspi::input_event::{AtspiEvent, ChangeText, ReferenceObject};
-use infrastructure_atspi::service::{QuerySelectionText, RequestSelectionText, StateSelectionText};
+use infrastructure_atspi::service::{
+    QuerySelectionText, RequestSelectionText, SelectionStartError, StateSelectionText,
+};
 
 use super::{EchoConfirmed, EchoVerified, KeyEcho, VALIDITY};
 use crate::screen_reader::event_loop::{
@@ -80,6 +82,16 @@ impl TypedOver {
             asked: None,
             request: RequestSelectionText::new_item(),
             letter: TextFixed::new_item(),
+        }
+    }
+
+    // Keep the place that was asked, or leave it for the next turn if the question had no room. It
+    // ends when the key is too old.
+    fn follow(&mut self, place: &Place, refusal: Option<&SelectionStartError>) {
+        match refusal {
+            None => self.asked = Some(*place),
+            Some(refusal) if refusal.lacks_room() => self.pending = Some(*place),
+            Some(_) => {}
         }
     }
 
@@ -173,16 +185,10 @@ impl ReaderLoop {
         else {
             return;
         };
-        if allows_provider_text(service.mirror(), source)
-            && service
-                .start_selection_text(
-                    &mut over.request,
-                    source,
-                    QuerySelectionText::Content(range),
-                )
-                .is_ok()
-        {
-            over.asked = Some(place);
+        if allows_provider_text(service.mirror(), source) {
+            let query = QuerySelectionText::Content(range);
+            let sent = service.start_selection_text(&mut over.request, source, query);
+            over.follow(&place, sent.as_ref().err());
         }
     }
 
@@ -237,6 +243,10 @@ impl ReaderLoop {
 
 #[cfg(test)]
 mod test_suite {
+    use infrastructure_atspi::service::ErrorService;
+    use infrastructure_atspi::session::ErrorSession;
+    use infrastructure_dbus::EndRequest;
+
     use super::*;
 
     fn place(hour: Instant) -> Place {
@@ -283,6 +293,24 @@ mod test_suite {
         let mut echo = EchoConfirmed::new_item();
         echo.save_key('p', 1, now, None);
         echo.over.pending = Some(place(now + VALIDITY + Duration::from_millis(1)));
+        assert!(!echo.waits_for_letter());
+    }
+
+    // Nothing else would tell the place again if the only question did not fit.
+    #[test]
+    fn a_letter_without_room_is_asked_again() {
+        let now = Instant::now();
+        let mut echo = EchoConfirmed::new_item();
+        echo.save_key('p', 1, now, None);
+        let room = ErrorSession::WithoutResponse(EndRequest::Denied);
+        let room = SelectionStartError::from(ErrorService::Session(room));
+        echo.over.follow(&place(now), Some(&room));
+        assert!(echo.waits_for_letter() && echo.over.asked.is_none());
+        let again = echo.over.pending.take().unwrap();
+        echo.over.follow(&again, None);
+        assert!(!echo.waits_for_letter() && echo.over.asked.is_some());
+        let gone = SelectionStartError::from(ErrorService::Omitted);
+        echo.over.follow(&place(now), Some(&gone));
         assert!(!echo.waits_for_letter());
     }
 

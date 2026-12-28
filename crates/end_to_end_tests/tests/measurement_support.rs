@@ -12,11 +12,10 @@ mod retry_until;
 
 use std::convert::Infallible;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cutoff_trials::{Clock, Waits, distance, report, series, trial};
+use cutoff_trials::{Clock, Waits, distance, report, series, trial, trial_with};
 use retry_until::{ROOM, empty_in_time};
 use ring_capacity::ring_capacity;
 
@@ -40,28 +39,33 @@ fn press(passive: &Clock, desktop: &Clock, late: Option<Duration>) -> Option<i12
         .map(|[sent, _, desktop]| distance(sent, desktop))
 }
 
-// A key that somebody holds down does not keep the measurement waiting for ever.
+// A key that somebody holds down does not keep the measurement waiting for ever. One that is released
+// leaves the answer as good.
 #[test]
 fn a_noise_without_end_is_an_error() {
-    let (passive, desktop) = (Clock::default(), Clock::default());
-    let is_noisy = AtomicBool::new(true);
-    let answered = thread::scope(|scope| {
-        scope.spawn(|| {
-            // it ends by itself, whatever the measurement does
-            let limit = Instant::now() + Duration::from_secs(20);
-            while is_noisy.load(Ordering::Relaxed) && Instant::now() < limit {
+    for (noisy_rests, is_answered) in [(u32::MAX, false), (3, true)] {
+        let (passive, desktop) = (Clock::default(), Clock::default());
+        let mut rests = 0;
+        let answered = trial_with(
+            [&passive, &desktop],
+            &WAITS,
+            || {
+                passive.stamp();
                 desktop.stamp();
-                thread::sleep(Duration::from_millis(5));
-            }
-        });
-        while desktop.count() == 0 {
-            thread::yield_now();
-        }
-        let answered = press(&passive, &desktop, Some(Duration::ZERO));
-        is_noisy.store(false, Ordering::Relaxed);
-        answered
-    });
-    assert_eq!(answered, None);
+                Ok::<_, Infallible>(())
+            },
+            |time| {
+                // each rest has one more mark of the held key, however late this thread runs
+                if rests < noisy_rests {
+                    desktop.stamp();
+                }
+                rests += 1;
+                thread::sleep(time);
+            },
+        );
+        assert_eq!(answered.unwrap().is_some(), is_answered);
+        assert!(rests > 3);
+    }
 }
 
 // A cut that comes late is not the one of the next press, and one that never comes is not counted.

@@ -1,10 +1,11 @@
 #!/bin/sh
 # Enable or disable BlindText on the login screens of LightDM, greetd and SDDM.
 #
-# Usage: install-login-reader.sh enable [READER_BINARY [ACCOUNT]] | disable [ACCOUNT]
+# Usage: install-login-reader.sh enable [READER_BINARY [ACCOUNT]] | disable [ACCOUNT | all]
 #
 # ACCOUNT is the number of a user whose package asks for it. What several accounts asked for stays until the
 # last one leaves it, and what was enabled without an account stays until it is disabled in the same way.
+# «disable all» takes it away for everybody.
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo "Run this script with sudo." >&2; exit 2; }
 directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -65,9 +66,17 @@ disable_reader() {
 
 # Forget an account, and disable the reader if nobody else asked for it.
 leave_account() { # ACCOUNT
-  asked=$(cat -- "$root$accounts" 2>/dev/null) || asked=
-  is_listed "$1" "$asked" || return 0
-  others=$(printf '%s\n' "$asked" | grep -vxF -- "$1") || others=
+  # the installations from before have no note of the accounts
+  [ -e "$root$accounts" ] || { [ "$1" != computer ] || disable_reader; return 0; }
+  # without knowing who asked for it, it stays as it is
+  asked=$(cat -- "$root$accounts") || return 1
+  if ! is_listed "$1" "$asked"; then
+    echo "Nobody asked for it like this. To take it away for everybody: $0 disable all" >&2
+    return 0
+  fi
+  filtered=0
+  others=$(printf '%s\n' "$asked" | grep -vxF -- "$1") || filtered=$?
+  [ "$filtered" -le 1 ] || return 1
   if [ -z "$others" ]; then
     disable_reader
     return 0
@@ -79,9 +88,9 @@ leave_account() { # ACCOUNT
 
 # Print who asks for the reader now. An installation without a note was made by hand.
 asking_accounts() { # ACCOUNT
-  if [ -f "$root$accounts" ]; then
-    cat -- "$root$accounts"
-  elif [ -n "$(installed_files)" ]; then
+  if [ -e "$root$accounts" ]; then
+    cat -- "$root$accounts" || return 1
+  elif [ -n "$installed" ]; then
     echo computer
   fi
   printf '%s\n' "$1"
@@ -222,7 +231,7 @@ enable_reader() { # [READER_BINARY [ACCOUNT]]
 }
 
 usage() {
-  echo "Usage: $0 enable [READER_BINARY [ACCOUNT]] | disable [ACCOUNT]" >&2
+  echo "Usage: $0 enable [READER_BINARY [ACCOUNT]] | disable [ACCOUNT | all]" >&2
   exit 2
 }
 
@@ -233,8 +242,12 @@ case "${1:-}" in
     enable_reader "$@"
     ;;
   disable)
-    case "${2:-0}" in *[!0-9]*) usage ;; esac
-    if [ -n "${2:-}" ]; then leave_account "$2"; else disable_reader; fi
+    case "${2:-computer}" in
+      all) disable_reader ;;
+      computer) leave_account computer ;;
+      *[!0-9]*) usage ;;
+      *) leave_account "$2" ;;
+    esac
     ;;
   *) usage ;;
 esac

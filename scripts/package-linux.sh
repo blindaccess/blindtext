@@ -50,7 +50,9 @@ release=$(package_release) || {
   exit 2
 }
 
-if [ -n "$voice_support" ] && ! check_voice_files "$voice_support"; then
+voice_sums=
+[ -z "$voice_support" ] || voice_sums=$(cat -- "$voice_support/$voice_list" 2>/dev/null)
+if [ -n "$voice_support" ] && ! check_voice_files "$voice_support" "$voice_sums"; then
   echo "error: $voice_support falta o no está completa; armala con scripts/prepare-voice-libraries.sh o usá --sin-voces" >&2
   exit 2
 fi
@@ -134,10 +136,16 @@ install -m 755 "$root/project_data/plasma/orca" "$destination/plasma-orca" || ex
 install -m 644 "$root/project_data/plasma/plasma-kaccess.conf" "$destination/plasma-kaccess.conf" || exit 1
 install -m 644 "$root/project_data/plasma/plasma-session.sh" "$destination/plasma-session.sh" || exit 1
 install -m 755 "$root/project_data/debian/vscode-accessibility.py" "$destination/vscode-accessibility.py" || exit 1
+install -m 644 "$root/project_data/debian/recorded-files.sh" "$destination/recorded-files.sh" || exit 1
 install -m 644 "$root/project_data/debian/voices.sh" "$destination/voices.sh" || exit 1
 install -m 644 "$root/project_data/debian/login-voice.sh" "$destination/login-voice.sh" || exit 1
 if [ -n "$voice_support" ]; then
-  copy_voice_files "$voice_support" "$destination/voices" || exit 1
+  # the build takes minutes, and what is published has to be what was checked before it
+  if ! copy_voice_files "$voice_support" "$voice_sums" "$destination/voices" ||
+    ! check_voice_files "$destination/voices" "$voice_sums"; then
+    echo "error: los archivos de $voice_support cambiaron mientras se armaba el paquete" >&2
+    exit 1
+  fi
   install -m 644 "$root/project_data/debian/voces-LEEME.txt" "$destination/voices/LEEME.txt" || exit 1
 fi
 # Include the optional system greeter installation for Debian GDM.

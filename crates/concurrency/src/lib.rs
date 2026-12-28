@@ -5,7 +5,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod generation;
-pub use generation::{CounterGeneration, MarkGeneration, ProgressGeneration};
+pub use generation::{CounterGeneration, MarkGeneration, MarkSlot, ProgressGeneration};
 
 mod ring;
 pub use ring::{Consumer, ErrorCreationRing, ErrorSending, Producer, Reading, create_ring};

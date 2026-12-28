@@ -10,7 +10,7 @@ import subprocess
 import sys
 import unittest
 
-from lib.script_tests import DESKTOP, LINUX, ROOT, SCRIPTS, SLEEP, ScriptTests
+from lib.script_tests import LINUX, ROOT, SCRIPTS, SLEEP, DesktopTests, ScriptTests
 
 
 class RepositoryTests(ScriptTests):
@@ -109,15 +109,22 @@ class FocusSeriesTests(ScriptTests):
   *sin-carga.txt*) name=whole ;;
   *pausa-caliente.txt*) name=late ;;
   *ultimo-atrasado-frio.txt*) name=few ;;
-  *) name=calm ;;
+  *) name=calm; echo "$*" >"$HOME/options" ;;
 esac
-cp "$HOME/$name" "$2"''')
+cp "$HOME/$name" "$2"
+for processor; do :; done
+echo "afinidad: fijada=1 cpu=${processor##* } porcion_us=100" >>"$2"''')
         (self.home / "whole").write_text(self.series(range(1, 41), [40], 40))
         for body, status in (('shift 2\nexec "$@"', 0), ("exit 1", 1),
                              ('shift 2\n[ "$1" = true ] || : >"$5"', 1), ('shift 2\n[ "$1" = true ]', 1)):
             self.program("taskset", body)
             with self.subTest(body=body):
                 self.run_script("overload-tests.sh", "--carga", 2, "--binario", self.binary, status=status)
+        # the loads and the core of the reader share the processor
+        self.program("taskset", 'echo "$2" >"$HOME/processor"\nshift 2\nexec "$@"')
+        self.run_script("overload-tests.sh", "--carga", 1, "--binario", self.binary, status=0)
+        processor = (self.home / "processor").read_text().strip()
+        self.assertIn(f"--opciones --core-cpu {processor}\n", (self.home / "options").read_text())
         # a last focus that was only prepared, or a burst that did not arrive whole, is a failure
         for heard, focuses in ((39, 40), (40, 39)):
             (self.home / "whole").write_text(self.series(range(1, focuses + 1), [heard], focuses))
@@ -202,7 +209,7 @@ class SessionScriptTests(ScriptTests):
 
     # The report that the diagnostics announce is there when they end.
     def test_the_default_reports_stay(self):
-        self.copy("atspi-event-tests.sh", "atspi-tree-tests.sh")
+        self.copy("atspi-event-tests.sh", "atspi-tree-tests.sh", "lib/session-isolated.sh")
         self.program("dbus-run-session", '''while [ "$1" != --salida ]; do shift; done
 echo toolkit=clutter >"$2"
 echo notes >"$2.notas"''')
@@ -350,7 +357,7 @@ for argument in arguments:
     elif name in ("orca", "blindtext"):
         speeds = [float(open(prefix + ".bloques").read()) for prefix in prefixes.split(",")]
         speed = 50.0 if name == "orca" else max(speeds)
-        subjects[name] = {"n": len(speeds), "p50_ms": speed, "p95_ms": speed}
+        subjects[name] = {"n": len(speeds), "sin_audio": 0, "descartados": 0, "p50_ms": speed, "p95_ms": speed}
 print(json.dumps({"escenario": sys.argv[2], "sujetos": subjects}))
 ''')
 
@@ -409,25 +416,7 @@ print(json.dumps({"escenario": sys.argv[2], "sujetos": subjects}))
 
 
 @LINUX
-class PrivateDesktopTests(ScriptTests):
-    # Prepare the programs that a private desktop starts.
-    def setUp(self):
-        super().setUp()
-        self.shorten_waits()
-        self.runtime = self.folder / "runtime"
-        self.runtime.mkdir()
-        self.program("wireplumber", f"exec {SLEEP} 60")
-        self.program("pw-metadata", "echo default.audio.sink")
-        self.program("gnome-shell", DESKTOP)
-        self.program("gsettings", "exit 0")
-        self.write(self.binary, f"exec {SLEEP} 60")
-
-    def measure(self, script, *arguments, status, **environment):
-        shutil.rmtree(self.runtime)
-        self.runtime.mkdir()
-        return self.run_script(script, "--interno", "--binario", self.binary, "--salida", self.folder / "run",
-                               *arguments, status=status, XDG_RUNTIME_DIR=str(self.runtime), **environment)
-
+class PrivateDesktopTests(DesktopTests):
     # Yielding the keyboard is an answer of the bus, and somebody has to have taken the name of Orca.
     def test_a_silent_bus_is_not_a_released_keyboard(self):
         self.copy("coexistence-tests.sh", "lib/session-isolated.sh")
@@ -451,7 +440,7 @@ esac""")
         units = self.folder / "manager"
         other = self.write(units / "systemd/user/blindtext-medicion-1.service", "other")
         shutil.copytree(ROOT / "project_data/systemd", self.folder / "project_data/systemd")
-        self.copy("measure-restart.sh")
+        self.copy("measure-restart.sh", "lib/session_processes.sh")
         installed = self.write(self.home / ".local/bin/blindtext", "installed")
         self.program("systemctl", '''echo "$*" >>"$HOME/manager"
 for unit in "$XDG_RUNTIME_DIR/systemd/user/blindtext-medicion-"*; do

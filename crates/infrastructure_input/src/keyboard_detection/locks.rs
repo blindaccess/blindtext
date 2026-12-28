@@ -110,7 +110,8 @@ mod test_suite {
     // Each light counts, and a computer without them has no known state.
     #[test]
     fn lights_are_read_without_the_keyboards() {
-        let folder = std::env::temp_dir().join(format!("keyboard-lights-{}", std::process::id()));
+        let temporary = tempfile::tempdir().unwrap();
+        let folder = temporary.path().join("lights");
         for (name, brightness) in [
             ("input3::capslock", "1"),
             ("input3::numlock", "0"),
@@ -123,7 +124,7 @@ mod test_suite {
             std::fs::write(folder.join(name).join("brightness"), brightness).unwrap();
         }
         let locks = read_lights(&folder);
-        std::fs::remove_dir_all(&folder).unwrap();
+        drop(temporary);
         assert_eq!(
             [locks.caps_lock, locks.num_lock, locks.scroll_lock],
             [On, Off, Conflicting]

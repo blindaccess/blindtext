@@ -100,12 +100,4 @@ grep -Fxq 0 "$output/selection.estado"
 # Prints what the reader said, in order.
 cut -f2 "$output/selection.speech"
 # Each arrow must name the new choice once.
-python3 - "$output/selection.speech" <<'CHECK'
-from sys import argv
-
-said = [line.split("\t", 1)[-1] for line in open(argv[1], encoding="utf-8").read().splitlines()]
-choices = [line for line in said if line in ("Pera", "Manzana", "Naranja")]
-if choices != ["Manzana", "Naranja", "Manzana"]:
-    raise SystemExit(f"error: the choices said were {choices}")
-print("ok: each arrow named the new choice")
-CHECK
+python3 -I "$code/scripts/acceptance/lib/judge.py" selection-changed "$output/selection.speech" "$output/selection"

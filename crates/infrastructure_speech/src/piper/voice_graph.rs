@@ -71,10 +71,6 @@ struct Tensor<'file> {
 /// among the speakers that its card names.
 pub fn split_voice(file: &[u8], speaker: Option<i64>) -> Result<PartsVoice, ErrorVoiceGraph> {
     let graph = Graph::read(file)?;
-    let chooses = graph.has_input(SPEAKER);
-    if speaker.is_some() && !chooses {
-        return Err(ErrorVoiceGraph::Unsupported);
-    }
     let latent = graph.latent()?;
     let samples = graph.outputs.first().ok_or(ErrorVoiceGraph::Unsupported)?;
     if samples.0 != SAMPLES {
@@ -82,7 +78,7 @@ pub fn split_voice(file: &[u8], speaker: Option<i64>) -> Result<PartsVoice, Erro
     }
     let encoder = graph.part(latent, None)?;
     let decoder = graph.part(SAMPLES, Some(latent))?;
-    let fixed = chooses.then(|| speaker.unwrap_or_default());
+    let fixed = graph.fixed_speaker(speaker, &[&encoder, &decoder])?;
     // the decoder starts from the latent, and only the speaker can come from outside
     let outside = |name: &&str| *name != SPEAKER && *name != latent && graph.has_input(name);
     if decoder.values.iter().any(outside) {
@@ -119,6 +115,20 @@ struct Part<'file> {
 }
 
 impl<'file> Graph<'file> {
+    // The speaker that stays inside, if the voice has them. An input that no operation uses would
+    // give the same voice for every name.
+    fn fixed_speaker(
+        &self,
+        speaker: Option<i64>,
+        parts: &[&Part<'_>],
+    ) -> Result<Option<i64>, ErrorVoiceGraph> {
+        let is_used = parts.iter().any(|part| part.values.contains(SPEAKER));
+        if speaker.is_some() && !is_used {
+            return Err(ErrorVoiceGraph::Unsupported);
+        }
+        Ok(self.has_input(SPEAKER).then(|| speaker.unwrap_or_default()))
+    }
+
     // Read the fields that matter and keep the rest of the header as it is.
     fn read(file: &'file [u8]) -> Result<Self, ErrorVoiceGraph> {
         let mut graph = Self {

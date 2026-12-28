@@ -34,19 +34,19 @@ struct Reload {
 }
 
 impl Reload {
-    fn now(bus: &str) -> Self {
+    fn at(bus: &str, now: Instant) -> Self {
         Self {
             bus: bus.to_owned(),
             retry: false,
             refusals: 0,
-            due: Instant::now(),
+            due: now,
         }
     }
 
     // The same question for later, unless it has been refused too many times.
-    fn after_refusal(self) -> Option<Self> {
+    fn after_refusal(self, now: Instant) -> Option<Self> {
         (self.refusals < MAXIMUM_REFUSALS).then(|| Self {
-            due: Instant::now() + FIRST_RETRY * 4_u32.pow(u32::from(self.refusals)),
+            due: now + FIRST_RETRY * 4_u32.pow(u32::from(self.refusals)),
             refusals: self.refusals + 1,
             ..self
         })
@@ -110,9 +110,9 @@ impl CacheDeferred {
     }
 
     // Leave for a bit later a question that had no room. The application has not refused it.
-    fn postpone(&mut self, reload: Reload) {
+    fn postpone(&mut self, reload: Reload, now: Instant) {
         self.pending_items.push_front(Reload {
-            due: Instant::now() + FIRST_RETRY,
+            due: now + FIRST_RETRY,
             ..reload
         });
     }
@@ -124,8 +124,7 @@ impl CacheDeferred {
     }
 
     // The place of the first reload whose time has come.
-    fn next_due(&self) -> Option<usize> {
-        let now = Instant::now();
+    fn next_due(&self, now: Instant) -> Option<usize> {
         self.pending_items
             .iter()
             .position(|reload| reload.due <= now)
@@ -154,7 +153,7 @@ impl ServiceMirror {
             |correspondence| read_cache(&mut self.mirror, bus, startup_state, correspondence),
         );
         if response.as_ref().is_err_and(is_refusal)
-            && let Some(reload) = Reload::now(bus).after_refusal()
+            && let Some(reload) = Reload::at(bus, Instant::now()).after_refusal(Instant::now())
         {
             self.deferred_cache.schedule(reload);
         }
@@ -163,7 +162,8 @@ impl ServiceMirror {
 
     pub(super) fn schedule_reload_cache(&mut self, bus: &str) {
         if !self.omitted_item(bus) {
-            self.deferred_cache.schedule(Reload::now(bus));
+            self.deferred_cache
+                .schedule(Reload::at(bus, Instant::now()));
         }
     }
 
@@ -200,7 +200,9 @@ impl ServiceMirror {
     }
 
     pub(crate) fn advance_cache_deferred(&mut self) {
-        if self.deferred_cache.course.is_some() || self.deferred_cache.next_due().is_some() {
+        if self.deferred_cache.course.is_some()
+            || self.deferred_cache.next_due(Instant::now()).is_some()
+        {
             self.measure_maintenance(super::HandlerService::Reload, Self::advance_reload);
         }
     }
@@ -210,7 +212,7 @@ impl ServiceMirror {
             self.collect_reload_cache();
             return;
         }
-        let next = self.deferred_cache.next_due();
+        let next = self.deferred_cache.next_due(Instant::now());
         let Some(reload) = next.and_then(|place| self.deferred_cache.pending_items.remove(place))
         else {
             return;
@@ -242,7 +244,7 @@ impl ServiceMirror {
             Err(ErrorSession::ReaderLoop(
                 ErrorLoop::RequestsInFlight | ErrorLoop::CommandsFull,
             )) => {
-                self.deferred_cache.postpone(reload);
+                self.deferred_cache.postpone(reload, Instant::now());
             }
             Err(error) => {
                 self.register_reload_cache(&reload.bus, Err(error));
@@ -275,7 +277,7 @@ impl ServiceMirror {
         match response {
             Ok(Some(report)) => self.register_reload_cache(&reload.bus, Ok(report)),
             Err(error) if is_refusal(&error) && reload.refusals < MAXIMUM_REFUSALS => {
-                if let Some(reload) = reload.after_refusal() {
+                if let Some(reload) = reload.after_refusal(Instant::now()) {
                     self.deferred_cache.schedule(reload);
                 }
             }
@@ -377,32 +379,36 @@ mod tests {
         let mut deferred = CacheDeferred::new_item(4);
         assert_eq!(deferred.retry_at(), None);
         let start = Instant::now();
-        let mut reload = Reload::now(":1.7");
+        let mut reload = Reload::at(":1.7", start);
         for wait in [50, 200, 800, 3_200] {
-            reload = reload.after_refusal().unwrap();
-            let waited = reload.due.duration_since(start).as_millis();
-            assert!((wait..wait + 50).contains(&waited), "{waited}");
+            reload = reload.after_refusal(start).unwrap();
+            assert_eq!(reload.due, start + Duration::from_millis(wait));
         }
-        assert!(reload.after_refusal().is_none());
-        deferred.schedule(Reload::now(":1.8").after_refusal().unwrap());
-        let due = deferred.retry_at().unwrap();
-        assert!(due > start && deferred.next_due().is_none());
+        assert!(reload.after_refusal(start).is_none());
+        deferred.schedule(Reload::at(":1.8", start).after_refusal(start).unwrap());
+        let due = start + FIRST_RETRY;
+        assert_eq!(deferred.retry_at(), Some(due));
+        let just_before = due.checked_sub(Duration::from_nanos(1)).unwrap();
+        assert_eq!(deferred.next_due(just_before), None);
+        assert_eq!(deferred.next_due(due), Some(0));
         // the application tells that it is ready before that
-        deferred.schedule(Reload::now(":1.8"));
-        assert!(deferred.retry_at().unwrap() < due && deferred.next_due().is_some());
+        deferred.schedule(Reload::at(":1.8", start));
+        assert_eq!(deferred.retry_at(), Some(start));
+        assert_eq!(deferred.next_due(start), Some(0));
     }
 
     // Without room the reader sleeps until its next try, which does not count as a refusal.
     #[test]
     fn a_cache_without_room_lets_the_reader_sleep() {
         let mut deferred = CacheDeferred::new_item(4);
-        deferred.schedule(Reload::now(":1.8"));
-        for _ in 0..10 {
-            let start = Instant::now();
+        let start = Instant::now();
+        deferred.schedule(Reload::at(":1.8", start));
+        for turn in 0..10 {
+            let now = start + Duration::from_secs(turn);
             let reload = deferred.pending_items.pop_front().unwrap();
-            deferred.postpone(reload);
-            assert!(deferred.next_due().is_none());
-            assert!(deferred.retry_at().unwrap() >= start + FIRST_RETRY);
+            deferred.postpone(reload, now);
+            assert_eq!(deferred.next_due(now), None);
+            assert_eq!(deferred.retry_at(), Some(now + FIRST_RETRY));
         }
         assert_eq!(deferred.pending_items.len(), 1);
         assert_eq!(deferred.pending_items[0].refusals, 0);

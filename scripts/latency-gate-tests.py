@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -203,6 +205,32 @@ class Benchmark(unittest.TestCase):
         self.assertIn("falta la etapa x a y", result.stderr)
         self.assertEqual(self.baseline.read_text(encoding="utf-8"), gone)
         self.assertEqual(sorted(path.name for path in self.folder.glob("baseline*")), ["baseline.toml"])
+
+
+class ScenarioTests(unittest.TestCase):
+    # The baseline of a scenario is only compared with runs of the same one.
+    def test_a_baseline_says_its_scenario(self) -> None:
+        records = [text_line("latencia", completas=60, incompletas=0, marcas_perdidas=0),
+                   text_line("etapa", desde="a", hasta="b", p50_ns=1, p95_ns=2, p99_ns=3)]
+        with tempfile.TemporaryDirectory() as folder:
+            run, base = Path(folder) / "run.json", Path(folder) / "base.toml"
+            run.write_text("\n".join(records))
+            for written, compared, code in (("frio", "frio", 0), ("frio", "caliente", 1),
+                                            ("caliente", "caliente", 0), (None, "caliente", 0)):
+                output = io.StringIO()
+                with self.subTest(written=written, compared=compared), \
+                        contextlib.redirect_stdout(output):
+                    c.main(["linea", "--margen-relativo", "0.1", "--margen-absoluto-ns", "1",
+                            "--causas-minimas", "1", "--escenario", written or "caliente",
+                            str(run)])
+                    text = output.getvalue()
+                    self.assertIn(f'descripcion = "banco sintético {written or "caliente"}"', text)
+                    # the baselines from before do not have it
+                    without = text.replace('escenario = "caliente"\n', "")
+                    base.write_text(text if written else without)
+                    order = ["comparar", "--linea-base", str(base), "--escenario", compared]
+                    self.assertEqual(c.main([*order, str(run)]), code)
+                self.assertEqual("es del escenario" in output.getvalue(), code == 1)
 
 
 if __name__ == "__main__":

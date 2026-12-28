@@ -15,6 +15,8 @@ install_login_voice() { # FOLDER_OF_THE_PACKAGE READER
 
 # Take it away if this account asked for it. It stays while another one needs it.
 remove_login_voice() { # FOLDER_OF_THE_PACKAGE
-  grep -qsxF -- "$(id -u)" "$login_accounts" || return 0
+  [ -e "$login_accounts" ] || return 0
+  grep -qxF -- "$(id -u)" "$login_accounts"
+  case $? in 0) ;; 1) return 0 ;; *) return 1 ;; esac
   sudo sh "$1/login-screens/install-login-reader.sh" disable "$(id -u)"
 }

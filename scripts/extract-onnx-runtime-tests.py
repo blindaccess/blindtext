@@ -15,6 +15,8 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
+from lib.script_tests import with_deadline
+
 FILE = Path(__file__).with_name("extract-onnx-runtime.py")
 INPUT = runpy.run_path(str(FILE))["main"]
 SETTINGS = INPUT.__globals__
@@ -96,6 +98,7 @@ class TestsExtractOnnxRuntime(unittest.TestCase):
         self.wheel.write_bytes(b"truncado")
         self.check_failure("tamaño inesperado")
 
+    @with_deadline(20)
     def test_rejects_fifo_without_block(self):
         os.mkfifo(self.wheel)
         self.check_failure("Archivo regular")

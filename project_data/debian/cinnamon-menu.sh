@@ -43,31 +43,33 @@ install_menu_extension() { # SOURCE
   command -v cinnamon >/dev/null 2>&1 || return 0
   folder_menu="$extensions_cinnamon/$menu_extension"
   [ ! -e "$folder_menu" ] || is_menu_noted || is_menu_released "$1" || return 1
-  mkdir -p "$folder_menu" &&
-    install -m 644 "$1/metadata.json" "$folder_menu/metadata.json.new" &&
-    install -m 644 "$1/extension.js" "$folder_menu/extension.js.new" &&
-    publish_menu_extension || { clean_menu_copies; return 1; }
+  # the copies go in a folder of their own, because the user may have others beside the extension
+  mkdir -p "$folder_menu" && stage_menu=$(mktemp -d "${extensions_cinnamon%/*}/.blindtext-menu.XXXXXX") || return 1
+  install -m 644 "$1/metadata.json" "$1/extension.js" "$stage_menu/" && publish_menu_extension
+  published=$?
+  [ "$published" -eq 2 ] || rm -rf -- "${stage_menu:?}"
+  if [ "$published" -ne 0 ]; then
+    rmdir -- "$folder_menu" 2>/dev/null
+    return 1
+  fi
   mkdir -p "$(dirname -- "$state_menu")" && sum_menu_extension "$folder_menu" >"$state_menu" &&
-    clean_menu_copies &&
     enabled=$(list_extensions add) && [ -n "$enabled" ] &&
     gsettings set org.cinnamon enabled-extensions "$enabled"
 }
 
-# Put both new files in their place, or neither.
+# Put both new files in their place, or neither. It fails with 2 if the one of before is only in its copy.
 publish_menu_extension() {
-  (
-    cd "$folder_menu" || exit 1
-    [ ! -e metadata.json ] || cp -p metadata.json metadata.json.old || exit 1
-    mv -f metadata.json.new metadata.json && mv -f extension.js.new extension.js && exit 0
-    if [ -e metadata.json.old ]; then mv -f metadata.json.old metadata.json; else rm -f metadata.json; fi
-    exit 1
-  )
-}
-
-# Leave nothing of a copy, so that it can be tried again.
-clean_menu_copies() {
-  (cd "$extensions_cinnamon/$menu_extension" && rm -f -- extension.js.new metadata.json.new metadata.json.old)
-  rmdir -- "$extensions_cinnamon/$menu_extension" 2>/dev/null || true
+  old_menu=$stage_menu/metadata.json.old
+  [ ! -e "$folder_menu/metadata.json" ] || cp -p -- "$folder_menu/metadata.json" "$old_menu" || return 1
+  mv -f -- "$stage_menu/metadata.json" "$folder_menu/metadata.json" &&
+    mv -f -- "$stage_menu/extension.js" "$folder_menu/extension.js" && return 0
+  if [ ! -e "$old_menu" ]; then
+    rm -f -- "$folder_menu/metadata.json"
+  elif ! mv -f -- "$old_menu" "$folder_menu/metadata.json"; then
+    echo "No pude devolver la extensión del menú. Su archivo de antes quedó en $old_menu." >&2
+    return 2
+  fi
+  return 1
 }
 
 # Turn the extension off and delete its files. One that was not installed here, or that somebody

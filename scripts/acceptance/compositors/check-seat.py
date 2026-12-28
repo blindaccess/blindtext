@@ -14,9 +14,11 @@ import pexpect
 # The password may not be said whole or letter by letter until the end. Nothing else is typed then.
 def refuse_password(said: str, password: str) -> None:
     lines = [line.rpartition("\t")[2].strip().lower() for line in said.splitlines()]
+    words = [re.findall(r"[^\W_]+", line) for line in lines]
     start = next((i for i, line in enumerate(lines) if "check before lock" in line), 0)
     letters = [line for line in lines[start:] if len(line) == 1 and line in password]
-    if letters or any(re.search(rf"\b{password}\b", line) for line in lines):
+    spelled = ["".join(word for word in line if len(word) == 1) for line in words]
+    if letters or any(password in line for line in (*words, *spelled)):
         raise SystemExit(f"the password was heard: {letters or said}")
 
 

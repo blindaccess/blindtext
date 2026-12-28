@@ -148,6 +148,8 @@ export BLINDTEXT_REGISTRAR_DICHOS="$output/objects.speech"
 timeout -k 15s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/objects" \
     >"$output/objects.log" 2>&1
+# a reader that fails while it closes has said the same
+grep -Fxq 0 "$output/objects.estado"
 python3 - "$output" "$scenario" <<'PY'
 from pathlib import Path
 import sys
