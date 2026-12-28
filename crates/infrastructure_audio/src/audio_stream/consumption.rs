@@ -25,7 +25,7 @@ pub struct ProcessorAudio<const N: usize> {
     consumer: Consumer<ProcessingBlock<N>>,
     partial: Option<(ProcessingBlock<N>, usize)>,
     buffer_capacity: usize,
-    observed: Option<MarkGeneration>,
+    pub(super) observed: Option<MarkGeneration>,
     fade: FadeMono,
     pub(super) wake: Option<std::thread::Thread>,
     /// stream frequency, in samples per second, to judge whether a callback arrives late; with

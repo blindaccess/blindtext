@@ -341,6 +341,49 @@ mod tests {
         assert_eq!(answer.masthead().data_fields.serial_response, Some(2));
     }
 
+    // When too many calls wait, the next ones are refused in their turn, and nobody waits for ever.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_flood_of_calls_is_answered_whole() {
+        let (mut event_loop, _client, _peer) = event_loop();
+        let methods = super::super::incoming_methods::IncomingMethods::new(Answering);
+        event_loop.methods = Some(methods);
+        let full = event_loop.output_result.len();
+        event_loop.note_queued(u32::MAX, full);
+        let mut call = [0_u8; 256];
+        let calls = 2..70;
+        for serial in calls.clone() {
+            let mut fields = crate::DataFields::call_method(
+                None,
+                crate::DirectoryPath::new_instance(b"/").unwrap(),
+                "org.example.Test",
+                "Ping",
+                crate::MethodSignature::new_instance(b"").unwrap(),
+            );
+            fields.sender = Some(crate::StringValue::of_text(":1.9"));
+            let order = crate::OrderBytes::Small;
+            let message =
+                crate::WriterMessage::call_method(&mut call, order, serial, &fields).unwrap();
+            let length = message.complete().unwrap().len();
+            let message = crate::MessageText::decode_message(&call[..length]).unwrap();
+            event_loop.dispatch_incoming(&message, &mut |_| {});
+        }
+        event_loop.retire_unsent(u32::MAX);
+        event_loop.answer_held();
+        let mut rest = &event_loop.output_result[..event_loop.ready_state];
+        let mut answers = Vec::new();
+        for frame in &event_loop.outgoing.0 {
+            let (first, others) = rest.split_at(frame.left);
+            let answer = crate::MessageText::decode_message(first).unwrap();
+            let header = answer.masthead();
+            let is_refused = header.fixed.value_type == crate::TypeMessage::Error;
+            answers.push((header.data_fields.serial_response.unwrap(), is_refused));
+            rest = others;
+        }
+        let expected: Vec<_> = calls.map(|serial| (serial, serial >= 66)).collect();
+        assert_eq!(answers, expected);
+    }
+
     // Calls that nobody answers leave nothing in the queue, and the next answer goes out as usual.
     #[cfg(target_os = "linux")]
     #[test]

@@ -45,6 +45,8 @@ pub(in super::super) struct WebNavigation {
     /// How a change of mode is told when the user did not ask for it.
     pub(in super::super) notice: WebModeNotice,
     pub(in super::super) bypass: bool,
+    /// The last key was taken for a page that is already left.
+    pub(in super::super) is_late_key: bool,
     link_activation: Option<LinkActivation>,
     review_retry: Option<Instant>,
     review_attempts: u8,

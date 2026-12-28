@@ -123,7 +123,7 @@ impl Watcher {
         client.collect_if(|received| received == context, |_| {});
         let id = client
             .send_request(context, Some(TIMEOUT), |buffer, serial| {
-                write_request(buffer, serial, provider)
+                write_request(buffer, serial, provider, None)
             })
             .ok()?;
         Some(new_request(id, context, provider))
@@ -191,13 +191,18 @@ pub(super) fn notifies_change(correspondence: &MessageText<'_>) -> bool {
         && data_fields.signature_body().bytes() == b"sst"
 }
 
-// Emits a request without activating a manager that is not running.
+// Emits a request without activating a manager that is not running. `owner` is the name of the one
+// that has already answered.
 fn write_request(
     buffer_data: &mut [u8],
     serial: u32,
     provider: ClipboardProvider,
+    owner: Option<&str>,
 ) -> Result<usize, ErrorCable> {
-    let fields = provider.call()?;
+    let mut fields = provider.call()?;
+    if let Some(owner) = owner {
+        fields.destination = Some(StringValue::of_text(owner));
+    }
     let mut message = WriterMessage::new_item(
         buffer_data,
         OrderBytes::Small,

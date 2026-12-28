@@ -7,6 +7,10 @@ state_keyboard="$HOME/.config/blindtext/keyboard-access"
 
 # Tell whether this computer has one of those desktops.
 needs_own_keyboard() {
+  has_cinnamon || command -v xfce4-session >/dev/null 2>&1
+}
+
+has_cinnamon() {
   command -v cinnamon >/dev/null 2>&1
 }
 

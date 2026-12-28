@@ -105,10 +105,7 @@ impl ReaderLoop {
             terminal
                 .filter(|deadline| *deadline > currently || self.voice.accepts_terminal_output()),
         ];
-        let hasta = deadlines
-            .into_iter()
-            .flatten()
-            .fold(currently + LIMIT_WAIT, Instant::min);
+        let hasta = next_wake(currently, deadlines);
         let (wait_period, new_streak) =
             self.wait_period
                 .decide(currently, self.last_order, self.voice.active(), hasta);
@@ -159,10 +156,33 @@ impl ReaderLoop {
     }
 }
 
+// The earliest real deadline, and never later than the periodic check.
+fn next_wake(currently: Instant, deadlines: impl IntoIterator<Item = Option<Instant>>) -> Instant {
+    deadlines
+        .into_iter()
+        .flatten()
+        .fold(currently + LIMIT_WAIT, Instant::min)
+}
+
 /// Spins a short slice without yielding the CPU and returns, so the loop looks at its sources
 /// again.
 fn turn_a_segment() {
     for _ in 0..PAUSES_PER_SEGMENT {
         std::hint::spin_loop();
+    }
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::{Duration, Instant, LIMIT_WAIT, next_wake};
+
+    // A pending window is the moment to wake, neither before nor after.
+    #[test]
+    fn a_pending_window_sets_the_next_wake() {
+        let start = Instant::now();
+        let window = start + Duration::from_millis(50);
+        assert_eq!(next_wake(start, [None, Some(window)]), window);
+        assert_eq!(next_wake(window, [Some(window)]), window);
+        assert_eq!(next_wake(window, [None]), window + LIMIT_WAIT);
     }
 }

@@ -7,7 +7,7 @@
 - el aislamiento reemplaza el bus de sesión, pero no toca `DBUS_SYSTEM_BUS_ADDRESS` ni `/run/dbus/system_bus_socket`. un programa lanzado dentro de la sesión puede hablar con el bus de sistema del equipo: logind, networkmanager, upower, polkit, systemd.
 - tampoco se cambia `HOME`, ni se corta la red, ni se esconde el sistema de archivos.
 - por eso la sesión aislada sirve para no pisar el escritorio del usuario con sockets, configuración y procesos, y no sirve para ejecutar código no confiable.
-- se limpian de la herencia `DBUS_SESSION_BUS_ADDRESS`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `PIPEWIRE_RUNTIME_DIR`, `PIPEWIRE_REMOTE`, `SWAYSOCK` y `NIRI_SOCKET`, para que ningún cliente caiga por descuido en el compositor, el audio o el sway del usuario.
+- se limpian de la herencia `DBUS_SESSION_BUS_ADDRESS`, `AT_SPI_BUS_ADDRESS`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `PIPEWIRE_RUNTIME_DIR`, `PIPEWIRE_REMOTE`, `SWAYSOCK` y `NIRI_SOCKET`, para que ningún cliente caiga por descuido en el compositor, el audio o el sway del usuario.
 
 ## un SIGKILL al lanzador deja el grupo vivo
 

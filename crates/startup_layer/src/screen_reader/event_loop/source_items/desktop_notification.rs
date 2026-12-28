@@ -51,7 +51,7 @@ impl WaitingNotices {
     }
 
     // Take the first one whose application can be asked. A busy one does not hold the others.
-    fn take(&mut self, has_room: impl Fn(&str) -> bool) -> Option<WaitingNotice> {
+    fn take(&mut self, mut has_room: impl FnMut(&str) -> bool) -> Option<WaitingNotice> {
         let mut waiting = self.0.iter();
         let place = waiting.position(|notice| has_room(notice.source.reference().sender))?;
         self.0.remove(place)
@@ -142,7 +142,7 @@ impl ReaderLoop {
     fn request_waiting_notices(&mut self) {
         let Notifications { slots, waiting, .. } = &mut self.announcement.notifications;
         for slot in slots.iter_mut().filter(|slot| !slot.request.active_state()) {
-            let service = self.live.service_ref();
+            let service = self.live.service();
             let Some(next) = waiting.take(|bus| service.has_room_for_notices(bus)) else {
                 return;
             };

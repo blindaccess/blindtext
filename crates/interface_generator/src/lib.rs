@@ -10,5 +10,6 @@ pub mod folder;
 pub mod methods;
 pub mod model;
 pub mod properties;
+pub mod publish;
 pub mod screen_reader;
 pub mod types;

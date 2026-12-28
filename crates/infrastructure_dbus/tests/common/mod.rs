@@ -1,10 +1,35 @@
 //! Test support: byte-by-byte assembly of messages and full walk of values.
 #![allow(dead_code)]
 
+#[cfg(unix)]
+pub mod address;
 pub mod generators;
 pub mod traversal;
 
-use infrastructure_dbus::OrderBytes;
+use infrastructure_dbus::{ErrorCable, MessageText, OrderBytes};
+
+/// Reads until a whole message has arrived, however it is split, and returns its serial. The
+/// reader needs its own timeout, so that a silent one does not pass the deadline by much.
+pub fn read_call_serial(
+    reader: &mut impl std::io::Read,
+    deadline: std::time::Instant,
+) -> Result<u32, Box<dyn std::error::Error>> {
+    let mut bytes = [0_u8; 512];
+    let mut length = 0;
+    while std::time::Instant::now() < deadline {
+        let count = reader.read(&mut bytes[length..])?;
+        if count == 0 {
+            return Err("closed before a whole call".into());
+        }
+        length += count;
+        match MessageText::decode_message(&bytes[..length]) {
+            Ok(call) => return Ok(call.masthead().fixed.serial),
+            Err(ErrorCable::MessageIncomplete { .. }) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err("the call did not arrive in time".into())
+}
 
 /// Method return for `serial_respuesta` with an `ay` body of `bytes` bytes, built by hand. With a
 /// large `bytes` it does not fit in a small reception: it serves to test skipping oversized

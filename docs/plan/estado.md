@@ -8,7 +8,7 @@ de lo que hace falta para el uso diario. No dice que no haya errores.
 - Foco, escritura, listas, tablas, terminales, avisos, notificaciones y lectura de corrido.
 - Firefox, Chromium, Thunderbird, LibreOffice Writer y VS Code, en los casos de
   [las pruebas con programas reales](../../scripts/acceptance/README.md).
-- GNOME, Plasma y Cinnamon con instalador. Xfce, Sway y Hyprland, solo el lector.
+- GNOME, Plasma, Cinnamon y Xfce con instalador. Sway y Hyprland, solo el lector.
 - eSpeak NG, la voz neuronal Daniela, que puede usar una placa Intel, y cualquier voz de RHVoice o de Piper que se
   deje en una carpeta. Insert+0 pasa de una a otra.
 - La pantalla de ingreso de GDM, SDDM, greetd y Linux Mint.

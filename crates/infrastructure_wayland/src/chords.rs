@@ -24,8 +24,9 @@ const FIRST_READER_BIT: u32 = 15;
 const LIMIT_MODIFIERS: usize = 2;
 const CAPS_LOCK: u32 = 0xFFE5;
 const LOCK: u32 = 0x2;
-// Nothing, Shift, Control and both.
-const STATES: [u32; 4] = [0x0, 0x1, 0x4, 0x5];
+const NUM_LOCK: u32 = 0x10;
+// Nothing, Shift, Control and both, with each lock on or off.
+const STATES: [u32; 16] = with_locks([0x0, 0x1, 0x4, 0x5]);
 // ASCII, the letters and signs of Western Europe, and the editing, function and keypad keys.
 const SYMBOLS: [(u32, u32); 20] = [
     (0x20, 0x7E),
@@ -50,6 +51,18 @@ const SYMBOLS: [(u32, u32); 20] = [
     (0xFFFF, 0xFFFF),
 ];
 
+// Repeat each state with Caps Lock, with Num Lock and with both.
+const fn with_locks(states: [u32; 4]) -> [u32; 16] {
+    let mut all = [0; 16];
+    let mut index = 0;
+    while index < all.len() {
+        let locks = [0, LOCK, NUM_LOCK, LOCK | NUM_LOCK][index / states.len()];
+        all[index] = states[index % states.len()] | locks;
+        index += 1;
+    }
+    all
+}
+
 /// Pairs every reader key with the keys and states that a command can use.
 pub(crate) fn chords(modifiers: &[u32]) -> impl Iterator<Item = (u32, u32)> + '_ {
     let bits = FIRST_READER_BIT..;
@@ -59,9 +72,12 @@ pub(crate) fn chords(modifiers: &[u32]) -> impl Iterator<Item = (u32, u32)> + '_
         .zip(bits)
         .flat_map(|(&modifier, bit)| {
             // Caps Lock counts as pressed while it is held.
-            let own = if modifier == CAPS_LOCK { LOCK } else { 0 };
+            let is_whole = move |state: &u32| modifier != CAPS_LOCK || state & LOCK != 0;
             let symbols = SYMBOLS.iter().flat_map(|&(first, last)| first..=last);
-            symbols.flat_map(move |symbol| STATES.map(|state| (symbol, state | own | (1 << bit))))
+            symbols.flat_map(move |symbol| {
+                let states = STATES.into_iter().filter(is_whole);
+                states.map(move |state| (symbol, state | (1 << bit)))
+            })
         })
 }
 
@@ -78,6 +94,12 @@ mod test_suite {
         assert!(pairs.contains(&(0x54, 0x8003)));
         assert!(pairs.contains(&(0x74, 0x1_0000)));
         assert!(pairs.contains(&(0xFF54, 0x1_0005)));
+        // the compositor also compares the locks
+        for locks in [LOCK, NUM_LOCK, LOCK | NUM_LOCK] {
+            assert!(pairs.contains(&(0x74, 0x1_0000 | locks)));
+            assert!(pairs.contains(&(0x54, 0x1_0001 | locks)));
+        }
+        assert!(pairs.contains(&(0x74, 0x8012)) && !pairs.contains(&(0x74, 0x8010)));
         assert!(
             !pairs
                 .iter()

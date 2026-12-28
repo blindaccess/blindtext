@@ -51,9 +51,11 @@ impl SelectionText {
         Some(hour)
     }
 
-    // Tell whether the focus had a selection the last time that it was asked.
+    // Tell whether the focus had a selection, of one range or more, the last time that it was asked.
     fn is_known(&self, focus: Option<ObjectId>) -> bool {
-        focus.is_some_and(|focus| self.known_range(focus).is_some())
+        focus.is_some()
+            && focus == self.accessible_object
+            && self.current_state != Disambiguation::NoSelection
     }
 }
 
@@ -175,5 +177,8 @@ mod test_suite {
         assert!(selection.is_doubtful(None, after(95_000), object));
         assert!(!selection.is_doubtful(after(96_000), after(96_000), object));
         assert!(!selection.is_doubtful(None, after(97_000), ObjectId::new_item(4)));
+        // A selection of several ranges may end with any movement too.
+        selection.current_state = Disambiguation::Various(2);
+        assert!(selection.is_doubtful(None, after(1_000_000), object));
     }
 }

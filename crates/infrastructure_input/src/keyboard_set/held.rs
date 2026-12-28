@@ -108,14 +108,21 @@ impl HeldKeys {
         self.codes.contains(&code)
     }
 
-    /// Whether every key is up, and nothing was lost.
-    pub(super) const fn is_idle(&self) -> bool {
-        self.codes.is_empty() && !self.is_dropping
+    /// The keys that are down, unless something was lost.
+    pub(super) fn into_codes(self) -> Option<Vec<u16>> {
+        (!self.is_dropping).then_some(self.codes)
     }
 
-    /// Releases the keys that are no longer down.
-    pub(super) fn release_absent(&mut self, is_down: impl Fn(u16) -> bool) -> Vec<KeyChange> {
-        let absent = self.codes.extract_if(.., |code| !is_down(*code));
+    /// Releases the keys that went up in a loss: they are not down, and no later event says so.
+    pub(super) fn release_absent(
+        &mut self,
+        is_down: impl Fn(u16) -> bool,
+        later: &[EventInputRaw],
+    ) -> Vec<KeyChange> {
+        let goes_up = |code: u16| later.iter().any(|event| is_release(*event, code));
+        let absent = self
+            .codes
+            .extract_if(.., |code| !is_down(*code) && !goes_up(*code));
         absent.map(release_of).collect()
     }
 
@@ -138,6 +145,11 @@ const fn release_of(code: u16) -> KeyChange {
 /// Whether an event starts a press, without changing anything.
 pub(super) const fn is_press(event: EventInputRaw) -> bool {
     event.value_type == KEY && event.input_value == PRESSED
+}
+
+/// Whether an event is the release of a key.
+pub(super) const fn is_release(event: EventInputRaw, code: u16) -> bool {
+    event.value_type == KEY && event.input_value == RELEASED && event.source_code == code
 }
 
 /// The last keys of a keyboard in their order, so that a chord stays a chord, and whether the
@@ -290,13 +302,30 @@ mod test_suite {
             [Meaning::Nothing, Meaning::Nothing, Meaning::Lost]
         );
         // the letter went up meanwhile, and Shift is still down
-        let released = held.release_absent(|code| code == 42);
+        let released = held.release_absent(|code| code == 42, &[]);
         assert_eq!(released, [release_of(30)]);
         assert!(held.has(42) && !held.has(30) && !held.has(48));
         assert_eq!(held.apply(event(KEY, 20, 1)), change(20, true));
         let report = event(SYNCHRONIZATION, REPORT, 0);
         assert_eq!(held.apply(report), Meaning::Nothing);
         assert_eq!(held.apply(event(KEY, 20, 0)), change(20, false));
+    }
+
+    // After a loss, a key that goes up later is still down for the letters before.
+    #[test]
+    fn a_chord_after_a_loss_is_still_a_chord() {
+        let mut held = HeldKeys::new();
+        for code in [29, 56] {
+            held.apply(event(KEY, code, 1));
+        }
+        let later = [event(KEY, 46, 1), event(KEY, 46, 0), event(KEY, 29, 0)];
+        let released = held.release_absent(|_| false, &later);
+        assert_eq!(released, [release_of(56)]);
+        let changes = later.map(|event| held.apply(event));
+        assert_eq!(
+            changes,
+            [change(46, true), change(46, false), change(29, false)]
+        );
     }
 
     // The fine steps of a wheel come with its whole ones, which the desktop needs alone.

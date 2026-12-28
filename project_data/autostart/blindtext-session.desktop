@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=BlindText
+OnlyShowIn=XFCE;KDE;
+# The installer writes the path of the script in this account.
+Exec=@START@

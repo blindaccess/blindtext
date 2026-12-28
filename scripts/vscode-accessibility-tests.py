@@ -69,10 +69,23 @@ class Helper(unittest.TestCase):
             self.assertEqual(settings.read_text(encoding="utf-8"), original)
             self.assertFalse((home / ".vscode-oss" / "argv.json").exists())
 
-    def test_unused_editors_and_broken_files_are_left_alone(self):
+    # The first window of an editor that nobody has opened has to speak too.
+    def test_an_editor_that_was_never_opened_is_ready(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)
             self.assertEqual(self.run_action(home, "enable"), 0)
+            settings = home / ".config" / "Code" / "User" / "settings.json"
+            self.assertEqual(read_jsonc(settings), {"editor.accessibilitySupport": "on"})
+            self.assertIs(read_jsonc(home / ".vscode" / "argv.json")[helper.ARGV_KEY], True)
+            self.assertFalse((home / ".vscode-oss").exists())
+            self.run_action(home, "restore")
+            self.assertEqual([path for path in home.rglob("*") if path.is_file()], [])
+
+    def test_unused_editors_and_broken_files_are_left_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            with unittest.mock.patch.object(helper, "find_command", return_value=None):
+                self.assertEqual(self.run_action(home, "enable"), 0)
             self.assertEqual(list(home.iterdir()), [])
             (home / ".vscode").mkdir()
             (home / ".vscode" / "argv.json").write_text("[1, 2]", encoding="utf-8")

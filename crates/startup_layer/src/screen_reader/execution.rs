@@ -20,6 +20,7 @@ use super::configuration::ReaderConfig;
 use super::frame_state::{MarkFrame, NoticeFrame};
 use super::input_entry::{self, NoticeCutoff};
 use messages::language::SessionLanguage;
+use messages::screen_reader::MissingVoice;
 
 use super::assembly::{AssemblyRequest, ReaderAssembly, TimingWriters, mount};
 use super::event_loop::{ReaderLoop, ShutdownEvent};
@@ -165,13 +166,13 @@ pub(super) fn run_session(
         .with_route_probe(launch != ReaderLaunch::Diagnostic)
         .with_awake(config.output_awake);
     let (thread_input, client_input) = separate_input(input_entry);
-    let capture = std::env::var_os("BLINDTEXT_REGISTRAR_DICHOS").is_some();
     voice.watch_first_sound(Arc::clone(&marks.notice));
     let event_loop = ReaderLoop::new(live, voice, marks.indicator, Arc::clone(&marks.notice))
-        .with_journal(super::Log::for_launch(launch, capture))
+        .with_journal(super::Log::for_launch(launch, is_captured()))
         .with_input(client_input, input_failed)
         .with_source(marks.origin_state.0, marks.origin_state.1);
-    let event_loop = apply_preferences(event_loop, config, &marks.notice_echo, &marks.notice_text);
+    let notices = (&marks.notice_echo, &marks.notice_text);
+    let event_loop = apply_preferences(event_loop, config, notices, startup.notice_speech);
     // Every reader thread exists once the mount returns.
     let priority = ThreadPriority::start(config.portion_us, locale);
     let without_keyboard = keyboard_foreign.is_some() || input_failed;
@@ -189,12 +190,22 @@ pub(super) fn run_session(
     Ok(end)
 }
 
+// Tell whether what is said is also written, for a check.
+fn is_captured() -> bool {
+    std::env::var_os("BLINDTEXT_REGISTRAR_DICHOS").is_some()
+}
+
+// Tell whether eSpeak speaks in the place of the voice that was chosen.
+const fn has_lost_voice(missing: Option<MissingVoice>) -> bool {
+    !matches!(missing, None | Some(MissingVoice::Navigation))
+}
+
 // Give the loop the user's preferences and their notices.
 fn apply_preferences(
     event_loop: ReaderLoop,
     config: &ReaderConfig,
-    echo: &Arc<NoticeFrame>,
-    text: &Arc<NoticeFrame>,
+    (echo, text): (&Arc<NoticeFrame>, &Arc<NoticeFrame>),
+    missing: Option<MissingVoice>,
 ) -> ReaderLoop {
     event_loop
         .with_stop_core(config.stop_core_ms)
@@ -203,6 +214,7 @@ fn apply_preferences(
         .with_notice_text(Arc::clone(text))
         .with_prewarmed(!config.without_prewarmed)
         .with_wait(policy_wait(config))
+        .with_missing_voice(has_lost_voice(missing))
 }
 
 // Prefer confirmed focus after a fault and retain the greeting as a fallback.

@@ -358,7 +358,7 @@ if [ -n "$provider" ]; then
 fi
 BLINDTEXT_FOCOS_BANCO="$output_result.proveedor" python3 "$directory_script/drive-text.py" "$fifo_keyboard" "$output_result.pasos" \
   --modo "$driver" --repeticiones "$repetitions" --intervalo-ms "$interval_ms" \
-  --tecla-lector "$key_reader" || {
+  --tecla-lector "$key_reader" --lector-pid "$screen_reader" || {
   echo "error: el conductor de teclas falló" >&2
   exit 1
 }

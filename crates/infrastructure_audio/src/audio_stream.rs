@@ -71,6 +71,14 @@ pub struct MarkAudio {
     generation: MarkGeneration,
 }
 
+impl MarkAudio {
+    /// the generation of the mark, to compare it from another thread.
+    #[must_use]
+    pub const fn generation(&self) -> MarkGeneration {
+        self.generation
+    }
+}
+
 impl ControlAudio {
     fn generation_current(&self) -> Option<MarkGeneration> {
         if self.0.exhausted.load(Ordering::Acquire) {

@@ -118,8 +118,8 @@ system greeter installation from this archive:
 
   sudo ./install-greeter.sh enable
 
-GDM's accessibility switch then starts BlindText in the greeter's own
-session. A failed reader starts the native Orca fallback. To restore the
+The login screen then speaks from the next start. Super+Alt+S turns the
+reader off and on there. A failed reader starts the native Orca fallback. To restore the
 original GDM configuration, run:
 
   sudo ./install-greeter.sh disable

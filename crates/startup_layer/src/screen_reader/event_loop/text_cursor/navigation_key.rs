@@ -21,6 +21,8 @@ const SETTLE_NS: u64 = 60_000_000;
 const LEAD_NS: u64 = 20_000_000;
 /// How long a key is pressed before an application may repeat it.
 const REPEAT_NS: u64 = 200_000_000;
+/// How long a key is followed without its release, which may have been lost.
+const LONGEST_HOLD_NS: u64 = 20_000_000_000;
 
 /// Keysyms of the navigation keys.
 const KEY_START: u32 = 0xFF50;
@@ -102,6 +104,14 @@ impl NavigationKeys {
             })
     }
 
+    // Whether the last key is down, and not for so long that its release was lost.
+    fn is_followed(&self, time_ns: u64) -> bool {
+        self.held_symbol.is_some()
+            && self.last.is_some_and(|navigation| {
+                time_ns.saturating_sub(navigation.arrival_ns) <= LONGEST_HOLD_NS
+            })
+    }
+
     // Return the key behind a movement to a place that it has not read yet.
     pub(super) fn take(
         &mut self,
@@ -109,7 +119,7 @@ impl NavigationKeys {
         offset: i32,
         terminal: bool,
     ) -> Option<Navigation> {
-        let held = self.repeats(received_ns) || (self.held_symbol.is_some() && !terminal);
+        let held = self.is_followed(received_ns) && (!terminal || self.repeats(received_ns));
         let in_time = received_ns >= self.from_ns && (held || received_ns <= self.until_ns);
         let navigation = self
             .last
@@ -317,6 +327,20 @@ mod test_suite {
         keys.release(KEY_DOWN, 10_400 * MILLISECOND);
         assert!(reads(&mut keys, 10_450, 1_000));
         assert!(!reads(&mut keys, 11_451, 1_001));
+    }
+
+    // A release that was lost does not leave the cursor followed for ever.
+    #[test]
+    fn a_key_without_its_release_is_left_after_a_while() {
+        for terminal in [false, true] {
+            let mut keys = NavigationKeys::default();
+            keys.press(KEY_DOWN, 0, 100 * MILLISECOND);
+            let mut read =
+                |time_ms: u64, offset| keys.take(time_ms * MILLISECOND, offset, terminal).is_some();
+            assert!(read(110, 1));
+            assert!(read(10_000, 2), "{terminal}");
+            assert!(!read(30_000, 3), "{terminal}");
+        }
     }
 
     #[test]

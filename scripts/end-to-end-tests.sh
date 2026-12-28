@@ -74,6 +74,12 @@ done
   echo "error: el lector no cerró bien; su código quedó en $output_result.estado" >&2
   exit 1
 }
+# With the reader closed, the last arrow has to move the cursor of the application.
+awk '$2 == "tecla-despues-de-salir" { sent = 1 } sent && $2 == "cursor" { moved = 1 } END { exit !moved }' \
+  "$output_result.pasos" || {
+  echo "error: la tecla de después de cerrar el lector no llegó a la aplicación" >&2
+  exit 1
+}
 [ -f "$output_result.dichos" ] || { echo "error: el lector no dejó el registro de lo dicho" >&2; exit 1; }
 
 # Without the cause numbers, without the desktop noise (gnome-shell's Main stage) and without the

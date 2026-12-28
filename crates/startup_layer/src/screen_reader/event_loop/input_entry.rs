@@ -1,5 +1,6 @@
 //! the loop learns of the key cut when it drains the input thread.
 
+use messages::command_notice::CommandNotice;
 use std::error::Error;
 
 use domain::OperatingMode;
@@ -131,29 +132,28 @@ impl ReaderLoop {
                 Ok(())
             }
             Some(command) => self.execute_command(command),
+            None if std::mem::take(&mut self.commands.web_navigation.is_late_key) => {
+                self.say_command_notice(CommandNotice::Unavailable)
+            }
             None => Ok(()),
         }
     }
 
     /// notes the key before handling its cut: resolves the shortcut and cuts say-all.
     fn note_key(&mut self, input_event: &EventOfInput) -> Option<domain::ReaderCommand> {
-        let mode = if input_event.captured_mode == OperatingMode::PassThrough
-            || self.commands.web_navigation.requested()
-        {
-            input_event.captured_mode
-        } else {
-            OperatingMode::Focus
-        };
+        let mode = input_event.captured_mode;
         // the processor sees all events, including those of Insert and the captured ones.
-        let reader_command = self
-            .commands
-            .shortcuts
-            .as_mut()
-            .and_then(|shortcuts| {
-                shortcuts.change_mode(mode);
-                shortcuts.execute_processing(input_event.input_event).ok()
-            })
-            .and_then(|solved_state| solved_state.reader_command);
+        let reader_command = self.commands.shortcuts.as_mut().and_then(|shortcuts| {
+            shortcuts.change_mode(mode);
+            shortcuts.execute_processing(input_event.input_event).ok()
+        });
+        // a key that was taken for the page may arrive when the page is already left
+        let is_late = mode == OperatingMode::Navigation
+            && !self.commands.web_navigation.requested()
+            && reader_command.is_some_and(|solved| solved.input_event.modifiers_virtual == 0);
+        let reader_command = reader_command.and_then(|solved| solved.reader_command);
+        self.commands.web_navigation.is_late_key = is_late && reader_command.is_some();
+        let reader_command = reader_command.filter(|_| !is_late);
         if !input_event.input_event.pressed_key() {
             self.note_release(input_event.input_event.symbol);
             return reader_command;

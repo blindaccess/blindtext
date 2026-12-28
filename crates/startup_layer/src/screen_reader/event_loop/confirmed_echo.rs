@@ -270,6 +270,11 @@ impl EchoConfirmed {
         self.late.refused = None;
     }
 
+    // Tell whether the voice had no room for what was tried last.
+    pub(super) const fn take_refusal(&mut self) -> bool {
+        self.late.refused.take().is_some()
+    }
+
     // Keep a letter that the voice had no room for, and tell whether it was so.
     pub(super) fn hold_refused(&mut self, echo: EchoVerified) -> bool {
         self.late.hold_refused(echo)

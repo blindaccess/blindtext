@@ -29,6 +29,13 @@ impl MarkSlot {
     pub fn has(&self, mark: MarkGeneration) -> bool {
         self.0.load(Ordering::Relaxed).checked_sub(1) == Some(mark.0)
     }
+
+    /// whether the place has this mark or an earlier one of the same counter.
+    #[must_use]
+    pub fn is_reached_by(&self, mark: MarkGeneration) -> bool {
+        let kept = self.0.load(Ordering::Relaxed).checked_sub(1);
+        kept.is_some_and(|kept| kept <= mark.0)
+    }
 }
 
 /// result of advancing only if the mark is still the current one.

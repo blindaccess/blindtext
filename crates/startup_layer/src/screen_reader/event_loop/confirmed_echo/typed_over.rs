@@ -218,7 +218,10 @@ impl ReaderLoop {
             .flatten();
         let echo = letter.and_then(|letter| self.confirmed_echo.confirm_letter(&place, letter));
         if let Some(echo) = echo {
-            return self.say_verified_echo(&echo);
+            self.confirmed_echo.forget_refusal();
+            self.say_verified_echo(&echo)?;
+            self.confirmed_echo.hold_refused(echo);
+            return Ok(());
         }
         let over = &mut self.confirmed_echo.over;
         if let Some(offset) = place.other.filter(|_| over.pending.is_none()) {

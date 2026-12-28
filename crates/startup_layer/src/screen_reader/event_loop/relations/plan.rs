@@ -10,7 +10,7 @@ use super::super::inverse_label::label_previous;
 use super::super::logical_level::{is_root, parent_unique};
 use super::{
     Destination, RelationsSpoken, destinations_in_focus, is_unnamed_row,
-    option_position::position_of_option, web_position, without_text,
+    option_position::position_of_option, table_row::RowCell, web_position, without_text,
 };
 
 // Gathers the confirmed destinations before sending the requests.
@@ -19,6 +19,8 @@ pub(super) struct RelationPlan {
     pub(super) accessible_label: Option<Destination>,
     pub(super) parent: Option<Destination>,
     pub(super) unnamed_row: bool,
+    /// The focus is a cell of a list, which is told by its whole row.
+    pub(super) row_cell: Option<RowCell>,
 }
 
 impl RelationsSpoken {
@@ -65,6 +67,7 @@ impl RelationsSpoken {
             accessible_label,
             parent,
             unnamed_row,
+            row_cell: None,
         })
     }
 

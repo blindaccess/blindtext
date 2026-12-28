@@ -45,6 +45,8 @@ These have been confirmed on Debian. Check here before assuming a reader bug.
 - Debian GDM uses a separate session bus from `/run/user/<uid>/bus`. The native conditional greeter entry can launch BlindText directly within the real GNOME Shell bus, while PipeWire uses the greeter account runtime directory.
 - SDDM runs its greeter under a user manager on `/run/user/<uid>/bus`. Importing `SddmComponents` without an alias replaces Qt Quick Controls' `Button` and `ComboBox` and SDDM silently falls back to its embedded theme.
 - `BLINDTEXT_REGISTRAR_DICHOS` is written when the reader exits. Read it after stopping the reader; a missing file while it runs does not mean silence.
+- Thunar publishes no files in its icon and compact views: the focus is an empty panel. Only the list with details can be read.
+- A list of GTK 3 gives the focus to one cell of the selected row, which may have no name or only the size of a file. Tell the whole row. A cell with an icon and a text has one more cell for each.
 - Qt emits no focus event for a control that already had the focus when the application registered on AT-SPI. Search the active window instead of waiting.
 - PipeWire 1.4.2's client on Debian 13 logged "acquired realtime priority" while its thread stayed `TS` and RealtimeKit received nothing. Check the thread with `ps`, not the log.
 - GNOME opens the activities overview after an unattended login. A window started then is visible but unfocused until Escape.

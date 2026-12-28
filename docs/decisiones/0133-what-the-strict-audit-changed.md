@@ -177,6 +177,11 @@ The last readings added these:
 - An answer of another type than the one that was asked is a failure, not an empty value.
 - A name that comes from another object is told only while the role of that object is known and public.
 - A figure that does not cover everything says so. One battery is not told as all of them.
+- A phrase of a page waits until every object around it is known to be public.
+- What is refused by a full voice belongs to the control where it was said, and waits only there.
+- A key that was taken for a page already left is answered, because the application did not get it.
+- After lost events of a keyboard, a key whose release is still in the queue is down until then.
+- The desktop that the reader serves has to be known. Without an answer, a text console is not taken.
 - A check of the machine keeps its log and its evidence in the folder of its own run.
 
 ## Why

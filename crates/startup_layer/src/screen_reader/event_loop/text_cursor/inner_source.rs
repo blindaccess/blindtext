@@ -192,6 +192,7 @@ impl ReaderLoop {
 
     // Ask for the card of an object, and tell when there is nothing more to wait for.
     fn card_ready(&mut self, object: &Destination) -> bool {
+        let is_proven = self.is_text_of_focus(object.reference());
         let inner = &mut self.spoken_text.inner;
         let service = self.live.service();
         let mut asked = inner.asked.take();
@@ -204,7 +205,11 @@ impl ReaderLoop {
             asked = None;
         }
         let source = object.reference();
-        if known_object(service.mirror(), source).is_some() {
+        // its card may have come before the ones of the way to the focus
+        if known_object(service.mirror(), source).is_some() && (is_proven || asked.is_none()) {
+            if asked.is_some() {
+                service.cancel_batch_focus(&mut inner.card);
+            }
             return true;
         }
         let reply = if asked.is_some() {

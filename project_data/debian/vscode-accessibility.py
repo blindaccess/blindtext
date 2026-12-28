@@ -187,9 +187,10 @@ def restore_file(path, backup, key, value):
     return "ya no tiene mi ajuste, y tus otros cambios siguen"
 
 
-# Tells whether an editor is used in this account.
-def is_used(home, name, data, settings):
-    return (home / settings).is_dir() or ((home / data).is_dir() and find_command(name))
+# Tells whether an editor is installed, or was used in this account. One that nobody has opened yet
+# has no folders, and its first window would say nothing.
+def is_used(home, name, settings):
+    return (home / settings).is_dir() or find_command(name) is not None
 
 
 # Lists the files of the editors that are accepted; the saved copies have the same paths.
@@ -207,7 +208,9 @@ def targets(accepts):
 
 def enable(home, state):
     failed = 0
-    for name, relative, key, value in targets(lambda *editor: is_used(home, *editor)):
+    for name, relative, key, value in targets(
+        lambda name, _, settings: is_used(home, name, settings)
+    ):
         path = home / relative
         try:
             if enable_file(path, state / relative, key, value):

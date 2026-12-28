@@ -20,6 +20,7 @@ use infrastructure_atspi::navigation_target::ancestors_in;
 use infrastructure_atspi::states::{state_of_value, value_of_detail};
 use messages::{PresentationText, text_data_for_role_in};
 
+use super::source_items::unsaid::Scope;
 use super::{MAXIMUM_ANCESTORS, ReaderLoop, WITHOUT_ANCESTOR};
 use crate::screen_reader::stages::Stage;
 
@@ -125,7 +126,9 @@ impl ReaderLoop {
             return Ok(());
         };
         let (cause, annotated) = if with_focus {
-            (self.two_times.current_cause(), self.add_to_focus()?)
+            let annotated = self.add_to_focus()?;
+            self.keep_change_of_state(annotated || invalidated);
+            (self.two_times.current_cause(), annotated)
         } else {
             let filtered = self.indicator.now_ns();
             let (cause, _) = self.open_announcement(delivered_value, filtered, hour)?;
@@ -137,6 +140,14 @@ impl ReaderLoop {
             self.start_batch_error(cause, annotated);
         }
         Ok(())
+    }
+
+    // Leave a change that found no room for later, while its object has the focus.
+    fn keep_change_of_state(&mut self, is_told: bool) {
+        let is_lost = !is_told && !self.phrase.is_empty();
+        if let Some(focus) = self.focus_current().filter(|_| is_lost) {
+            self.keep_unsaid_notice(Scope::Object(focus), self.phrase.clone().as_str());
+        }
     }
 
     // Gathers the focus states and its window's modality.

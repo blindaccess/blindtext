@@ -662,7 +662,7 @@ fn continue_repetition<V, A>(
         return Ok(Some(plot));
     };
     let alone = plot.captured_mode == OperatingMode::Navigation
-        && navigation::moves_web_cursor(plot.input_event.symbol);
+        && navigation::moves_web_cursor(plot.input_event.symbol, plot.input_event.current_status);
     repeater.press_alone(alone);
     match repeater.execute_processing(plot.input_event, currently) {
         Ok(true) => Ok(Some(plot)),

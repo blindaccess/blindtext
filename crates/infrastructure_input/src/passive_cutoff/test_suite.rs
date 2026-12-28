@@ -148,6 +148,14 @@ fn validates_explicit_control_and_rejects_reserved_zero() {
     assert_eq!(classify(key_button(65, 1), &mapping), Ok(false));
 }
 #[test]
+fn rejects_the_policy_that_needs_to_know_the_modifiers() {
+    let policy = PolicyCutoffKeyboard::AnyKeystrokeExceptModifiers;
+    assert!(matches!(
+        ConfigurationCutoffPassive::activated(0, policy, &[29]),
+        Err(ErrorConfigurationCutoffPassive::ModifiersUnclassified)
+    ));
+}
+#[test]
 fn cut_policy_stops_press_and_repeat_but_not_release() {
     let events = [
         key_button(30, 1),

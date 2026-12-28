@@ -5,17 +5,17 @@
 use std::time::{Duration, Instant};
 
 use ffi_linux::{
-    DeviceInput, Errno, ErrorEmptyingVirtual, ErrorReadingInput, EventInputRaw, MAX_EVENTS_INPUT,
-    WaitEpoll,
+    Errno, ErrorEmptyingVirtual, ErrorReadingInput, EventInputRaw, MAX_EVENTS_INPUT, WaitEpoll,
 };
 use thiserror::Error;
 
-use crate::{ErrorMonitorKeyboards, MonitorKeyboards};
+use crate::{ErrorMonitorKeyboards, MonitorKeyboards, ReportDetectionKeyboards};
 
 mod attempt;
 mod following;
 mod held;
 mod output;
+mod recovery;
 mod terminal;
 
 use attempt::{Attempt, OwnInput, capture};
@@ -31,7 +31,7 @@ const TERMINAL: u64 = INVENTORY + 1;
 const LAST_CODE: u16 = 0x2FF;
 /// Time for the compositor to find the virtual keyboard before it is the only one.
 const SETTLING: Duration = Duration::from_millis(500);
-/// Reads of a keyboard that is about to be freed. Somebody may go on typing meanwhile.
+/// Reads that empty a keyboard. Somebody may go on typing meanwhile.
 const LAST_READS: usize = 16;
 /// Time between attempts with a keyboard that is in use.
 const RETRY: Duration = Duration::from_millis(500);
@@ -56,6 +56,8 @@ struct Captured {
     index: u32,
     input: OwnInput,
     held: HeldKeys,
+    /// Events were lost, and the keyboard could not tell yet which keys are down.
+    is_unsure: bool,
 }
 
 /// The captured keyboards and the virtual one that replaces them.
@@ -148,25 +150,37 @@ impl KeyboardSet {
         self.next_attempt = Instant::now() + RETRY;
         // a question that fails again waits for the next attempt
         if self.is_exploring
-            && let Ok(report) = self.inventory.retry_exploration()
+            && let explored = self.inventory.retry_exploration()
+            && let Some(report) = usable(explored, self.inventory.descriptor().is_some())?
         {
             self.is_exploring = has_passing_problem(&report);
             self.follow_report(&report, decide)?;
         }
-        Ok(self.capture_waiting(epoll)?)
+        self.capture_waiting(epoll, decide)
     }
 
     /// Captures the keyboards that wait and are idle.
-    fn capture_waiting(&mut self, epoll: &WaitEpoll) -> Result<(), ErrorKeyboardSet> {
+    fn capture_waiting<E: From<ErrorKeyboardSet>>(
+        &mut self,
+        epoll: &WaitEpoll,
+        decide: &mut impl FnMut(KeyChange) -> Result<bool, E>,
+    ) -> Result<(), E> {
         if !self.terminal.is_ours() {
             return Ok(());
         }
         for index in std::mem::take(&mut self.waiting) {
             match capture(index, self.output.sysname()) {
-                Attempt::Captured(input) => {
-                    epoll.add_to_end(&input, u64::from(index), false)?;
-                    let held = HeldKeys::new();
-                    self.captured.push(Captured { index, input, held });
+                Attempt::Captured(input, first) => {
+                    epoll
+                        .add_to_end(&input, u64::from(index), false)
+                        .map_err(ErrorKeyboardSet::from)?;
+                    self.captured.push(Captured {
+                        index,
+                        input,
+                        held: HeldKeys::new(),
+                        is_unsure: false,
+                    });
+                    self.deliver_first(&first, decide)?;
                 }
                 Attempt::InUse => self.waiting.push(index),
                 Attempt::Unsuitable => {}
@@ -209,41 +223,35 @@ impl KeyboardSet {
             Err(ErrorReadingInput::Platform(Errno::AGAIN | Errno::INTR)) => return Ok(()),
             Err(_) => return self.lose(position, decide),
         };
-        for (offset, event) in events[..length].iter().enumerate() {
+        if self.captured[position].is_unsure {
+            return self.recover(position, &events[..length], decide);
+        }
+        self.apply(position, &events[..length], decide)
+    }
+
+    /// Follows the events of a keyboard in their order.
+    fn apply<E: From<ErrorKeyboardSet>>(
+        &mut self,
+        position: usize,
+        events: &[EventInputRaw],
+        decide: &mut impl FnMut(KeyChange) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        for (offset, event) in events.iter().enumerate() {
             // Another person may be typing now, so the reader must not know this key.
             if is_press(*event) && !self.terminal.is_ours() {
-                return self.suspend(Some((position, &events[offset..length])), decide);
+                return self.suspend(Some((position, &events[offset..])), decide);
             }
             let keyboard = &mut self.captured[position];
             let meaning = keyboard.held.apply(*event);
             if self.is_held_elsewhere(position, meaning) {
                 continue;
             }
-            let passed = if meaning == Meaning::Lost {
-                self.release_absent(position, decide)
-            } else {
-                pass(&mut self.output, meaning, decide)
-            };
-            if let Err(error) = passed {
-                self.give_back(position, &events[offset + 1..length]);
-                return Err(error);
+            if meaning == Meaning::Lost {
+                return self.recover(position, &events[offset + 1..], decide);
             }
-        }
-        Ok(())
-    }
-
-    /// Releases the keys that went up while the kernel lost their events.
-    fn release_absent<E: From<ErrorKeyboardSet>>(
-        &mut self,
-        position: usize,
-        decide: &mut impl FnMut(KeyChange) -> Result<bool, E>,
-    ) -> Result<(), E> {
-        let keyboard = &mut self.captured[position];
-        let down = keys_down(keyboard.index);
-        let is_down = |code| down.as_ref().is_some_and(|keys| keys.is_pressed(code));
-        for change in keyboard.held.release_absent(is_down) {
-            if !self.is_held_elsewhere(position, Meaning::Change(change)) {
-                deliver(&mut self.output, change, decide)?;
+            if let Err(error) = pass(&mut self.output, meaning, decide) {
+                self.give_back(position, &events[offset + 1..]);
+                return Err(error);
             }
         }
         Ok(())
@@ -258,18 +266,6 @@ impl KeyboardSet {
         others
             .filter(|(other, _)| *other != position)
             .any(|(_, keyboard)| keyboard.held.has(change.code))
-    }
-
-    /// Gives the applications the rest of what was read when the reader can no longer take keys.
-    fn give_back(&mut self, position: usize, unread: &[EventInputRaw]) {
-        for event in unread {
-            let meaning = self.captured[position].held.apply(*event);
-            if let Meaning::Change(change) = meaning
-                && !change.repeated
-            {
-                let _ = self.output.send(change.code, change.pressed);
-            }
-        }
     }
 
     /// Forgets a keyboard and releases the keys that it held.
@@ -311,7 +307,7 @@ impl KeyboardSet {
             let position = self.captured.len();
             let read = unread.filter(|(reading, _)| *reading == position);
             let mut events = read.map_or_else(Vec::new, |(_, events)| events.to_vec());
-            read_the_rest(&mut keyboard.input, &mut events);
+            keyboard.input.read_the_rest(&mut events);
             for (change, is_known) in last_changes(keyboard.held, &events) {
                 let is_held = |other: &Captured| other.held.has(change.code);
                 if !change.pressed && self.captured.iter().any(is_held) {
@@ -328,14 +324,15 @@ impl KeyboardSet {
     }
 }
 
-/// Adds what a keyboard still has. It is captured, so nobody else received those keys.
-fn read_the_rest(input: &mut OwnInput, events: &mut Vec<EventInputRaw>) {
-    let mut batch = [EventInputRaw::default(); MAX_EVENTS_INPUT];
-    for _ in 0..LAST_READS {
-        match input.read_from(&mut batch) {
-            Ok(length) if length > 0 => events.extend_from_slice(&batch[..length]),
-            _ => return,
-        }
+/// A failed question waits for the next attempt, unless it closed the inventory.
+fn usable(
+    explored: Result<ReportDetectionKeyboards, ErrorMonitorKeyboards>,
+    is_open: bool,
+) -> Result<Option<ReportDetectionKeyboards>, ErrorKeyboardSet> {
+    match explored {
+        Ok(report) => Ok(Some(report)),
+        Err(_) if is_open => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -366,9 +363,24 @@ fn deliver<E: From<ErrorKeyboardSet>>(
     decision.map(|_| ())
 }
 
-/// Asks for the keys that are down through another opening of the keyboard: the question would
-/// take from the captured one the keys that wait to be read.
-fn keys_down(index: u32) -> Option<ffi_linux::StateKeysInput> {
-    let device = DeviceInput::open_resource(index).ok()?;
-    device.synchronize_state_keys().ok()
+#[cfg(test)]
+mod test_suite {
+    use super::*;
+    use crate::CauseErrorMonitorKeyboards;
+
+    // Without its descriptor the inventory cannot tell of new keyboards, so the service must end.
+    #[test]
+    fn a_failure_that_closes_the_inventory_is_told() {
+        let failed = || {
+            Err(ErrorMonitorKeyboards {
+                cause: CauseErrorMonitorKeyboards::DirectoryInvalidated,
+                loss_changes: false,
+            })
+        };
+        assert!(matches!(usable(failed(), true), Ok(None)));
+        assert!(matches!(
+            usable(failed(), false),
+            Err(ErrorKeyboardSet::Inventory(_))
+        ));
+    }
 }

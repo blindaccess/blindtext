@@ -48,7 +48,7 @@ a ir puliendo.
 - Habla en la pantalla donde se pone la clave: GDM, SDDM, greetd y Linux Mint.
 - Habla en español y en inglés, con Insert o Bloq Mayús como tecla del lector.
 
-**Escritorios:** GNOME, Plasma y Cinnamon. En Xfce, Sway y Hyprland el lector anda, pero el instalador
+**Escritorios:** GNOME, Plasma, Cinnamon y Xfce. En Sway y Hyprland el lector anda, pero el instalador
 todavía no los contempla.
 
 **Falta:** braille, matemática, más idiomas, y más horas de uso con personas y equipos distintos.

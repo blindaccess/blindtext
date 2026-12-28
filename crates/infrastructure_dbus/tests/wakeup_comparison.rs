@@ -60,7 +60,7 @@ mod linux {
         let folder = tempfile::tempdir().unwrap();
         let file_path = folder.path().join("wakeup.sock");
         let server = UnixListener::bind(&file_path).unwrap();
-        let address = format!("unix:path={}", file_path.display());
+        let address = crate::common::address::unix_path_address(&file_path);
         let mut connection =
             ConnectionUnix::establish_connection(&address, Instant::now() + TIMEOUT).unwrap();
         let (mut peer, _) = server.accept().unwrap();
@@ -117,7 +117,10 @@ mod linux {
             let cpu_start = thread_cpu();
             let mut buffer = vec![0_u8; CONFIGURATION.bytes_reception];
             for _ in 0..count {
-                assert_eq!(read_after_spin(&mut receiver, &mut buffer, spin), size);
+                // the first read may bring only a part of the event
+                let first = read_after_spin(&mut receiver, &mut buffer, spin);
+                assert!((1..=size).contains(&first));
+                receiver.read_exact(&mut buffer[first..size]).unwrap();
                 MessageText::decode_message(&buffer[..size]).unwrap();
                 mark.send(Instant::now()).unwrap();
             }

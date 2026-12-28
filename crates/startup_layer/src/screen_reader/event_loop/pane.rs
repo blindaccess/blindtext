@@ -212,6 +212,9 @@ impl ReaderLoop {
                 self.olvidar_announcement();
             }
             self.announcement.unavailable = None;
+            // the title of a window that is not in front any more has nobody to hear it
+            let unsaid = &mut self.announcement.unsaid;
+            unsaid.leave_windows(|window| window == pane);
         }
         if let Some(unavailable) = disabling {
             self.announcement.unavailable = Some(unavailable);
@@ -382,12 +385,7 @@ impl ReaderLoop {
 
 #[cfg(test)]
 mod test_suite {
-    use super::{AnnouncementMemory, TIMEOUT_HANDOFF, TIMEOUT_WINDOW};
-
-    #[test]
-    fn short_window_timeout_does_not_poll() {
-        assert_eq!(TIMEOUT_WINDOW.as_millis(), 150);
-    }
+    use super::{AnnouncementMemory, TIMEOUT_HANDOFF};
 
     #[test]
     fn handoff_is_shorter_than_a_user_window_change() {

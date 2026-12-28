@@ -5,7 +5,7 @@
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Time for the daemon to say its address.
 const STARTUP: Duration = Duration::from_secs(10);
@@ -67,6 +67,9 @@ fn a_daemon_without_an_address_is_not_waited_for() {
     ] {
         let mut daemon = Command::new("sh");
         daemon.args(["-c", script]);
+        let started = Instant::now();
         assert!(BusPrivate::start(&mut daemon, Duration::from_millis(300)).is_none());
+        // far below the sleep, which a wait without a limit would have to sit out
+        assert!(started.elapsed() < Duration::from_secs(30), "{script}");
     }
 }

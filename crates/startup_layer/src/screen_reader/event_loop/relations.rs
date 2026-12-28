@@ -4,6 +4,7 @@ mod option_position;
 mod plan;
 mod row_name;
 mod source_state;
+mod table_row;
 mod typo;
 mod web_position;
 
@@ -24,8 +25,9 @@ use super::inverse_label::LabelInverse;
 use super::logical_level::LevelLogical;
 use plan::RelationPlan;
 use row_name::RowName;
-pub(super) use row_name::is_unnamed_row;
+use row_name::is_unnamed_row;
 use source_state::SourceState;
+use table_row::row_cell;
 pub(super) use typo::PLACE_OF_WORD;
 use typo::Typo;
 
@@ -142,8 +144,12 @@ impl RelationsSpoken {
         let window = (!only_error)
             .then(|| window_without_word(mirror, view.id))
             .flatten();
+        let row_cell = (!only_error)
+            .then(|| row_cell(service, bus, &view))
+            .flatten();
         let plan = self.plan_relations(mirror, view, reference, only_error);
-        if let Some(plan) = plan {
+        if let Some(mut plan) = plan {
+            plan.row_cell = row_cell;
             self.launch_plan(service, reference, &plan);
         }
         if let Some(window) = window {
@@ -163,8 +169,10 @@ impl RelationsSpoken {
             .launch(service, plan.destinations.object_name.as_ref());
         self.inverse_label
             .launch(service, plan.accessible_label.as_ref());
-        self.is_row_name = plan.unnamed_row;
-        if plan.unnamed_row {
+        self.is_row_name = plan.unnamed_row || plan.row_cell.is_some();
+        if let Some(place) = &plan.row_cell {
+            self.row_name.launch_cell(service, place);
+        } else if plan.unnamed_row {
             self.row_name.launch(service, reference);
         }
         self.details
@@ -280,7 +288,7 @@ impl RelationsSpoken {
             accessible_object.index_in_parent = Some(item_position.number() - 1);
             accessible_object.size_of_group = Some(item_position.total());
         }
-        if without_text(accessible_object.object_name)
+        if (self.is_row_name || without_text(accessible_object.object_name))
             && let Some(spoken_text) = self.object_name.spoken_text()
         {
             accessible_object.object_name = Some(spoken_text);
@@ -301,6 +309,16 @@ impl RelationsSpoken {
                 && Some(*spoken_text) != accessible_object.details
         })
     }
+}
+
+// Tell whether an object is told by the content of its row, which has to be asked.
+pub(super) fn tells_its_row(
+    service: &ServiceMirror,
+    bus: &str,
+    object: &AccessibleObject<'_>,
+) -> bool {
+    let view = || service.mirror().accessible_object(object.id);
+    is_unnamed_row(object) || view().is_some_and(|view| row_cell(service, bus, &view).is_some())
 }
 
 fn destinations_in_focus<'a>(

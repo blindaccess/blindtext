@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import os
 import time
+from pathlib import Path
 
 from fifo_orders import send_order
 
@@ -152,7 +153,7 @@ def touch_simple(fifo: str) -> None:
     transmit_message(fifo, f"soltar {READER:X}")
 
 
-def shortcuts(fifo: str, file_item, interval_ms: int) -> None:
+def shortcuts(fifo: str, file_item, interval_ms: int, reader: int = 0) -> None:
     """el guion de los atajos del lector, con una pausa entre pasos."""
     steps = [
         ("decir-todo", lambda: with_reader(fifo, DOWN)),
@@ -183,9 +184,25 @@ def shortcuts(fifo: str, file_item, interval_ms: int) -> None:
         action_event()
         wait_until_ready(interval_ms)
     # With the reader closed, a single arrow must still reach the application.
+    if reader:
+        wait_end(reader)
     note(file_item, "tecla-despues-de-salir")
     transmit_message(fifo, "tecla FF54")
     wait_until_ready(interval_ms)
+
+
+# Espera a que un proceso termine, también si nadie lo recogió todavía.
+def wait_end(process: int, limit_s: float = 10.0) -> None:
+    upper_bound = time.monotonic() + limit_s
+    while time.monotonic() < upper_bound:
+        try:
+            with Path(f"/proc/{process}/stat").open(encoding="utf-8") as stat:
+                if stat.read().rpartition(")")[2].split()[0] == "Z":
+                    return
+        except FileNotFoundError:
+            return
+        time.sleep(0.05)
+    raise RuntimeError("el lector no cerró a tiempo")
 
 
 def shortcuts_orca(fifo: str, file_item, interval_ms: int) -> None:
@@ -268,6 +285,7 @@ def main() -> int:
     parser.add_argument("--tecla-lector", choices=("insert", "caps"), default="insert", dest='key_reader')
     parser.add_argument("--repeticiones", type=int, default=32, dest='repetitions')
     parser.add_argument("--intervalo-ms", type=int, default=700, dest='interval_ms')
+    parser.add_argument("--lector-pid", type=int, default=0, dest="reader")
     options = parser.parse_args()
     global READER
     READER = LOCK_UPPERCASE if options.key_reader == "caps" else INSERT
@@ -276,7 +294,7 @@ def main() -> int:
     elif options.operation_mode == "salir":
         with_reader(options.fifo, KEY_Q)
     elif options.operation_mode == "atajos":
-        shortcuts(options.fifo, options.steps, options.interval_ms)
+        shortcuts(options.fifo, options.steps, options.interval_ms, options.reader)
     elif options.operation_mode == "atajos-orca":
         shortcuts_orca(options.fifo, options.steps, options.interval_ms)
     elif options.operation_mode == "donde-estoy":

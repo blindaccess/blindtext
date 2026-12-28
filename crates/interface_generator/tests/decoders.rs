@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use interface_generator::decoders::{generate_responses, generate_signals};
 use interface_generator::folder::read_folder;
 use std::path::Path;
@@ -25,10 +27,18 @@ fn generates_one_decoder_per_method_across_all_xml() {
 #[test]
 fn includes_expected_signature_for_real_reply() {
     let spoken_text = generate_responses(&interfaces());
-    assert!(spoken_text.contains(
-        "pub fn read_response_org_a11y_atspi_text_get_string_at_offset<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {"
-    ));
-    assert!(spoken_text.contains("    let value_0 = reader.read_string()?.spoken_text()?;"));
+    let body = common::body_of(
+        &spoken_text,
+        "read_response_org_a11y_atspi_text_get_string_at_offset",
+        "<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {",
+    );
+    let read = [
+        "let value_0 = reader.read_string()?.spoken_text()?;",
+        "let value_1 = reader.read_i32()?;",
+        "let value_2 = reader.read_i32()?;",
+        "Ok((value_0, value_1, value_2))",
+    ];
+    assert!(common::has_in_order(body, &read), "{body}");
 }
 
 #[test]
@@ -46,14 +56,17 @@ fn generates_one_decoder_per_signal_across_all_xml() {
 
 #[test]
 fn includes_real_model_signal_signature() {
-    let interfaces = interfaces();
-    let interface = interfaces.iter().find(|i| !i.signals.is_empty()).unwrap();
-    let event_signal = &interface.signals[0];
-    let anticipated = format!(
-        "/// decodes the signal `{}.{}`.",
-        interface.object_name, event_signal.object_name
+    let spoken_text = generate_signals(&interfaces());
+    let body = common::body_of(
+        &spoken_text,
+        "read_signal_org_a11y_atspi_event_object_text_caret_moved",
+        "<'a>(reader: &mut Reader<'a>) -> Result<(&'a str, i32, i32), ErrorCable> {",
     );
-    let spoken_text = generate_signals(&interfaces);
-    assert!(spoken_text.contains(&anticipated));
-    assert!(spoken_text.contains("(reader: &mut Reader<'a>) -> Result<"));
+    let read = [
+        "let value_0 = reader.read_string()?.spoken_text()?;",
+        "let value_1 = reader.read_i32()?;",
+        "let value_2 = reader.read_i32()?;",
+        "Ok((value_0, value_1, value_2))",
+    ];
+    assert!(common::has_in_order(body, &read), "{body}");
 }

@@ -31,6 +31,7 @@ pub enum ErrorConfigurationCutoffPassive {
     CodeOutsideOfRange,
     CodeDuplicate,
     ControlWithoutCodes,
+    ModifiersUnclassified,
 }
 
 impl Display for ErrorConfigurationCutoffPassive {
@@ -45,7 +46,8 @@ impl ConfigurationCutoffPassive {
     ///
     /// # Errors
     /// `SoloControl` requires a non-empty list; both policies reject codes out of range (including
-    /// `KEY_RESERVED=0`) or duplicates. No descriptor is opened.
+    /// `KEY_RESERVED=0`) or duplicates. The policy that spares lone modifiers is rejected, since
+    /// this reader is not told which codes they are. No descriptor is opened.
     pub fn activated(
         item_index: u32,
         policy: PolicyCutoffKeyboard,
@@ -53,6 +55,9 @@ impl ConfigurationCutoffPassive {
     ) -> Result<Self, ErrorConfigurationCutoffPassive> {
         if policy == PolicyCutoffKeyboard::OnlyControl && codes_control.is_empty() {
             return Err(ErrorConfigurationCutoffPassive::ControlWithoutCodes);
+        }
+        if policy == PolicyCutoffKeyboard::AnyKeystrokeExceptModifiers {
+            return Err(ErrorConfigurationCutoffPassive::ModifiersUnclassified);
         }
         let mut controls = [0_u64; WORDS_CONTROL];
         for &source_code in codes_control {

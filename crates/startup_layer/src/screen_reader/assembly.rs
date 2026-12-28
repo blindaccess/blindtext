@@ -119,6 +119,7 @@ impl TimingWriters {
             notice: self.notice,
             output_writer: self.writer_frame,
             base: self.base,
+            changed_ns: None,
         };
         (data_keyboard, pieces, cutoff_frame)
     }

@@ -166,7 +166,7 @@ session_isolated_prepare() {
   export XDG_STATE_HOME="$directory/state"
   export XDG_SESSION_TYPE=wayland
   # Nothing from the user's session is inherited: neither the bus, nor the display or audio sockets.
-  unset DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY \
+  unset DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY \
     PIPEWIRE_RUNTIME_DIR PIPEWIRE_REMOTE SWAYSOCK NIRI_SOCKET
 }
 

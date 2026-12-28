@@ -303,9 +303,15 @@ impl ClientLoop {
     /// collects those: with all the slots in them, no request could ever be sent again.
     fn take_slot(&mut self) -> Option<(usize, IdentifierRequest)> {
         self.emitter.record().or_else(|| {
-            self.collect_if(|_| false, |_| {});
+            self.release_abandoned();
             self.emitter.record()
         })
+    }
+
+    /// Frees the slots of the abandoned requests that have already ended. The results that somebody
+    /// waits for stay.
+    fn release_abandoned(&mut self) {
+        self.collect_if(|_| false, |_| {});
     }
 
     /// The request ended and its result has been processed: the buffer and the slot are free, and

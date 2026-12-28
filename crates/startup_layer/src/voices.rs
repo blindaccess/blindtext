@@ -99,6 +99,13 @@ fn order(shelf: &VoiceShelf) -> Vec<(ReaderVoice, Option<&ShelfVoice>)> {
     all
 }
 
+/// Tells whether a voice is in the folder with nothing missing.
+pub fn is_whole(voice: &ReaderVoice, shelf: &VoiceShelf) -> bool {
+    order(shelf).iter().any(|(other, found)| {
+        same_voice(other, voice, shelf) && found.is_some_and(|found| found.source.is_ok())
+    })
+}
+
 /// The voice with the name that it has now, which is the one to hear.
 pub fn as_heard(voice: ReaderVoice, shelf: &VoiceShelf) -> ReaderVoice {
     let ReaderVoice::Installed(name) = &voice else {
@@ -205,6 +212,22 @@ mod test_suite {
         assert_eq!(next(&installed("deleted")).0, ReaderVoice::Espeak);
         let empty = VoiceShelf::default();
         assert!(next_voice(&empty, &ReaderVoice::Espeak, SPANISH).is_none());
+    }
+
+    // The voice that did not load is tried again only if nothing of it is missing.
+    #[test]
+    fn only_a_whole_voice_is_tried_again() {
+        let folder = folder();
+        let shelf = look_for_voices(&[folder.path().to_owned()], None);
+        for (voice, expected) in [
+            (installed("Mateo"), true),
+            (ReaderVoice::Rhvoice, true),
+            (installed("Alan"), false),
+            (installed("deleted"), false),
+            (ReaderVoice::Mixed, false),
+        ] {
+            assert_eq!(is_whole(&voice, &shelf), expected, "{voice:?}");
+        }
     }
 
     // Files called like an engine do not stop the key, and each voice opens by its own name.

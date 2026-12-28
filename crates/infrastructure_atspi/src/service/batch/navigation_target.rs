@@ -106,6 +106,7 @@ impl ServiceMirror {
         file_path: &str,
     ) -> Result<(), ErrorService> {
         self.check_object(bus, file_path)?;
+        self.cancel_batch_focus(batch);
         let startup_state = Instant::now();
         let deadline = self.timeout_of_next_batch(bus);
         self.mirror.invalidate_token_transient(bus, file_path);
@@ -117,8 +118,7 @@ impl ServiceMirror {
         {
             // The application does not answer: what there is gets presented.
             latency.skipped_cases += 1;
-            batch.completed_record = true;
-            batch.outcome.deadline_elapsed = true;
+            (batch.completed_record, batch.outcome.deadline_elapsed) = (true, true);
         }
         let _ = self.advance_batch_focus(batch);
         Ok(())
@@ -135,6 +135,7 @@ impl ServiceMirror {
         file_path: &str,
     ) -> Result<StateBatchFocus, ErrorService> {
         self.check_object(bus, file_path)?;
+        self.cancel_batch_focus(batch);
         batch.restart_service(bus, file_path, Instant::now(), PATIENT_TIMEOUT);
         self.advance_batch_focus(batch)
     }

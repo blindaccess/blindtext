@@ -341,6 +341,23 @@ mod linux {
         (outcome, startup_state.elapsed())
     }
 
+    // An event asks nothing, so it has nothing to wait for.
+    fn process_without_asking(service: &mut ServiceMirror, event: &[u8]) {
+        let asked = |service: &ServiceMirror| {
+            let summary = service.summary_statistics();
+            (summary.lots, summary.round_trips)
+        };
+        let before = asked(service);
+        execute_processing(service, event);
+        assert_eq!(asked(service), before);
+    }
+
+    // A thread that wakes late may find the doubled pause over, but never before its time.
+    fn assert_doubled_pause(service: &ServiceMirror, bus: &str, expiry: Instant) {
+        let omitted = is_omitted_after_a_pause(service, bus);
+        assert!(omitted || expiry.elapsed() >= PAUSE * 2);
+    }
+
     #[test]
     fn hung_application_costs_one_timeout_without_delaying_others() {
         let bus = BusPrivate::new_item();
@@ -382,9 +399,7 @@ mod linux {
             time_elapsed(|| service.batch_focus(living_instance, OBJECT).unwrap());
         assert!(!batch_live.deadline_elapsed, "{batch_live:?}");
         assert!(wait_live < Duration::from_millis(200), "{wait_live:?}");
-        let (_, input_event) =
-            time_elapsed(|| execute_processing(&mut service, &event_of(living_instance)));
-        assert!(input_event < Duration::from_millis(50), "{input_event:?}");
+        process_without_asking(&mut service, &event_of(living_instance));
         assert!(!service.omitted_item(living_instance));
         let omitted_items: Vec<&str> = service
             .applications_omitted()
@@ -394,6 +409,7 @@ mod linux {
 
         // after the pause it is tested once: it costs the batch deadline and the pause doubles
         assert!(!is_omitted_after_a_pause(&service, &hung));
+        let second_expiry = Instant::now();
         let (batch, wait_period) = time_elapsed(|| service.batch_focus(&hung, OBJECT).unwrap());
         assert!(batch.deadline_elapsed);
         assert!(wait_period >= MINIMUM_BATCH, "{wait_period:?}");
@@ -405,7 +421,7 @@ mod linux {
         assert_eq!(latency.expired_items, 1);
         assert!(latency.without_response());
 
-        assert!(is_omitted_after_a_pause(&service, &hung));
+        assert_doubled_pause(&service, &hung, second_expiry);
         // It answers again, so it is tried without waiting for the pause.
         execute_processing(&mut service, &event_of(&hung));
         assert!(!service.omitted_item(&hung));

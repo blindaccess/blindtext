@@ -71,6 +71,13 @@ impl NoticeFrame {
         self.audible.store(0, Ordering::Release);
     }
 
+    /// The phrase of this cause will not sound, so it waits for nothing.
+    pub fn forget(&self, cause: u32) {
+        for checkbox in [&self.delivered, &self.audible] {
+            Self::record(checkbox, cause);
+        }
+    }
+
     /// Another phrase takes the voice: only what waits for this cause may still sound.
     pub fn keep_only(&self, cause: u32) {
         for checkbox in [&self.delivered, &self.audible] {
@@ -80,6 +87,12 @@ impl NoticeFrame {
                 Self::record(checkbox, waiting);
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_waiting_for(&self, cause: u32) -> bool {
+        let waiting = self.expected_items();
+        waiting.delivered == cause && waiting.audible == cause
     }
 
     /// The causes waiting for their first frame, or zero.

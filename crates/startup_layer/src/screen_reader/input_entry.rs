@@ -24,7 +24,7 @@ use application_layer::RecordLatency;
 
 use super::origin_state::{Causes, Key};
 use super::registration::RecordInRing;
-use concurrency::Producer;
+use concurrency::{MarkGeneration, MarkSlot, Producer};
 use domain::{PolicyCutoffKeyboard, ReaderKey};
 use infrastructure_audio::{ControlAudio, ErrorStreamAudio};
 use infrastructure_speech::{ControlOfSpeech, ErrorControlSpeech};
@@ -84,6 +84,8 @@ pub type ThreadOfInput = ThreadInput<ControlOfSpeech, ControlCutoffAudio>;
 #[derive(Default)]
 pub struct NoticeCutoff {
     pending: AtomicU32,
+    /// The generation that the cut has raised.
+    raised: MarkSlot,
 }
 
 impl NoticeCutoff {
@@ -93,16 +95,17 @@ impl NoticeCutoff {
         Arc::new(Self::default())
     }
 
-    /// The input thread requested a cut with this cause.
-    fn announce(&self, cause: u32) {
+    /// The input thread has cut with this cause, and raised this generation.
+    fn announce(&self, cause: u32, generation: MarkGeneration) {
+        self.raised.put(generation);
         self.pending.store(cause, Ordering::Release);
     }
 
-    /// The pending cut, if any, which the callback reads before it looks at the generation.
+    /// The pending cut, once the callback has reached its generation.
     #[must_use]
-    pub fn announced(&self) -> Option<u32> {
+    pub fn reached_by(&self, generation: MarkGeneration) -> Option<u32> {
         let cause = self.pending.load(Ordering::Acquire);
-        (cause != 0).then_some(cause)
+        (cause != 0 && self.raised.is_reached_by(generation)).then_some(cause)
     }
 
     /// The callback has marked this cut. One that was announced meanwhile still waits.
@@ -186,8 +189,8 @@ impl CutoffImmediate for ControlCutoffAudio {
             arrival_ns: arrival,
             answered: false,
         });
-        self.notice.announce(cause);
-        self.control.cut_off()?;
+        let raised = self.control.cut_off()?;
+        self.notice.announce(cause, raised.generation());
         let increase = self.nanos();
         self.stamp(StageCutoff::KeyArrival.number(), cause, arrival);
         self.stamp(StageCutoff::GenerationIncrease.number(), cause, increase);

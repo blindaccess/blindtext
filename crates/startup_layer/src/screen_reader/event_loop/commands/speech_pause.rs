@@ -7,7 +7,7 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use domain::ClassAnnouncement;
+use domain::{ClassAnnouncement, ObjectId};
 use infrastructure_wayland::keyboard::EventKeyboard;
 
 use super::super::super::speech_output::Unheard;
@@ -49,6 +49,8 @@ pub(in super::super) struct HeldSpeech {
     reading: Reading,
     step: Step,
     since: Instant,
+    /// What had the focus when the user asked to go on.
+    focus: Option<ObjectId>,
 }
 
 // The phrases that have to be said again, in order. A reading gives its own lines again.
@@ -119,6 +121,7 @@ impl ReaderLoop {
             reading,
             step: Step::Silenced,
             since: Instant::now(),
+            focus: None,
         });
         true
     }
@@ -153,6 +156,7 @@ impl ReaderLoop {
         self.commands.held = Some(HeldSpeech {
             phrases: phrases.collect(),
             step: Step::Following,
+            focus: self.focus_current(),
             ..held
         });
         self.follow_resumed_speech()
@@ -167,9 +171,10 @@ impl ReaderLoop {
         let Some(held) = self.commands.held.take_if(is_next) else {
             return Ok(());
         };
+        // what waits for its turn belongs to the control where the user asked to go on
+        let scope = held.focus.map_or(Scope::Anywhere, Scope::Object);
         for phrase in held.phrases {
-            // what does not fit in the voice waits for its turn
-            self.speak_in(Scope::Anywhere, &phrase, ClassAnnouncement::Notification)?;
+            self.speak_in(scope, &phrase, ClassAnnouncement::Notification)?;
         }
         match held.reading {
             Reading::None => {}

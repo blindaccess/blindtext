@@ -11,7 +11,7 @@ use infrastructure_dbus::{
 };
 
 use super::ErrorOwnMonitor;
-use super::grabs::{GRAB_LIMIT, Key, Request};
+use super::grabs::{GRAB_LIMIT, Key, KeyGrabs, Request};
 use super::layout::Translated;
 use crate::coexistence::connect_bus;
 
@@ -98,7 +98,7 @@ impl<'a> Bus<'a> {
 
     /// Reads the messages that arrived and applies them to the request in force. The keyboards
     /// share this thread, so what is left of a busy bus waits for the next turn.
-    pub(super) fn attend(&mut self, request: &mut Request) -> Result<(), ErrorOwnMonitor> {
+    pub(super) fn attend(&mut self, grabs: &mut KeyGrabs) -> Result<(), ErrorOwnMonitor> {
         for _ in 0..READS_PER_TURN {
             match self.input.read_from(&self.connection)? {
                 Reading::Bytes(_) => {}
@@ -106,14 +106,13 @@ impl<'a> Bus<'a> {
                 Reading::ClosedState => return Err(ErrorOwnMonitor::BusClosed),
             }
             // A message larger than the buffer is dropped, so nobody can stop the service with one.
-            while self.next_message(request)? || self.input.skip_first_exceeded(|_| ())?.is_some() {
-            }
+            while self.next_message(grabs)? || self.input.skip_first_exceeded(|_| ())?.is_some() {}
         }
         self.flush()
     }
 
     /// Handles the first complete message, if there is one.
-    fn next_message(&mut self, request: &mut Request) -> Result<bool, ErrorOwnMonitor> {
+    fn next_message(&mut self, grabs: &mut KeyGrabs) -> Result<bool, ErrorOwnMonitor> {
         let Self {
             input,
             output,
@@ -125,7 +124,7 @@ impl<'a> Bus<'a> {
         // Anyone can send a descriptor that nobody asked for. It is closed here.
         let mut unused: [Option<OwnedFd>; MAX_DESCRIPTORS_RECEIVED] = std::array::from_fn(|_| None);
         let handled = input.with_first_message(&mut unused, |message| {
-            handle(message, request, reader, named, |reply| {
+            handle(message, grabs, reader, named, |reply| {
                 append(output, serial, |buffer, serial| {
                     write_reply(buffer, serial, message, reply)
                 })
@@ -187,16 +186,16 @@ fn append(
 /// Classifies a message; the bus itself answers, and everybody else calls.
 fn handle(
     message: &MessageText<'_>,
-    request: &mut Request,
+    grabs: &mut KeyGrabs,
     reader: &mut Option<String>,
     named: &mut bool,
     answer: impl FnOnce(Reply) -> Result<(), ErrorOwnMonitor>,
 ) -> Result<(), ErrorOwnMonitor> {
     let fixed = message.masthead().fixed;
     match fixed.value_type {
-        TypeMessage::Signal => follow_reader(message, request, reader),
+        TypeMessage::Signal => follow_reader(message, grabs, reader),
         TypeMessage::CallMethod => {
-            let reply = authorize(message, request, reader.as_deref());
+            let reply = authorize(message, &mut grabs.request, reader.as_deref());
             if fixed.option_flags.includes(Flags::WITHOUT_RESPONSE) {
                 return Ok(());
             }
@@ -210,13 +209,13 @@ fn handle(
 /// A new reader starts without anything that the previous one asked for.
 fn follow_reader(
     message: &MessageText<'_>,
-    request: &mut Request,
+    grabs: &mut KeyGrabs,
     reader: &mut Option<String>,
 ) -> Result<(), ErrorOwnMonitor> {
     let change = decode_change_owner(message)?;
     if let Some(change) = change.filter(|change| change.object_name == READER) {
         *reader = Some(change.owner_new.to_owned()).filter(|owner| !owner.is_empty());
-        *request = Request::default();
+        grabs.follow_new_reader();
     }
     Ok(())
 }

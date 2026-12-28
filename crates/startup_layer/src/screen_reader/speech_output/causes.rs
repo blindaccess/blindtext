@@ -41,6 +41,17 @@ impl OrderCauses {
         self.first_sounds.push(notice);
     }
 
+    // A failed order leaves the first sound to nobody, unless an earlier one has the same cause.
+    pub(super) fn drop_failed(&self, order: u64) {
+        let cause = self.of_order(order);
+        let is_first = order == 0 || self.of_order(order - 1) != cause;
+        if cause != 0 && is_first {
+            for notice in &self.first_sounds {
+                notice.forget(cause);
+            }
+        }
+    }
+
     // The phrases of every other cause were cut, so they will not sound.
     pub(super) fn keep_first_sound(&self, cause: u32) {
         for notice in &self.first_sounds {
@@ -51,4 +62,26 @@ impl OrderCauses {
 
 fn place_of(order: u64) -> usize {
     usize::try_from(order).unwrap_or(0) % COMMANDS_RECORDADAS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // What sounds after a phrase that failed is not the first sound of that phrase.
+    #[test]
+    fn a_failed_order_waits_for_no_sound() {
+        for (failed, waits) in [(7, false), (8, true)] {
+            let notice = Arc::new(NoticeFrame::default());
+            let mut causes = OrderCauses::default();
+            causes.watch(Arc::clone(&notice));
+            for order in [7, 8] {
+                causes.next = 5;
+                causes.note(order);
+            }
+            notice.assemble(5);
+            causes.drop_failed(failed);
+            assert_eq!(notice.is_waiting_for(5), waits, "{failed}");
+        }
+    }
 }

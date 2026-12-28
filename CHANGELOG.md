@@ -1,5 +1,25 @@
 # Cambios
 
+## 1.08.16
+
+- En las listas de GTK, como la de archivos de Thunar, se lee la fila entera. Antes decía «celda» sin el nombre del archivo.
+- El instalador prepara también Xfce: el arranque del lector, el permiso del teclado y la vista de Thunar que se puede leer.
+- Si Plasma se instala después que BlindText, el lector arranca igual ahí.
+- Al instalar en GNOME ya no quedan Orca y BlindText hablando a la vez.
+- VS Code queda preparado aunque nunca se haya abierto.
+- La pantalla de ingreso de GNOME habla sola después de ponerle la voz, sin activar nada aparte.
+- Si la voz elegida no cargó y habla eSpeak, Insert+0 vuelve primero a la elegida.
+- Un aviso de una página espera a que se sepa que nada a su alrededor es privado.
+- Lo que no entró en la voz no se dice en otro programa: una palabra escrita, un cambio de estado o una lectura retomada.
+- Dos letras borradas juntas se dicen las dos, y el título de una ventana que ya no está adelante no se dice.
+- Si no se pudo saber la selección, el lector no dice que no hay ninguna.
+- Una ruta larga sin espacios se lee en la terminal, hasta donde entra.
+- Con el teclado propio, un atajo sigue siendo un atajo después de una pérdida de teclas, y otro lector no hereda las teclas apretadas.
+- En Plasma, mantener Insert y flecha abajo en una página no repite «leer todo».
+- En COSMIC los comandos no escriben letras con Bloq Mayús o Bloq Num activados.
+- Agregar al portapapeles no le pasa el texto a otro gestor.
+- Corregidos los últimos 53 hallazgos de la lectura entera de la 1.08.13.
+
 ## 1.08.15
 
 - En una computadora lenta y recién encendida, el lector espera a la voz elegida. Antes, si tardaba más de cinco segundos, hablaba eSpeak hasta el próximo arranque.

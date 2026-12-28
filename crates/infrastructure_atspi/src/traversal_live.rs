@@ -56,6 +56,14 @@ pub struct TokenLive {
     pub children_failed: bool,
 }
 
+impl TokenLive {
+    // Unknown states leave the children unasked, so a node that may have some is not whole.
+    fn has_unread_children(&self) -> bool {
+        self.children_failed
+            || self.states.is_none() && self.children.is_none() && self.children_declared != Some(0)
+    }
+}
+
 /// result of reading a node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reading {
@@ -117,7 +125,7 @@ pub struct Traversal {
     pub pruned: usize,
     /// children of another application, which has a tree of its own.
     pub external: usize,
-    /// nodes whose children did not come.
+    /// nodes whose children did not come or could not be asked.
     pub unread: usize,
     pub end_point: EndTraversal,
 }
@@ -182,7 +190,7 @@ pub fn traverse(
             });
         };
         let mut children = index_card.children.clone().unwrap_or_default();
-        traversal.unread += usize::from(index_card.children_failed);
+        traversal.unread += usize::from(index_card.has_unread_children());
         let total = children.len();
         children.retain(|child| child.bus == reference.bus);
         traversal.external += total - children.len();
@@ -423,6 +431,7 @@ mod test_suite {
                 let is_root = node.file_path == "/a";
                 Reading::EntryRecord(TokenLive {
                     children: is_root.then(|| vec![ref_("/b"), other]),
+                    children_declared: (!is_root).then_some(0),
                     children_failed: failed && !is_root,
                     ..TokenLive::default()
                 })
@@ -436,6 +445,25 @@ mod test_suite {
             (1, EndTraversal::CompleteItem)
         );
         assert_eq!(read(true).end_point, EndTraversal::Incomplete);
+    }
+
+    // GetState was refused: what hangs from the node was never asked.
+    #[test]
+    fn unknown_states_with_possible_children_leave_the_tree_incomplete() {
+        for (declared, end_point, unread) in [
+            (Some(2), EndTraversal::Incomplete, 1),
+            (None, EndTraversal::Incomplete, 1),
+            (Some(0), EndTraversal::CompleteItem, 0),
+        ] {
+            let r = traverse(ref_("/a"), limits(10, 100), |_| {
+                Reading::EntryRecord(TokenLive {
+                    children_declared: declared,
+                    with_error: true,
+                    ..TokenLive::default()
+                })
+            });
+            assert_eq!((r.end_point, r.unread), (end_point, unread), "{declared:?}");
+        }
     }
 
     // The time of the last node ends with the one of the whole tree.

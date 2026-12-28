@@ -7,6 +7,7 @@
 
 use interface_generator::files::generate_files;
 use interface_generator::folder::read_folders;
+use interface_generator::publish::publish_files;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -20,12 +21,8 @@ fn execute() -> Result<(), String> {
         return Err(USE.to_string());
     }
     let interfaces = read_folders(&entries).map_err(|e| e.to_string())?;
-    for file_item in generate_files(&interfaces) {
-        let file_path = output_result.join(file_item.object_name);
-        std::fs::write(&file_path, file_item.spoken_text)
-            .map_err(|e| format!("no se pudo escribir {}: {e}", file_path.display()))?;
-    }
-    Ok(())
+    publish_files(&output_result, &generate_files(&interfaces))
+        .map_err(|(path, e)| format!("no se pudo escribir {}: {e}", path.display()))
 }
 
 fn main() -> ExitCode {

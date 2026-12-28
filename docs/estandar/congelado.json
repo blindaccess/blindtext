@@ -3127,14 +3127,6 @@
     {
       "regla": "lineas_funcion",
       "archivo": "crates/infraestructura_dbus/tests/bus_real.rs",
-      "sujeto": "linux::la_tabla_empareja_cien_pedidos_en_cadena_sin_esperar_sus_respuestas@1",
-      "medida": 54,
-      "tope": 50,
-      "linea": 941
-    },
-    {
-      "regla": "lineas_funcion",
-      "archivo": "crates/infraestructura_dbus/tests/bus_real.rs",
       "sujeto": "linux::pasa_un_descriptor_real_de_una_conexion_a_otra_por_el_bus@1",
       "medida": 71,
       "tope": 50,

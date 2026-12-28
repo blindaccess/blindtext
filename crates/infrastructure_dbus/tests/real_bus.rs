@@ -9,6 +9,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "linux")]
+mod common;
+
 #[cfg(not(target_os = "linux"))]
 #[test]
 #[ignore = "las pruebas del bus real requieren linux, dbus-daemon y python3-gi"]
@@ -174,11 +177,12 @@ mod linux {
             }
             let listens = match transport {
                 Transport::DirectoryPath | Transport::Broker => {
-                    format!("unix:path={}", directory.0.join("bus.sock").display())
+                    crate::common::address::unix_path_address(&directory.0.join("bus.sock"))
                 }
-                Transport::AbstractConcept => {
-                    format!("unix:abstract={}", directory.0.join("bus").display())
-                }
+                Transport::AbstractConcept => crate::common::address::unix_path_address(
+                    &directory.0.join("bus"),
+                )
+                .replacen("path=", "abstract=", 1),
             };
             let mut reader_command = Command::new("dbus-daemon");
             reader_command
@@ -237,7 +241,7 @@ mod linux {
                 }
                 thread::sleep(Duration::from_millis(5));
             }
-            let direction_value = format!("unix:path={}", socket.display());
+            let direction_value = crate::common::address::unix_path_address(&socket);
             Ok(Self {
                 procedure,
                 directory,
@@ -659,6 +663,49 @@ mod linux {
             }
         }
         Ok(collected_items)
+    }
+
+    // Each context that was sent has one result, and only the fiftieth failed.
+    fn verify_hundred(sorted: &[(u64, Reason)]) -> Outcome<()> {
+        if !sorted.iter().map(|(context, _)| *context).eq(0..100) {
+            return Err("cada pedido debía terminar una vez".into());
+        }
+        for (context, reason_code) in sorted {
+            if *context == 50 {
+                let reason_code = reason_code.as_deref().ok_or("el pedido 50 debía fallar")?;
+                if !reason_code.ends_with("ServiceUnknown") {
+                    return Err(format!("error inesperado: {reason_code}").into());
+                }
+            } else if reason_code.is_some() {
+                return Err(format!("el pedido {context} debía responder").into());
+            }
+        }
+        Ok(())
+    }
+
+    // Each context that was sent ended once, because the connection closed.
+    fn verify_all_closed(mut results: Vec<(u64, Reason)>, sent: u64) -> Outcome<()> {
+        results.sort_by_key(|(context, _)| *context);
+        let contexts = results.iter().map(|(context, _)| *context);
+        let closed = |(_, reason): &(u64, Reason)| reason.as_deref() == Some("cerrada");
+        if contexts.eq(0..sent) && results.iter().all(closed) {
+            Ok(())
+        } else {
+            Err("cada pedido debía terminar por el cierre".into())
+        }
+    }
+
+    // A repeated result does not stand for a missing one.
+    #[test]
+    fn repeated_results_are_rejected() {
+        let mut results: Vec<(u64, Reason)> = (0..100).map(|context| (context, None)).collect();
+        results[50].1 = Some("org.freedesktop.DBus.Error.ServiceUnknown".into());
+        assert!(verify_hundred(&results).is_ok());
+        results[50] = (49, None);
+        assert!(verify_hundred(&results).is_err());
+        let closed = |context| (context, Some("cerrada".into()));
+        assert!(verify_all_closed([2, 0, 1].map(closed).into(), 3).is_ok());
+        assert!(verify_all_closed([0, 0, 0].map(closed).into(), 3).is_err());
     }
 
     fn request_ping(
@@ -1166,18 +1213,7 @@ mod linux {
         }
         let mut results = gather(&mut client, 100)?;
         results.sort_by_key(|(context, _)| *context);
-        for (context, reason_code) in &results {
-            if *context == 50 {
-                let reason_code = reason_code.as_deref().ok_or("el pedido 50 debía fallar")?;
-                assert!(
-                    reason_code.ends_with("ServiceUnknown"),
-                    "error: {reason_code}"
-                );
-            } else {
-                assert_eq!(reason_code, &None, "el pedido {context} debía responder");
-            }
-        }
-        assert_eq!(results.len(), 100);
+        verify_hundred(&results)?;
         // The connection stays healthy after a request's error.
         request_ping(&mut client, 100, Some(TIMEOUT), "org.freedesktop.DBus")?;
         assert_eq!(gather(&mut client, 1)?, [(100, None)]);
@@ -1308,11 +1344,7 @@ mod linux {
         // The bus goes down: its sockets close.
         bus.procedure.child.kill()?;
         let results = gather(&mut client, 3)?;
-        assert!(
-            results
-                .iter()
-                .all(|(_, reason_code)| reason_code.as_deref() == Some("cerrada"))
-        );
+        verify_all_closed(results, 3)?;
         assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::ConnectionClosed);
         // With the connection closed, the client sees the end, and new requests fail instead of
         // hanging.
@@ -1450,18 +1482,7 @@ mod linux {
             }
         }
         annotations_list.sort_by_key(|(context, _)| *context);
-        assert_eq!(annotations_list.len(), 100);
-        for (context, reason_code) in &annotations_list {
-            if *context == 50 {
-                let reason_code = reason_code.as_deref().ok_or("el pedido 50 debía fallar")?;
-                assert!(
-                    reason_code.ends_with("ServiceUnknown"),
-                    "error inesperado: {reason_code}"
-                );
-            } else {
-                assert_eq!(reason_code, &None, "el pedido {context} debía responder");
-            }
-        }
+        verify_hundred(&annotations_list)?;
         // The connection stays healthy after a request's error.
         assert!(has_owner(&mut client, "org.freedesktop.DBus")?);
         Ok(())

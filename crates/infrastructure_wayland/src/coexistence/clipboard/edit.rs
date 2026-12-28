@@ -41,6 +41,8 @@ pub struct RequestClipboardEdit {
     text: String,
     previous: Option<String>,
     step: Step,
+    /// The manager that answered first. Another one that takes its place gets nothing of its text.
+    owner: Option<String>,
 }
 
 enum Reply {
@@ -66,7 +68,7 @@ impl Watcher {
             ClipboardEdit::Copy => Step::Store,
             ClipboardEdit::Append => Step::Read,
         };
-        let request_id = self.send_clipboard_edit(provider, step, &text)?;
+        let request_id = self.send_clipboard_edit(provider, step, &text, None)?;
         Some(RequestClipboardEdit {
             id: request_id,
             provider,
@@ -74,6 +76,7 @@ impl Watcher {
             text,
             previous: None,
             step,
+            owner: None,
         })
     }
 
@@ -83,11 +86,13 @@ impl Watcher {
         request: &mut RequestClipboardEdit,
     ) -> ClipboardEditState {
         let mut reply = None;
+        let mut sender = None;
         let pickup = self.client.collect_if(
             |context| context == EDIT_CONTEXT,
             |outcome| {
                 if outcome.identifier() == request.id {
                     reply = Some(read_reply(request, outcome));
+                    sender = sender_of(outcome);
                 }
             },
         );
@@ -99,6 +104,9 @@ impl Watcher {
                 ClipboardEditState::Pending
             };
         };
+        if !matches!(reply, Reply::MissingProvider) && request.owner.is_none() {
+            request.owner = sender;
+        }
         self.continue_clipboard_edit(request, reply)
     }
 
@@ -141,7 +149,8 @@ impl Watcher {
             _ => return ClipboardEditState::Unavailable,
         };
         let payload = selector.as_deref().unwrap_or(&request.text);
-        let Some(id) = self.send_clipboard_edit(request.provider, step, payload) else {
+        let owner = request.owner.as_deref();
+        let Some(id) = self.send_clipboard_edit(request.provider, step, payload, owner) else {
             return ClipboardEditState::Unavailable;
         };
         request.id = id;
@@ -155,14 +164,26 @@ impl Watcher {
         provider: ClipboardProvider,
         step: Step,
         text: &str,
+        owner: Option<&str>,
     ) -> Option<IdentifierRequest> {
         self.client
             .send_request(EDIT_CONTEXT, Some(TIMEOUT), |buffer, serial| match step {
-                Step::Read | Step::Verify | Step::Find => write_request(buffer, serial, provider),
-                Step::Store | Step::Select => write_edit(buffer, serial, provider, step, text),
+                Step::Read | Step::Verify | Step::Find => {
+                    write_request(buffer, serial, provider, owner)
+                }
+                Step::Store | Step::Select => {
+                    write_edit(buffer, serial, (provider, owner), (step, text))
+                }
             })
             .ok()
     }
+}
+
+// The name in the bus of who answered.
+fn sender_of(outcome: &RequestFinished<'_>) -> Option<String> {
+    let message = outcome.correspondence().ok()?;
+    let sender = message.masthead().data_fields.sender?;
+    sender.spoken_text().ok().map(str::to_owned)
 }
 
 // Preserves the full previous text or rejects the edit before writing.
@@ -186,9 +207,8 @@ fn append_text(previous: &str, reviewed: &str) -> Option<String> {
 fn write_edit(
     buffer: &mut [u8],
     serial: u32,
-    provider: ClipboardProvider,
-    step: Step,
-    text: &str,
+    (provider, owner): (ClipboardProvider, Option<&str>),
+    (step, text): (Step, &str),
 ) -> Result<usize, ErrorCable> {
     let (service, path, interface, member) = match (provider, step) {
         (ClipboardProvider::GPaste, Step::Select) => (SERVICE, FILE_PATH, INTERFACE, "Select"),
@@ -201,7 +221,7 @@ fn write_edit(
         ),
     };
     let fields = DataFields::call_method(
-        Some(service),
+        Some(owner.unwrap_or(service)),
         DirectoryPath::new_instance(path)?,
         interface,
         member,
@@ -264,7 +284,30 @@ fn find_added(message: &infrastructure_dbus::MessageText<'_>, text: &str) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_TEXT, append_text};
+    use infrastructure_dbus::MessageText;
+
+    use super::super::write_request;
+    use super::{ClipboardProvider, MAX_TEXT, Step, append_text, write_edit};
+
+    // After the first answer every step goes to the manager that gave it, by its own name.
+    #[test]
+    fn each_step_goes_to_the_manager_that_answered() {
+        for provider in [ClipboardProvider::GPaste, ClipboardProvider::Klipper] {
+            for owner in [None, Some(":1.42")] {
+                let mut buffer = [0_u8; 512];
+                let check = |length: usize, buffer: &[u8]| {
+                    let message = MessageText::decode_message(&buffer[..length]).unwrap();
+                    let to = message.masthead().data_fields.destination.unwrap();
+                    assert_eq!(to.spoken_text().unwrap() == ":1.42", owner.is_some());
+                };
+                let length = write_request(&mut buffer, 1, provider, owner).unwrap();
+                check(length, &buffer);
+                let edit = (Step::Store, "text");
+                let length = write_edit(&mut buffer, 2, (provider, owner), edit).unwrap();
+                check(length, &buffer);
+            }
+        }
+    }
 
     // Rejects the excess instead of truncating the original.
     #[test]

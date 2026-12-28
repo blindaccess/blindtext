@@ -18,6 +18,8 @@ pub(super) struct RefusedAnswer {
     cause: u32,
     /// The unit and the place of a text that the cursor asked.
     text: Option<(TextGranularity, i32)>,
+    /// It goes after what was said of the way to it, without cutting it.
+    is_after_context: bool,
     mark: MarkAudio,
     focus: Option<Destination>,
     /// The last thing that the voice took.
@@ -36,10 +38,18 @@ impl ReaderLoop {
             phrase: self.phrase.as_str().into(),
             cause,
             text,
+            is_after_context: false,
             mark,
             focus: self.focus_destination(),
             last_order: self.last_order,
         });
+    }
+
+    // The answer that was just kept goes on after its context.
+    pub(super) const fn keep_after_context(&mut self) {
+        if let Some(answer) = &mut self.announcement.refused {
+            answer.is_after_context = true;
+        }
     }
 
     // Give the answer again if it is still the last thing that the user asked.
@@ -61,6 +71,9 @@ impl ReaderLoop {
         // the only answer that can wait in a sleeping application is the one that tells that it sleeps
         let sleeping = std::mem::take(&mut self.voice.silence.sleeping);
         let outcome = match answer.text {
+            Some((granularity, place)) if answer.is_after_context => {
+                self.add_text_to_context(answer.cause, granularity, place)
+            }
             Some((granularity, place)) => self.say_asked_text(answer.cause, granularity, place),
             None => self.say_after_cut(answer.cause),
         };

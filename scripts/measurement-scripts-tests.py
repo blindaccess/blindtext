@@ -293,10 +293,24 @@ echo notes >"$2.notas"''')
                              ('echo 139 >"$2.estado"', 1), ("exit 0", 1),
                              ('echo 0 >"$2.estado"', 1),
                              ('echo 139 >"$2.estado"; printf "1\\tuno\\n" >"$2.dichos"', 1)):
-            self.write(self.scripts / "measure-text.sh", body)
+            steps = 'printf "1 tecla-despues-de-salir\\n2 cursor 9\\n" >"$2.pasos"\n'
+            self.write(self.scripts / "measure-text.sh", steps + body)
             with self.subTest(body=body):
                 self.run_script("end-to-end-tests.sh", "--binario", self.binary, "--esperado", expected,
                                 "--salida", prefix, status=status)
+
+    # The reader says the same if the application never gets the key that follows its end.
+    def test_a_key_that_is_lost_after_the_end_is_noticed(self) -> None:
+        self.copy("end-to-end-tests.sh")
+        expected = self.folder / "expected"
+        expected.write_text("uno\n")
+        for steps in ("3 cursor 9\\n4 tecla-despues-de-salir\\n", "3 cursor 9\\n"):
+            body = (f'printf "{steps}" >"$2.pasos"; echo 0 >"$2.estado"; '
+                    'printf "1\\tuno\\n" >"$2.dichos"')
+            self.write(self.scripts / "measure-text.sh", body)
+            output = self.run_script("end-to-end-tests.sh", "--binario", self.binary, "--esperado",
+                                     expected, "--salida", self.folder / "run", status=1)
+            self.assertIn("no llegó a la aplicación", output)
 
     # The layout of the library is compiled from a file that is there.
     def test_the_piper_probe_compiles_the_layout(self):

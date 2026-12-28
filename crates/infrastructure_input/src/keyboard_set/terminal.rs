@@ -75,9 +75,10 @@ impl Terminal {
     }
 }
 
-/// Whether a terminal may be the one of this desktop when logind does not answer.
+/// Whether a terminal is the one of this desktop, when logind does not answer. If nobody said which
+/// one it is, the visible one may be a text console.
 fn is_home(number: u32, home: Option<u32>) -> bool {
-    home.is_none_or(|home| home == number)
+    home == Some(number)
 }
 
 /// The terminal of the session where this process started, if its login said it.
@@ -261,8 +262,8 @@ mod test_suite {
     // Without an answer of logind, another terminal of the same user may be a text console.
     #[test]
     fn a_known_desktop_is_not_left_without_an_answer() {
-        assert!(is_home(2, Some(2)) && is_home(2, None));
-        assert!(!is_home(4, Some(2)));
+        assert!(is_home(2, Some(2)));
+        assert!(!is_home(4, Some(2)) && !is_home(3, None));
     }
 
     #[test]

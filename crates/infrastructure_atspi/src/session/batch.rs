@@ -130,8 +130,10 @@ impl SessionBus {
         self.client.is_closed()
     }
 
-    /// Whether half of the requests that fit at once are still free after another one.
-    pub(crate) fn is_half_free(&self) -> bool {
+    /// Whether half of the requests that fit at once are still free after another one. The ones that
+    /// nobody waits for are counted only until they end.
+    pub(crate) fn is_half_free(&mut self) -> bool {
+        self.client.collect_if(|_| false, |_| {});
         2 * (self.client.requests_in_flight() + 1) <= super::REQUESTS_SESSION
     }
 

@@ -2,6 +2,10 @@
 
 #![allow(dead_code, clippy::unwrap_used)]
 
+#[cfg(target_os = "linux")]
+#[path = "../../../infrastructure_dbus/tests/common/address.rs"]
+mod address;
+
 use infrastructure_dbus::{
     DataFields, DirectoryPath, Flags, MethodSignature, OrderBytes, StringValue, TypeMessage,
     TypeUnique, WriterMessage,
@@ -19,7 +23,7 @@ pub fn couple(
     let folder = tempfile::tempdir().unwrap();
     let file_path = folder.path().join("bus.sock");
     let server = std::os::unix::net::UnixListener::bind(&file_path).unwrap();
-    let address = format!("unix:path={}", file_path.display());
+    let address = address::unix_path_address(&file_path);
     let deadline = std::time::Instant::now() + timeout;
     let mut connection =
         infrastructure_dbus::ConnectionUnix::establish_connection(&address, deadline).unwrap();

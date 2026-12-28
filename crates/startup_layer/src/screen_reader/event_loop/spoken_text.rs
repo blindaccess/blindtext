@@ -18,7 +18,7 @@ use messages::speak_focus::{
 };
 
 use super::pane::PendingWindow;
-use super::relations::Destination;
+use super::relations::{Destination, tells_its_row};
 use super::{CAPACITY_TEXT, MAXIMUM_ANCESTORS, ReaderLoop};
 use crate::screen_reader::stages::Stage;
 
@@ -106,13 +106,8 @@ impl ReaderLoop {
         {
             self.announcement.titled = Some(said);
         }
-        write_ancestors(
-            &mut self.phrase,
-            new_entries,
-            mirror,
-            presentation,
-            language,
-        );
+        let phrase = &mut self.phrase;
+        write_ancestors(phrase, new_entries, mirror, presentation, language);
         // A compositor frame must not replace the last control's context.
         if !is_role_window(accessible_object.role) {
             self.ancestors_previous = self.ancestors_current;
@@ -120,7 +115,9 @@ impl ReaderLoop {
         }
         self.ancestors_current_long = length;
         let name = super::overview::name_of_focus(panel, &accessible_object, language);
-        let object = (&accessible_object, focus.same_text);
+        let service = self.live.service_ref();
+        let by_row = tells_its_row(service, self.bus.as_str(), &accessible_object);
+        let object = (&accessible_object, focus.same_text, by_row);
         write_name_and_role(&mut self.phrase, name, object, language)
     }
 
@@ -141,18 +138,18 @@ impl ReaderLoop {
     }
 }
 
-// Write the name and role, or hold both until the content of an unnamed row arrives.
+// Write the name and role, or hold both until the content of the row arrives.
 fn write_name_and_role(
     phrase: &mut TextFixed<CAPACITY_TEXT>,
     name: Option<&str>,
-    (object, same_text): (&domain::AccessibleObject<'_>, bool),
+    (object, same_text, by_row): (&domain::AccessibleObject<'_>, bool, bool),
     language: SessionLanguage,
 ) -> (bool, bool) {
     // the text of the paragraph comes instead
     if same_text && object.role == Role::Paragraph {
         return (true, true);
     }
-    if super::relations::is_unnamed_row(object) {
+    if by_row {
         return (false, false);
     }
     let _ = write_focus(phrase, name, object.role, language);

@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -84,6 +85,8 @@ class UninstallerTests(ScriptTests):
         super().setUp()
         self.package = self.home / "package"
         self.package.mkdir()
+        for name in ("session-autostart.sh", "thunar-view.sh"):
+            shutil.copy(DEBIAN / name, self.package)
         for name in ("desinstalar.sh", "orca-sesion.sh", "own-keyboard.sh", "cinnamon-menu.sh",
                      "recorded-files.sh", "voices.sh", "login-voice.sh", "vscode-accessibility.py"):
             shutil.copy(DEBIAN / name, self.package)
@@ -680,7 +683,10 @@ class InstallerTests(ScriptTests):
         for path in (DEBIAN / "instalar.sh", DEBIAN / "orca-sesion.sh",
                      DEBIAN / "vscode-accessibility.py", PLASMA):
             shutil.copy(path, self.package)
-        shutil.copy(DEBIAN / "own-keyboard.sh", self.package)
+        for name in ("own-keyboard.sh", "session-autostart.sh", "session-start.sh",
+                     "thunar-view.sh", "desinstalar.sh"):
+            shutil.copy(DEBIAN / name, self.package)
+        shutil.copy(DEBIAN.parent / "autostart/blindtext-session.desktop", self.package)
         shutil.copy(DEBIAN / "cinnamon-menu.sh", self.package)
         shutil.copy(DEBIAN / "recorded-files.sh", self.package)
         shutil.copy(DEBIAN / "voices.sh", self.package)
@@ -835,6 +841,74 @@ exec {shutil.which("cp")} "$@"''')
         self.assertTrue((self.home / ".config/blindtext/keyboard-access").exists())
 
     # The login screen of Linux Mint gets its voice, and without the password it stays as it was.
+    # Xfce gives no keys to a reader and has no switch for it.
+    def test_xfce_starts_the_reader(self) -> None:
+        entry = self.home / ".config/autostart/blindtext-session.desktop"
+        starter = self.home / ".local/share/blindtext/session-start.sh"
+        self.install(0)
+        self.assertIn(f'Exec="{starter}"\n', entry.read_text())
+        self.assertIn("OnlyShowIn=XFCE;KDE;", entry.read_text())
+        self.program("xfce4-session", "exit 0")
+        self.program("sudo", 'echo "$*" >>"$HOME/sudo"')
+        self.write(self.home / "gnome", "false\n")
+        self.install(0)
+        self.assertIn("usermod -aG blindtext", (self.home / "sudo").read_text())
+        self.run_script(self.package / "desinstalar.sh", status=0)
+        self.assertFalse(entry.exists() or starter.exists())
+
+    # Thunar only tells its files in the list with details, and it gets its view back.
+    def test_thunar_shows_a_view_that_can_be_read(self) -> None:
+        self.program("thunar", "exit 0")
+        self.program("xfconf-query", """setting=$HOME/xfconf$4
+case "$5" in
+  "") cat "$setting" 2>/dev/null || exit 1 ;;
+  -r) rm "$setting" ;;
+  *) mkdir -p "$HOME/xfconf"; echo "$9" >"$setting" ;;
+esac""")
+        last, default = (self.home / "xfconf" / name for name in ("last-view", "default-view"))
+        for before, fixed in (("ThunarIconView", None), (None, "ThunarCompactView")):
+            for path, view in ((last, before), (default, fixed)):
+                path.unlink(missing_ok=True)
+                if view:
+                    self.write(path, f"{view}\n")
+            for _ in range(2):
+                self.install(0)
+            self.assertEqual(last.read_text(), "ThunarDetailsView\n")
+            self.assertEqual(default.exists() and default.read_text(),
+                             "ThunarDetailsView\n" if fixed else False)
+            self.run_script(self.package / "desinstalar.sh", status=0)
+            for path, view in ((last, before), (default, fixed)):
+                self.assertEqual(path.read_text().strip() if path.exists() else None, view)
+
+    # In Plasma its own switch starts the reader, unless nobody prepared it.
+    def test_plasma_keeps_its_switch(self) -> None:
+        self.program("systemctl", 'echo "$*" >>"$HOME/orders"')
+        orders = self.home / "orders"
+        script = self.package / "session-start.sh"
+        drop_in = self.home / ".config/systemd/user/plasma-kaccess.service.d/blindtext.conf"
+        self.write(drop_in, "")
+        self.run_script(script, status=0, XDG_CURRENT_DESKTOP="KDE")
+        self.assertFalse(orders.exists())
+        self.run_script(script, status=0, XDG_CURRENT_DESKTOP="XFCE", DISPLAY=":0")
+        expected = ["import-environment DISPLAY", "import-environment XDG_CURRENT_DESKTOP",
+                    "start --wait blindtext.service"]
+        self.assertEqual(orders.read_text().splitlines(), [f"--user {order}" for order in expected])
+
+    # The switch of GNOME wakes Orca at once, and two readers would speak.
+    def test_an_orca_that_the_installation_woke_is_closed(self) -> None:
+        for was_reading in (False, True):
+            orca = subprocess.Popen([shutil.which("sleep"), "60"])
+            self.addCleanup(orca.wait)
+            self.addCleanup(orca.kill)
+            condition = "true" if was_reading else '[ "$(cat "$HOME/gnome")" = true ]'
+            self.program("pgrep", f"{condition} && echo {orca.pid} || exit 1")
+            self.write(self.home / "gnome", "false\n")
+            self.install(0)
+            if was_reading:
+                self.assertIsNone(orca.poll())
+            else:
+                self.assertEqual(orca.wait(timeout=5), -signal.SIGTERM)
+
     def test_mint_speaks_on_its_login_screen(self) -> None:
         self.program("slick-greeter", "exit 0")
         self.program("sudo", '[ ! -e "$HOME/denied" ] || exit 1\necho "$*" >>"$HOME/sudo"')
@@ -1730,6 +1804,27 @@ esac""")
         self.assertIn("Ya hay otra versión instalada", self.refuse("enable"))
         self.entry.write_text("edited")
         self.assertIn("La entrada cambió", self.refuse("disable"))
+
+    # Debian leaves the reader of the login screen off.
+    def test_the_login_screen_speaks_by_itself(self) -> None:
+        switch = self.system / "usr/share/gdm/dconf/95-blindtext"
+        script = self.package / "install-greeter.sh"
+        self.entry.write_text("Orca")
+        Path(f"{self.entry}.blindtext-distrib").unlink()
+        shutil.rmtree(self.runtime)
+        shutil.copy(DEBIAN.parent / "live/blindtext-greeter.desktop", self.package)
+        self.program("dpkg-divert", """for last; do :; done
+case "$*" in
+  *--rename*--add*) mv "$last" "$last.blindtext-distrib" ;;
+  *--rename*--remove*) mv "$last.blindtext-distrib" "$last" ;;
+  --truename*) [ ! -e "$last.blindtext-distrib" ] || last=$last.blindtext-distrib; echo "$last" ;;
+  --listpackage*) echo LOCAL ;;
+esac""")
+        for _ in range(2):
+            self.run_script(script, "enable", status=0, DESTDIR=str(self.system))
+            self.assertIn("screen-reader-enabled=true", switch.read_text())
+        self.run_script(script, "disable", status=0, DESTDIR=str(self.system))
+        self.assertEqual((switch.exists(), self.entry.read_text()), (False, "Orca"))
 
     # A removal that is cut after deleting the entry leaves the reader of the login screen.
     def test_an_interrupted_removal_keeps_a_voice(self):

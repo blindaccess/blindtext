@@ -26,6 +26,7 @@ use super::batch::object_of_mirror;
 use super::commands::voice_choice::VoiceChoice;
 use super::confirmed_echo::Field;
 use super::confirmed_echo::{EchoVerified, TextEvent};
+use super::source_items::unsaid::Scope;
 use super::text_cursor::{MASK_CONTROL, event_in_focus};
 
 // Require a known public role before using provider text.
@@ -267,6 +268,31 @@ impl ReaderLoop {
         character: Option<char>,
     ) -> Result<(), Box<dyn Error>> {
         let follows = character.is_some() && self.goes_after_last_letter(cause);
+        self.order_echo(cause, character, follows)
+    }
+
+    /// Says the armed echo. Without room for it, it waits in its field until another key.
+    pub(super) fn say_or_keep_echo(
+        &mut self,
+        cause: u32,
+        follows: bool,
+    ) -> Result<(), Box<dyn Error>> {
+        self.confirmed_echo.forget_refusal();
+        self.order_echo(cause, None, follows)?;
+        let is_refused = self.confirmed_echo.take_refusal();
+        if let Some(focus) = self.focus_current().filter(|_| is_refused) {
+            self.keep_unsaid_notice(Scope::Object(focus), self.phrase.clone().as_str());
+        }
+        Ok(())
+    }
+
+    // Give the armed echo to the voice.
+    fn order_echo(
+        &mut self,
+        cause: u32,
+        character: Option<char>,
+        follows: bool,
+    ) -> Result<(), Box<dyn Error>> {
         if !follows {
             self.notice_echo.assemble(cause);
         }

@@ -353,12 +353,10 @@ mod sockets {
             OrderBytes, Reading, Reception, TypeMessage, WriterMessage,
         };
 
-        let file_path = std::env::temp_dir().join(format!(
-            "blindtext-sin-reservas-{}.sock",
-            std::process::id()
-        ));
+        let folder = tempfile::tempdir().unwrap();
+        let file_path = folder.path().join("reservations.sock");
         let server = UnixListener::bind(&file_path).unwrap();
-        let direction_value = format!("unix:path={}", file_path.display());
+        let direction_value = crate::common::address::unix_path_address(&file_path);
         let mut connection = ConnectionUnix::establish_connection(
             &direction_value,
             Instant::now() + Duration::from_secs(2),
@@ -490,10 +488,10 @@ mod event_loop {
 
     #[test]
     fn signal_reply_request_reserves_neither_thread() {
-        let file_path =
-            std::env::temp_dir().join(format!("blindtext-sinres-{}.sock", std::process::id()));
+        let folder = tempfile::tempdir().unwrap();
+        let file_path = folder.path().join("reply.sock");
         let server = UnixListener::bind(&file_path).unwrap();
-        let direction_value = format!("unix:path={}", file_path.display());
+        let direction_value = crate::common::address::unix_path_address(&file_path);
         let mut connection = ConnectionUnix::establish_connection(
             &direction_value,
             Instant::now() + Duration::from_secs(2),

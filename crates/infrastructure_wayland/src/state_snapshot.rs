@@ -2,7 +2,8 @@
 
 use crate::chords::chords;
 use crate::shortcuts::{
-    MasksLock, write_set_key_grabs, write_set_key_grabs_from, write_set_key_grabs_with_locks,
+    MasksLock, variants_with_locks, write_set_key_grabs, write_set_key_grabs_from,
+    write_set_key_grabs_with_locks,
 };
 use infrastructure_dbus::{ErrorCable, OrderBytes};
 use thiserror::Error;
@@ -118,6 +119,14 @@ impl SnapshotShortcuts {
         destination: &str,
     ) -> Result<usize, ErrorCable> {
         let bytes = match self.masks() {
+            Some(masks) if self.explicit_chords => write_set_key_grabs_from(
+                buffer_data,
+                OrderBytes::Small,
+                serial,
+                destination,
+                self.modifiers(),
+                variants_with_locks(self.keystrokes(), masks).chain(chords(self.modifiers())),
+            )?,
             Some(masks) => write_set_key_grabs_with_locks(
                 buffer_data,
                 OrderBytes::Small,

@@ -78,8 +78,8 @@ impl HiddenControls {
     }
 }
 
-// Tell whether a control still has the focus. One that was already said must be in the window of
-// the panel, because a window that has just opened hides the control of the one before.
+// Tell whether a control still has the focus in the window of the panel, because a window that has
+// just opened hides the control of the one before. One that was already said needs both windows known.
 fn takes_back(
     mirror: &Mirror,
     control: ObjectId,
@@ -90,9 +90,12 @@ fn takes_back(
         .accessible_object(control)
         .is_none_or(|view| object_current(view.states) && view.states.includes(State::Focused));
     let window = enclosing_window(mirror, control);
-    let same_window =
-        window.is_some() && window == panel.and_then(|id| enclosing_window(mirror, id));
-    has_focus && (!is_announced || same_window)
+    let in_front = panel.and_then(|id| enclosing_window(mirror, id));
+    let is_there = match (window, in_front) {
+        (Some(window), Some(in_front)) => window == in_front,
+        _ => !is_announced,
+    };
+    has_focus && is_there
 }
 
 impl ReaderLoop {
@@ -242,7 +245,14 @@ mod tests {
         let panel = Some(object("/spelling/panel"));
         assert!(takes_back(&mirror, object("/spelling/new"), panel, false));
         assert!(!takes_back(&mirror, object("/spelling/old"), panel, false));
-        assert!(!takes_back(&mirror, object("/mail/body"), panel, true));
+        for is_announced in [true, false] {
+            assert!(!takes_back(
+                &mirror,
+                object("/mail/body"),
+                panel,
+                is_announced
+            ));
+        }
         let own = Some(object("/mail/panel"));
         assert!(takes_back(&mirror, object("/mail/body"), own, true));
     }

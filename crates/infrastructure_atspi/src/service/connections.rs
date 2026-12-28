@@ -58,11 +58,11 @@ impl ServiceMirror {
     /// Whether a notice can ask an application something and still leave room for what the user
     /// does. A connection with all its requests in flight refuses any other.
     #[must_use]
-    pub fn has_room_for_notices(&self, bus: &str) -> bool {
+    pub fn has_room_for_notices(&mut self, bus: &str) -> bool {
         self.direct_routes
-            .iter()
+            .iter_mut()
             .find(|connection| connection.serves(bus))
-            .map_or(&self.bus, |connection| &connection.session)
+            .map_or(&mut self.bus, |connection| &mut connection.session)
             .is_half_free()
     }
 }

@@ -17,8 +17,9 @@ use super::hyperlink::read_path;
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, role_of};
 use super::object_child::{ObjectChildReply, RequestObjectChild};
 use super::related_name::copy_name;
-use super::spoken_text::{RequestText, StateText};
+use super::spoken_text::RequestText;
 
+mod parts;
 mod read_cells;
 
 use read_cells::ReadCell;
@@ -27,7 +28,7 @@ const MAXIMUM_COLUMNS: i32 = 32;
 const ROW_BYTES: usize = 2048;
 const CELL_BYTES: usize = 256;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Columns,
     Cell,
@@ -37,6 +38,8 @@ enum Stage {
     /// The first paragraph of a cell that is named by its coordinate, its role and its text.
     Child,
     Role,
+    /// The name of a cell that is inside another one, as the ones of an icon and its text.
+    Part,
     Content,
     End,
 }
@@ -57,6 +60,10 @@ pub struct RequestTableRow {
     cell_role: Question,
     paragraph: TextFixed<CAPACITY_REFERENCE>,
     child: RequestObjectChild,
+    /// Which child of the cell is being asked.
+    part: i32,
+    /// How many answers have come.
+    answers: u32,
     content: RequestText,
     cell: TextFixed<CELL_BYTES>,
     /// What the cell says did not come, so what is known of it is not all.
@@ -85,6 +92,8 @@ impl RequestTableRow {
             cell_role: Question::default(),
             paragraph: TextFixed::new_item(),
             child: RequestObjectChild::new_item(),
+            part: 0,
+            answers: 0,
             content: RequestText::new_item(),
             cell: TextFixed::new_item(),
             is_missing: false,
@@ -148,6 +157,7 @@ impl ServiceMirror {
 
     /// Returns whether the row has finished being read.
     pub fn advance_table_row(&mut self, request: &mut RequestTableRow) -> bool {
+        let before = request.place();
         request.stage = match request.stage {
             Stage::Columns => self.advance_row_columns(request),
             Stage::Cell => self.advance_row_cell(request),
@@ -155,9 +165,11 @@ impl ServiceMirror {
             Stage::Name => self.advance_row_name(request),
             Stage::Child => self.advance_cell_child(request),
             Stage::Role => self.advance_cell_role(request),
+            Stage::Part => self.advance_cell_part(request),
             Stage::Content => self.advance_cell_content(request),
             Stage::End => Stage::End,
         };
+        request.answers += u32::from(request.place() != before);
         let is_finished = matches!(request.stage, Stage::End);
         if is_finished {
             let bus = request.bus;
@@ -295,6 +307,7 @@ impl ServiceMirror {
         };
         // Writer keeps the contents of a cell in its first paragraph.
         if name.is_empty() || is_cell_coordinate(name) {
+            request.part = 0;
             if self.start_object_child(&mut request.child, cell, 0).is_ok() {
                 return Stage::Child;
             }
@@ -326,56 +339,6 @@ impl ServiceMirror {
                 request.is_missing = true;
             }
             Ok(ObjectChildReply::Unavailable) | Err(_) => request.is_missing = true,
-        }
-        request.add_cell();
-        self.next_row_cell(request)
-    }
-
-    // Ask for the text once the paragraph is known not to be a password.
-    fn advance_cell_role(&mut self, request: &mut RequestTableRow) -> Stage {
-        let role = match self.advance_individual(&mut request.request, role_of) {
-            Ok(EndIndividual::InProgress) => return Stage::Role,
-            Ok(EndIndividual::Response(role)) => role,
-            _ => Role::Unknown,
-        };
-        // A password is left out on purpose, so nothing is missing.
-        let is_password = role == Role::FieldOfPassword;
-        let public = !role.is_private() && !self.may_be_protected_paragraph(request);
-        let paragraph = ReferenceObject {
-            sender: request.bus.as_str(),
-            file_path: request.paragraph.as_str(),
-        };
-        if public
-            && self
-                .start_whole_text(&mut request.content, paragraph)
-                .is_ok()
-        {
-            return Stage::Content;
-        }
-        request.is_missing |= !is_password;
-        request.add_cell();
-        self.next_row_cell(request)
-    }
-
-    // Tell whether the paragraph or its cell may be private since they were asked.
-    fn may_be_protected_paragraph(&self, request: &RequestTableRow) -> bool {
-        let (bus, path) = (request.bus.as_str(), request.paragraph.as_str());
-        self.may_be_protected_cell(request)
-            || self
-                .mirror
-                .may_be_protected(request.request.question, bus, path)
-    }
-
-    // Say the text of the paragraph in place of the name of the cell.
-    fn advance_cell_content(&mut self, request: &mut RequestTableRow) -> Stage {
-        let mut text = TextFixed::<CELL_BYTES>::new_item();
-        match self.advance_text(&mut request.content, &mut text) {
-            Ok(StateText::InProgress) => return Stage::Content,
-            Ok(StateText::Completed) if !self.may_be_protected_paragraph(request) => {
-                (request.cell, request.is_missing) = (text, false);
-                request.paragraph_role = Some(request.request.question);
-            }
-            _ => request.is_missing = true,
         }
         request.add_cell();
         self.next_row_cell(request)

@@ -18,10 +18,34 @@ directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 entry=$root/usr/share/gdm/greeter/autostart/orca-autostart.desktop
 backup=$entry.blindtext-distrib
 runtime=$root/usr/local/libexec/blindtext-greeter
+# One more file of the settings that Debian compiles for the login screen.
+switch=$root/usr/share/gdm/dconf/95-blindtext
 
 # Serialize changes to the system greeter.
 exec 9>"$root/run/lock/blindtext-greeter.lock"
 flock -x 9
+
+# Make the login screen read its settings again. Without this program it does it when it starts.
+apply_settings() {
+  [ -n "$root" ] || [ ! -x /usr/share/gdm/generate-config ] || /usr/share/gdm/generate-config ||
+    explain "No pude aplicar el ajuste ahora: vale desde el próximo arranque."
+}
+
+# Turn on the reader of the login screen, which Debian leaves off.
+turn_on_reader() {
+  mkdir -p -- "$(dirname -- "$switch")"
+  printf '[org/gnome/desktop/a11y/applications]\nscreen-reader-enabled=true\n' >"$switch.new"
+  chmod 644 "$switch.new"
+  mv -fT -- "$switch.new" "$switch"
+  apply_settings
+}
+
+# Leave the switch of the login screen as Debian has it.
+turn_off_reader() {
+  [ -e "$switch" ] || return 0
+  rm -f -- "$switch"
+  apply_settings
+}
 
 # Identify the Debian diversion owned by this installer.
 has_diversion() {
@@ -47,6 +71,7 @@ rollback_enable() {
   status=$?
   trap - EXIT HUP INT TERM
   if [ "$committed" -eq 0 ]; then
+    rm -f -- "$switch" "$switch.new"
     if [ "$(dpkg-divert --truename "$entry")" = "$backup" ]; then
       if cmp -s "$entry" "$runtime/greeter.desktop"; then
         rm -f -- "$entry"
@@ -92,7 +117,10 @@ check_entry() {
 # Stage the runtime and atomically replace the greeter's packaged entry.
 enable_greeter() {
   if owns_entry; then
-    is_this_version && return
+    if is_this_version; then
+      turn_on_reader
+      return
+    fi
     explain "Ya hay otra versión instalada. Quitala primero con: sudo ./install-greeter.sh disable"
     return 1
   fi
@@ -126,6 +154,7 @@ enable_greeter() {
   published=1
   dpkg-divert --local --rename --add --divert "$backup" "$entry"
   mv -T -- "$temporary_entry" "$entry"
+  turn_on_reader
   committed=1
 }
 
@@ -150,6 +179,7 @@ disable_greeter() {
       explain "Los archivos de esta carpeta no son los que instalé y no los toco: $runtime"
       return 1
     fi
+    turn_off_reader
     remove_runtime
     return
   fi
@@ -170,6 +200,7 @@ disable_greeter() {
     explain "No pude devolver la entrada de Orca, así que la pantalla de ingreso sigue con blindtext."
     return 1
   fi
+  turn_off_reader
   remove_runtime
 }
 

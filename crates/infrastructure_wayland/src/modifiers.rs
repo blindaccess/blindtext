@@ -9,8 +9,8 @@ use thiserror::Error;
 
 const MAXIMUM_ASSIGNMENTS: usize = 32;
 const MAXIMUM_PRESSURES: usize = 32;
-/// Ordinary keys that are followed at once.
-const PLAIN_KEYS: usize = 16;
+/// Words with one bit for each code, up to 1023: above every code of a keyboard.
+const PLAIN_WORDS: usize = 16;
 const MASK_MODIFIER_READER: u32 = 1;
 const INSERT_DESKTOP: u32 = 0xFF63;
 const INSERT_NUMERIC: u32 = 0xFF9E;
@@ -70,8 +70,8 @@ pub struct ModifiersVirtual {
     assignments: [AssignmentModifier; MAXIMUM_ASSIGNMENTS],
     amount_assignments: usize,
     presses: [PressureVirtual; MAXIMUM_PRESSURES],
-    /// The ordinary keys that are down, by code.
-    plain: [u16; PLAIN_KEYS],
+    /// The ordinary keys that are down, one bit for each code.
+    plain: [u64; PLAIN_WORDS],
     current_items: u32,
 }
 
@@ -195,7 +195,7 @@ impl Default for ModifiersVirtual {
             assignments: [AssignmentModifier { symbol: 0, mask: 0 }; MAXIMUM_ASSIGNMENTS],
             amount_assignments: 0,
             presses: [PressureVirtual::default(); MAXIMUM_PRESSURES],
-            plain: [0; PLAIN_KEYS],
+            plain: [0; PLAIN_WORDS],
             current_items: 0,
         }
     }
@@ -311,22 +311,24 @@ impl ModifiersVirtual {
 
     // Tell whether a held key was pressed as an ordinary one: it stays so until its release.
     fn is_plain(&self, source_code: u16) -> bool {
-        source_code != 0 && self.plain.contains(&source_code)
+        let (word, bit) = place_of(source_code);
+        self.plain.get(word).is_some_and(|keys| keys & bit != 0)
     }
 
-    // Remember an ordinary key. The one that was pressed first gives its place.
+    // Remember an ordinary key until its release, however many are down.
     fn note_plain(&mut self, source_code: u16) {
-        if source_code != 0 {
-            self.plain.rotate_right(1);
-            self.plain[0] = source_code;
+        let (word, bit) = place_of(source_code);
+        if source_code != 0
+            && let Some(keys) = self.plain.get_mut(word)
+        {
+            *keys |= bit;
         }
     }
 
     fn forget_plain(&mut self, source_code: u16) {
-        if let Some(place) = self.plain.iter().position(|code| *code == source_code) {
-            // the hole goes to the end, where the next key takes it
-            self.plain[place] = 0;
-            self.plain[place..].rotate_left(1);
+        let (word, bit) = place_of(source_code);
+        if let Some(keys) = self.plain.get_mut(word) {
+            *keys &= !bit;
         }
     }
 
@@ -357,6 +359,11 @@ impl ModifiersVirtual {
             modifiers_virtual: self.current_items,
         }
     }
+}
+
+// The word and the bit of a code among the ordinary keys.
+fn place_of(source_code: u16) -> (usize, u64) {
+    (usize::from(source_code / 64), 1 << (source_code % 64))
 }
 
 #[cfg(test)]
@@ -645,6 +652,20 @@ mod test_suite {
                 .modifiers_virtual,
             0
         );
+    }
+
+    #[test]
+    fn many_ordinary_keys_stay_ordinary_until_their_release() {
+        let mut modifiers = ModifiersVirtual::new_item(&[assignment(10, 1)]).unwrap();
+        for source_code in 8..25 {
+            modifiers
+                .execute_processing(input_event(false, 0x61, source_code, 0, 0))
+                .unwrap();
+        }
+        modifiers
+            .execute_processing(input_event(false, 10, 8, 0, 0))
+            .unwrap();
+        assert_eq!(modifiers.current_items(), 0);
     }
 
     #[test]

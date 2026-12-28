@@ -285,7 +285,7 @@ impl ReaderLoop {
     }
 
     // Say the text of the place after what was said of the way to it, such as the table it is in.
-    pub(super) fn add_text_to_context(
+    pub(in super::super) fn add_text_to_context(
         &mut self,
         cause: u32,
         granularity: TextGranularity,
@@ -295,6 +295,7 @@ impl ReaderLoop {
         if !self.enqueue_change_focus()? {
             self.counters.rejections_queue += 1;
             self.keep_refused_answer(cause, Some((granularity, displacement)), mark);
+            self.keep_after_context();
         } else if granularity == TextGranularity::Line {
             self.note_line_heard();
         }

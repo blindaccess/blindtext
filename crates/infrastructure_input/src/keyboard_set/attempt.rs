@@ -10,16 +10,25 @@ use ffi_linux::{
     MAX_EVENTS_INPUT, StateKeysInput,
 };
 
-use super::held::{HeldKeys, Meaning, time};
+use super::LAST_READS;
+use super::held::{HeldKeys, Meaning, is_release, time};
 
 /// Buttons of mice, gamepads and tablets, without the spare ones of `BTN_MISC`.
 const POINTER_BUTTONS: std::ops::Range<u16> = 0x110..0x160;
 
 /// Result of trying one keyboard.
 pub(super) enum Attempt {
-    Captured(OwnInput),
+    Captured(OwnInput, FirstKeys),
     InUse,
     Unsuitable,
+}
+
+/// What only this process received while it was taking the keyboard.
+#[derive(Debug, Default)]
+pub(super) struct FirstKeys {
+    pub(super) events: Vec<EventInputRaw>,
+    /// The keys whose press went to the applications and whose release did not.
+    pub(super) owed: Vec<u16>,
 }
 
 /// A captured keyboard, without the events that the applications also received.
@@ -40,6 +49,17 @@ impl OwnInput {
             let own = keep_own(&mut batch[..length], self.shared);
             if own > 0 {
                 return Ok(own);
+            }
+        }
+    }
+
+    /// Adds what the keyboard still has. It is captured, so nobody else received those keys.
+    pub(super) fn read_the_rest(&mut self, events: &mut Vec<EventInputRaw>) {
+        let mut batch = [EventInputRaw::default(); MAX_EVENTS_INPUT];
+        for _ in 0..LAST_READS {
+            match self.read_from(&mut batch) {
+                Ok(length) if length > 0 => events.extend_from_slice(&batch[..length]),
+                _ => return,
             }
         }
     }
@@ -85,17 +105,33 @@ pub(super) fn capture(index: u32, own_name: &str) -> Attempt {
     let Ok(input) = device.capture_record() else {
         return Attempt::InUse;
     };
-    match last_shared(|batch| witness.read_from(batch)) {
-        Some(shared) => Attempt::Captured(OwnInput { input, shared }),
-        None => Attempt::InUse,
+    let Some((shared, down)) = last_shared(|batch| witness.read_from(batch)) else {
+        return Attempt::InUse;
+    };
+    let mut input = OwnInput { input, shared };
+    if down.is_empty() {
+        return Attempt::Captured(input, FirstKeys::default());
     }
+    let mut events = Vec::new();
+    input.read_the_rest(&mut events);
+    if are_released(&down, &events) {
+        return Attempt::Captured(input, FirstKeys { events, owed: down });
+    }
+    Attempt::InUse
 }
 
-/// Reads what the applications received until the capture and tells the time of the last event.
-/// There is none when a key stayed down in them, because its release would never arrive.
+/// Whether each of these keys goes up in the events. One that stays down would never be released for
+/// its application.
+fn are_released(down: &[u16], events: &[EventInputRaw]) -> bool {
+    down.iter()
+        .all(|code| events.iter().any(|event| is_release(*event, *code)))
+}
+
+/// Reads what the applications received until the capture, and tells the time of the last event and
+/// the keys that are down in them. A loss may hide one, so then nothing is told.
 fn last_shared(
     mut read: impl FnMut(&mut [EventInputRaw]) -> Result<usize, ErrorReadingInput>,
-) -> Option<Duration> {
+) -> Option<(Duration, Vec<u16>)> {
     let mut batch = [EventInputRaw::default(); MAX_EVENTS_INPUT];
     let mut held = HeldKeys::new();
     let mut shared = Duration::ZERO;
@@ -110,7 +146,7 @@ fn last_shared(
                 }
             }
             Err(ErrorReadingInput::Platform(Errno::AGAIN)) => {
-                return held.is_idle().then_some(shared);
+                return held.into_codes().map(|down| (shared, down));
             }
             Err(ErrorReadingInput::Platform(Errno::INTR)) => {}
             Err(_) => return None,
@@ -167,7 +203,7 @@ mod tests {
     }
 
     // Plays what the witness reads before it has nothing else.
-    fn shared(events: &[EventInputRaw]) -> Option<Duration> {
+    fn shared(events: &[EventInputRaw]) -> Option<(Duration, Vec<u16>)> {
         let mut batches = events.chunks(2);
         last_shared(|batch| {
             let next = batches.next().ok_or(Errno::AGAIN);
@@ -180,10 +216,10 @@ mod tests {
     // A tap that only this process received is kept, and one that the applications had is not.
     #[test]
     fn a_tap_during_the_capture_is_delivered_once() {
-        assert_eq!(shared(&[]), Some(Duration::ZERO));
+        assert_eq!(shared(&[]), Some((Duration::ZERO, vec![])));
         let before = [key(10, 30, 1), key(20, 30, 0)];
         let last = Duration::from_micros(1_000_020);
-        assert_eq!(shared(&before), Some(last));
+        assert_eq!(shared(&before), Some((last, vec![])));
         let after = [key(30, 31, 1), key(40, 31, 0)];
         let mut queued = [before, after].concat();
         assert_eq!(keep_own(&mut queued, last), 2);
@@ -194,7 +230,14 @@ mod tests {
     // An application that saw a press needs its release, and a loss may hide one.
     #[test]
     fn a_key_that_stays_down_waits_for_another_attempt() {
-        assert_eq!(shared(&[key(10, 30, 1)]), None);
+        let (end, down) = shared(&[key(10, 30, 1)]).unwrap();
+        assert_eq!(
+            (end, down.as_slice()),
+            (Duration::from_micros(1_000_010), &[30][..])
+        );
+        assert!(!are_released(&down, &[]) && !are_released(&down, &[key(20, 31, 0)]));
+        // the release came only to this process, which has to pay it
+        assert!(are_released(&down, &[key(20, 31, 1), key(30, 30, 0)]));
         let mut lost = [key(10, 3, 0), key(20, 0, 0)];
         for event in &mut lost {
             event.value_type = 0;

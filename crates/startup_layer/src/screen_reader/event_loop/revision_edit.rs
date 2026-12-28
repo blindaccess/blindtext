@@ -250,6 +250,8 @@ impl ReaderLoop {
             return Ok(());
         }
         let currently = self.indicator.now_ns();
+        // what came together goes one after the other
+        let mut follows = false;
         while let Some((order, change_event)) = self.revision_edit.record(currently) {
             self.discard_selection_text();
             self.phrase.clear();
@@ -259,7 +261,8 @@ impl ReaderLoop {
             };
             let language = self.voice.language();
             write_edition(&mut self.phrase, order.revision_edit, text, language)?;
-            self.say_echo_phrase(order.key_button.cause, None)?;
+            self.say_or_keep_echo(order.key_button.cause, follows)?;
+            follows = true;
         }
         Ok(())
     }

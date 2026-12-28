@@ -1,6 +1,6 @@
 blindtext, lector de pantalla para Linux
 
-Usá el paquete que corresponde a tu distribución con GNOME, Plasma o Cinnamon.
+Usá el paquete que corresponde a tu distribución con GNOME, Plasma, Cinnamon o Xfce.
 Hay paquetes para Debian 13, Ubuntu 26.04, Fedora 45 y Arch Linux. El de Debian 13 también sirve en Ubuntu 26.04 y en Linux Mint 27.
 No hay que compilar nada.
 
@@ -13,6 +13,7 @@ Instalación
 
 Al terminar, el lector arranca solo y queda andando en cada sesión.
 En Cinnamon el instalador agrega tu usuario al grupo blindtext, que puede leer el teclado, y al final hay que reiniciar la computadora. También agrega la extensión blindtext-menu, para que el menú de Cinnamon diga todos los programas, incluso los ya visitados.
+En Xfce también lo agrega a ese grupo, y al final hay que reiniciar. Los archivos de Thunar se leen en la vista de detalles, y el instalador la deja puesta.
 En GNOME, Plasma y Cinnamon, Super+Alt+S prende o apaga el lector configurado para tu cuenta.
 
 Orca y las páginas web

@@ -22,6 +22,12 @@ impl ReaderLoop {
             self.counters.writes_blocked += 1;
             self.wait_place |= self.waiting_pcm.is_some();
         }
+        // what sounds next is not the first sound of a phrase that failed
+        if let Some(EventOrderSpeech::Failure(id)) = advance.order
+            && self.waiting_pcm == Some(self.voice.cause_of_order(id))
+        {
+            self.waiting_pcm = None;
+        }
         // the first part may start after the second one was ordered
         let awaited = self.waiting_continuation.map(|(_, order)| order);
         if matches!(advance.order, Some(EventOrderSpeech::Start(id)) if Some(id) == awaited) {

@@ -149,6 +149,19 @@ start_orca() {
   orca_stays
 }
 
+# Close the Orca that this installation woke: the switch of GNOME starts it at once, and two readers would
+# speak. One that was reading before stays until the session ends.
+close_new_orca() { # WAS_ACTIVE
+  [ "$1" -eq 0 ] || return 0
+  for _ in 1 2 3 4 5 6; do
+    ! orca_active || break
+    sleep 0.5
+  done
+  for process_orca in $(pgrep -u "$(id -u)" -x orca 2>/dev/null); do
+    ! on_this_screen "$process_orca" || kill "$process_orca" 2>/dev/null || true
+  done
+}
+
 recover_orca() {
   restore_autostart_orca || say "No pude restaurar la entrada de Orca."
   change_reader_gnome true || say "No pude encender el lector de pantalla de GNOME."

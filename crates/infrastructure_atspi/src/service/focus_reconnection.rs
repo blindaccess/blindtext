@@ -1,6 +1,6 @@
 //! First focus of the new session while the registry still lists the applications.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use infrastructure_dbus::MessageText;
 
@@ -10,6 +10,9 @@ use crate::input_event::{AtspiEvent, decode_event};
 use crate::mirror::Mirror;
 
 use super::ServiceMirror;
+
+/// How long a focus stays worth replaying while its application registers.
+const FOCUS_WINDOW: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub(super) struct FocusInReconnection {
@@ -78,11 +81,11 @@ impl FocusInReconnection {
     }
 
     // Replay only after registration and within the live focus window.
-    fn record(&mut self, mirror: &Mirror) -> Option<EventRaw> {
+    fn record(&mut self, mirror: &Mirror, currently: Instant) -> Option<EventRaw> {
         let navigation_target = self.pending.as_ref()?;
         if self.awaiting_registration
-            && navigation_target.delivered_value().elapsed()
-                >= std::time::Duration::from_millis(250)
+            && currently.saturating_duration_since(navigation_target.delivered_value())
+                >= FOCUS_WINDOW
         {
             self.pending = None;
             return None;
@@ -117,14 +120,14 @@ impl ServiceMirror {
     }
 
     pub(crate) fn take_focus_in_reconnection(&mut self) -> Option<EventRaw> {
-        self.focus_reconnection.record(&self.mirror)
+        self.focus_reconnection.record(&self.mirror, Instant::now())
     }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
-    use super::{FocusInReconnection, Instant, MessageText, Mirror, decode_event};
+    use super::{Duration, FocusInReconnection, Instant, MessageText, Mirror, decode_event};
     use crate::mirror::LimitsMirror;
     use crate::tests_common::input_event;
 
@@ -152,32 +155,20 @@ mod test_suite {
     #[test]
     fn rescues_fresh_focus_after_registration() {
         let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
-        let mut navigation_target = FocusInReconnection::default();
-        let hour = observe(&mut navigation_target, ":1.4", 1, false);
-        assert!(navigation_target.record(&mirror).is_none());
         mirror.register_application(":1.4").unwrap();
-        assert_eq!(
-            navigation_target.record(&mirror).unwrap().delivered_value(),
-            hour
-        );
-        assert!(navigation_target.record(&mirror).is_none());
-
-        // Ignore stale focus even if the sender is now known.
-        let bytes = input_event(
-            "Object",
-            ":1.4",
-            "/org/a11y/atspi/accessible/3",
-            "StateChanged",
-            "focused",
-            1,
-            None,
-        );
-        navigation_target.observe(
-            &MessageText::decode_message(&bytes).unwrap(),
-            hour.checked_sub(std::time::Duration::from_secs(1)).unwrap(),
-            false,
-        );
-        assert!(navigation_target.record(&mirror).is_none());
+        let empty = Mirror::new_item(LimitsMirror::default()).unwrap();
+        for (age, rescued) in [(249, true), (250, false)] {
+            let mut navigation_target = FocusInReconnection::default();
+            let hour = observe(&mut navigation_target, ":1.4", 1, false);
+            assert!(navigation_target.record(&empty, hour).is_none());
+            let later = hour + Duration::from_millis(age);
+            let restored = navigation_target.record(&mirror, later);
+            assert_eq!(
+                restored.map(|event| event.delivered_value()),
+                rescued.then_some(hour)
+            );
+            assert!(navigation_target.record(&mirror, later).is_none());
+        }
     }
 
     #[test]
@@ -186,14 +177,14 @@ mod test_suite {
         let mut navigation_target = FocusInReconnection::default();
         navigation_target.begin_state();
         observe(&mut navigation_target, ":1.3", 1, false);
-        assert!(navigation_target.record(&mirror).is_none());
+        assert!(navigation_target.record(&mirror, Instant::now()).is_none());
         let hour = observe(&mut navigation_target, ":1.4", 1, false);
         mirror.register_application(":1.3").unwrap();
-        assert!(navigation_target.record(&mirror).is_none());
+        assert!(navigation_target.record(&mirror, Instant::now()).is_none());
         mirror.register_application(":1.4").unwrap();
         navigation_target.complete();
 
-        let restored = navigation_target.record(&mirror).unwrap();
+        let restored = navigation_target.record(&mirror, Instant::now()).unwrap();
         assert_eq!(restored.delivered_value(), hour);
         assert!(restored.rescued());
         let correspondence = restored.correspondence().unwrap();
@@ -204,7 +195,7 @@ mod test_suite {
                 .sender,
             ":1.4"
         );
-        assert!(navigation_target.record(&mirror).is_none());
+        assert!(navigation_target.record(&mirror, Instant::now()).is_none());
     }
 
     #[test]
@@ -222,8 +213,8 @@ mod test_suite {
 
         observe(&mut navigation_target, ":1.3", 1, false);
         navigation_target.complete();
-        assert!(navigation_target.record(&mirror).is_none());
+        assert!(navigation_target.record(&mirror, Instant::now()).is_none());
         mirror.register_application(":1.3").unwrap();
-        assert!(navigation_target.record(&mirror).is_none());
+        assert!(navigation_target.record(&mirror, Instant::now()).is_none());
     }
 }

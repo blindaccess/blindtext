@@ -161,8 +161,11 @@ def writer_paragraphs(session: Session) -> None:
     require(last_line in lines, f"where am I has no line: {where}")
     selected = session.during("select")
     require("Seleccionado, Última nota." in selected, f"the selection: {selected}")
-    # the text is read as soon as the focus comes to the document
-    require("El primer día." in session.during("take-focus"), "the first paragraph was not read")
+    # the focus reads the paragraph, unless it was the last thing said and the reader never left it
+    asked, _ = session.span("take-focus")
+    before = [phrase.text for phrase in session.phrases if phrase.at < asked]
+    said = before[-1:] + session.during("take-focus")
+    require("El primer día." in said, "the first paragraph was not read")
 
 
 # The lines of the long paragraph as they were said: together they are the paragraph.

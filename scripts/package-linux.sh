@@ -120,6 +120,10 @@ install -m 755 "$binary_generic" "$destination/blindtext-generico" || exit 1
 install -m 644 "$root/project_data/systemd/blindtext.service" "$destination/blindtext.service" || exit 1
 # Include GNOME's screen reader autostart entry.
 install -m 644 "$root/project_data/autostart/blindtext-autostart.desktop" "$destination/blindtext-autostart.desktop" || exit 1
+install -m 644 "$root/project_data/autostart/blindtext-session.desktop" "$destination/blindtext-session.desktop" || exit 1
+install -m 755 "$root/project_data/debian/session-start.sh" "$destination/session-start.sh" || exit 1
+install -m 644 "$root/project_data/debian/thunar-view.sh" "$destination/thunar-view.sh" || exit 1
+install -m 644 "$root/project_data/debian/session-autostart.sh" "$destination/session-autostart.sh" || exit 1
 install -m 755 "$root/project_data/debian/instalar.sh" "$destination/instalar.sh" || exit 1
 install -m 755 "$root/project_data/debian/desinstalar.sh" "$destination/desinstalar.sh" || exit 1
 install -m 644 "$root/project_data/debian/package-platform.sh" "$destination/package-platform.sh" || exit 1

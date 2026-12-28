@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "linux")]
+mod common;
+
 #[cfg(not(target_os = "linux"))]
 #[test]
 #[ignore = "the loop needs epoll, eventfd and timerfd: it requires Linux"]
@@ -29,7 +32,7 @@ mod linux {
         let path = std::env::temp_dir().join(format!("blindtext-late-{}.sock", std::process::id()));
         let server = UnixListener::bind(&path)?;
         let limit = Instant::now() + Duration::from_secs(2);
-        let address = format!("unix:path={}", path.display());
+        let address = crate::common::address::unix_path_address(&path);
         let mut connection = ConnectionUnix::establish_connection(&address, limit)?;
         let (peer, _) = server.accept()?;
         assert!(connection.confirm_connection()?);

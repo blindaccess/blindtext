@@ -154,7 +154,7 @@ pub(super) fn is_still_public(mirror: &Mirror, document: ObjectId, source: Objec
             WebPlace::Inside(page) => page == document,
             WebPlace::Outside | WebPlace::Unknown => true,
         };
-        let is_public = || allows_text(view) && privacy_of(mirror, source) != Privacy::Private;
+        let is_public = || allows_text(view) && privacy_of(mirror, source) == Privacy::Public;
         view.defunct() || is_public() && is_here()
     })
 }

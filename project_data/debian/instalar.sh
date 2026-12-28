@@ -32,6 +32,8 @@ state_toolkit="$HOME/.config/blindtext/toolkit-antes"
 . "$directory/package-platform.sh" || exit 2
 . "$directory/package-dependencies.sh" || exit 2
 . "$directory/own-keyboard.sh" || exit 2
+. "$directory/session-autostart.sh" || exit 2
+. "$directory/thunar-view.sh" || exit 2
 . "$directory/cinnamon-menu.sh" || exit 2
 . "$directory/voices.sh" || exit 2
 . "$directory/login-voice.sh" || exit 2
@@ -65,8 +67,8 @@ fi
 select_package_dependencies || exit 2
 
 if ! command -v gnome-shell >/dev/null 2>&1 && ! has_plasma && ! needs_own_keyboard; then
-  say "No encuentro GNOME, Plasma ni Cinnamon en este sistema."
-  say "El lector necesita GNOME 48, Plasma 6.3 o Cinnamon 6.4, o más nuevos."
+  say "No encuentro GNOME, Plasma, Cinnamon ni Xfce en este sistema."
+  say "El lector necesita GNOME 48, Plasma 6.3, Cinnamon 6.4 o Xfce 4.20, o más nuevos."
   say "No sigo."
   exit 1
 fi
@@ -118,13 +120,13 @@ else
   say "No falta ningún paquete de $distribution."
 fi
 
-# Cinnamon does not give the keys to a reader, so this user gets the access that the reader needs.
+# Cinnamon and Xfce do not give the keys to a reader, so this user gets the access that the reader needs.
 access_added=0
 undo_access() {
   [ "$access_added" -eq 0 ] || undo_own_keyboard || say "No pude quitar el permiso del teclado."
 }
 if needs_own_keyboard && ! has_own_keyboard; then
-  say "Cinnamon no le pasa las teclas a los lectores."
+  say "Tu escritorio no le pasa las teclas a los lectores."
   say "Agrego tu usuario al grupo blindtext, que puede leer el teclado."
   say "Puede pedirte tu contraseña."
   if ! prepare_own_keyboard "$directory/90-blindtext-input.rules"; then
@@ -162,7 +164,7 @@ if [ ! -f "$state_orca" ]; then
 fi
 
 # Cinnamon has a switch of its own. An installation from before did not note it.
-if needs_own_keyboard && [ ! -f "$state_cinnamon" ]; then
+if has_cinnamon && [ ! -f "$state_cinnamon" ]; then
   reader_before=
   [ "$was_active" = active ] ||
     reader_before=$(gsettings get org.cinnamon.desktop.a11y.applications screen-reader-enabled 2>/dev/null)
@@ -183,6 +185,8 @@ if ! hide_autostart_orca; then
   say "No pude preparar el autoarranque de Orca. Tu lector sigue disponible."
   exit 1
 fi
+orca_was_active=0
+! orca_active || orca_was_active=1
 if ! change_reader_gnome true; then
   say "No pude activar los eventos de accesibilidad de GNOME."
   # The version that was installed goes on, and two readers would speak at once.
@@ -324,6 +328,10 @@ access_added=0
 # Make a running Plasma session use the new launcher.
 administrator try-restart plasma-kaccess.service >/dev/null 2>&1 || true
 
+close_new_orca "$orca_was_active"
+# Xfce has no switch for a reader, and Plasma may be installed later.
+install_session_start "$directory" || say "No pude preparar el arranque en Xfce; sigo igual."
+show_thunar_list || say "No pude cambiar la vista de Thunar. Con Control+2 dice los archivos."
 say "blindtext arrancó y el servicio quedó andando."
 if needs_login_voice; then
   say "Preparo la voz para la pantalla donde se pone la clave al prender la computadora."

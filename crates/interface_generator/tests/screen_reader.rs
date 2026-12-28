@@ -106,16 +106,33 @@ fn a_member_out_of_its_interface_is_refused() {
     }
 }
 
-// A pipe that nobody writes is an error at once, and not a wait.
+// A pipe that nobody writes is an error at once, also when it arrives after the listing.
 #[cfg(unix)]
 #[test]
 fn a_pipe_is_not_an_interface() {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("interface_pipe");
-    let _ = fs::remove_dir_all(&folder);
-    fs::create_dir_all(&folder).unwrap();
+    use interface_generator::folder::{list_xml, read_files, read_folder};
+
+    let name = format!("interface_pipe-{}", std::process::id());
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    fs::create_dir(&folder).unwrap();
     let pipe = folder.join("pipe.xml");
+    fs::write(&pipe, "<node/>").unwrap();
+    let listed = list_xml(&folder).unwrap();
+    fs::remove_file(&pipe).unwrap();
     let status = std::process::Command::new("mkfifo").arg(&pipe).status();
     assert!(status.unwrap().success());
-    let error = interface_generator::folder::read_folder(&folder).unwrap_err();
-    assert!(error.to_string().contains("pipe.xml"));
+    // a read that waits for the pipe fails the test instead of holding it
+    let (done, heard) = std::sync::mpsc::channel();
+    let root = folder.clone();
+    std::thread::spawn(move || {
+        let errors = [read_files(listed), read_folder(&root)];
+        let _ = done.send(errors.map(|read| read.map_err(|error| error.to_string())));
+    });
+    let errors = heard
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    for read in errors {
+        assert!(read.unwrap_err().contains("pipe.xml"));
+    }
+    fs::remove_dir_all(folder).unwrap();
 }

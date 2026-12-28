@@ -377,6 +377,7 @@ impl SpeechOutput {
                 self.last_started = self.last_started.max(id);
                 self.failed = Some(id);
                 self.memory.drop_failed(id);
+                self.causes.drop_failed(id);
                 return Ok(Progress {
                     advanced: true,
                     order: Some(EventOrderSpeech::Failure(id)),

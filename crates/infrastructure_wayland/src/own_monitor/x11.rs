@@ -15,7 +15,9 @@ use ffi_linux::{InterestSocket, SocketUnix, wait_socket};
 use super::refresh::Refresh;
 use super::seat::{LAYOUT_LIMIT, READS_PER_TURN};
 
+mod cookies;
 mod group;
+use cookies::{COOKIE_NAME, cookies, read_cookie_file};
 use group::GroupEvents;
 
 /// Part of every X11 installation of Debian; it writes the whole layout as text.
@@ -30,10 +32,6 @@ const REREADS: [(Duration, Duration); 4] = [
     (Duration::from_secs(5), Duration::from_secs(10)),
     (Duration::from_secs(30), Duration::from_secs(20)),
 ];
-
-const COOKIE_NAME: &[u8] = b"MIT-MAGIC-COOKIE-1";
-const COOKIE_FILE_LIMIT: u64 = 64 * 1024;
-const COOKIE_ATTEMPTS: usize = 8;
 
 /// Every event, error and short reply has this size.
 const MESSAGE: usize = 32;
@@ -171,7 +169,9 @@ fn display_number(name: &OsStr) -> Option<String> {
 fn connect(number: &str, limit: Instant) -> io::Result<(UnixStream, Watched)> {
     let path = PathBuf::from(format!("/tmp/.X11-unix/X{number}"));
     let mut last = io::Error::from(io::ErrorKind::PermissionDenied);
-    for cookie in cookies(&read_cookie_file(), number.as_bytes()) {
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let host = host.trim_end().as_bytes();
+    for cookie in cookies(&read_cookie_file(), host, number.as_bytes()) {
         let mut stream = open_stream(&path, limit)?;
         match subscribe(&mut stream, &cookie) {
             Ok(watched) => return Ok((stream.stream, watched)),
@@ -220,46 +220,6 @@ impl Write for LimitedStream {
 struct Watched {
     property: u32,
     groups: Option<GroupEvents>,
-}
-
-/// Reads the cookies of the user; a server without them accepts an empty one.
-fn read_cookie_file() -> Vec<u8> {
-    let path = env::var_os("XAUTHORITY")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".Xauthority")));
-    let mut content = Vec::new();
-    if let Some(file) = path.and_then(|path| ffi_linux::open_regular(&path).ok()) {
-        let _ = file.take(COOKIE_FILE_LIMIT).read_to_end(&mut content);
-    }
-    content
-}
-
-/// Finds the cookies of a display, and ends with an empty one.
-fn cookies(mut content: &[u8], number: &[u8]) -> Vec<Vec<u8>> {
-    let mut found = Vec::new();
-    while let Some((display, name, data)) = next_cookie(&mut content) {
-        let matches = display.is_empty() || display == number;
-        if matches && name == COOKIE_NAME && found.len() < COOKIE_ATTEMPTS {
-            found.push(data.to_vec());
-        }
-    }
-    found.push(Vec::new());
-    found
-}
-
-/// Reads one entry: family, address, display, name and data.
-fn next_cookie<'a>(content: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8], &'a [u8])> {
-    let (_family, rest) = content.split_at_checked(2)?;
-    *content = rest;
-    let mut field = || {
-        let (length, rest) = content.split_at_checked(2)?;
-        let length = usize::from(u16::from_be_bytes([length[0], length[1]]));
-        let (value, rest) = rest.split_at_checked(length)?;
-        *content = rest;
-        Some(value)
-    };
-    let _address = field()?;
-    Some((field()?, field()?, field()?))
 }
 
 /// Opens the session, asks for the property's number and for its changes, and for the group.
@@ -387,16 +347,6 @@ fn read_layout(display: &OsStr, limit: Duration) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
 
-    // Write one entry of the cookie file.
-    fn entry(display: &str, name: &[u8], data: &[u8]) -> Vec<u8> {
-        let mut bytes = vec![1, 0];
-        for field in [b"debian", display.as_bytes(), name, data] {
-            bytes.extend_from_slice(&u16::try_from(field.len()).unwrap().to_be_bytes());
-            bytes.extend_from_slice(field);
-        }
-        bytes
-    }
-
     // Write one message with a number in its third word.
     fn message(kind: u8, value: u32) -> Vec<u8> {
         let mut bytes = vec![0; MESSAGE];
@@ -422,19 +372,6 @@ mod tests {
                 "{name}"
             );
         }
-    }
-
-    // Other displays, other methods and a cut file give no cookie.
-    #[test]
-    fn cookies_belong_to_the_display() {
-        let mut content = entry("1", COOKIE_NAME, b"other");
-        content.extend(entry("0", b"XDM", b"method"));
-        content.extend(entry("0", COOKIE_NAME, b"mine"));
-        content.extend(entry("", COOKIE_NAME, b"any"));
-        content.extend_from_slice(&[1, 0, 0]);
-        let expected: [&[u8]; 3] = [b"mine", b"any", b""];
-        assert_eq!(cookies(&content, b"0"), expected);
-        assert_eq!(cookies(&[], b"0"), [b""]);
     }
 
     // The mapping and the layout property count; a cut message waits for its end.

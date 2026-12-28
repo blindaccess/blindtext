@@ -160,10 +160,10 @@ impl ReaderLoop {
         };
         self.phrase.clear();
         write_reader_text(&mut self.phrase, spoken_text, self.voice.language())?;
-        if !self.phrase.is_empty() {
-            self.say_echo_phrase(search_query.cause, None)?;
+        if self.phrase.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        self.say_or_keep_echo(search_query.cause, false)
     }
 
     pub(in crate::screen_reader::event_loop) fn cancel_echo_of_fragment(&mut self) {

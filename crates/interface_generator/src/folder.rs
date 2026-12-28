@@ -5,6 +5,7 @@ use crate::model::Interface;
 use crate::screen_reader::read_interfaces;
 use std::fmt;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Failures walking an XML folder.
@@ -54,17 +55,46 @@ fn files_xml(folder: &Path, destination: &mut Vec<PathBuf>) -> Result<(), ErrorF
     Ok(())
 }
 
-/// Reads the interfaces of all XML files under the folder, in path order.
+/// The XML files under the folder, in path order.
 ///
 /// # Errors
-/// Returns `ErrorCarpeta` if reading fails or any XML is invalid.
-pub fn read_folder(folder: &Path) -> Result<Vec<Interface>, ErrorFolder> {
+/// Returns `ErrorCarpeta` if a folder cannot be walked or an XML is not a plain file.
+pub fn list_xml(folder: &Path) -> Result<Vec<PathBuf>, ErrorFolder> {
     let mut routes = Vec::new();
     files_xml(folder, &mut routes)?;
     routes.sort();
+    Ok(routes)
+}
+
+// O_NONBLOCK, which the standard library does not name.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const WITHOUT_WAITING: i32 = 0o4000;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+const WITHOUT_WAITING: i32 = 0x4;
+
+// The path may have changed since it was listed, so the open file is the one that is checked.
+fn read_plain(path: &Path) -> std::io::Result<String> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, WITHOUT_WAITING);
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// Reads the interfaces of the listed XML files, in the given order.
+///
+/// # Errors
+/// Returns `ErrorCarpeta` if reading fails or any XML is invalid.
+pub fn read_files(routes: Vec<PathBuf>) -> Result<Vec<Interface>, ErrorFolder> {
     let mut interfaces = Vec::new();
     for file_path in routes {
-        let spoken_text = fs::read_to_string(&file_path).map_err(|cause| ErrorFolder::Input {
+        let spoken_text = read_plain(&file_path).map_err(|cause| ErrorFolder::Input {
             file_path: file_path.clone(),
             cause,
         })?;
@@ -74,6 +104,14 @@ pub fn read_folder(folder: &Path) -> Result<Vec<Interface>, ErrorFolder> {
         );
     }
     Ok(interfaces)
+}
+
+/// Reads the interfaces of all XML files under the folder, in path order.
+///
+/// # Errors
+/// Returns `ErrorCarpeta` if reading fails or any XML is invalid.
+pub fn read_folder(folder: &Path) -> Result<Vec<Interface>, ErrorFolder> {
+    read_files(list_xml(folder)?)
 }
 
 /// Reads the interfaces of several folders, one after another in the given order.

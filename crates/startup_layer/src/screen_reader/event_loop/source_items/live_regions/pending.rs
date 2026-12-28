@@ -13,10 +13,12 @@ use infrastructure_atspi::service::{
 use super::source::{Address, Phrase, RegionChange, UnresolvedChange, allows_text};
 use super::turns::ReadyRegion;
 
+mod confirmation;
 mod content;
 mod embedded;
 mod policy;
 mod resolution;
+pub(super) use confirmation::Confirming;
 use content::{finish_text, name_text, read_object};
 pub(super) use embedded::MAXIMUM_EMBEDDED;
 use embedded::{Embedded, Progress};
@@ -86,6 +88,7 @@ pub(super) struct PendingRegion {
     /// When to ask again for the attributes that came incomplete, and how many times it was done.
     pub(super) again: Option<Instant>,
     incomplete: u8,
+    pub(super) confirming: Confirming,
     batch: Option<BatchFocus>,
     step: Option<Step>,
     attributes: RequestObjectAttributes,
@@ -106,6 +109,7 @@ impl Default for PendingRegion {
             unresolved: None,
             again: None,
             incomplete: 0,
+            confirming: Confirming::No,
             batch: None,
             step: None,
             attributes: RequestObjectAttributes::new_item(),
@@ -153,6 +157,7 @@ impl PendingRegion {
         self.event = None;
         self.ready = None;
         self.again = None;
+        self.confirming = Confirming::No;
     }
 
     // Advances without waiting for the provider and returns the finished utterances.

@@ -52,31 +52,43 @@ impl OutputRest {
 
 // Read the power source on its own thread, because some laptops take long to answer.
 #[derive(Default)]
-pub(super) struct PowerReading(Option<JoinHandle<SourceEnergy>>);
+pub(super) struct PowerReading {
+    pending: Option<JoinHandle<SourceEnergy>>,
+    /// A sound came while it was read, so its answer is of an earlier silence.
+    stale: bool,
+}
 
 impl PowerReading {
     // Ask for the source, or return the answer once it is ready.
     pub(super) fn poll(&mut self) -> Option<SourceEnergy> {
-        let Some(reading) = self.0.take() else {
-            self.0 = thread::Builder::new()
+        self.poll_with(|| {
+            infrastructure_system::read_source_energy().unwrap_or(SourceEnergy::Unrecognized)
+        })
+    }
+
+    // The same, with the reading given; only one runs at a time.
+    fn poll_with(
+        &mut self,
+        read: impl FnOnce() -> SourceEnergy + Send + 'static,
+    ) -> Option<SourceEnergy> {
+        let Some(reading) = self.pending.take() else {
+            self.pending = thread::Builder::new()
                 .name("blindtext-power".into())
-                .spawn(|| {
-                    infrastructure_system::read_source_energy()
-                        .unwrap_or(SourceEnergy::Unrecognized)
-                })
+                .spawn(read)
                 .ok();
             return None;
         };
-        if reading.is_finished() {
-            return Some(reading.join().unwrap_or(SourceEnergy::Unrecognized));
+        if !reading.is_finished() {
+            self.pending = Some(reading);
+            return None;
         }
-        self.0 = Some(reading);
-        None
+        let source = reading.join().unwrap_or(SourceEnergy::Unrecognized);
+        (!std::mem::take(&mut self.stale)).then_some(source)
     }
 
-    // Drop an answer that would be old by the time of the next silence.
+    // Mark as old the answer on its way; its thread is kept until it ends.
     pub(super) fn forget(&mut self) {
-        self.0 = None;
+        self.stale = self.pending.is_some();
     }
 }
 
@@ -141,6 +153,33 @@ mod test_suite {
             silence(&mut rest, later, 10, SourceEnergy::Battery),
             [false]
         );
+    }
+
+    // A reading that does not end is not doubled, and its late answer is not used.
+    #[test]
+    fn a_slow_reading_is_kept_alone_and_its_answer_dropped() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let mut power = PowerReading::default();
+        let slow = move || {
+            let _ = held.recv();
+            SourceEnergy::Battery
+        };
+        assert_eq!(power.poll_with(slow), None);
+        for _ in 0..3 {
+            power.forget();
+            let again = || panic!("a second reading was started");
+            assert_eq!(power.poll_with(again), None);
+        }
+        assert!(release.send(()).is_ok(), "the first reading was lost");
+        while power
+            .pending
+            .as_ref()
+            .is_some_and(|read| !read.is_finished())
+        {
+            thread::yield_now();
+        }
+        assert_eq!(power.poll_with(|| SourceEnergy::External), None);
+        assert!(power.pending.is_none() && !power.stale);
     }
 
     // The output does not rest while the power source is unknown.

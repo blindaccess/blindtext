@@ -257,6 +257,23 @@ fn is_byte_optional(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/' | b'\\' | b'.' | b'*')
 }
 
+/// The address of a socket file, with what D-Bus does not take as it is escaped.
+#[cfg(test)]
+pub(crate) fn unix_path_address(path: &std::path::Path) -> String {
+    use std::fmt::Write;
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut address = String::from("unix:path=");
+    for &byte in path.as_os_str().as_bytes() {
+        if is_byte_optional(byte) {
+            address.push(char::from(byte));
+        } else {
+            let _ = write!(address, "%{byte:02x}");
+        }
+    }
+    address
+}
+
 #[cfg(test)]
 mod test_suite {
     use super::{
@@ -264,6 +281,16 @@ mod test_suite {
     };
 
     use proptest::prelude::*;
+
+    // A temporary folder may have any of these in its name.
+    #[test]
+    fn a_socket_path_survives_its_escaping() {
+        let path = "/tmp/a space, 100%/bus.sock";
+        let address = super::unix_path_address(std::path::Path::new(path));
+        let parsed = super::interpretar_direction(&address).map(|parsed| parsed.transport);
+        let expected = super::TransportUnix::DirectoryPath(path.as_bytes().to_vec());
+        assert_eq!(parsed, Ok(expected));
+    }
 
     #[test]
     fn parses_path_and_hex_guid() {

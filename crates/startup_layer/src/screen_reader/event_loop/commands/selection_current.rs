@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use domain::{TextFixed, whole_words};
 use infrastructure_atspi::input_event::ReferenceObject;
+use infrastructure_atspi::mirror::{ViewObject, table::option_flags};
 use infrastructure_atspi::service::{
     QuerySelectionText, RequestSelectionText, SelectionDifference, SelectionStartError,
     ServiceMirror, StateSelectionText,
@@ -71,7 +72,12 @@ impl ReaderLoop {
     pub(super) fn say_selection_current(&mut self) -> Result<(), Box<dyn Error>> {
         let cause = self.origin_state.of_source(self.indicator.now_ns());
         let Some(focus) = self.focus_for_selection() else {
-            return self.say_selection_without_text(cause, CurrentSelection::Nothing);
+            let selection = if self.is_focus_without_text() {
+                CurrentSelection::Nothing
+            } else {
+                CurrentSelection::Unavailable
+            };
+            return self.say_selection_without_text(cause, selection);
         };
         self.commands.selection.since = Instant::now();
         if !self.ask_selection(QuerySelectionText::Quantity) {
@@ -80,6 +86,14 @@ impl ReaderLoop {
         self.commands.selection.focus = Some(focus);
         self.commands.selection.cause = Some(cause);
         Ok(())
+    }
+
+    // Tell whether the focus is surely something without text to select, such as a button.
+    fn is_focus_without_text(&self) -> bool {
+        let mirror = self.live.service_ref().mirror();
+        self.focus_current()
+            .and_then(|id| mirror.accessible_object(id))
+            .is_some_and(|view| is_without_text(&view))
     }
 
     /// sends one step of the request to the focused object, now or when there is room; `false` if it
@@ -177,6 +191,14 @@ fn write_what_fits(
         }
         (*content, *shortened) = (half, true);
     }
+}
+
+// Tell whether what is known of an object is current and says that it has no text to read.
+fn is_without_text(view: &ViewObject<'_>) -> bool {
+    let unsure = option_flags::OBSOLETE_ROLE
+        | option_flags::OBSOLETE_STATES
+        | option_flags::OBSOLETE_INTERFACES;
+    !view.obsolete(unsure) && !view.role.is_private() && !view.interfaces.has("Text")
 }
 
 /// What to do with an answer: ask for the rest or say what is known.

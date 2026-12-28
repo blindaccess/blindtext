@@ -26,9 +26,13 @@ pub(super) enum Progress {
     Failed,
 }
 
+/// What is done now for a child. The ones that ask wait until the application has room.
 enum Stage {
+    AskLink(IndexLink),
     Link,
+    AskMetadata,
     Metadata,
+    AskText,
     Text,
 }
 
@@ -55,7 +59,7 @@ impl Default for Embedded {
             index: 0,
             output: Phrase::new_item(),
             objects: [None; MAXIMUM_EMBEDDED],
-            stage: Stage::Link,
+            stage: Stage::AskText,
             metadata: None,
             link: RequestLink::new_item(),
             text: RequestText::new_item(),
@@ -113,6 +117,20 @@ impl Embedded {
         let Some(index) = index.and_then(IndexLink::new_item) else {
             return Progress::Failed;
         };
+        self.ask_link(service, parent, index)
+    }
+
+    // Ask which object is in the place of a character.
+    fn ask_link(
+        &mut self,
+        service: &mut ServiceMirror,
+        parent: &Address,
+        index: IndexLink,
+    ) -> Progress {
+        if !service.has_room_for_notices(parent.as_reference().sender) {
+            self.stage = Stage::AskLink(index);
+            return Progress::Pending;
+        }
         if service
             .start_link_object(&mut self.link, parent.as_reference(), index)
             .is_err()
@@ -150,47 +168,59 @@ impl Embedded {
     // Advances the request for the child or its text without waiting.
     pub(super) fn advance(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
         match self.stage {
+            Stage::AskLink(index) => self.ask_link(service, parent, index),
+            Stage::AskMetadata => self.ask_metadata(service, parent),
+            Stage::AskText => self.request_child(service, parent),
             Stage::Link => self.advance_link(service, parent),
             Stage::Metadata => self.advance_metadata(service, parent),
-            Stage::Text => {
-                if !self.child_allowed(service.mirror(), parent) {
-                    service.cancel_text(&mut self.text);
-                    return Progress::Failed;
-                }
-                let mut text = Phrase::new_item();
-                match service.advance_text(&mut self.text, &mut text) {
-                    Ok(StateText::InProgress) => Progress::Pending,
-                    Ok(StateText::Completed) => {
-                        text.drop_cut_word();
-                        // one level only: the child's embedded objects are skipped
-                        for part in text.as_str().split(EMBEDDED) {
-                            if self.output.write_str(part).is_err() {
-                                return Progress::Failed;
-                            }
-                        }
-                        // A full phrase is said with what fits.
-                        if self.output.trimmed() || text.trimmed() {
-                            return self.finish(0, true);
-                        }
-                        self.index += 1;
-                        self.next_child(service, parent)
-                    }
-                    _ => Progress::Failed,
-                }
+            Stage::Text => self.advance_text(service, parent),
+        }
+    }
+
+    // Add the text of the child, and go on with the next one.
+    fn advance_text(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
+        if !self.child_allowed(service.mirror(), parent) {
+            service.cancel_text(&mut self.text);
+            return Progress::Failed;
+        }
+        let mut text = Phrase::new_item();
+        match service.advance_text(&mut self.text, &mut text) {
+            Ok(StateText::InProgress) => return Progress::Pending,
+            Ok(StateText::Completed) => text.drop_cut_word(),
+            _ => return Progress::Failed,
+        }
+        // one level only: the child's embedded objects are skipped
+        for part in text.as_str().split(EMBEDDED) {
+            if self.output.write_str(part).is_err() {
+                return Progress::Failed;
             }
         }
+        // A full phrase is said with what fits.
+        if self.output.trimmed() || text.trimmed() {
+            return self.finish(0, true);
+        }
+        self.index += 1;
+        self.next_child(service, parent)
     }
 
     // Resolve missing anchor metadata before requesting any text.
     fn advance_link(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
         match service.advance_link(&mut self.link, &mut Phrase::new_item()) {
-            Ok(StateLink::InProgress) => return Progress::Pending,
-            Ok(StateLink::Completed) => {}
-            _ => return Progress::Failed,
+            Ok(StateLink::InProgress) => Progress::Pending,
+            Ok(StateLink::Completed) => self.ask_metadata(service, parent),
+            _ => Progress::Failed,
         }
+    }
+
+    // Ask for the card of the anchor, or go on if it is known.
+    fn ask_metadata(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
         let child = Self::anchor(&self.link, parent);
         if known(service.mirror(), child) {
             return self.request_child(service, parent);
+        }
+        if !service.has_room_for_notices(child.sender) {
+            self.stage = Stage::AskMetadata;
+            return Progress::Pending;
         }
         let Some(address) = Address::from_reference(child) else {
             return Progress::Failed;
@@ -240,6 +270,10 @@ impl Embedded {
             return Progress::Failed;
         }
         let child = Self::anchor(&self.link, parent);
+        if !service.has_room_for_notices(child.sender) {
+            self.stage = Stage::AskText;
+            return Progress::Pending;
+        }
         if service.start_whole_text(&mut self.text, child).is_err() {
             return Progress::Failed;
         }

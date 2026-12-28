@@ -74,11 +74,19 @@ impl<S: AsFd> Channel<S> {
 
     /// Returns true when no bytes remain pending transmission.
     pub fn transmit(&mut self) -> Result<bool, ErrorChannel> {
+        self.transmit_with(|socket, bytes| send_bytes(socket, bytes))
+    }
+
+    // One advance with a given way of sending, which a test can cut short.
+    fn transmit_with(
+        &mut self,
+        send: impl FnOnce(&S, &[u8]) -> Result<usize, Errno>,
+    ) -> Result<bool, ErrorChannel> {
         let socket = self.socket.as_ref().ok_or(ErrorChannel::ClosedItem)?;
         let Some(cursor) = self.delivered_message else {
             return Ok(true);
         };
-        match send_bytes(socket, &self.data_transmission[cursor..]) {
+        match send(socket, &self.data_transmission[cursor..]) {
             Ok(0) => Err(self.complete(ErrorChannel::ClosedItem)),
             Ok(quantity) => {
                 let following = cursor + quantity;
@@ -236,15 +244,10 @@ mod test_suite {
     {
         let (mut audio_channel, mut remote) = couple()?;
         audio_channel.enqueue(hello())?;
-        // Prefix sent by the private fixture to force a deterministic partial write.
-        assert_eq!(
-            ffi_linux::send_bytes(
-                audio_channel.descriptor().ok_or("sin descriptor")?,
-                &audio_channel.data_transmission[..8]
-            )?,
-            8
-        );
-        audio_channel.delivered_message = Some(8);
+        // A short write and then a full queue, as the socket reports them.
+        let short = |socket: &UnixStream, bytes: &[u8]| ffi_linux::send_bytes(socket, &bytes[..8]);
+        assert!(!audio_channel.transmit_with(short)?);
+        assert!(!audio_channel.transmit_with(|_, _| Err(ffi_linux::Errno::AGAIN))?);
         assert_eq!(
             audio_channel.enqueue(WireFrame::Close(1)),
             Err(ErrorChannel::Busy)

@@ -15,7 +15,7 @@ use infrastructure_speech::voice_folder::VoiceShelf;
 use messages::command_notice::CommandNotice;
 
 use super::ReaderLoop;
-use crate::voices::{NextVoice, as_heard, next_voice, same_voice, shelf};
+use crate::voices::{NextVoice, as_heard, is_whole, next_voice, same_voice, shelf};
 
 /// The voice that speaks and the one where the key is.
 #[derive(Default)]
@@ -27,6 +27,8 @@ pub(in super::super) struct VoiceChoice {
     pub saved: bool,
     /// A diagnostic measures one voice, and does not touch the preferences of the user.
     is_fixed: bool,
+    /// The voice that was chosen and did not load, so eSpeak speaks. The next key tries it again.
+    missing: Option<ReaderVoice>,
     work: Option<Work>,
 }
 
@@ -85,6 +87,16 @@ impl ReaderLoop {
         self
     }
 
+    /// Notes that eSpeak speaks in the place of the voice that was chosen.
+    pub(in crate::screen_reader) fn with_missing_voice(mut self, is_missing: bool) -> Self {
+        if is_missing {
+            let voice = &mut self.commands.voice;
+            voice.missing = Some(voice.speaking);
+            (voice.speaking, voice.told) = (ReaderVoice::Espeak, ReaderVoice::Espeak);
+        }
+        self
+    }
+
     /// Looks for the voices again, so that one that has just been downloaded is there.
     pub(super) fn choose_next_voice(&mut self) -> Result<(), Box<dyn Error>> {
         let language = self.voice.language();
@@ -127,6 +139,11 @@ impl ReaderLoop {
 
     fn go_to_next_voice(&mut self, voices: &VoiceShelf) -> Result<(), Box<dyn Error>> {
         let language = self.voice.language();
+        let missing = self.commands.voice.missing.take();
+        if let Some(chosen) = missing.filter(|chosen| is_whole(chosen, voices)) {
+            self.commands.voice.told = chosen;
+            return self.go_on_with(apart(move || save(chosen)).map(Work::Saving));
+        }
         match next_voice(voices, &self.commands.voice.told, language) {
             None => self.answer_voice(messages::voices::no_other(language)),
             Some(NextVoice::Incomplete(voice, text)) => {

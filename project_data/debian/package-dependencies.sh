@@ -17,7 +17,9 @@ select_package_dependencies() {
       requirements="at-spi2-core libespeak-ng1 libpipewire-0.3-0t64 libxkbcommon0
         pipewire-bin wireplumber gsettings-desktop-schemas libglib2.0-bin"
       # Without the desktop's own service, the layout of the keyboard is asked with this program.
-      ! command -v cinnamon >/dev/null 2>&1 || requirements="$requirements x11-xkb-utils"
+      if command -v cinnamon >/dev/null 2>&1 || command -v xfce4-session >/dev/null 2>&1; then
+        requirements="$requirements x11-xkb-utils"
+      fi
       ;;
     fedora)
       distribution=Fedora

@@ -126,19 +126,16 @@ mod test_suite {
     use std::time::{Duration, Instant};
 
     use super::{ConnectionUnix, ErrorConnection};
-    use crate::direction_value::ErrorDirection;
+    use crate::direction_value::{ErrorDirection, unix_path_address};
 
     #[test]
     fn connects_escaped_path_and_preserves_guid() -> Result<(), Box<dyn Error>> {
-        let file_path = std::env::temp_dir().join(format!(
-            "blindtext-dbus-conexion-{}- espacio.sock",
-            std::process::id()
-        ));
+        let folder = tempfile::tempdir()?;
+        let file_path = folder.path().join("a space, 100%.sock");
         let server = UnixListener::bind(&file_path)?;
-        let path_text = file_path.to_str().ok_or("la ruta temporal no es utf-8")?;
         let direction_value = format!(
-            "unix:path={},guid=00112233445566778899aabbccddeeff",
-            path_text.replace(' ', "%20")
+            "{},guid=00112233445566778899aabbccddeeff",
+            unix_path_address(&file_path)
         );
 
         let mut client = ConnectionUnix::establish_connection(&direction_value, deadline())?;
@@ -152,9 +149,6 @@ mod test_suite {
                 0xee, 0xff,
             ])
         );
-
-        drop(server);
-        std::fs::remove_file(file_path)?;
         Ok(())
     }
 
@@ -168,13 +162,6 @@ mod test_suite {
         server.accept().map(|_| ()).map_err(Into::into)
     }
 
-    fn path_single(object_name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "blindtext-dbus-{object_name}-{}.sock",
-            std::process::id()
-        ))
-    }
-
     #[test]
     fn skips_broken_addresses_and_connects_to_first_working_one() -> Result<(), Box<dyn Error>> {
         let folder = tempfile::tempdir()?;
@@ -182,10 +169,10 @@ mod test_suite {
         let server = UnixListener::bind(path("first"))?;
         let last = UnixListener::bind(path("last"))?;
         let listing = format!(
-            "tcp:host=localhost;unix:path={};unix:futura=x,path={};unix:path={};",
-            path("missing").display(),
-            path("first").display(),
-            path("last").display()
+            "tcp:host=localhost;{};unix:futura=x,{};{};",
+            unix_path_address(&path("missing")),
+            unix_path_address(&path("first")).replacen("unix:", "", 1),
+            unix_path_address(&path("last"))
         );
 
         let mut client = ConnectionUnix::establish_connection(&listing, deadline())?;
@@ -196,7 +183,7 @@ mod test_suite {
     }
 
     #[test]
-    fn returns_last_error_when_no_address_is_usable() {
+    fn returns_last_error_when_no_address_is_usable() -> Result<(), Box<dyn Error>> {
         assert!(matches!(
             ConnectionUnix::establish_connection("", deadline()),
             Err(ErrorConnection::WithoutAddresses)
@@ -207,11 +194,14 @@ mod test_suite {
                 ErrorDirection::OptionNoSupported
             ))
         ));
-        let nonexistent = path_single("ninguna");
-        let listing = format!("tcp:host=a;unix:path={}", nonexistent.display());
+        // a folder of its own, so nobody can be listening there
+        let folder = tempfile::tempdir()?;
+        let nonexistent = folder.path().join("none.sock");
+        let listing = format!("tcp:host=a;{}", unix_path_address(&nonexistent));
         assert!(matches!(
             ConnectionUnix::establish_connection(&listing, deadline()),
             Err(ErrorConnection::Platform(_))
         ));
+        Ok(())
     }
 }

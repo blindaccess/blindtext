@@ -47,6 +47,8 @@ struct Held {
     code: u16,
     symbol: u32,
     since: Duration,
+    /// The reader that took it is not the one of now, which knows nothing of the key.
+    is_foreign: bool,
 }
 
 /// The request in force and the keys that it already took.
@@ -67,21 +69,39 @@ impl KeyGrabs {
         }
     }
 
+    /// Forgets what the previous reader asked for. Its keys only wait to be released.
+    pub(super) fn follow_new_reader(&mut self) {
+        self.request = Request::default();
+        for held in &mut self.held {
+            held.is_foreign = true;
+        }
+        // the release of a tap that went to the application still goes there
+        self.tap = DoubleTap {
+            passed: self.tap.passed,
+            ..DoubleTap::default()
+        };
+    }
+
     /// Classifies a key; `delay` is the time allowed for the second tap.
     pub(super) fn classify(&mut self, key: Key, delay: Duration) -> Verdict {
         // while everything is taken, no second tap goes to the application
         let modifier = !self.request.everything && self.request.modifiers.contains(&key.symbol);
         let ignored = self.tap.first_tap(key, modifier, delay);
         let wanted = self.wants(key);
-        let taken = if modifier && !ignored {
-            false
+        let (taken, is_known) = if modifier && !ignored {
+            (false, false)
         } else if key.pressed {
-            wanted && self.hold(key)
+            let taken = wanted && self.hold(key);
+            (taken, taken)
         } else {
-            self.release(key.code)
+            let released = self.release(key.code);
+            (
+                released.is_some(),
+                released.is_some_and(|held| !held.is_foreign),
+            )
         };
         Verdict {
-            notified: wanted || taken || self.request.watch,
+            notified: wanted || is_known || self.request.watch,
             taken,
             ignored,
         }
@@ -95,7 +115,7 @@ impl KeyGrabs {
             || self
                 .held
                 .iter()
-                .any(|held| request.modifiers.contains(&held.symbol))
+                .any(|held| !held.is_foreign && request.modifiers.contains(&held.symbol))
             || request.keystrokes.contains(&(key.symbol, key.state))
     }
 
@@ -108,6 +128,7 @@ impl KeyGrabs {
             code: key.code,
             symbol: key.symbol,
             since: key.time,
+            is_foreign: false,
         });
         true
     }
@@ -116,6 +137,7 @@ impl KeyGrabs {
     pub(super) fn repeats(&self, key: Key) -> bool {
         self.held.iter().any(|held| {
             held.code == key.code
+                && !held.is_foreign
                 && held.symbol != KEYPAD_INSERT
                 && !self.request.modifiers.contains(&held.symbol)
                 && key.time.saturating_sub(held.since) >= REPETITION_DELAY
@@ -123,9 +145,9 @@ impl KeyGrabs {
     }
 
     /// A release goes wherever its press went, even if the symbol changed.
-    fn release(&mut self, code: u16) -> bool {
-        let position = self.held.iter().position(|held| held.code == code);
-        position.map(|index| self.held.swap_remove(index)).is_some()
+    fn release(&mut self, code: u16) -> Option<Held> {
+        let position = self.held.iter().position(|held| held.code == code)?;
+        Some(self.held.swap_remove(position))
     }
 }
 
@@ -196,6 +218,24 @@ mod test_suite {
         assert!(grabs.classify(key(30, 65, false, 30), DELAY).taken);
         let next = grabs.classify(key(30, 97, true, 40), DELAY);
         assert!(next.notified && !next.taken && !next.ignored);
+    }
+
+    // The key that the previous reader held is no key of the next one, which never knew of it.
+    #[test]
+    fn a_new_reader_does_not_inherit_the_keys_that_are_down() {
+        let mut grabs = reader();
+        assert!(grabs.classify(key(110, INSERT, true, 0), DELAY).taken);
+        assert!(grabs.classify(key(31, 115, true, 5), DELAY).taken);
+        assert!(grabs.repeats(key(31, 115, true, 900)));
+        grabs.follow_new_reader();
+        grabs.request.modifiers = vec![INSERT];
+        assert!(!grabs.repeats(key(31, 115, true, 900)));
+        let letter = grabs.classify(key(30, 97, true, 910), DELAY);
+        assert!(!letter.taken && !letter.notified);
+        let release = grabs.classify(key(110, INSERT, false, 920), DELAY);
+        assert!(release.taken);
+        assert!(grabs.classify(key(110, INSERT, true, 2_000), DELAY).taken);
+        assert!(grabs.classify(key(30, 97, true, 2_010), DELAY).taken);
     }
 
     #[test]

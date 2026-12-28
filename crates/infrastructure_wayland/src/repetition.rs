@@ -178,6 +178,8 @@ impl Repeater {
             self.active = None;
         }
         self.modifiers.execute_processing(input_event)?;
+        // with a reader key down it is another command, which may answer only once
+        self.alone &= self.modifiers.current_items() == 0;
         let is_modifier =
             self.symbols_modifiers[..self.amount_modifiers].contains(&input_event.symbol);
         let is_repeatable = self.repeats(input_event.symbol);

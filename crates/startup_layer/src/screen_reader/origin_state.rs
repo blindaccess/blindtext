@@ -41,10 +41,15 @@ impl Causes {
     /// The next cause: never zero and never repeated (zero means "no cause").
     #[must_use]
     pub fn following(&self) -> u32 {
-        self.last_item
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_add(1)
-            .max(1)
+        loop {
+            let cause = self
+                .last_item
+                .fetch_add(1, Ordering::Relaxed)
+                .wrapping_add(1);
+            if cause != 0 {
+                return cause;
+            }
+        }
     }
 
     /// Whether the key that arrives now finds its own answer already open. Each announcement
@@ -200,13 +205,15 @@ impl Origin {
     /// the first one that claims it keeps it.
     pub fn of_source(&mut self, time_ns: u64) -> u32 {
         self.move_forward();
-        let better = self
-            .latest
+        // oldest first, so that of two keys of the same time the later one wins
+        let (newer, older) = self.latest.split_at(self.list_head);
+        let better = older
             .iter()
+            .chain(newer)
             .filter(|r| r.key_button.cause != 0 && !r.claimed_item)
             .filter(|r| r.key_button.arrival_ns <= time_ns)
             .filter(|r| time_ns - r.key_button.arrival_ns <= VALIDITY_SOURCE_NS)
-            .max_by_key(|r| r.key_button.cause)
+            .max_by_key(|r| r.key_button.arrival_ns)
             .map(|r| r.key_button.cause);
         match better {
             Some(cause) => {
@@ -272,6 +279,19 @@ mod test_suite {
         let a = causes.following();
         let b = causes.following();
         assert!(a != 0 && b != 0 && a != b);
+    }
+
+    // The counter goes round without giving two keys one cause, and the last key still wins.
+    #[test]
+    fn causes_stay_apart_when_the_counter_goes_round() {
+        let causes = Causes::new_items();
+        causes.last_item.store(u32::MAX - 1, Ordering::Relaxed);
+        let given = [causes.following(), causes.following(), causes.following()];
+        assert_eq!(given, [u32::MAX, 1, 2]);
+        let mut origin = source_with(&[key(u32::MAX, 10), key(1, 20), key(2, 30)]);
+        assert_eq!(origin.of_source(40), 2);
+        let mut origin = source_with(&[key(u32::MAX, 10), key(1, 10)]);
+        assert_eq!(origin.of_source(40), 1);
     }
 
     #[test]

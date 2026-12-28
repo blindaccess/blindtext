@@ -84,7 +84,9 @@ impl ReaderLoop {
                     _ => return false,
                 }
                 let path = lookup.child_path.as_str();
-                if service.mirror().id_de(bus, path).is_none() {
+                // the question about the paragraph also brings the card of the cell around it
+                let is_known = service.mirror().id_de(bus, path).is_some();
+                if !is_known || !is_public(service.mirror(), &lookup.cell) {
                     let Ok(batch) = service.start_batch_focus(bus, path) else {
                         return false;
                     };
@@ -158,6 +160,14 @@ impl ReaderLoop {
     }
 }
 
+// Tell whether a cell may be read: its role is known and it is not a secret one.
+fn is_public(mirror: &Mirror, cell: &Destination) -> bool {
+    mirror
+        .id_de(cell.bus.as_str(), cell.file_path.as_str())
+        .and_then(|id| mirror.accessible_object(id))
+        .is_some_and(|view| !view.obsolete(option_flags::OBSOLETE_ROLE) && !view.role.is_private())
+}
+
 impl CellTextLookup {
     // Tell whether the page has taken the paragraph out of the cell since it was asked.
     fn has_moved(&self, mirror: &Mirror, child: &ViewObject<'_>) -> bool {
@@ -173,7 +183,8 @@ impl CellTextLookup {
             && !view.defunct()
             && object_current(view.states)
             && !view.obsolete(option_flags::OBSOLETE_ROLE)
-            && !self.has_moved(mirror, &view))
+            && !self.has_moved(mirror, &view)
+            && is_public(mirror, &self.cell))
         .then_some(child)
     }
 }
@@ -201,6 +212,8 @@ mod tests {
             let mut cell = mirror.edit(SENDER, path).unwrap();
             cell.index_card("", "", 0, Some((SENDER, "/table")));
             cell.role(Role::SpreadsheetCell.input_value());
+            cell.states(StateSet::default());
+            cell.interfaces(Interfaces::default());
         }
         let mut lookup = CellTextLookup {
             cell: Destination::new_item(),
@@ -240,6 +253,19 @@ mod tests {
         for role in [Role::Paragraph, Role::FieldOfPassword, Role::Unknown] {
             let was_read = is_read(&mut mirror, &lookup, role, (SENDER, "/cell"));
             assert_eq!(was_read, role == Role::Paragraph);
+        }
+    }
+
+    // The cell itself may become a password while the line of its paragraph is asked.
+    #[test]
+    fn a_cell_that_becomes_secret_is_not_read() {
+        let (mut mirror, lookup) = cells();
+        let cell = (SENDER, "/cell");
+        assert!(is_read(&mut mirror, &lookup, Role::Paragraph, cell));
+        for role in [Role::FieldOfPassword, Role::Unknown] {
+            let mut edited = mirror.edit(SENDER, "/cell").unwrap();
+            edited.role(role.input_value());
+            assert!(lookup.paragraph(&mirror).is_none(), "{role:?}");
         }
     }
 

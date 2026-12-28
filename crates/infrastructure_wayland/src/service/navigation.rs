@@ -88,10 +88,14 @@ fn web_shortcuts() -> impl Iterator<Item = &'static ShortcutReader> {
         .filter(|shortcut| shortcut.operation_mode == OperatingMode::Navigation)
 }
 
-// Tell whether a key pressed alone moves the web cursor.
-pub(super) fn moves_web_cursor(symbol: u32) -> bool {
-    web_shortcuts()
-        .any(|shortcut| shortcut.symbol == symbol && shortcut.reader_command.accepts_repetition())
+// Tell whether a key pressed alone moves the web cursor. With Control or Shift the compositor gives
+// it to the application, which repeats it by itself.
+pub(super) fn moves_web_cursor(symbol: u32, state: u32) -> bool {
+    let state = state & !idle_locks(symbol);
+    web_shortcuts().any(|shortcut| {
+        (shortcut.symbol, shortcut.state_xkb) == (symbol, state)
+            && shortcut.reader_command.accepts_repetition()
+    })
 }
 
 // Compare two symbols of the same key: Shift and Caps Lock change the case of a letter.
@@ -437,7 +441,9 @@ mod test_suite {
         assert!(!grabs.already_answered(letter, &capture));
         grabs.in_force.mode = OperatingMode::Navigation;
         assert!(grabs.already_answered(letter, &capture));
-        assert!(moves_web_cursor(0xFF54) && !moves_web_cursor(u32::from(b'o')));
+        assert!(moves_web_cursor(0xFF54, 0) && !moves_web_cursor(u32::from(b'o'), 0));
+        // the locks change nothing, and the application repeats what it receives with Control
+        assert!(moves_web_cursor(0xFF53, NUM_LOCK) && !moves_web_cursor(0xFF53, 0x4));
     }
 
     // With keypad Insert still down the whole keyboard is taken, so nothing can pass yet.

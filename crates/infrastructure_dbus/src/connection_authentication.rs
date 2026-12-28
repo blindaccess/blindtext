@@ -256,39 +256,27 @@ mod test_suite {
     use std::error::Error;
     use std::io::{self, Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use tempfile::TempDir;
+
     use crate::connection::ConnectionUnix;
+    use crate::direction_value::unix_path_address;
     use crate::masthead::LONG_HEADER_FIXED;
     use crate::reception::{Reception, StateReception};
 
     use super::{ErrorAuthenticationConnection, authenticate_connection};
 
-    static COUNTER_PATHS: AtomicU64 = AtomicU64::new(0);
     const GREETING: &[u8] = b"\0AUTH EXTERNAL 31303030\r\n";
 
-    fn create_server() -> io::Result<(UnixListener, PathBuf, String)> {
-        let file_path = std::env::temp_dir().join(format!(
-            "blindtext-autenticacion-{}-{}.sock",
-            std::process::id(),
-            COUNTER_PATHS.fetch_add(1, Ordering::Relaxed)
-        ));
+    // The folder goes away with the test, also when it fails.
+    fn create_server() -> io::Result<(UnixListener, TempDir, String)> {
+        let folder = tempfile::tempdir()?;
+        let file_path = folder.path().join("authentication.sock");
         let server = UnixListener::bind(&file_path)?;
-        let path_text = file_path
-            .to_str()
-            .ok_or_else(|| io::Error::other("la ruta temporal no es utf-8"))?;
-        let direction_value = format!("unix:path={path_text}");
-        Ok((server, file_path, direction_value))
-    }
-
-    fn direction_with_guid(file_path: &std::path::Path, guid: &str) -> io::Result<String> {
-        let path_text = file_path
-            .to_str()
-            .ok_or_else(|| io::Error::other("la ruta temporal no es utf-8"))?;
-        Ok(format!("unix:path={path_text},guid={guid}"))
+        let direction_value = unix_path_address(&file_path);
+        Ok((server, folder, direction_value))
     }
 
     fn establish_connection(direction_value: &str) -> Result<ConnectionUnix, Box<dyn Error>> {
@@ -342,7 +330,7 @@ mod test_suite {
     #[test]
     fn authenticates_fragmented_replies_and_delivers_trailing_bytes() -> Result<(), Box<dyn Error>>
     {
-        let (server, file_path, direction_value) = create_server()?;
+        let (server, _folder, direction_value) = create_server()?;
         let mut connection = establish_connection(&direction_value)?;
         let worker = thread::spawn(move || -> io::Result<()> {
             let (mut stream, _) = server.accept()?;
@@ -403,13 +391,12 @@ mod test_suite {
         worker
             .join()
             .map_err(|_| io::Error::other("falló el servidor de prueba"))??;
-        std::fs::remove_file(file_path)?;
         Ok(())
     }
 
     #[test]
     fn negotiates_descriptors_with_fragmented_responses() -> Result<(), Box<dyn Error>> {
-        let (server, file_path, direction_value) = create_server()?;
+        let (server, _folder, direction_value) = create_server()?;
         let mut connection = establish_connection(&direction_value)?;
         let worker = thread::spawn(move || -> io::Result<()> {
             let (mut stream, _) = server.accept()?;
@@ -448,13 +435,12 @@ mod test_suite {
         worker
             .join()
             .map_err(|_| io::Error::other("falló el servidor de prueba"))??;
-        std::fs::remove_file(file_path)?;
         Ok(())
     }
 
     #[test]
     fn reports_connection_close_before_reply() -> Result<(), Box<dyn Error>> {
-        let (server, file_path, direction_value) = create_server()?;
+        let (server, _folder, direction_value) = create_server()?;
         let mut connection = establish_connection(&direction_value)?;
         let worker = thread::spawn(move || -> io::Result<()> {
             let (mut stream, _) = server.accept()?;
@@ -479,13 +465,12 @@ mod test_suite {
         worker
             .join()
             .map_err(|_| io::Error::other("falló el servidor de prueba"))??;
-        std::fs::remove_file(file_path)?;
         Ok(())
     }
 
     #[test]
     fn silent_server_does_not_extend_deadline() -> Result<(), Box<dyn Error>> {
-        let (server, file_path, direction_value) = create_server()?;
+        let (server, _folder, direction_value) = create_server()?;
         let mut connection = establish_connection(&direction_value)?;
         let worker = thread::spawn(move || -> io::Result<()> {
             let (mut stream, _) = server.accept()?;
@@ -496,13 +481,18 @@ mod test_suite {
         let mut storage = [0; 64];
         let mut receiver = Reception::new_instance(&mut storage);
 
+        let started = Instant::now();
+
         let outcome = authenticate_connection(
             &mut connection,
             1000,
             false,
             &mut receiver,
-            Instant::now() + Duration::from_millis(10),
+            started + Duration::from_millis(10),
         );
+
+        // room for a busy machine, and far from a wait of a second
+        assert!(started.elapsed() < Duration::from_millis(500));
 
         assert!(matches!(
             outcome,
@@ -512,14 +502,13 @@ mod test_suite {
         worker
             .join()
             .map_err(|_| io::Error::other("falló el servidor de prueba"))??;
-        std::fs::remove_file(file_path)?;
         Ok(())
     }
 
     #[test]
     fn rejects_guid_mismatching_address() -> Result<(), Box<dyn Error>> {
-        let (server, file_path, _) = create_server()?;
-        let direction_value = direction_with_guid(&file_path, "00112233445566778899aabbccddeeff")?;
+        let (server, _folder, address) = create_server()?;
+        let direction_value = format!("{address},guid=00112233445566778899aabbccddeeff");
         let mut connection = establish_connection(&direction_value)?;
         let worker = thread::spawn(move || -> io::Result<bool> {
             let (mut stream, _) = server.accept()?;
@@ -553,7 +542,6 @@ mod test_suite {
                 .join()
                 .map_err(|_| io::Error::other("falló el servidor de prueba"))??
         );
-        std::fs::remove_file(file_path)?;
         Ok(())
     }
 }

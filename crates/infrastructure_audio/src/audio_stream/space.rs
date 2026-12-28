@@ -125,6 +125,12 @@ impl<const N: usize> ProcessorAudio<N> {
         self.process_and(output_result, Thread::unpark)
     }
 
+    /// The generation that the last call served.
+    #[must_use]
+    pub const fn generation(&self) -> Option<concurrency::MarkGeneration> {
+        self.observed
+    }
+
     /// the same, with what to do to the waiting thread.
     fn process_and(
         &mut self,

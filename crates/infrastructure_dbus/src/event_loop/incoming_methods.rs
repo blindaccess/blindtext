@@ -4,11 +4,15 @@ use std::collections::VecDeque;
 
 use super::{ConfigurationLoop, ErrorLoop, LoopDbus, ThreadLoop};
 use crate::{
-    ClientLoop, ConnectionUnix, ErrorCable, Flags, InputConnection, MessageText, TypeMessage,
+    ClientLoop, ConnectionUnix, DataFields, ErrorCable, Flags, InputConnection, MessageText,
+    OrderBytes, StringValue, TypeMessage, WriterMessage,
 };
 
 /// Calls that wait for room in the output, when somebody sends many at once.
 const MAXIMUM_HELD: usize = 64;
+/// Calls that are only refused when there is room. Nobody sends so many without reading.
+const MAXIMUM_REFUSED: usize = 4096;
+const TOO_MANY: &str = "org.freedesktop.DBus.Error.LimitsExceeded";
 
 // A service encodes replies and publishes accepted work after each one leaves the queue.
 pub trait MethodResponder: Send {
@@ -32,7 +36,53 @@ pub trait MethodResponder: Send {
 pub(super) struct IncomingMethods {
     responder: Box<dyn MethodResponder>,
     serial: u32,
-    held: VecDeque<Box<[u8]>>,
+    held: VecDeque<HeldCall>,
+}
+
+/// A call that waits for room in the output.
+enum HeldCall {
+    Whole(Box<[u8]>),
+    /// Too many waited already, so its sender only gets a refusal.
+    Refused {
+        serial: u32,
+        sender: Box<str>,
+    },
+}
+
+impl HeldCall {
+    // What is kept of a call, by how many wait. One that wants no answer needs no refusal.
+    fn of(message: &MessageText<'_>, waiting: usize) -> Option<Self> {
+        if waiting < MAXIMUM_HELD {
+            return Some(Self::Whole(message.bytes().into()));
+        }
+        let header = message.masthead();
+        let wants_answer = !header.fixed.option_flags.includes(Flags::WITHOUT_RESPONSE);
+        if waiting >= MAXIMUM_REFUSED || !wants_answer {
+            return None;
+        }
+        Some(Self::Refused {
+            serial: header.fixed.serial,
+            sender: header.data_fields.sender?.spoken_text().ok()?.into(),
+        })
+    }
+}
+
+// Tell the sender of a call that too many waited.
+fn write_refusal(
+    output: &mut [u8],
+    serial: u32,
+    (call, sender): (u32, &str),
+) -> Result<usize, ErrorCable> {
+    let fields = DataFields {
+        destination: Some(StringValue::of_text(sender)),
+        serial_response: Some(call),
+        name_error: Some(StringValue::of_text(TOO_MANY)),
+        ..DataFields::default()
+    };
+    let (kind, flags) = (TypeMessage::Error, Flags::default());
+    WriterMessage::new_item(output, OrderBytes::Small, kind, flags, serial, &fields)?
+        .complete()
+        .map(<[u8]>::len)
 }
 
 impl IncomingMethods {
@@ -80,20 +130,23 @@ impl LoopDbus {
         let waits = |methods: &IncomingMethods| !methods.held.is_empty();
         if (self.methods.as_ref().is_some_and(waits) || !self.answer(message))
             && let Some(methods) = &mut self.methods
-            && methods.held.len() < MAXIMUM_HELD
         {
-            methods.held.push_back(message.bytes().into());
+            let held = HeldCall::of(message, methods.held.len());
+            methods.held.extend(held);
         }
     }
 
     // Answer the calls that waited for room, in their order.
     pub(super) fn answer_held(&mut self) {
         while let Some(call) = self.methods.as_mut().and_then(|it| it.held.pop_front()) {
-            let Ok(message) = MessageText::decode_message(&call) else {
-                continue;
+            let is_answered = match &call {
+                HeldCall::Whole(bytes) => {
+                    MessageText::decode_message(bytes).map_or(true, |message| self.answer(&message))
+                }
+                HeldCall::Refused { serial, sender } => self.refuse(*serial, sender),
             };
             // one that does not fit in the empty output never will
-            if !self.answer(&message)
+            if !is_answered
                 && self.ready_state > 0
                 && let Some(methods) = &mut self.methods
             {
@@ -101,6 +154,21 @@ impl LoopDbus {
                 return;
             }
         }
+    }
+
+    // Refuse a call that found too many before it. Tells whether there was room.
+    fn refuse(&mut self, call: u32, sender: &str) -> bool {
+        let Some(methods) = &mut self.methods else {
+            return true;
+        };
+        let output = self.output_result.get_mut(self.ready_state..);
+        let written = write_refusal(output.unwrap_or_default(), methods.serial, (call, sender));
+        if let Ok(length) = written {
+            self.ready_state = self.ready_state.saturating_add(length);
+            self.outgoing.push(None, length);
+            methods.serial = methods.serial.wrapping_add(1).max(1 << 31);
+        }
+        !matches!(written, Err(ErrorCable::BufferInsufficient { .. }))
     }
 
     // Append a complete reply without publishing a partial message. Tells whether there was room.

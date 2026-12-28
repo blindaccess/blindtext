@@ -255,6 +255,26 @@ mod linux {
         format!("{}.{}", nanos / 1_000, nanos % 1_000 / 100)
     }
 
+    // One series in words, with the number of times that it measured.
+    fn report(storm: &str, delays: &[u64], signals: u64, elapsed: Duration) -> String {
+        let (p50, p99) = percentiles(delays.to_vec());
+        format!(
+            "reply storm={storm} samples={} p50={} µs p99={} µs signals={signals} per_second={}",
+            delays.len(),
+            micros(p50),
+            micros(p99),
+            u128::from(signals) * 1_000 / elapsed.as_millis().max(1)
+        )
+    }
+
+    // A late burst adds samples to the series.
+    #[test]
+    fn the_report_counts_the_samples_that_were_measured() {
+        let delays = vec![1_000; SMOKE_SAMPLES + 5];
+        let line = report("flood", &delays, STORM_LEAST, Duration::from_secs(1));
+        assert!(line.contains(" samples=25 "), "{line}");
+    }
+
     // Compares the reply delay on a quiet socket and under paced and unpaced storms.
     #[test]
     fn storm_does_not_delay_the_reply() {
@@ -268,15 +288,8 @@ mod linux {
                     rate.to_string()
                 }
             });
+            eprintln!("{}", report(&storm, &delays, signals, elapsed));
             let (p50, p99) = percentiles(delays);
-            eprintln!(
-                "reply storm={storm} samples={} p50={} µs p99={} µs signals={signals} \
-                 per_second={}",
-                samples(),
-                micros(p50),
-                micros(p99),
-                u128::from(signals) * 1_000 / elapsed.as_millis().max(1)
-            );
             assert_eq!(signals >= STORM_LEAST, storm_rate.is_some());
             // a few replies on a machine that is doing the whole gate say nothing about the delay
             let quiet = *quiet.get_or_insert((p50, p99));

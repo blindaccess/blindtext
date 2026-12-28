@@ -29,27 +29,22 @@ mod linux {
     };
 
     type Outcome<T> = Result<T, Box<dyn Error>>;
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
     const TIMEOUT: Duration = Duration::from_secs(5);
     const STALLED: Duration = Duration::from_secs(20);
     const MESSAGES: u32 = 3000;
 
     /// One production end and the other, a test end.
     fn couple() -> Outcome<(ConnectionUnix, UnixStream)> {
-        let file_path = std::env::temp_dir().join(format!(
-            "blindtext-lazo-{}-{}.sock",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
+        let folder = tempfile::tempdir()?;
+        let file_path = folder.path().join("loop.sock");
         let server = UnixListener::bind(&file_path)?;
-        let direction_value = format!("unix:path={}", file_path.display());
+        let direction_value = super::common::address::unix_path_address(&file_path);
         let mut connection = ConnectionUnix::establish_connection(
             &direction_value,
             Instant::now() + Duration::from_secs(2),
         )?;
         let (peer, _) = server.accept()?;
         assert!(connection.confirm_connection()?);
-        std::fs::remove_file(&file_path)?;
         // a side that stops does not hold the other one, nor the end of the test
         peer.set_read_timeout(Some(STALLED))?;
         peer.set_write_timeout(Some(STALLED))?;
@@ -572,11 +567,19 @@ mod linux {
     /// The serial of the call that the loop wrote to the socket of the other end.
     fn serial_of_the_call(peer: &mut UnixStream) -> Outcome<u32> {
         peer.set_read_timeout(Some(TIMEOUT))?;
-        let mut bytes = [0_u8; 512];
-        let read_values = peer.read(&mut bytes)?;
-        let call =
-            MessageText::decode_message(bytes.get(..read_values).ok_or("lectura fuera de rango")?)?;
-        Ok(call.masthead().fixed.serial)
+        super::common::read_call_serial(peer, Instant::now() + TIMEOUT)
+    }
+
+    // A call that arrives in two parts is the same call.
+    #[test]
+    fn a_call_split_in_two_reads_gives_its_serial() -> Outcome<()> {
+        let mut buffer_data = [0_u8; 256];
+        let call = accessible_object()?.ping(&mut buffer_data, OrderBytes::Small, 7)?;
+        let (first, rest) = call.split_at(10);
+        let mut parts = first.chain(rest);
+        let serial = super::common::read_call_serial(&mut parts, Instant::now() + TIMEOUT)?;
+        assert_eq!(serial, 7);
+        Ok(())
     }
 
     /// A small `Evento` signal, to check that signals still arrive.

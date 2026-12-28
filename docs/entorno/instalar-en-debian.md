@@ -161,6 +161,14 @@ sección siguiente. El permiso vale desde el próximo arranque: por eso al final
 desinstalador lo quita. Probado el 2026-12-26 en una Lenovo con Mint 27 y en una sesión de Cinnamon 6.4
 de Debian 13 (check-cinnamon.py).
 
+## Xfce
+
+- El instalador agrega al usuario al grupo `blindtext`, como en Cinnamon, y pide reiniciar.
+- El lector arranca con `~/.config/autostart/blindtext-session.desktop`, porque Xfce no tiene un interruptor
+  de lector de pantalla. La misma entrada sirve en un Plasma que se instale después.
+- Thunar no publica los archivos en las vistas de íconos y compacta. El instalador lo deja en la vista de
+  detalles, y el desinstalador le devuelve la que tenía.
+
 ## Teclado en Sway, Hyprland y Xfce
 
 GNOME y KDE Plasma le dan las teclas al lector sin configurar nada. Sway,

@@ -395,37 +395,31 @@ mod test_suite {
     use std::io::{Read, Write};
     use std::os::fd::{AsFd, OwnedFd};
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
 
     use ffi_linux::send_with_descriptors;
 
     use super::{ErrorInput, InputConnection, Reading};
     use crate::connection::ConnectionUnix;
+    use crate::direction_value::unix_path_address;
     use crate::masthead::{DataFields, Flags, TypeMessage};
     use crate::order::OrderBytes;
     use crate::outgoing_message::WriterMessage;
     use crate::reception::Reception;
     use crate::signature::MethodSignature;
 
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
     /// One production end and the other end, for testing.
     fn couple() -> Result<(ConnectionUnix, UnixStream), Box<dyn Error>> {
-        let file_path = std::env::temp_dir().join(format!(
-            "blindtext-entrada-{}-{}.sock",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
+        let folder = tempfile::tempdir()?;
+        let file_path = folder.path().join("input.sock");
         let server = UnixListener::bind(&file_path)?;
-        let direction_value = format!("unix:path={}", file_path.display());
+        let direction_value = unix_path_address(&file_path);
         let mut connection = ConnectionUnix::establish_connection(
             &direction_value,
             Instant::now() + Duration::from_secs(1),
         )?;
         let (peer, _) = server.accept()?;
         assert!(connection.confirm_connection()?);
-        std::fs::remove_file(file_path)?;
         Ok((connection, peer))
     }
 
@@ -701,8 +695,8 @@ mod test_suite {
         }
         drop((writer_one, writer_two));
         let (mut one, mut two) = (String::new(), String::new());
-        reader_one.read_to_string(&mut one)?;
-        reader_two.read_to_string(&mut two)?;
+        read_whole(&mut reader_one, &mut one)?;
+        read_whole(&mut reader_two, &mut two)?;
         assert_eq!((one.as_str(), two.as_str()), ("uno", "dos"));
         Ok(())
     }

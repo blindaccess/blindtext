@@ -6,7 +6,7 @@ ANN001 | docs/pruebas/deletreo/comprobar_traza.py | 8 | from before this check
 ANN001 | docs/pruebas/deletreo/soporte_gdb.py | 3 | from before this check
 ANN001 | docs/pruebas/xkb/contrastar-wayland.py | 24 | from before this check
 ANN001 | project_data/debian/daniela/install-voice-files.py | 8 | from before this check
-ANN001 | project_data/debian/vscode-accessibility.py | 38 | from before this check
+ANN001 | project_data/debian/vscode-accessibility.py | 37 | from before this check
 ANN001 | scripts/acceptance/active-descendant/probe-active-descendant.py | 1 | from before this check
 ANN001 | scripts/acceptance/alerts/probe.py | 2 | from before this check
 ANN001 | scripts/acceptance/completion/listen-events.py | 10 | from before this check

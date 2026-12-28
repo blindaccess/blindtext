@@ -471,6 +471,11 @@ class JudgeTests(unittest.TestCase):
         said = [(step, [text]) for step, text in steps.items()]
         said.insert(-1, ("where", ["Documento, párrafo", wrapped]))
         self.passes("writer-paragraphs", *said)
+        # the reader that never left the first paragraph does not read it again
+        kept = [("start", ["ventana", "El primer día."]), ("take-focus", []), *said[1:]]
+        self.passes("writer-paragraphs", *kept)
+        left = [("start", ["El primer día.", "panel raíz"]), ("take-focus", []), *said[1:]]
+        self.fails("writer-paragraphs", *left)
         longer = (("down-long", LONG_LINE), ("down-wrapped", LONG_LINE), ("letter", "texto"))
         for step, wrong in longer:
             with self.subTest(step=step):

@@ -157,7 +157,7 @@ impl<'a> OwnMonitor<'a> {
         match source {
             Source::Bus => {
                 self.bus.flush()?;
-                return self.bus.attend(&mut self.grabs.request);
+                return self.bus.attend(&mut self.grabs);
             }
             Source::Seat => self.display.attend()?,
             Source::Layout => self.display.attend_layout(),

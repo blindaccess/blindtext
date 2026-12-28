@@ -12,6 +12,7 @@ use std::time::Instant;
 use application_layer::RecordLatency;
 
 use super::registration::RecordInRing;
+use concurrency::MarkGeneration;
 use ffi_pipewire::ProcessAudio;
 use infrastructure_audio::ProcessorAudio;
 
@@ -28,17 +29,26 @@ pub struct CutoffFrame {
     pub notice: Arc<NoticeCutoff>,
     pub output_writer: RecordInRing,
     pub base: Instant,
+    /// When the generation changed last, while nobody knows which cut did it.
+    pub changed_ns: Option<u64>,
 }
 
 impl CutoffFrame {
-    /// Marks the cut that was announced before this call, which has changed the generation. Does
-    /// not reserve.
-    fn stamp(&mut self, announced: Option<u32>) {
-        let Some(cause) = announced.or_else(|| self.notice.announced()) else {
+    /// Marks the cut whose generation this call has reached. Its notice may come a little after the
+    /// change. Does not reserve.
+    fn follow(&mut self, has_changed: bool, generation: Option<MarkGeneration>) {
+        if has_changed {
+            let nanos = u64::try_from(self.base.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            self.changed_ns = Some(nanos);
+        }
+        let (Some(nanos), Some(generation)) = (self.changed_ns, generation) else {
+            return;
+        };
+        let Some(cause) = self.notice.reached_by(generation) else {
             return;
         };
         self.notice.settle(cause);
-        let nanos = u64::try_from(self.base.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.changed_ns = None;
         self.output_writer
             .stamp(StageCutoff::FirstFrameAfterCutoff.number(), cause, nanos);
     }
@@ -116,17 +126,14 @@ impl ProcessAudio for ReceiverAudio {
         let expected_items = frame_state.expected_items();
         let expected_echo = frame_state.expected_echo();
         let expected_text = frame_state.expected_text();
-        let announced = cutoff.as_ref().and_then(|cutoff| cutoff.notice.announced());
         let summary = processor.process_and_notify(&mut mono[..pictures]);
         let copied_value = Copied {
             samples: summary.copied_items,
             first_no_null: summary.first_no_null,
         };
         frame_state.copied_value(expected_items, expected_echo, expected_text, copied_value);
-        if summary.generation_changed
-            && let Some(cutoff) = cutoff.as_mut()
-        {
-            cutoff.stamp(announced);
+        if let Some(cutoff) = cutoff.as_mut() {
+            cutoff.follow(summary.generation_changed, processor.generation());
         }
         counters.note(pictures, summary, *previous_with_data);
         *previous_with_data = summary.copied_items > 0;

@@ -51,16 +51,20 @@ pub(super) fn burst_end(last_arrival: Option<Instant>) -> Option<Instant> {
 impl PendingRegion {
     // Tell whether the phrase of the change is still unknown.
     fn resolving(&self) -> bool {
-        self.busy() && self.ready.is_none()
+        self.busy() && (self.ready.is_none() || self.is_held())
     }
 
     // The object whose words are ready to be said.
     fn said_part(&self) -> Option<ObjectId> {
-        self.ready.as_ref().map(|(region, _)| region.part)
+        let ready = self.ready.as_ref().filter(|_| !self.is_held());
+        ready.map(|(region, _)| region.part)
     }
 
-    // The object whose words are being asked.
+    // The object whose words are being asked, or cannot be said yet.
     fn asked_part(&self) -> Option<ObjectId> {
+        if let Some((region, _)) = self.ready.as_ref().filter(|_| self.is_held()) {
+            return Some(region.part);
+        }
         let event = self.event.as_ref().filter(|_| self.ready.is_none())?;
         Some(event.child.unwrap_or(event.source))
     }
@@ -77,11 +81,13 @@ impl PendingRegion {
         if self.ready.is_none() {
             self.ready = self.advance(service, now).map(|region| (region, now));
         }
+        self.confirm_public(service, now);
     }
 
     // Tell until when the phrase may wait for its turn.
     pub(super) fn last_wait(&self) -> Option<Instant> {
-        self.ready.as_ref().map(|(_, since)| *since + LONGEST_HOLD)
+        let ready = self.ready.as_ref().filter(|_| !self.is_held());
+        ready.map(|(_, since)| *since + LONGEST_HOLD)
     }
 }
 
@@ -172,7 +178,7 @@ pub(super) fn take_ready(
     let outer = pending.iter().position(|slot| around(slot.said_part()));
     let first = pending
         .iter()
-        .position(|slot| slot.order == order && slot.ready.is_some());
+        .position(|slot| slot.order == order && slot.said_part().is_some());
     let slot = pending.get_mut(outer.or(first)?)?;
     slot.ready.take().map(|(region, _)| region)
 }
