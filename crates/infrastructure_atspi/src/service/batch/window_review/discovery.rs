@@ -4,17 +4,17 @@ use std::collections::{HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use domain::{ObjectId, TextFixed, object_current};
+use accessible_mirror::{
+    Mirror, navigation_target::web_document, option_flags, page_order::is_inside,
+};
+use domain::{ObjectId, ReferenceObject, TextFixed, object_current};
 
 mod indexed;
 use super::super::individual_query::{EndIndividual, RequestIndividual};
 use super::super::object_child::{children_method, copy_children};
-use super::super::{BatchFocus, CAPACITY_REFERENCE, StateBatchFocus};
-use super::targets::inside_review_document;
-use crate::input_event::ReferenceObject;
-use crate::mirror::{Mirror, table::option_flags};
-use crate::navigation_target::web_document;
+use super::super::{BatchFocus, CAPACITY_REFERENCE};
 use crate::service::ServiceMirror;
+use application_layer::queries::{CardQueries, StateBatchFocus};
 
 const MAXIMUM_DOCUMENT_NODES: usize = 64;
 const MAXIMUM_FRAME_NODES: usize = 128;
@@ -376,7 +376,7 @@ fn can_visit(
             && mirror.can_query_children(id)
             && match scope {
                 DiscoveryScope::Document => web_document(mirror, id) == Some(root),
-                DiscoveryScope::DocumentWithFrames => inside_review_document(mirror, id, root),
+                DiscoveryScope::DocumentWithFrames => is_inside(mirror, id, root),
             },
     )
 }

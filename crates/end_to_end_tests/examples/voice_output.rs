@@ -52,6 +52,8 @@ mod linux {
         destructor_other_thread: AtomicBool,
         measurement: ResultMeasurement,
         hold: ConsumerHold,
+        /// What had been copied when the hold was confirmed.
+        copied_paused: AtomicU64,
     }
 
     struct StateReading<'a> {
@@ -436,6 +438,14 @@ mod linux {
         })
     }
 
+    // Old audio copied when the consumption resumes is not excused by dropping the rest.
+    fn check_nothing_copied(counters: &Counters, copied: u64) -> Result<(), std::io::Error> {
+        if copied != counters.copied_paused.load(Ordering::Acquire) {
+            return Err(std::io::Error::other("audio.pcm_viejo_copiado_tras_corte"));
+        }
+        Ok(())
+    }
+
     fn prime_speech_old(
         engine: &mut Espeak,
         producer: &mut ProducerAudio<64>,
@@ -505,6 +515,8 @@ mod linux {
             return Ok(true);
         }
         hold_consumer(&counters.hold, audio_stream, upper_bound)?;
+        let copied = counters.copied_items.load(Ordering::Acquire);
+        counters.copied_paused.store(copied, Ordering::Release);
         *holding = true;
         Ok(false)
     }
@@ -567,6 +579,7 @@ mod linux {
             if callbacks > callbacks_to_the_cutoff && dropped_items > 0 {
                 let current_item = (copied_items, dropped_items, no_zero);
                 if callbacks > callback_previous && previous == Some(current_item) {
+                    check_nothing_copied(counters, copied_items)?;
                     return Ok(current_item);
                 }
                 previous = Some(current_item);
@@ -875,6 +888,14 @@ mod linux {
                 )),
                 Err(ErrorEngineSpeech::Disconnected)
             ));
+        }
+
+        #[test]
+        fn old_audio_copied_when_consumption_resumes_is_rejected() {
+            let counters = Counters::default();
+            counters.copied_paused.store(128, Ordering::Release);
+            assert!(check_nothing_copied(&counters, 192).is_err());
+            assert!(check_nothing_copied(&counters, 128).is_ok());
         }
 
         struct OutputFalse {

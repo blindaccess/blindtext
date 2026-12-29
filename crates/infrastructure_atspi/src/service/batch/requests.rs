@@ -6,10 +6,10 @@
 
 use std::fmt::Write as _;
 
+use accessible_mirror::PlanQuery;
 use domain::TextFixed;
 
 use crate::batch::{ArgumentsBatch, ModeToken, QUERIES_OF_PLAN, Query, queries_of_plan};
-use crate::mirror::PlanQuery;
 use crate::session::{RequestBatch, SessionBus};
 
 use super::super::connections::{DirectConnection, DirectConnectionId};

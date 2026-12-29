@@ -49,6 +49,26 @@ pub fn request_portion_of_thread(time_slice: Duration) -> Result<(), Errno> {
 /// # Errors
 /// The same errors as [`request_portion_of_thread`], or `ESRCH` when the thread ended.
 pub fn request_portion_of(thread: u32, time_slice: Duration) -> Result<(), Errno> {
+    request_through(thread, time_slice, read_attributes, write_attributes)
+}
+
+// Reads the attributes of the thread and writes them back with only the slice changed.
+fn request_through(
+    thread: u32,
+    time_slice: Duration,
+    read: impl FnOnce(u32) -> Result<AttributesScheduling, Errno>,
+    write: impl FnOnce(u32, &AttributesScheduling) -> Result<(), Errno>,
+) -> Result<(), Errno> {
+    let mut attributes = read(thread)?;
+    attributes.size = SIZE;
+    // Only a privileged process may clear reset-on-fork once a service set it.
+    attributes.sched_flags &= RESET_ON_FORK;
+    attributes.sched_runtime = u64::try_from(time_slice.as_nanos()).unwrap_or(u64::MAX);
+    write(thread, &attributes)
+}
+
+// The scheduling attributes that the kernel has for the thread.
+fn read_attributes(thread: u32) -> Result<AttributesScheduling, Errno> {
     let mut attributes = AttributesScheduling {
         size: SIZE,
         ..AttributesScheduling::default()
@@ -66,24 +86,32 @@ pub fn request_portion_of(thread: u32, time_slice: Duration) -> Result<(), Errno
         )
     };
     if fetched_value < 0 {
-        return Err(Errno::from_raw_os_error(
-            std::io::Error::last_os_error().raw_os_error().unwrap_or(0),
-        ));
+        return Err(last_error());
     }
-    attributes.size = SIZE;
-    // Only a privileged process may clear reset-on-fork once a service set it.
-    attributes.sched_flags &= RESET_ON_FORK;
-    attributes.sched_runtime = u64::try_from(time_slice.as_nanos()).unwrap_or(u64::MAX);
-    // SAFETY: attributes is a valid sched_attr of SIZE bytes, read from the kernel with size set;
-    // the kernel only reads it. The zero identifier is the calling thread.
-    let written =
-        unsafe { libc::syscall(libc::SYS_sched_setattr, thread, &raw const attributes, 0) };
+    Ok(attributes)
+}
+
+// Hands the attributes of the thread back to the kernel.
+fn write_attributes(thread: u32, attributes: &AttributesScheduling) -> Result<(), Errno> {
+    // SAFETY: attributes is a valid sched_attr of SIZE bytes with size set; the kernel only reads
+    // it. The zero identifier is the calling thread.
+    let written = unsafe {
+        libc::syscall(
+            libc::SYS_sched_setattr,
+            thread,
+            std::ptr::from_ref(attributes),
+            0,
+        )
+    };
     if written < 0 {
-        return Err(Errno::from_raw_os_error(
-            std::io::Error::last_os_error().raw_os_error().unwrap_or(0),
-        ));
+        return Err(last_error());
     }
     Ok(())
+}
+
+// The error of the system call that has just failed.
+fn last_error() -> Errno {
+    Errno::from_raw_os_error(std::io::Error::last_os_error().raw_os_error().unwrap_or(0))
 }
 
 #[cfg(test)]
@@ -104,5 +132,30 @@ mod test_suite {
             .join()
             .unwrap();
         assert!(matches!(outcome, Ok(()) | Err(Errno::INVAL)), "{outcome:?}");
+    }
+
+    #[test]
+    fn the_chosen_thread_gets_the_slice_and_keeps_its_policy() {
+        let found = |_| {
+            Ok(AttributesScheduling {
+                sched_policy: 3,
+                sched_nice: -5,
+                sched_priority: 7,
+                sched_flags: RESET_ON_FORK | 2,
+                sched_runtime: 3_000_000,
+                ..AttributesScheduling::default()
+            })
+        };
+        let mut writes = Vec::new();
+        let outcome = request_through(41, Duration::from_micros(200), found, |thread, sent| {
+            writes.push((
+                thread,
+                (sent.size, sent.sched_runtime, sent.sched_flags),
+                (sent.sched_policy, sent.sched_nice, sent.sched_priority),
+            ));
+            Ok(())
+        });
+        assert_eq!(outcome, Ok(()));
+        assert_eq!(writes, [(41, (SIZE, 200_000, RESET_ON_FORK), (3, -5, 7))]);
     }
 }

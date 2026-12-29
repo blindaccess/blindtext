@@ -10,13 +10,6 @@ impl<'a> BoundedText<'a> {
     pub(crate) fn new(space: &'a mut [u8]) -> Self {
         Self { space, used: 0 }
     }
-
-    pub(crate) fn add_to_end(&mut self, data_record: impl fmt::Display) -> fmt::Result {
-        if self.used > 0 {
-            self.write_char(' ')?;
-        }
-        write!(self, "{data_record}")
-    }
 }
 
 impl Write for BoundedText<'_> {

@@ -52,6 +52,8 @@ installed_files="${XDG_STATE_HOME:-$HOME/.local/state}/blindtext/service-files"
 # Tell whether the record is of both files, and the ones that are there are as it says. A removal that did not
 # end may have left only one. A sum that cannot be read is not one.
 are_ours() {
+  # a pipe would hold whoever reads it
+  [ -f "$installed_files" ] || return 1
   recorded=$(sed 's/^[0-9a-f]\{64\} [ *]//' "$installed_files" 2>/dev/null) || return 1
   [ "$recorded" = "$destination_binary
 $destination_unit" ] || return 1
@@ -97,6 +99,13 @@ fi
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo o usá --recompilar" >&2; exit 2; }
 
 mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user" "${installed_files%/*}" || exit 1
+# Only files and links are backed up: the copy of a pipe would wait for who writes it.
+for file_item in "$destination_binary" "$destination_unit" "$installed_files"; do
+  if [ -e "$file_item" ] && [ ! -L "$file_item" ] && [ ! -f "$file_item" ]; then
+    echo "error: $file_item no es un archivo común; no se cambió nada" >&2
+    exit 1
+  fi
+done
 # Both copies are ready before any file changes, and the ones from before stay until the end.
 # The names are only of this run: a copy that another one could not put back is the only one that is left.
 reserved=$(mktemp -d "$HOME/.local/bin/.blindtext-install.XXXXXXXXXX") || exit 1

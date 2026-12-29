@@ -3,12 +3,12 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used)]
 
+use std::cell::Cell;
+
 use application_layer::{
     AudioOutput, ChunkSpeech, CutSpeech, CutoffImmediate, ErrorCutoff, SpeechEngine,
 };
 use domain::Priority;
-use std::cell::Cell;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Failure {
     Speech,

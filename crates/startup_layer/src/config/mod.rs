@@ -23,7 +23,7 @@ use messages::{
     language::SessionLanguage,
 };
 
-use crate::voices;
+use crate::voice_places;
 
 pub use call_arguments::{ConfigCommand, SetPreferenceArgs};
 
@@ -210,7 +210,8 @@ fn check_voice(
     let PreferenceValue::Speech(VoiceValue::Engine(ReaderVoice::Installed(name))) = value else {
         return Ok(value);
     };
-    let name = voices::check_name(&name, &voices::shelf(), language)?;
+    let name =
+        application_layer::voice_choice::check_name(&name, &voice_places::shelf(), language)?;
     let voice = ReaderVoice::Installed(name);
     Ok(PreferenceValue::Speech(VoiceValue::Engine(voice)))
 }

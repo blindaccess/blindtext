@@ -3,12 +3,13 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used)] // an invalid setup has to fail before measuring.
 
+use domain::KeyEvent;
 use ffi_linux::{AllocatorCounter, count_reservations};
 use infrastructure_dbus::{
     DataFields, DirectoryPath, MessageText, MethodSignature, OrderBytes, StringValue, WriterMessage,
 };
 use infrastructure_wayland::keyboard::{
-    EventKeyboard, INTERFACE_MONITOR_KEYBOARD, MEMBER_EVENT_KEYBOARD, PATH_MONITOR_KEYBOARD,
+    INTERFACE_MONITOR_KEYBOARD, MEMBER_EVENT_KEYBOARD, PATH_MONITOR_KEYBOARD,
     SIGNATURE_EVENT_KEYBOARD, decode_message,
 };
 use std::hint::black_box;
@@ -17,7 +18,7 @@ use std::hint::black_box;
 static ALLOCATOR: AllocatorCounter = AllocatorCounter;
 
 const OWNER: &str = ":1.42";
-const EVENT_EXPECTED: EventKeyboard = EventKeyboard {
+const EVENT_EXPECTED: KeyEvent = KeyEvent {
     released_resource: false,
     current_status: 0x1234,
     symbol: 0x41,
@@ -174,7 +175,7 @@ fn shortcut_variants_and_writes_do_not_reserve_on_caller_thread() {
 
 #[test]
 fn virtual_modifiers_preserve_events_without_reserving_measured_paths() {
-    use infrastructure_wayland::modifiers::{AssignmentModifier, ModifiersVirtual};
+    use application_layer::reader_keys::{AssignmentModifier, ModifiersVirtual};
     let assignments = [
         AssignmentModifier {
             symbol: 0xff63,
@@ -189,7 +190,7 @@ fn virtual_modifiers_preserve_events_without_reserving_measured_paths() {
             mask: 0x8000_0000,
         },
     ];
-    let input_event = |released_resource, symbol, source_code| EventKeyboard {
+    let input_event = |released_resource, symbol, source_code| KeyEvent {
         released_resource,
         current_status: 0x1234_5678,
         symbol,
@@ -240,7 +241,7 @@ fn virtual_modifiers_preserve_events_without_reserving_measured_paths() {
 
 #[test]
 fn reader_profiles_prepare_aliases_and_process_without_reserving() {
-    use infrastructure_wayland::modifiers::{ProfileKeyboard, prepare_modifiers_reader};
+    use application_layer::reader_keys::{ProfileKeyboard, prepare_modifiers_reader};
     let (_, control) = count_reservations(|| black_box(vec![0_u8; 4096]));
     assert!(control > 0);
     for (user_profile, base) in [
@@ -261,7 +262,7 @@ fn reader_profiles_prepare_aliases_and_process_without_reserving() {
             };
             let mut correct = prepared_item.symbols_captured() == [base, 0xff9e];
             for (symbol, source_code, released_resource, mask) in black_box(events) {
-                let input_event = EventKeyboard {
+                let input_event = KeyEvent {
                     symbol,
                     source_code,
                     released_resource,
@@ -288,11 +289,8 @@ fn reader_profiles_prepare_aliases_and_process_without_reserving() {
 
 #[test]
 fn per_mode_table_is_prepared_and_resolved_without_allocation() {
+    use application_layer::reader_keys::{AssociationShortcut, EventWithModifiers, TableShortcuts};
     use domain::{OperatingMode, ReaderCommand};
-    use infrastructure_wayland::{
-        modifiers::EventWithModifiers,
-        shortcut_table::{AssociationShortcut, TableShortcuts},
-    };
     let associations = [AssociationShortcut {
         operation_mode: OperatingMode::Focus,
         symbol: 97,
@@ -301,7 +299,7 @@ fn per_mode_table_is_prepared_and_resolved_without_allocation() {
         reader_command: ReaderCommand::GoToTheCharacterNext,
     }];
     let input_event = EventWithModifiers {
-        input_event: EventKeyboard {
+        input_event: KeyEvent {
             released_resource: false,
             current_status: 4,
             symbol: 97,
@@ -324,12 +322,11 @@ fn per_mode_table_is_prepared_and_resolved_without_allocation() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn consumer_changes_mode_with_held_modifier_without_reservations() {
-    use domain::{OperatingMode, ReaderCommand};
-    use infrastructure_wayland::{
-        modifiers::{ProfileKeyboard, prepare_modifiers_reader},
-        shortcut_processor::ProcessorShortcuts,
-        shortcut_table::{AssociationShortcut, TableShortcuts},
+    use application_layer::reader_keys::{
+        AssociationShortcut, ProcessorShortcuts, ProfileKeyboard, TableShortcuts,
+        prepare_modifiers_reader,
     };
+    use domain::{OperatingMode, ReaderCommand};
     let associations = [
         AssociationShortcut {
             operation_mode: OperatingMode::Focus,
@@ -346,14 +343,14 @@ fn consumer_changes_mode_with_held_modifier_without_reservations() {
             reader_command: ReaderCommand::GoTOTheWordNext,
         },
     ];
-    let insert = EventKeyboard {
+    let insert = KeyEvent {
         released_resource: false,
         current_status: 0,
         symbol: 0xff63,
         unichar: 0,
         source_code: 118,
     };
-    let letter = EventKeyboard {
+    let letter = KeyEvent {
         released_resource: false,
         current_status: 4,
         symbol: 97,
@@ -397,7 +394,7 @@ fn consumer_changes_mode_with_held_modifier_without_reservations() {
                 && solved_state.operation_mode == operation_mode
                 && solved_state.reader_command == reader_command;
             let freed = processor
-                .execute_processing(black_box(EventKeyboard {
+                .execute_processing(black_box(KeyEvent {
                     released_resource: true,
                     ..letter
                 }))
@@ -405,7 +402,7 @@ fn consumer_changes_mode_with_held_modifier_without_reservations() {
             correct &= freed.reader_command.is_none() && freed.input_event.modifiers_virtual == 1;
         }
         let freed = processor
-            .execute_processing(black_box(EventKeyboard {
+            .execute_processing(black_box(KeyEvent {
                 released_resource: true,
                 symbol: 0xdead,
                 ..insert
@@ -434,14 +431,14 @@ fn local_repeater_prepares_and_processes_deadlines_without_reservations() {
     let startup_state = Instant::now();
     let wait_delay = Duration::from_millis(10);
     let interval = Duration::from_millis(5);
-    let letter = EventKeyboard {
+    let letter = KeyEvent {
         released_resource: false,
         current_status: 0,
         symbol: 97,
         unichar: 97,
         source_code: 30,
     };
-    let insert = EventKeyboard {
+    let insert = KeyEvent {
         symbol: 0xff63,
         unichar: 0,
         source_code: 118,
@@ -476,7 +473,7 @@ fn local_repeater_prepares_and_processes_deadlines_without_reservations() {
         correct &= repeater.next_expiration() == Some(expiry + interval);
         correct &= repeater
             .execute_processing(
-                black_box(EventKeyboard {
+                black_box(KeyEvent {
                     released_resource: true,
                     ..letter
                 }),

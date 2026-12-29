@@ -98,7 +98,7 @@ impl ReviewSubscription {
 
 impl ServiceMirror {
     /// Request visible changes only while a review consumes them.
-    pub fn sync_review_subscription(&mut self, active: bool) {
+    pub(crate) fn sync_review_subscription(&mut self, active: bool) {
         self.registration_deferred.review.update(
             &mut self.bus,
             active,

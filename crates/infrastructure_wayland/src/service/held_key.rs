@@ -6,11 +6,11 @@
 use std::time::{Duration, Instant};
 
 use application_layer::CutoffImmediate;
+use domain::KeyEvent;
 
 use super::navigation::monitor_failure;
 use super::{EndWork, Resources};
 use crate::ErrorMonitorKeyboard;
-use crate::keyboard::EventKeyboard;
 
 // The capture guard closes the connection after five seconds without a renewal.
 const RENEWAL: Duration = Duration::from_secs(2);
@@ -31,7 +31,7 @@ pub(super) enum KindGrab {
 
 #[derive(Clone, Copy, Debug)]
 struct Hold {
-    press: EventKeyboard,
+    press: KeyEvent,
     kind: KindGrab,
     captures: bool,
     last_event: Instant,
@@ -49,7 +49,7 @@ pub(super) struct HeldKey {
 
 impl HeldKey {
     // A keystroke captures at once; a modifier only needs it from its first repetition.
-    pub(super) fn observe(&mut self, event: EventKeyboard, kind: Option<KindGrab>, now: Instant) {
+    pub(super) fn observe(&mut self, event: KeyEvent, kind: Option<KindGrab>, now: Instant) {
         let is_same = |hold: &Hold| hold.press.source_code == event.source_code;
         let place = self
             .reader
@@ -102,7 +102,7 @@ impl HeldKey {
     }
 
     // Follow one more reader key.
-    fn add(&mut self, press: EventKeyboard, kind: KindGrab, now: Instant) {
+    fn add(&mut self, press: KeyEvent, kind: KindGrab, now: Instant) {
         let free = self.reader.iter_mut().find(|hold| hold.is_none());
         if let Some(free) = free {
             *free = Some(Hold {
@@ -134,11 +134,11 @@ impl HeldKey {
     }
 
     // The release of a key that has said nothing for too long, for everybody who believes it down.
-    pub(super) fn overdue(&self, now: Instant) -> Option<EventKeyboard> {
+    pub(super) fn overdue(&self, now: Instant) -> Option<KeyEvent> {
         let is_late =
             |hold: &&Hold| now.saturating_duration_since(hold.last_event) >= LIMIT_WITHOUT_EVENTS;
         let press = self.holds().find(is_late)?.press;
-        Some(EventKeyboard {
+        Some(KeyEvent {
             released_resource: true,
             ..press
         })
@@ -176,7 +176,7 @@ impl<V: CutoffImmediate, A: CutoffImmediate> Resources<V, A> {
     // Follow a physical event and change the capture target when a hold starts or ends.
     pub(super) fn observe_hold(
         &mut self,
-        event: EventKeyboard,
+        event: KeyEvent,
     ) -> Result<(), EndWork<V::Error, A::Error>> {
         let Some(grabs) = &mut self.navigation_grabs else {
             return Ok(());
@@ -217,8 +217,8 @@ impl<V: CutoffImmediate, A: CutoffImmediate> Resources<V, A> {
 mod test_suite {
     use super::*;
 
-    fn event(source_code: u16, released_resource: bool) -> EventKeyboard {
-        EventKeyboard {
+    fn event(source_code: u16, released_resource: bool) -> KeyEvent {
+        KeyEvent {
             released_resource,
             current_status: 0,
             symbol: 0,

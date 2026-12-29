@@ -1,16 +1,18 @@
 //! The object that a review belongs to.
 
+use accessible_mirror::{
+    Mirror,
+    navigation_target::{Privacy, privacy_of, web_document},
+};
 use domain::ObjectId;
 
+use super::super::BatchFocus;
 use super::super::audit::ReviewScope;
-use super::super::{BatchFocus, StateBatchFocus};
 use super::RequestWindowReview;
 use super::targets::{refresh_review_targets, review_root};
 use crate::access_path::AccessibleObject;
-use crate::mirror::Mirror;
-use crate::navigation_target::web_document;
-use crate::navigation_target::{Privacy, privacy_of};
 use crate::service::ServiceMirror;
+use application_layer::queries::{AskedReview, CardQueries, StateBatchFocus};
 
 /// Whether the objects around the focus were asked what they are, because one has another role.
 pub(super) enum AnchorCheck {
@@ -31,7 +33,7 @@ impl AnchorCheck {
 impl RequestWindowReview {
     /// Whether the page gained or lost text objects, and not only changed the text of one.
     #[must_use]
-    pub const fn targets_changed(&self) -> bool {
+    pub(in crate::service) const fn targets_changed(&self) -> bool {
         self.targets_changed
     }
 

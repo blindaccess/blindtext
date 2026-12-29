@@ -3,10 +3,10 @@
 use super::{
     ErrorLoadDictionaries, LoadsDictionaries, PathDictionaryApplication, SourceDictionary,
 };
-use domain::{ApplicationDictionaryKey, CodeErrorLoadDictionaries};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use domain::{ApplicationDictionaryKey, CodeErrorLoadDictionaries};
 static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
 
 struct FilesTemporary(PathBuf);

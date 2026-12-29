@@ -56,7 +56,7 @@ pub use consumer::ErrorConsumerSpeech;
 use delivery::send_pcm;
 pub use engine_error::ErrorEngineSpeech;
 pub use hours::{
-    HoursSpeech, blocks_of_speech, hours_speech, take_new_order, take_start_order, without_activity,
+    blocks_of_speech, hours_speech, take_new_order, take_start_order, without_activity,
 };
 pub use spelling::start_spelling;
 pub use synthesis_failure::FailureSynthesis;

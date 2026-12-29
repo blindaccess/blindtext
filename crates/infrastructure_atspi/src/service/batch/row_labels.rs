@@ -1,14 +1,14 @@
 //! Reads the visible labels inside a list row that has no name of its own.
 
+use application_layer::queries::{AskedRowLabels, QueryRefusal, RowLabelQueries};
 use std::fmt::Write as _;
 
-use domain::{Role, State, TextFixed};
+use accessible_mirror::Question;
+use domain::{ReferenceObject, Role, State, TextFixed};
 use infrastructure_dbus::MessageText;
 
 use crate::batch::Query;
-use crate::input_event::ReferenceObject;
-use crate::mirror::Question;
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
 use crate::states::set_from_response;
 
 use super::CAPACITY_REFERENCE;
@@ -113,24 +113,22 @@ impl RequestRowLabels {
             self.length += 1;
         }
     }
+}
 
-    /// How many answers have come, which tells whether the application goes on answering.
-    #[must_use]
-    pub const fn answers(&self) -> u32 {
+impl AskedRowLabels for RequestRowLabels {
+    fn answers(&self) -> u32 {
         self.answers
     }
 }
 
-impl ServiceMirror {
-    /// Ask for the children of a row without a name.
-    ///
-    /// # Errors
-    /// The application left or the bus rejected the request.
-    pub fn start_row_labels(
+impl RowLabelQueries for ServiceMirror {
+    type Question = RequestRowLabels;
+
+    fn start_row_labels(
         &mut self,
         pending: &mut RequestRowLabels,
         row: ReferenceObject<'_>,
-    ) -> Result<bool, ErrorService> {
+    ) -> Result<bool, QueryRefusal> {
         self.cancel_row_labels(pending);
         pending.sender.clear();
         pending.current.clear();
@@ -147,15 +145,11 @@ impl ServiceMirror {
         Ok(true)
     }
 
-    /// Collect one reply and send the next request. Returns whether the walk ended.
-    ///
-    /// # Errors
-    /// The bus closed or rejected the next request.
-    pub fn advance_row_labels<const N: usize>(
+    fn advance_row_labels<const N: usize>(
         &mut self,
         pending: &mut RequestRowLabels,
         text: &mut TextFixed<N>,
-    ) -> Result<bool, ErrorService> {
+    ) -> Result<bool, QueryRefusal> {
         let Some(outcome) = self.collect_row_step(pending, text)? else {
             return Ok(false);
         };
@@ -179,9 +173,7 @@ impl ServiceMirror {
         Ok(false)
     }
 
-    /// Tells whether any part that was read may have taken a private role since it was asked.
-    #[must_use]
-    pub fn row_became_private(&self, pending: &RequestRowLabels) -> bool {
+    fn row_became_private(&self, pending: &RequestRowLabels) -> bool {
         let bus = pending.sender.as_str();
         pending.read[..pending.visited]
             .iter()
@@ -189,17 +181,18 @@ impl ServiceMirror {
             .any(|(question, path)| self.mirror.took_private_role(*question, bus, path.as_str()))
     }
 
-    /// Drop the walk when another object takes the focus.
-    pub fn cancel_row_labels(&mut self, pending: &mut RequestRowLabels) {
+    fn cancel_row_labels(&mut self, pending: &mut RequestRowLabels) {
         self.cancel_individual(&mut pending.request);
     }
+}
 
+impl ServiceMirror {
     // Send a single request per turn.
     fn send_row_step(
         &mut self,
         pending: &mut RequestRowLabels,
         step: Step,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         pending.step = step;
         let bus = pending.sender.as_str();
         let file_path = pending.current.as_str();
@@ -229,7 +222,7 @@ impl ServiceMirror {
         &mut self,
         pending: &mut RequestRowLabels,
         text: &mut TextFixed<N>,
-    ) -> Result<Option<Outcome>, ErrorService> {
+    ) -> Result<Option<Outcome>, QueryRefusal> {
         let step = pending.step;
         let mut children = [Path::new(); MAXIMUM_PENDING];
         let sender = pending.sender.as_str();

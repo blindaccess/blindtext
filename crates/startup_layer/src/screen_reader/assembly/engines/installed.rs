@@ -2,10 +2,10 @@
 
 use std::error::Error;
 
+use application_layer::voice_choice::{ShelfVoice, VoiceShelf, VoiceSource};
 use domain::VoiceName;
 use ffi_espeak::{InitialVoice, LabelEspeak, PreparationEspeak};
 use infrastructure_speech::piper::{ConfigurationPiper, MAX_BYTES_JSON};
-use infrastructure_speech::voice_folder::{ShelfVoice, VoiceShelf, VoiceSource};
 use infrastructure_speech::{
     CardVoice, EngineReader, ModelsDaniela, PartsModel, Piper, Rhvoice, RhvoiceVoice,
 };
@@ -14,7 +14,7 @@ use messages::screen_reader::MissingVoice;
 
 use super::super::super::configuration::ReaderConfig;
 use super::{configuration_blocks, models_daniela, mount_backup, policy};
-use crate::voices;
+use crate::voice_places;
 
 /// A voice that the user added. Without it eSpeak speaks, and the greeting says so.
 pub(super) fn mount_installed(
@@ -23,7 +23,7 @@ pub(super) fn mount_installed(
     language: SessionLanguage,
     name: VoiceName,
 ) -> Result<(EngineReader, Option<MissingVoice>), Box<dyn Error>> {
-    let shelf = voices::shelf();
+    let shelf = voice_places::shelf();
     let found = shelf.voice(name.as_text());
     let source = found.and_then(|voice| voice.source.as_ref().ok());
     if source == Some(&VoiceSource::Rhvoice) {
@@ -62,22 +62,7 @@ pub(super) fn models_installed(
     };
     let bytes = ffi_linux::read_regular(json, MAX_BYTES_JSON as u64).ok()?;
     let voice = ConfigurationPiper::from_json(&bytes).ok()?;
-    let parts = match source.clone() {
-        VoiceSource::Piper { model, speaker, .. } => {
-            // the card may be another one since the voices were listed
-            let speaker = match speaker {
-                Some(speaker) => Some(number_of(&voice, &speaker.name)?),
-                // now it has several, and nobody has chosen one of them
-                None if voice.speakers().len() > 1 => return None,
-                None => None,
-            };
-            PartsModel::Whole { model, speaker }
-        }
-        VoiceSource::PiperSplit {
-            encoder, decoder, ..
-        } => PartsModel::Split { encoder, decoder },
-        VoiceSource::Rhvoice => return None,
-    };
+    let parts = parts_of(source, &voice)?;
     let spoken = LabelEspeak::new(voice.speech_espeak())?;
     let models = ModelsDaniela {
         // the same card gives the language and the numbers, also if somebody replaces it now
@@ -87,6 +72,31 @@ pub(super) fn models_installed(
         ..models_daniela(config)
     };
     Some((models, InitialVoice::Of(spoken)))
+}
+
+// The graphs of a voice. The card may be another one since the voices were listed, and if now it has
+// several speakers, nobody has chosen one of them.
+fn parts_of(source: &VoiceSource, voice: &ConfigurationPiper) -> Option<PartsModel> {
+    let has_several = voice.speakers().len() > 1;
+    match source.clone() {
+        VoiceSource::Piper {
+            model,
+            speaker: Some(speaker),
+            ..
+        } => {
+            let speaker = Some(number_of(voice, &speaker.name)?);
+            Some(PartsModel::Whole { model, speaker })
+        }
+        _ if has_several => None,
+        VoiceSource::Piper { model, .. } => {
+            let speaker = None;
+            Some(PartsModel::Whole { model, speaker })
+        }
+        VoiceSource::PiperSplit {
+            encoder, decoder, ..
+        } => Some(PartsModel::Split { encoder, decoder }),
+        VoiceSource::Rhvoice => None,
+    }
 }
 
 // The number that a card gives now to one of its speakers.
@@ -104,11 +114,11 @@ pub(super) fn mount_rhvoice(
 ) -> Result<(EngineReader, Option<MissingVoice>), Box<dyn Error>> {
     let resources = match chosen {
         Some((shelf, _)) => shelf.rhvoice().resources.clone(),
-        None => voices::shelf().rhvoice().resources.clone(),
+        None => voice_places::shelf().rhvoice().resources.clone(),
     };
     let voice = RhvoiceVoice {
-        libraries: Some(voices::home_path(".local/lib/blindtext")),
-        data: voices::rhvoice_data(),
+        libraries: Some(voice_places::home_path(".local/lib/blindtext")),
+        data: voice_places::rhvoice_data(),
         resources,
         name: chosen.map(|(_, name)| name.as_text().to_owned()),
     };

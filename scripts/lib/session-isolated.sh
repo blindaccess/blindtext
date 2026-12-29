@@ -28,9 +28,11 @@ session_validate_resolution() {
     *x*) width=${input_value%x*}; high=${input_value#*x} ;;
     *) session_error "resolución inválida: use ANCHOxALTO, por ejemplo 1280x720" ;;
   esac
-  case "$width:$high" in
-    *[!0-9:]* | :* | *:) session_error "resolución inválida: use dos enteros positivos separados por x" ;;
-  esac
+  for dimension in "$width" "$high"; do
+    case "$dimension" in
+      '' | *[!0-9]*) session_error "resolución inválida: use dos enteros positivos separados por x" ;;
+    esac
+  done
   case "$width" in *[1-9]*) ;; *) session_error "el ancho debe ser mayor que cero" ;; esac
   case "$high" in *[1-9]*) ;; *) session_error "el alto debe ser mayor que cero" ;; esac
   while [ "${width#0}" != "$width" ]; do width=${width#0}; done

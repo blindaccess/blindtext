@@ -9,13 +9,9 @@ pub mod shortcuts;
 #[cfg(target_os = "linux")]
 pub mod thread_priority;
 pub use input_cutoff::EventWithCutoff;
-pub mod modifiers;
+pub mod keyboard;
 pub mod reader_grabs;
 pub mod repetition;
-pub mod shortcut_processor;
-pub use shortcut_processor::{EventResolved, ProcessorShortcuts};
-pub mod keyboard;
-pub mod shortcut_table;
 
 #[cfg(target_os = "linux")]
 pub mod learning;

@@ -27,8 +27,9 @@ rápido. Se usa a diario sin ver la pantalla, así que todo cambio se prueba esc
   las [pruebas con programas reales](scripts/acceptance/README.md).
 - La compuerta corre en Linux sobre un árbol limpio: `BLINDTEXT_VM=usuario@equipo bash scripts/vm/vm.sh gate
   /tmp/NOMBRE.json`.
-- Se integra con `BLINDTEXT_EVIDENCIA_LINUX=/tmp/NOMBRE.json scripts/integrate.sh "DESCRIPCIÓN" punto`, y se sube
-  desde el árbol de `main` con `git push --follow-tags origin main`.
+- Se integra con `BLINDTEXT_EVIDENCIA_LINUX=/tmp/NOMBRE.json scripts/integrate.sh "DESCRIPCIÓN" punto`. Al
+  repositorio público cada versión sale como un solo commit, con el guion interno de publicación: nunca con
+  `git push`, que llevaría el historial.
 - Entre la compuerta y la integración solo pueden cambiar `docs/mediciones` y `docs/plan`.
 - Al terminar, `cargo clean` en las dos máquinas.
 

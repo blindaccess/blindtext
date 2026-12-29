@@ -1,12 +1,12 @@
 //! Gather the structure of a loaded web document without reading its text.
 
+use application_layer::queries::PageSummaryQueries;
 use std::task::Poll;
 
+use accessible_mirror::{Mirror, navigation_target::web_document, option_flags};
 use domain::{ObjectId, PageSummary, Role, WebContainer, object_current};
 
 use super::discovery::{DiscoveryScope, DocumentDiscovery};
-use crate::mirror::{Mirror, table::option_flags};
-use crate::navigation_target::web_document;
 use crate::service::ServiceMirror;
 
 // Keeps the bounded traversal tied to its document and provider.
@@ -14,46 +14,6 @@ pub struct RequestPageSummary {
     document: ObjectId,
     sender: String,
     discovery: DocumentDiscovery,
-}
-
-impl ServiceMirror {
-    // Prepare discovery for the loaded web document.
-    #[must_use]
-    pub fn request_page_summary(&mut self, document: ObjectId) -> Option<RequestPageSummary> {
-        let view = self.mirror.accessible_object(document)?;
-        if view.role != Role::DocumentWeb
-            || view.defunct()
-            || view.obsolete(option_flags::OBSOLETE_ROLE)
-        {
-            return None;
-        }
-        if !object_current(view.states) {
-            self.mirror
-                .invalidate_data(document, option_flags::OBSOLETE_STATES);
-        }
-        let (sender, file_path) = self.mirror.reference(document)?;
-        Some(RequestPageSummary {
-            document,
-            sender: sender.to_owned(),
-            discovery: DocumentDiscovery::new(file_path, DiscoveryScope::Document)?,
-        })
-    }
-
-    // Count the discovered roles once metadata is ready or the deadline expires.
-    pub fn advance_page_summary(&mut self, request: &mut RequestPageSummary) -> Poll<PageSummary> {
-        if !request
-            .discovery
-            .advance(self, &request.sender, request.document)
-        {
-            return Poll::Pending;
-        }
-        Poll::Ready(count_page_roles(&self.mirror, request))
-    }
-
-    // Release any query left in flight when focus or the page changes.
-    pub fn cancel_page_summary(&mut self, request: &mut RequestPageSummary) {
-        request.discovery.cancel(self);
-    }
 }
 
 // Count current objects in this document, excluding nested documents.
@@ -77,7 +37,10 @@ fn count_page_roles(mirror: &Mirror, request: &RequestPageSummary) -> PageSummar
             Role::Title => summary.headings += 1,
             Role::Link => summary.links += 1,
             role => {
-                let xml_roles = (!view.obsolete(option_flags::OBSOLETE_ATTRIBUTES))
+                let is_old = view.obsolete(option_flags::OBSOLETE_ATTRIBUTES);
+                // it may be a form or a landmark, and nobody has told yet
+                summary.partial |= is_old && WebContainer::depends_on_attributes(role);
+                let xml_roles = (!is_old)
                     .then(|| mirror.attributes(object))
                     .flatten()
                     .and_then(|attributes| attributes.retrieve_value("xml-roles"));
@@ -91,4 +54,41 @@ fn count_page_roles(mirror: &Mirror, request: &RequestPageSummary) -> PageSummar
         }
     }
     summary
+}
+impl PageSummaryQueries for ServiceMirror {
+    type Question = RequestPageSummary;
+
+    fn request_page_summary(&mut self, document: ObjectId) -> Option<RequestPageSummary> {
+        let view = self.mirror.accessible_object(document)?;
+        if view.role != Role::DocumentWeb
+            || view.defunct()
+            || view.obsolete(option_flags::OBSOLETE_ROLE)
+        {
+            return None;
+        }
+        if !object_current(view.states) {
+            self.mirror
+                .invalidate_data(document, option_flags::OBSOLETE_STATES);
+        }
+        let (sender, file_path) = self.mirror.reference(document)?;
+        Some(RequestPageSummary {
+            document,
+            sender: sender.to_owned(),
+            discovery: DocumentDiscovery::new(file_path, DiscoveryScope::Document)?,
+        })
+    }
+
+    fn advance_page_summary(&mut self, request: &mut RequestPageSummary) -> Poll<PageSummary> {
+        if !request
+            .discovery
+            .advance(self, &request.sender, request.document)
+        {
+            return Poll::Pending;
+        }
+        Poll::Ready(count_page_roles(&self.mirror, request))
+    }
+
+    fn cancel_page_summary(&mut self, request: &mut RequestPageSummary) {
+        request.discovery.cancel(self);
+    }
 }

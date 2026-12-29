@@ -359,6 +359,14 @@ impl ReceiverEvents {
 pub fn create_channel_events(
     buffer_capacity: usize,
 ) -> Result<(EmitterEvents, ReceiverEvents), ErrorCreationRing> {
+    create_channel_for(buffer_capacity, thread::current())
+}
+
+/// Creates the channel for a receiver that will be used by another thread, the one to wake.
+pub(crate) fn create_channel_for(
+    buffer_capacity: usize,
+    receiving: Thread,
+) -> Result<(EmitterEvents, ReceiverEvents), ErrorCreationRing> {
     let (producer, consumer) = create_ring(buffer_capacity)?;
     let (notifications_emitter, notifications_receiver) = create_notifications()?;
     let (rescue_emitter, rescue_receiver) = create_rescue();
@@ -375,7 +383,7 @@ pub fn create_channel_events(
             threshold_normal: buffer_capacity - reserve_normal,
             threshold_protected: buffer_capacity - reserve_protected,
             counters: Arc::clone(&counters),
-            consumer: WakeToTheClose(thread::current()),
+            consumer: WakeToTheClose(receiving),
         },
         ReceiverEvents {
             consumer,

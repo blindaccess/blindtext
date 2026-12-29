@@ -297,6 +297,9 @@ class ProfileMeasurementTests(unittest.TestCase):
         self.check_unrecorded_files(package, activation_command, environment, original_files)
         configuration.write_text(INSTALLED)
 
+        self.check_record_pipes(account, activation_command, environment, original_files)
+        configuration.write_text(INSTALLED)
+
         # An input that changed after measurement must never reach the installed paths.
         binary.write_text('#!/bin/sh\nexit 1\n', encoding="utf-8")
         package_runtime = package / "onnxruntime/libonnxruntime.so.1.31.1"
@@ -316,9 +319,13 @@ class ProfileMeasurementTests(unittest.TestCase):
         (package / "benchmark/piper_benchmark").write_bytes(self.executable.read_bytes())
         for path in [*list((package / "voz").rglob("*.onnx*")), package_runtime]:
             path.write_bytes(b"replacement")
+        results = "state/**/measurement.*/results/hardware_profile.toml"
+        measured_before = set(account.glob(results))
         result = subprocess.run(install_command, env=environment, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("returned non-zero exit status", result.stderr)
+        # the one of this run: dates may tie
+        [profile] = set(account.glob(results)) - measured_before
         self.assertEqual({path: path.read_bytes() for path in installed_files}, original_files)
         self.assertFalse(list(account.rglob(".daniela-stage-*")))
 
@@ -337,8 +344,6 @@ sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent))
 runpy.run_path(sys.argv[0], run_name="__main__")
 """, encoding="utf-8")
         # the last measurement is the one of these files; its preference cannot be written
-        found = (account / "state").rglob("measurement.*/results/hardware_profile.toml")
-        profile = max(found, key=lambda path: path.stat().st_mtime_ns)
         command = [*activation_command[:3], str(failing), *activation_command[3:]]
         command[command.index(str(installed_profile))] = str(profile)
         failing_run = subprocess.run(
@@ -411,6 +416,36 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         for path in account.rglob("*.propio.*"):
             path.unlink()
         self.assertEqual({path: path.read_bytes() for path in original_files}, original_files)
+
+    # A record that is a pipe is refused at once and frees the locks, and a draft of the user stays.
+    def check_record_pipes(
+        self, account: Path, command: list[str], environment: dict[str, str],
+        original_files: dict[Path, bytes],
+    ) -> None:
+        records = account / ".config/blindtext"
+        draft = records / "daniela-files.new"
+        draft.write_text("mine")
+        for name in ("daniela-files", "voice-files"):
+            record = records / name
+            kept = record.read_bytes() if record.exists() else None
+            record.unlink(missing_ok=True)
+            os.mkfifo(record)
+            with self.subTest(record=name):
+                result = subprocess.run(command, env=environment, capture_output=True,
+                                        text=True, check=False, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("No pude leer el registro", result.stderr)
+                self.assertEqual({path: path.read_bytes() for path in original_files},
+                                 original_files)
+            record.unlink()
+            if kept is not None:
+                record.write_bytes(kept)
+        result = subprocess.run(command, env=environment, capture_output=True,
+                                text=True, check=False, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(draft.read_text(), "mine")
+        draft.unlink()
+        (account / "config-calls").write_text(INSTALLED)
 
     # An old active service cannot turn a failed restart into a success.
     def test_installer_reports_failed_restart(self):

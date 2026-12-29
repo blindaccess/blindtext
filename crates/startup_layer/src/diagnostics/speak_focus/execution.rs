@@ -4,9 +4,13 @@
 //! applied, and the `ready_state` line that test scripts wait for, and at close, what was said, the
 //! marks, the counts, the audio report and the bus deregistration.
 
+use application_layer::voice_port::VoiceOutput;
 use domain::ReaderVoice;
-use messages::screen_reader::{MissingVoice, ReaderAnnouncement};
-use messages::speak_focus::{TYPE_AFFINITY, TYPE_NOTICE_TIME_REAL, TYPE_READY};
+use messages::speak_focus::{TYPE_AFFINITY, TYPE_NOTICE_TIME_REAL, TYPE_READY, TYPE_WAKE_BUS};
+use messages::{
+    language::SessionLanguage,
+    screen_reader::{MissingVoice, ReaderAnnouncement},
+};
 
 use super::audio_report::ReportAudio;
 use super::summary;
@@ -15,7 +19,7 @@ use crate::diagnostics::text_line::Format;
 use crate::order::SpeakFocusOptions;
 use crate::screen_reader::hook_callback::{Hook, ShutdownData};
 use crate::screen_reader::policy::{PolicyCallback, name_policy};
-use crate::screen_reader::{Outcome, SchedulingApplied, SpeechOutput};
+use crate::screen_reader::{Outcome, SchedulingApplied};
 
 /// the diagnostic hook: prints what the real reader stays silent about.
 struct HookDiagnostic<'a> {
@@ -26,7 +30,7 @@ struct HookDiagnostic<'a> {
 impl Hook for HookDiagnostic<'_> {
     fn begin_state(
         &mut self,
-        _speech: &mut SpeechOutput,
+        _speech: (&mut dyn VoiceOutput, SessionLanguage),
         scheduling: SchedulingApplied,
         policy: Option<PolicyCallback>,
         _keyboard_foreign: Option<ReaderAnnouncement>,
@@ -76,7 +80,15 @@ impl Hook for HookDiagnostic<'_> {
             &counters,
             &report,
         )?;
-        wakeups.print_output(&mut self.output_result)?;
+        for (cause, nanos) in wakeups.iter() {
+            self.output_result.text_line(
+                TYPE_WAKE_BUS,
+                &[
+                    ("causa", i64::from(cause).into()),
+                    ("nanos", i64::try_from(nanos).unwrap_or(i64::MAX).into()),
+                ],
+            )?;
+        }
         write_deregistration(&mut self.output_result, unregistration?)?;
         Ok(())
     }

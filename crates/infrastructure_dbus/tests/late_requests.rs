@@ -19,9 +19,9 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use infrastructure_dbus::{
-        ClientLoop, ConfigurationLoop, ConnectionUnix, DirectoryPath, EndRequest, ErrorLoop,
-        IdentifierRequest, InputConnection, LoopDbus, MessageText, ObjectDiagnostic, OrderBytes,
-        Reception, ThreadLoop,
+        ClientLoop, ConfigurationLoop, ConnectionUnix, DirectoryPath, EndRequest, ErrorCable,
+        ErrorLoop, IdentifierRequest, InputConnection, LoopDbus, MessageText, ObjectDiagnostic,
+        OrderBytes, Reception, ThreadLoop,
     };
 
     type Outcome<T> = Result<T, Box<dyn Error>>;
@@ -50,19 +50,26 @@ mod linux {
         Ok((thread, client, peer))
     }
 
-    // Send a call that nobody will answer.
-    fn send(client: &mut ClientLoop, deadline: Option<Duration>) -> Result<u32, ErrorLoop> {
+    // Write the call that the test sends; all of them have the same length.
+    fn write_call(buffer: &mut [u8], serial: u32) -> Result<usize, ErrorCable> {
         let destination = format!("org.blindtext.{}", "Largo".repeat(40));
         let object = ObjectDiagnostic {
             destination: Some(&destination),
-            file_path: DirectoryPath::new(b"/org/blindtext").map_err(ErrorLoop::Cable)?,
+            file_path: DirectoryPath::new(b"/org/blindtext")?,
         };
+        object
+            .ping(buffer, OrderBytes::Small, serial)
+            .map(<[u8]>::len)
+    }
+
+    fn call_length() -> Outcome<usize> {
+        Ok(write_call(&mut [0; 512], 1)?)
+    }
+
+    // Send a call that nobody will answer.
+    fn send(client: &mut ClientLoop, deadline: Option<Duration>) -> Result<u32, ErrorLoop> {
         client
-            .send_request(0, deadline, |buffer, serial| {
-                object
-                    .ping(buffer, OrderBytes::Small, serial)
-                    .map(<[u8]>::len)
-            })
+            .send_request(0, deadline, write_call)
             .map(IdentifierRequest::serial)
     }
 
@@ -96,9 +103,16 @@ mod linux {
             sent.len(),
             "every request has to end"
         );
-        // the peer reads again: what expired without going out is not sent any more
+        // all have expired: what the socket holds now is all that was accepted in time
+        let frame = call_length()?;
+        let accepted = usize::try_from(ffi_linux::bytes_queued(&peer)?)?;
+        assert!(
+            accepted > 0 && accepted < sent.len() * frame,
+            "nothing waited"
+        );
+        // the peer reads again: only the call that had begun to go out may still be completed
         let before = arrived(&mut peer)?;
-        assert!(!before.is_empty() && before.len() < sent.len());
+        assert_eq!(before.len(), accepted.div_ceil(frame));
         // the ones that went out in time are the first ones, without any other after them
         assert_eq!(before, sent[..before.len()]);
         let last = send(&mut client, None)?;

@@ -4,52 +4,7 @@
 //! when incorporating the application, and keeps it here. querying a label reserves no memory: it
 //! is a linear search over the few live applications.
 
-use crate::toolkit::ToolkitAdapter;
-
-/// where the name of a label came from.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SourceLabel {
-    /// the `ToolkitName` property of the application.
-    Toolkit,
-    /// the application did not state its toolkit: it is the name of its root object.
-    ApplicationInstance,
-}
-
-/// the name under which an application is grouped and where it came from.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LabelApplication<'a> {
-    pub object_name: &'a str,
-    pub origin_state: SourceLabel,
-}
-
-impl<'a> LabelApplication<'a> {
-    /// the toolkit, only if the label came from `ToolkitName`; if it came from the application
-    /// name, the toolkit is unknown.
-    #[must_use]
-    pub const fn toolkit(&self) -> Option<&'a str> {
-        match self.origin_state {
-            SourceLabel::Toolkit => Some(self.object_name),
-            SourceLabel::ApplicationInstance => None,
-        }
-    }
-
-    /// Check whether the provider declared Qt.
-    #[must_use]
-    pub fn is_qt(&self) -> bool {
-        self.toolkit_adapter() == ToolkitAdapter::Qt
-    }
-
-    /// Check whether the provider declared GTK.
-    #[must_use]
-    pub fn is_gtk(&self) -> bool {
-        self.toolkit_adapter() == ToolkitAdapter::Gtk
-    }
-
-    /// Apply toolkit rules to the declared provider label.
-    pub(crate) fn toolkit_adapter(&self) -> ToolkitAdapter {
-        ToolkitAdapter::from_toolkit_name(self.toolkit())
-    }
-}
+use application_layer::queries::{LabelApplication, SourceLabel};
 
 /// a live application and its label.
 #[derive(Debug)]
@@ -158,10 +113,10 @@ mod test_suite {
     #[cfg(target_os = "linux")]
     #[test]
     fn same_name_on_new_bus_does_not_keep_old_toolkit() {
-        use crate::mirror::LimitsMirror;
         use crate::service::{AtspiServiceConfig, ServiceMirror};
         use crate::session::SessionBus;
         use crate::tests_common::private_bus::BusPrivate;
+        use accessible_mirror::LimitsMirror;
         use std::time::Duration;
 
         let first_element = BusPrivate::new();

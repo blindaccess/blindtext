@@ -22,6 +22,9 @@ use crate::traversal_live::queries_of_node;
 const REQUESTS_OF_NODE: usize = 6;
 /// card properties when requested one at a time.
 const AMOUNT_PROPERTIES: usize = 4;
+/// places of the name and the number of children among them.
+const PROPERTY_NAME: usize = 0;
+const PROPERTY_CHILD_COUNT: usize = 3;
 
 /// reads card, role and states; queries children only if the states allow it. a request that
 /// expired gives [`Reading::WithoutResponse`]; one with a remote or unreadable error leaves the
@@ -61,7 +64,7 @@ pub fn read_node(
     }
     // a request that did not even answer (closed connection) also left no datum
     index_card.with_error |= summary.failed_items > 0;
-    if crate::states::can_request_children(index_card.states) {
+    if accessible_mirror::can_request_children(index_card.states) {
         let remaining = deadline.saturating_sub(startup_state.elapsed());
         if remaining.is_zero()
             || !query_children(session, node, file_path, remaining, &mut index_card)?
@@ -216,19 +219,47 @@ fn read_token(
             source_code: b'?',
         });
     };
+    let mut outcome = Ok(());
     for input_entry in entries {
         let (Amount::StringValue(keycode), Amount::Alternative(variant)) = input_entry? else {
             continue;
         };
-        match (keycode.spoken_text()?, variant.input_value()?) {
-            ("Name", Amount::StringValue(spoken_text)) => {
-                index_card.object_name = Some(spoken_text.spoken_text()?.to_owned());
-            }
-            ("ChildCount", Amount::I32(quantity)) => index_card.children_declared = Some(quantity),
-            _ => {}
+        let what = match keycode.spoken_text()? {
+            "Name" => PROPERTY_NAME,
+            "ChildCount" => PROPERTY_CHILD_COUNT,
+            _ => continue,
+        };
+        // a mistyped property is an error, and the others are still read
+        outcome = outcome.and(store_property(what, variant.input_value()?, index_card));
+    }
+    outcome
+}
+
+/// stores a property that the traversal shows; a value of another type is an error.
+fn store_property(
+    what: usize,
+    value: Amount<'_>,
+    index_card: &mut TokenLive,
+) -> Result<(), ErrorCable> {
+    match (what, value) {
+        (PROPERTY_NAME, Amount::StringValue(spoken_text)) => {
+            index_card.object_name = Some(spoken_text.spoken_text()?.to_owned());
         }
+        (PROPERTY_CHILD_COUNT, Amount::I32(quantity)) => {
+            index_card.children_declared = Some(quantity);
+        }
+        (PROPERTY_NAME, _) => return Err(mistyped(b's')),
+        (PROPERTY_CHILD_COUNT, _) => return Err(mistyped(b'i')),
+        _ => {}
     }
     Ok(())
+}
+
+const fn mistyped(anticipated: u8) -> ErrorCable {
+    ErrorCable::TypeUnexpected {
+        anticipated,
+        source_code: b'?',
+    }
 }
 
 /// a reply from `Properties.Get`: `Name` or `ChildCount`. the traversal uses neither the
@@ -250,12 +281,66 @@ fn read_property(
             source_code: b'?',
         });
     };
-    match (what, variant.input_value()?) {
-        (0, Amount::StringValue(spoken_text)) => {
-            index_card.object_name = Some(spoken_text.spoken_text()?.to_owned());
+    store_property(what, variant.input_value()?, index_card)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use infrastructure_dbus::{
+        DataFields, Flags, MethodSignature, OrderBytes, TypeMessage, TypeUnique, WriterMessage,
+    };
+
+    use super::*;
+
+    // The reply of `Get` of the name, or of `GetAll` with only the name.
+    fn reply(all: bool, number: bool) -> Vec<u8> {
+        let mut bytes = [0u8; 256];
+        let signature: &[u8] = if all { b"a{sv}" } else { b"v" };
+        let data_fields = DataFields {
+            serial_response: Some(1),
+            signature: Some(MethodSignature::new(signature).unwrap()),
+            ..DataFields::default()
+        };
+        let kind = (TypeMessage::ReturnMethod, Flags::default());
+        let mut writer =
+            WriterMessage::new(&mut bytes, OrderBytes::Small, kind, 1, &data_fields).unwrap();
+        let body = writer.message_body();
+        let listing = all.then(|| {
+            let listing = body.open_list(TypeUnique::new(b"(sv)").unwrap()).unwrap();
+            body.open_structure().unwrap();
+            body.write_string("Name").unwrap();
+            listing
+        });
+        let value_type: &[u8] = if number { b"i" } else { b"s" };
+        body.open_variant(TypeUnique::new(value_type).unwrap())
+            .unwrap();
+        if number {
+            body.write_i32(7).unwrap();
+        } else {
+            body.write_string("").unwrap();
         }
-        (3, Amount::I32(quantity)) => index_card.children_declared = Some(quantity),
-        _ => {}
+        body.close_variant();
+        if let Some(listing) = listing {
+            body.close_structure();
+            body.close_list(listing).unwrap();
+        }
+        writer.complete().unwrap().to_vec()
     }
-    Ok(())
+
+    // A name that is a number is an error; an empty name is not.
+    #[test]
+    fn a_mistyped_name_marks_the_node() {
+        for (operation_mode, all) in [(ModeToken::PerProperties, false), (ModeToken::GetAll, true)]
+        {
+            for number in [true, false] {
+                let bytes = reply(all, number);
+                let message = MessageText::decode_message(&bytes).unwrap();
+                let mut index_card = TokenLive::default();
+                let read = apply(0, &message, &mut index_card, operation_mode);
+                assert_eq!(read, !number, "{operation_mode:?} {number}");
+                assert_eq!(index_card.object_name.is_some(), !number);
+            }
+        }
+    }
 }

@@ -159,7 +159,7 @@ mod linux {
         let mut audio_stream = StreamOutput::new(&library, configuration, receiver)?;
         println!("salida preparada pid {} ciclo {cycle}", std::process::id());
         std::io::stdout().flush()?;
-        wait_and_cut(
+        let resumed_at = wait_and_cut(
             &audio_stream,
             &gate,
             &counters,
@@ -221,7 +221,7 @@ mod linux {
             .map(|input_value| f32::from_bits(input_value.load(Ordering::Acquire)))
             .collect();
         save_trace(cycle, &samples)?;
-        analyze_trace(&samples)
+        analyze_trace(&samples, resumed_at)
             .map_err(|()| std::io::Error::other("audio.fundido_nativo_invalido"))?;
         let reservations = counters
             .measurement
@@ -247,7 +247,7 @@ mod linux {
         trace: &Trace,
         control: &ControlAudio,
         producer: &mut ProducerAudio<64>,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<usize, Box<dyn Error>> {
         let upper_bound = Instant::now() + Duration::from_secs(8);
         loop {
             if trace.error.load(Ordering::Acquire) {
@@ -263,6 +263,8 @@ mod linux {
                     return Err(std::io::Error::other("audio.muestras_nuevas_incompletas").into());
                 }
                 let callbacks_to_the_cut = counters.callbacks.load(Ordering::Acquire);
+                // nothing is traced between the first callback and this permission
+                let resumed_at = trace.quantity.load(Ordering::Acquire);
                 counters.cut_done.store(true, Ordering::Release);
                 wait_trace_final(
                     audio_stream,
@@ -271,7 +273,7 @@ mod linux {
                     callbacks_to_the_cut,
                     upper_bound,
                 )?;
-                return Ok(());
+                return Ok(resumed_at);
             }
             if Instant::now() >= upper_bound {
                 return Err(std::io::Error::other("audio.plazo_enlace_pipewire").into());
@@ -369,18 +371,23 @@ mod linux {
         Ok(())
     }
 
-    fn analyze_trace(trace: &[f32]) -> Result<(), ()> {
-        if trace.iter().any(|m| !m.is_finite() || m.abs() > 0.125) {
-            return Err(());
-        }
+    // The ramp starts with the first sample after the cut: nothing old comes before it.
+    fn ramp_start(trace: &[f32], resumed_at: usize) -> Result<usize, ()> {
         let start_change = trace
             .iter()
             .position(|m| m.to_bits() != 0.0625_f32.to_bits())
             .ok_or(())?;
-        if start_change < 512 {
+        if start_change < 512 || start_change - 1 != resumed_at {
             return Err(());
         }
-        let start_output = start_change - 1;
+        Ok(resumed_at)
+    }
+
+    fn analyze_trace(trace: &[f32], resumed_at: usize) -> Result<(), ()> {
+        if trace.iter().any(|m| !m.is_finite() || m.abs() > 0.125) {
+            return Err(());
+        }
+        let start_output = ramp_start(trace, resumed_at)?;
         let output_result = trace
             .get(start_output..start_output + SAMPLES_FADE)
             .ok_or(())?;
@@ -520,28 +527,31 @@ mod linux {
 
         #[test]
         fn allows_both_ramps_with_silence_gap() {
-            assert!(analyze_trace(&trace_correct()).is_ok());
+            assert!(analyze_trace(&trace_correct(), 1024).is_ok());
+            let mut stale = trace_correct();
+            stale.splice(1024..1024, [0.0625; 64]);
+            assert!(analyze_trace(&stale, 1024).is_err());
         }
 
         #[test]
         fn rejects_short_trace_and_cutoff_without_ramp() {
             for sequence_length in [0, 1, 512, 1100] {
-                assert!(analyze_trace(&trace_correct()[..sequence_length]).is_err());
+                assert!(analyze_trace(&trace_correct()[..sequence_length], 1024).is_err());
             }
             let mut abrupt = vec![0.0625; 1024];
             abrupt.extend([0.0; 2048]);
-            assert!(analyze_trace(&abrupt).is_err());
+            assert!(analyze_trace(&abrupt, 1024).is_err());
         }
 
         #[test]
         fn rejects_direct_input_stale_reappearance_and_nonfinite_values() {
             let mut without_input = trace_correct();
             without_input[1137..1233].fill(0.03125);
-            assert!(analyze_trace(&without_input).is_err());
+            assert!(analyze_trace(&without_input, 1024).is_err());
             for input_value in [0.0625, f32::NAN, f32::INFINITY] {
                 let mut corrupt = trace_correct();
                 corrupt[1500] = input_value;
-                assert!(analyze_trace(&corrupt).is_err());
+                assert!(analyze_trace(&corrupt, 1024).is_err());
             }
         }
     }

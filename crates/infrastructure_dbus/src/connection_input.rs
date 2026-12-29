@@ -866,12 +866,13 @@ mod test_suite {
     #[test]
     fn an_unreadable_body_discards_only_its_message() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
-        let (_reader, output_writer) = pipe();
+        let (mut reader, output_writer) = pipe();
         send_with_descriptors(
             &peer,
             &correspondence(1, Some(1), &[7]),
             &[output_writer.as_fd()],
         )?;
+        drop(output_writer);
         send_with_descriptors(&peer, &correspondence(2, None, &[]), &[])?;
         let mut storage = [0_u8; 512];
         let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
@@ -886,6 +887,8 @@ mod test_suite {
             correspondence.masthead().fixed.serial
         })?;
         assert_eq!(serial, 2);
+        // nobody keeps the other end of the pipe once the message is dropped
+        read_whole(&mut reader, &mut String::new())?;
         Ok(())
     }
 

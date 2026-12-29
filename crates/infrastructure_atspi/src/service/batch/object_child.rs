@@ -1,8 +1,10 @@
 //! Queries a single child when the browser does not yet know its reference.
 
+use application_layer::queries::{ChildQueries, QueryRefusal, Search};
 use std::fmt::Write as _;
 
-use domain::TextFixed;
+use accessible_mirror::PATH_NULL;
+use domain::{ReferenceObject, TextFixed};
 use infrastructure_dbus::{Amount, List, MessageText};
 
 use crate::batch::{ArgumentsBatch, reference};
@@ -10,9 +12,7 @@ use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE, METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_CHILD_AT_INDEX,
     METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_CHILDREN,
 };
-use crate::input_event::ReferenceObject;
-use crate::mirror::PATH_NULL;
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
 
 use super::CAPACITY_REFERENCE;
 use super::hyperlink::read_path;
@@ -93,14 +93,6 @@ fn child_references<'a>(message: &MessageText<'a>) -> Option<List<'a>> {
     }
 }
 
-pub enum ObjectChildReply {
-    Pending,
-    Found,
-    /// The object has no such child.
-    Nothing,
-    Unavailable,
-}
-
 pub struct RequestObjectChild(RequestIndividual);
 
 impl Default for RequestObjectChild {
@@ -117,42 +109,37 @@ impl RequestObjectChild {
     }
 }
 
-impl ServiceMirror {
-    /// Requests the child of a known parent.
-    /// # Errors
-    /// The application disappeared or the bus rejected the request.
-    pub fn start_object_child(
+impl ChildQueries for ServiceMirror {
+    type Question = RequestObjectChild;
+
+    fn start_object_child(
         &mut self,
         request: &mut RequestObjectChild,
         parent: ReferenceObject<'_>,
         index: i32,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         self.send_individual(&mut request.0, parent, child_method(index))
     }
 
-    /// Copies a reference that stays within the parent's application.
-    /// # Errors
-    /// The connection closed during the query.
-    pub fn advance_object_child(
+    fn advance_object_child(
         &mut self,
         request: &mut RequestObjectChild,
         bus: &str,
         path: &mut TextFixed<CAPACITY_REFERENCE>,
-    ) -> Result<ObjectChildReply, ErrorService> {
+    ) -> Result<Search, QueryRefusal> {
         let end =
             self.advance_individual(&mut request.0, |message| read_path(message, bus, path))?;
         Ok(match end {
-            EndIndividual::InProgress => ObjectChildReply::Pending,
-            EndIndividual::Response(Some(true)) => ObjectChildReply::Found,
-            EndIndividual::Response(Some(false)) => ObjectChildReply::Nothing,
+            EndIndividual::InProgress => Search::Pending,
+            EndIndividual::Response(Some(true)) => Search::Found,
+            EndIndividual::Response(Some(false)) => Search::Nothing,
             // GTK 4 refuses to give a child that does not exist.
-            EndIndividual::Unsuccessful if request.0.is_refused() => ObjectChildReply::Nothing,
-            _ => ObjectChildReply::Unavailable,
+            EndIndividual::Unsuccessful if request.0.is_refused() => Search::Nothing,
+            _ => Search::Unavailable,
         })
     }
 
-    /// Cancels the query of a target replaced by another shortcut.
-    pub fn cancel_object_child(&mut self, request: &mut RequestObjectChild) {
+    fn cancel_object_child(&mut self, request: &mut RequestObjectChild) {
         self.cancel_individual(&mut request.0);
     }
 }

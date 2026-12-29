@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
 
+use application_layer::session_bus::{Clipboard, OrcaNow, SessionBus, SessionOrder};
 use concurrency::{Consumer, ErrorCreationRing, Reading, create_ring};
 use infrastructure_dbus::{
     ClientLoop, ConfigurationLoop, ConnectionUnix, EndRequest, ErrorAuthenticationConnection,
@@ -33,13 +34,7 @@ mod reader_control;
 mod reader_control_api;
 // Manage ownership of the reader during replacement.
 mod reader_ownership;
-pub use clipboard::{
-    CAPACITY_COPY, ClipboardEdit, ClipboardEditState, ClipboardProvider, RequestClipboard,
-    RequestClipboardEdit, StateClipboard,
-};
-pub use other_reader::OrcaNow;
 use other_reader::{NAMES, OtherReader};
-pub use reader_control::ReaderControlAction;
 pub use reader_ownership::ReaderOwnershipError;
 
 /// The keyboard monitor's name: the reader that captures the keyboard claims it.
@@ -135,24 +130,21 @@ pub struct Watcher {
     other: Arc<OtherReader>,
     copies: Arc<LastCopy>,
     copy_rule: CopyRule,
-    control_commands: Consumer<ReaderControlAction>,
+    control_commands: Consumer<SessionOrder>,
+    questions: clipboard::Questions,
 }
 
-impl Watcher {
-    /// When something was copied for the last time.
-    #[must_use]
-    pub fn last_copy(&self) -> Option<Instant> {
-        self.copies.look()
-    }
-
-    /// Whether the bus has closed the connection.
-    #[must_use]
-    pub fn is_closed(&self) -> bool {
+impl SessionBus for Watcher {
+    fn is_closed(&self) -> bool {
         self.client.is_closed()
     }
 
-    /// Asks again, without waiting, for the subscription to the copies that the bus refused.
-    pub fn keep_copies_watched(&mut self) {
+    fn is_replaced(&self) -> bool {
+        self.reader_replaced.load(Ordering::Acquire)
+    }
+
+    // Asks again for the subscription to the copies that the bus refused.
+    fn keep_watching(&mut self) {
         match self.copy_rule {
             CopyRule::Kept => {}
             CopyRule::Refused { ask_at } if Instant::now() < ask_at => {}
@@ -182,7 +174,7 @@ impl Watcher {
     }
 
     // Pass one accepted command to the reader without blocking its loop.
-    pub fn next_control(&mut self) -> Option<ReaderControlAction> {
+    fn next_order(&mut self) -> Option<SessionOrder> {
         if let Reading::Element(command) = self.control_commands.receive() {
             if self.control_commands.there_is_pending() {
                 std::thread::current().unpark();
@@ -193,12 +185,16 @@ impl Watcher {
         }
     }
 
-    /// Tells whether Orca is there now, and whether the keyboard was released since the last look.
-    #[must_use]
-    pub fn look_at_orca(&self) -> OrcaNow {
+    fn look_at_orca(&self) -> OrcaNow {
         self.other.look()
     }
 
+    fn clipboard(&mut self) -> &mut dyn Clipboard {
+        self
+    }
+}
+
+impl Watcher {
     /// Closes the connection and waits for the loop thread.
     pub fn shut(mut self) {
         self.complete();
@@ -353,6 +349,7 @@ pub fn watch(reader: &Thread) -> Result<Watcher, ErrorWatcher> {
         copies,
         copy_rule: CopyRule::Kept,
         control_commands,
+        questions: clipboard::Questions::default(),
     };
     watcher.invoke(2, RequestBus::Hello, |_| Ok(()))?;
     watcher.invoke(3, RequestBus::AddMatch(RULE), |_| Ok(()))?;

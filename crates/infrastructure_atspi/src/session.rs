@@ -302,7 +302,7 @@ impl SessionBus {
             summary.replies_received += advance.replies_received;
             summary.expired_items += advance.expired_items;
             summary.failed_items += advance.failed_items;
-            let step = next_step(batch, requests.len(), error.is_some(), remaining);
+            let step = next_step(batch, requests.len(), error.is_some(), remaining, advance);
             if let Some(expired_items) = self.wait_if_does_missing(batch, step, margin, advance)? {
                 summary.expired_items += expired_items;
                 break;

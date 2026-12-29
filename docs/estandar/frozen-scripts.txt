@@ -180,7 +180,7 @@ ANN201 | scripts/driver-consumption-tests.py | 15 | from before this check
 ANN201 | scripts/emoji-tests.py | 22 | from before this check
 ANN201 | scripts/estandar_global/comun.py | 21 | from before this check
 ANN201 | scripts/estandar_global/lista.py | 4 | from before this check
-ANN201 | scripts/estandar_global/pruebas.py | 35 | from before this check
+ANN201 | scripts/estandar_global/pruebas.py | 31 | from before this check
 ANN201 | scripts/estandar_global/verificar.py | 2 | from before this check
 ANN201 | scripts/extract-onnx-runtime-tests.py | 16 | from before this check
 ANN201 | scripts/first-pcm-tests.py | 14 | from before this check
@@ -344,10 +344,9 @@ E501 | scripts/drive-keys.py | 3 | from before this check
 E501 | scripts/drive-text.py | 2 | from before this check
 E501 | scripts/driver-consumption-tests.py | 13 | from before this check
 E501 | scripts/emoji-tests.py | 1 | from before this check
-E501 | scripts/estandar_global/comun.py | 4 | from before this check
+E501 | scripts/estandar_global/comun.py | 3 | from before this check
 E501 | scripts/estandar_global/lista.py | 1 | from before this check
-E501 | scripts/estandar_global/poner_guias.py | 3 | from before this check
-E501 | scripts/estandar_global/pruebas.py | 7 | from before this check
+E501 | scripts/estandar_global/pruebas.py | 6 | from before this check
 E501 | scripts/extract-onnx-runtime.py | 1 | from before this check
 E501 | scripts/first-pcm-tests.py | 2 | from before this check
 E501 | scripts/flatten-daniela-decoder-tests.py | 11 | from before this check
@@ -603,7 +602,6 @@ format | scripts/driver-consumption-tests.py | 1 | from before this check
 format | scripts/emoji-tests.py | 1 | from before this check
 format | scripts/estandar_global/comun.py | 1 | from before this check
 format | scripts/estandar_global/lista.py | 1 | from before this check
-format | scripts/estandar_global/poner_guias.py | 1 | from before this check
 format | scripts/estandar_global/pruebas.py | 1 | from before this check
 format | scripts/estandar_global/verificar.py | 1 | from before this check
 format | scripts/extract-onnx-runtime-tests.py | 1 | from before this check

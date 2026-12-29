@@ -1,14 +1,12 @@
 //! Cut as the first treatment of the event, before virtuals or commands.
 
 use application_layer::{CutSpeech, CutoffImmediate, ErrorCutoff};
-use domain::{OperatingMode, PolicyCutoffKeyboard};
-
-use crate::keyboard::EventKeyboard;
+use domain::{KeyEvent, OperatingMode, PolicyCutoffKeyboard};
 
 /// Keeps the original event even when one of the targets fails.
 #[derive(Debug, PartialEq, Eq)]
 pub struct EventWithCutoff<V, A> {
-    pub input_event: EventKeyboard,
+    pub input_event: KeyEvent,
     /// Capture mode confirmed when the event is delivered.
     pub captured_mode: OperatingMode,
     /// `none` means the policy did not request a cut.
@@ -26,7 +24,7 @@ pub(crate) const fn is_modifier(symbol: u32) -> bool {
 /// from the compositor's map, not from its xkb mask. Each repeat received as a press represents
 /// another cut.
 pub fn cut_per_event<V: CutoffImmediate, A: CutoffImmediate>(
-    input_event: EventKeyboard,
+    input_event: KeyEvent,
     policy: PolicyCutoffKeyboard,
     voice: &V,
     audio: &A,
@@ -68,8 +66,8 @@ mod test_suite {
         }
     }
 
-    fn input_event(symbol: u32, released_resource: bool) -> EventKeyboard {
-        EventKeyboard {
+    fn input_event(symbol: u32, released_resource: bool) -> KeyEvent {
+        KeyEvent {
             released_resource,
             symbol,
             current_status: 0xDEAD,

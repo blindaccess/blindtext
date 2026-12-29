@@ -1,5 +1,6 @@
 //! Explicit writing of text to the session's manager.
 
+use application_layer::session_bus::{ClipboardEdit, ClipboardWriting};
 use infrastructure_dbus::{
     DataFields, DirectoryPath, EndRequest, ErrorCable, Flags, IdentifierRequest, MethodSignature,
     OrderBytes, RequestFinished, TypeMessage, WriterMessage,
@@ -14,18 +15,6 @@ const EDIT_CONTEXT: u64 = 6;
 const MAX_TEXT: usize = 8 * 1024;
 
 #[derive(Clone, Copy)]
-pub enum ClipboardEdit {
-    Copy,
-    Append,
-}
-
-pub enum ClipboardEditState {
-    Pending,
-    Written,
-    Unavailable,
-}
-
-#[derive(Clone, Copy)]
 enum Step {
     Read,
     Verify,
@@ -34,7 +23,8 @@ enum Step {
     Select,
 }
 
-pub struct RequestClipboardEdit {
+/// A text on its way to the clipboard.
+pub(super) struct Writing {
     id: IdentifierRequest,
     provider: ClipboardProvider,
     fallback: Option<ClipboardProvider>,
@@ -54,13 +44,13 @@ enum Reply {
 }
 
 impl Watcher {
-    /// Requests an edit started by the user.
-    pub fn request_clipboard_edit(
+    // Requests an edit started by the user.
+    pub(super) fn start_writing(
         &mut self,
         provider: ClipboardProvider,
         edit: ClipboardEdit,
         text: String,
-    ) -> Option<RequestClipboardEdit> {
+    ) -> Option<Writing> {
         if text.is_empty() || text.len() > MAX_TEXT || text.contains('\0') {
             return None;
         }
@@ -68,8 +58,8 @@ impl Watcher {
             ClipboardEdit::Copy => Step::Store,
             ClipboardEdit::Append => Step::Read,
         };
-        let request_id = self.send_clipboard_edit(provider, step, &text, None)?;
-        Some(RequestClipboardEdit {
+        let request_id = self.send_step(provider, step, &text, None)?;
+        Some(Writing {
             id: request_id,
             provider,
             fallback: Some(provider.alternate()),
@@ -80,11 +70,8 @@ impl Watcher {
         })
     }
 
-    /// Collects the confirmation or moves on to the next step.
-    pub fn advance_clipboard_edit(
-        &mut self,
-        request: &mut RequestClipboardEdit,
-    ) -> ClipboardEditState {
+    // Collects the confirmation or moves on to the next step.
+    pub(super) fn advance_writing(&mut self, request: &mut Writing) -> ClipboardWriting {
         let mut reply = None;
         let mut sender = None;
         let pickup = self.client.collect_if(
@@ -99,23 +86,19 @@ impl Watcher {
         let Some(reply) = reply else {
             // A question that entered while the connection was closing has no answer.
             return if pickup.closed_item {
-                ClipboardEditState::Unavailable
+                ClipboardWriting::Unavailable
             } else {
-                ClipboardEditState::Pending
+                ClipboardWriting::Pending
             };
         };
         if !matches!(reply, Reply::MissingProvider) && request.owner.is_none() {
             request.owner = sender;
         }
-        self.continue_clipboard_edit(request, reply)
+        self.continue_writing(request, reply)
     }
 
     // Checks whether the manager accepted the write or needs the history to be selected.
-    fn continue_clipboard_edit(
-        &mut self,
-        request: &mut RequestClipboardEdit,
-        reply: Reply,
-    ) -> ClipboardEditState {
+    fn continue_writing(&mut self, request: &mut Writing, reply: Reply) -> ClipboardWriting {
         let (step, selector) = match (request.step, reply) {
             (Step::Store, Reply::Stored)
                 if matches!(request.provider, ClipboardProvider::GPaste) =>
@@ -123,10 +106,10 @@ impl Watcher {
                 request.fallback = None;
                 (Step::Find, None)
             }
-            (Step::Store | Step::Select, Reply::Stored) => return ClipboardEditState::Written,
+            (Step::Store | Step::Select, Reply::Stored) => return ClipboardWriting::Written,
             (Step::Read, Reply::Text(current)) => {
                 let Some(merged) = append_text(&current, &request.text) else {
-                    return ClipboardEditState::Unavailable;
+                    return ClipboardWriting::Unavailable;
                 };
                 request.text = merged;
                 request.previous = Some(current);
@@ -141,25 +124,25 @@ impl Watcher {
             (Step::Find, Reply::Identifier(uuid)) => (Step::Select, Some(uuid)),
             (step, Reply::MissingProvider) => {
                 let Some(fallback) = request.fallback.take() else {
-                    return ClipboardEditState::Unavailable;
+                    return ClipboardWriting::Unavailable;
                 };
                 request.provider = fallback;
                 (step, None)
             }
-            _ => return ClipboardEditState::Unavailable,
+            _ => return ClipboardWriting::Unavailable,
         };
         let payload = selector.as_deref().unwrap_or(&request.text);
         let owner = request.owner.as_deref();
-        let Some(id) = self.send_clipboard_edit(request.provider, step, payload, owner) else {
-            return ClipboardEditState::Unavailable;
+        let Some(id) = self.send_step(request.provider, step, payload, owner) else {
+            return ClipboardWriting::Unavailable;
         };
         request.id = id;
         request.step = step;
-        ClipboardEditState::Pending
+        ClipboardWriting::Pending
     }
 
     // Reserves an asynchronous call without activating the manager if it is not open.
-    fn send_clipboard_edit(
+    fn send_step(
         &mut self,
         provider: ClipboardProvider,
         step: Step,
@@ -239,7 +222,7 @@ fn write_edit(
 }
 
 // Confirms each step's protocol without accepting a reply from another operation.
-fn read_reply(request: &RequestClipboardEdit, outcome: &RequestFinished<'_>) -> Reply {
+fn read_reply(request: &Writing, outcome: &RequestFinished<'_>) -> Reply {
     let Ok(message) = outcome.correspondence() else {
         return Reply::Rejected;
     };

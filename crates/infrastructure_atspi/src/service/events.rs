@@ -1,15 +1,16 @@
 //! Application of signals and loss notices to the mirror.
 
+use crate::mirror_feed::MirrorFeed;
 use std::time::Instant;
 
+use accessible_mirror::Effect;
 use infrastructure_dbus::MessageText;
 
 use crate::applications::{ChangeApplication, NoticeRecord, SourceChange, detect_notice};
 use crate::batch_events::{BatchEvents, BatchReport, InputBatch};
 use crate::event_filter::must_decode;
-use crate::mirror::Effect;
 
-use super::{HandlerService, ServiceMirror};
+use super::{HandledSignal, ServiceMirror};
 
 /// Applies the batch to the mirror before presenting its events. The observer receives the effect
 /// of each valid message, in arrival order.
@@ -31,6 +32,7 @@ pub fn sort_batch(
             if loss.registry_restarted() {
                 service.renew_registration();
             }
+            loss.judge(|teller| service.registration_deferred.registry.may_be(teller));
             service.mirror.invalidate_per_loss(loss.emitter());
             service.note_loss_during_cache(loss.emitter());
             false
@@ -76,25 +78,25 @@ impl ServiceMirror {
         change: ChangeApplication<'_>,
         source: SourceChange,
         is_true: bool,
-    ) -> HandlerService {
+    ) -> HandledSignal {
         match change {
             ChangeApplication::New(bus) => {
                 if is_true {
                     self.summary_statistics.additions_desktop += 1;
                     self.detect_application(bus, false);
                 }
-                HandlerService::Addition
+                HandledSignal::Addition
             }
             ChangeApplication::Exited(bus) => {
                 if is_true {
                     self.handle_removal(bus, source);
                 }
-                HandlerService::Removal
+                HandledSignal::Removal
             }
         }
     }
 
-    fn handle_signal(&mut self, correspondence: &MessageText<'_>) -> (HandlerService, Effect) {
+    fn handle_signal(&mut self, correspondence: &MessageText<'_>) -> (HandledSignal, Effect) {
         match detect_notice(correspondence) {
             Some(NoticeRecord::ApplicationInstance(change, source)) => {
                 // Any program can send a notice from the desktop, so only the registry is believed.
@@ -110,22 +112,22 @@ impl ServiceMirror {
             }
             Some(NoticeRecord::RecordAvailable) => {
                 self.renew_registration();
-                return (HandlerService::Record, Effect::Ignored);
+                return (HandledSignal::Record, Effect::Ignored);
             }
             None => {}
         }
         self.give_life_per_signal(correspondence);
         if !must_decode(&self.mirror, correspondence) {
             self.summary_statistics.events_filtered += 1;
-            return (HandlerService::Filter, Effect::Ignored);
+            return (HandledSignal::Filter, Effect::Ignored);
         }
         let effect = self.mirror.apply_message(correspondence);
         self.note_change_during_cache(correspondence, effect);
 
         let handler = match effect {
-            Effect::CacheList => HandlerService::CacheList,
-            Effect::ApplicationUnknown => HandlerService::Addition,
-            _ => return (HandlerService::Mirror, effect),
+            Effect::CacheList => HandledSignal::CacheList,
+            Effect::ApplicationUnknown => HandledSignal::Addition,
+            _ => return (HandledSignal::Mirror, effect),
         };
         if let Some(bus) = correspondence
             .masthead()

@@ -1,12 +1,11 @@
 use std::io;
 
-use domain::{ObjectId, State, is_role_window, object_current};
+use accessible_mirror::{
+    Mirror, interfaces::Interface, navigation_target::ancestor_nodes, option_flags,
+};
+use domain::{ObjectId, ReferenceObject, State, is_role_window, object_current};
 use infrastructure_atspi::access_path::AccessibleObject;
 use infrastructure_atspi::component_parts::read_size_component;
-use infrastructure_atspi::generated::constants::INTERFACE_ORG_A11Y_ATSPI_COMPONENT;
-use infrastructure_atspi::input_event::ReferenceObject;
-use infrastructure_atspi::mirror::{Mirror, table::option_flags};
-use infrastructure_atspi::navigation_target::ancestor_nodes;
 use infrastructure_atspi::service::ServiceMirror;
 use messages::diagnostics::TYPE_FOCUS_SIZE_WINDOW;
 
@@ -53,7 +52,7 @@ fn window_adjustable(mirror: &Mirror, navigation_target: ObjectId) -> Option<Acc
         || pane.obsolete(option_flags::OBSOLETE_STATES | option_flags::OBSOLETE_ROLE)
         || !object_current(pane.states)
         || !pane.states.includes(State::Resizable)
-        || !pane.interfaces.has(INTERFACE_ORG_A11Y_ATSPI_COMPONENT)
+        || !pane.interfaces.has(Interface::Component)
     {
         return None;
     }

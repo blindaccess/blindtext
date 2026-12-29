@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::geometry::geometry_unknown;
 use super::{EndIndividual, RequestReview, ReviewScope, Step, StripReview, protocol::Container};
-use crate::mirror::Extents;
+use accessible_mirror::Extents;
 
 /// How long a review insists. An object may really have no position.
 const PATIENCE: Duration = Duration::from_millis(50);
@@ -82,10 +82,9 @@ impl RequestReview {
 mod tests {
     use std::fmt::Write as _;
 
-    use domain::{RangeText, TextFixed};
+    use domain::{RangeText, ReferenceObject, TextFixed};
 
     use super::*;
-    use crate::input_event::ReferenceObject;
     use crate::review_content::FragmentReview;
 
     const UNKNOWN: Extents = Extents {

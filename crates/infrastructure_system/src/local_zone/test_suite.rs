@@ -40,9 +40,10 @@ fn zone(version: u8, transitions: &[(i64, u8)], types: &[(i32, u8)], footer: &st
 
 #[test]
 fn argentina_uses_the_fixed_footer() {
-    let bytes = zone(b'2', &[(1_237_000_000, 0)], &[(-3 * 3600, 0)], "<-03>3");
+    let bytes = zone(b'2', &[(1_237_000_000, 0)], &[(-2 * 3600, 0)], "<-03>3");
+    // the table rules before its last transition, and the footer from then on
+    assert_eq!(offset_of(&bytes, 0), Some(-2 * 3600));
     assert_eq!(offset_of(&bytes, 1_797_003_720), Some(-3 * 3600));
-    assert_eq!(offset_of(&bytes, 0), Some(-3 * 3600));
 }
 
 #[test]
@@ -156,9 +157,16 @@ fn a_footer_is_taken_whole_or_not_at_all() {
         assert_eq!(offset_of(&bytes, 0), Some(0), "{footer}");
     }
     // a date with one more number is not a date, and the last type of the table holds in July
-    for (extra, expected) in [("", 7_200), (".9", 3_600)] {
-        let footer = format!("CET-1CEST,M3.5.0{extra},M10.5.0/3");
+    for (date, expected) in [
+        ("M3.5.0", 7_200),
+        ("M3.5.0.9", 3_600),
+        ("M3.5.-0", 3_600),
+        ("M+3.5.0", 3_600),
+        ("J+60", 3_600),
+        ("+59", 3_600),
+    ] {
+        let footer = format!("CET-1CEST,{date},M10.5.0/3");
         let bytes = zone(b'2', &[], &[(3_600, 0)], &footer);
-        assert_eq!(offset_of(&bytes, 2_224_713_600), Some(expected), "{extra}");
+        assert_eq!(offset_of(&bytes, 2_224_713_600), Some(expected), "{date}");
     }
 }

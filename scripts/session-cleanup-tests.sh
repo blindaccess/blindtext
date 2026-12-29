@@ -298,6 +298,16 @@ if [ "$early" -ne 2 ] || [ -s "$base/kill-temprano.log" ]; then
 fi
 printf 'listo: una sesión que no arranca no señala a nadie\n'
 
+# Each dimension of a resolution has only digits.
+for wrong in 12:3x720 800x7:20; do
+  # shellcheck disable=SC1090 # the helper under test
+  if (. "$helper" && session_validate_resolution "$wrong") 2>/dev/null; then
+    printf 'error: se aceptó la resolución %s\n' "$wrong" >&2
+    exit 1
+  fi
+done
+printf 'listo: cada dimensión de la resolución se valida por separado\n'
+
 run_case term || exit 1
 run_case ignora-term || exit 1
 run_case ignora-term-reiterada || exit 1

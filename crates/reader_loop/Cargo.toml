@@ -1,0 +1,33 @@
+[package]
+name = "reader_loop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# measures the memory reservations of each focus event's traversal (f11.031); off by default.
+count-reservations = ["ffi_linux/measure_allocations"]
+
+[lints]
+workspace = true
+
+[dependencies]
+application_layer = { path = "../application_layer" }
+accessible_mirror = { path = "../accessible_mirror" }
+domain = { path = "../domain" }
+messages = { path = "../messages" }
+concurrency = { path = "../concurrency" }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ffi_linux = { path = "../ffi_linux" }
+infrastructure_atspi = { path = "../infrastructure_atspi" }
+unicode-normalization = "0.1.25"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+ffi_linux = { path = "../ffi_linux", features = ["measure_allocations"] }

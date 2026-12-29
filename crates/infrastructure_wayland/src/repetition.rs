@@ -1,11 +1,11 @@
 //! Optional local repetition of held grabs, with no timer or reservations of its own.
 
+use application_layer::reader_keys::{AssignmentModifier, ErrorModifiersVirtual, ModifiersVirtual};
 use std::time::{Duration, Instant};
 
+use domain::KeyEvent;
 use thiserror::Error;
 
-use crate::keyboard::EventKeyboard;
-use crate::modifiers::{AssignmentModifier, ErrorModifiersVirtual, ModifiersVirtual};
 #[cfg(target_os = "linux")]
 use crate::reader_grabs::every_reader_key;
 
@@ -75,7 +75,7 @@ impl Pressure {
 
 #[derive(Clone, Copy, Debug)]
 struct RepetitionActive {
-    input_event: EventKeyboard,
+    input_event: KeyEvent,
     expiry: Instant,
     /// When the key was pressed.
     since: Instant,
@@ -168,7 +168,7 @@ impl Repeater {
     /// The caller keeps the raw event and ends on invalid tracking or an invalid deadline.
     pub fn execute_processing(
         &mut self,
-        input_event: EventKeyboard,
+        input_event: KeyEvent,
         currently: Instant,
     ) -> Result<bool, ErrorRepetition> {
         if self.active.is_some_and(|active| {
@@ -257,17 +257,14 @@ impl Repeater {
 
     /// Original event retained; also available if the deadline renewal fails.
     #[must_use]
-    pub fn event_active(&self) -> Option<EventKeyboard> {
+    pub fn event_active(&self) -> Option<KeyEvent> {
         self.active.map(|active| active.input_event)
     }
 
     /// Delivers at most one repetition; if it fell behind, discards the expired intervals.
     /// # Errors
     /// Fails if the next deadline, relative to now, is not representable.
-    pub fn reiterate(
-        &mut self,
-        currently: Instant,
-    ) -> Result<Option<EventKeyboard>, ErrorRepetition> {
+    pub fn reiterate(&mut self, currently: Instant) -> Result<Option<KeyEvent>, ErrorRepetition> {
         let Some(active) = self.active else {
             return Ok(None);
         };
@@ -365,8 +362,8 @@ mod test_suite {
         }
     }
 
-    fn input_event(symbol: u32, source_code: u16, released_resource: bool) -> EventKeyboard {
-        EventKeyboard {
+    fn input_event(symbol: u32, source_code: u16, released_resource: bool) -> KeyEvent {
+        KeyEvent {
             symbol,
             source_code,
             released_resource,

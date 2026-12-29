@@ -169,6 +169,24 @@ mod linux {
         Ok(())
     }
 
+    // Run what waits for the loop in another thread, within a limit. A loop that sleeps through its
+    // stop is woken by closing the other end, so the test ends and tells it.
+    fn within<T: Send + 'static>(
+        peer: UnixStream,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Outcome<(T, UnixStream)> {
+        // the loop goes back to sleep before it is asked to stop
+        thread::sleep(Duration::from_millis(20));
+        let (done, ended) = mpsc::channel();
+        thread::spawn(move || done.send(work()));
+        if let Ok(value) = ended.recv_timeout(TIMEOUT) {
+            return Ok((value, peer));
+        }
+        drop(peer);
+        let _ = ended.recv_timeout(TIMEOUT);
+        Err("the loop did not end in time".into())
+    }
+
     /// Small configuration for the tests that do not need volume.
     const SMALL: ConfigurationLoop = ConfigurationLoop {
         requests: 8,
@@ -293,7 +311,7 @@ mod linux {
         // With no server, the deadline ends them.
         let deadline = Some(Duration::from_millis(30));
         let first_element = ping(&mut client, &accessible_object, 1, deadline)?;
-        ping(&mut client, &accessible_object, 2, deadline)?;
+        let second_element = ping(&mut client, &accessible_object, 2, deadline)?;
         assert!(matches!(
             ping(&mut client, &accessible_object, 3, deadline),
             Err(ErrorLoop::RequestsInFlight)
@@ -306,10 +324,10 @@ mod linux {
         );
         assert_eq!(client.requests_in_flight(), 0);
         let new_item = ping(&mut client, &accessible_object, 4, deadline)?;
-        assert_ne!(
-            new_item, first_element,
-            "la ranura reutilizada tiene otro serial"
-        );
+        // whichever slot it takes, it does not repeat the serial that the slot had
+        for former in [first_element, second_element] {
+            assert_ne!(new_item, former, "la ranura reutilizada tiene otro serial");
+        }
         assert_eq!(gather(&mut client, 1)?, [(4, EndRequest::Deadline)]);
         client.shut()?;
         assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
@@ -430,7 +448,7 @@ mod linux {
 
     #[test]
     fn stop_fails_pending_requests_and_rejects_new_ones() -> Outcome<()> {
-        let (connection, _peer) = couple()?;
+        let (connection, peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
         let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
@@ -439,8 +457,11 @@ mod linux {
         for context in 0..3 {
             ping(&mut client, &accessible_object, context, None)?;
         }
-        threadlet.halt()?;
-        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
+        let (ended, _peer) = within(peer, move || {
+            threadlet.halt()?;
+            threadlet.wait_until_ready()
+        })?;
+        assert_eq!(ended?, ReasonEnd::Stopped);
         let mut collected_items = collect_until_the_shutdown(&mut client)?;
         collected_items.sort_unstable_by_key(|(context, _)| *context);
         assert_eq!(
@@ -460,23 +481,26 @@ mod linux {
 
     #[test]
     fn dropping_thread_or_client_stops_event_loop() -> Outcome<()> {
-        let (connection, _peer) = couple()?;
+        let (connection, peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
         let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
         let accessible_object = accessible_object()?;
         // Dropping the thread stops it and waits for it: no thread is left alive.
-        drop(threadlet);
+        within(peer, move || drop(threadlet))?;
         assert!(matches!(
             ping(&mut client, &accessible_object, 1, None),
             Err(ErrorLoop::ClosedState)
         ));
 
-        let (connection, _peer) = couple()?;
+        let (connection, peer) = couple()?;
         let (threadlet, client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
         // With no client, nobody collects results: the loop ends on its own.
-        drop(client);
-        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
+        let (ended, _peer) = within(peer, move || {
+            drop(client);
+            threadlet.wait_until_ready()
+        })?;
+        assert_eq!(ended?, ReasonEnd::Stopped);
         Ok(())
     }
 

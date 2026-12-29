@@ -1,0 +1,331 @@
+//! the reader's commands that come through its shortcuts (f11.015 to f11.017).
+//!
+//! - say all from the position: in an object with text it requests the lines from the cursor
+//!   through the same asynchronous cursor request, queues them and waits for one to start sounding
+//!   before requesting the next, so there is never more than one line ahead of the one sounding.
+//! - where am I: assembles the full focus from the mirror (ancestors, name, role, states with their
+//!   absences, position and description) and says it all at once.
+//! - exit: says «Lector cerrado.», waits for it to sound, and lets the run finish the normal way,
+//!   which releases the captures and unregisters the events.
+
+use crate::LoopError;
+use std::fmt::Write as _;
+use std::time::Instant;
+
+use crate::applications::RequestStream;
+use accessible_mirror::navigation_target::ancestors_in;
+use application_layer::{
+    continuous_reading::ReadingCourse, spoken_focus::AncestorChain, voice_port::OrderOfReading,
+};
+use domain::{
+    CAPACITY_SEGMENTS, ObjectAddress, ReaderCommand, SegmentsPresentation, TextFixed,
+    TextGranularity,
+};
+use messages::command_notice::CommandNotice;
+use messages::speak_focus::{
+    CAPACITY_PHRASE_FOCUS, FocusParts, write_focus, write_focus_continuation,
+};
+
+use super::ReaderLoop;
+use super::batch::object_of_mirror;
+use super::spoken_text::{AncestorPresentation, write_ancestors};
+
+mod action_list;
+mod default_button;
+mod exit_reader;
+mod link_destination;
+mod object_navigation;
+mod say_all_skip;
+mod say_all_text;
+mod selection_current;
+mod size_position;
+mod speech_pause;
+mod status_bar;
+mod system_info;
+pub(super) mod voice_choice;
+mod where_detailed;
+mod window_title;
+
+/// the state of the commands that lives in the loop.
+pub(super) struct CommandState {
+    pub character_attributes: super::character_attributes::AttributesCharacter,
+    pub audit: Option<super::audit::ReviewFlat>,
+    pub(super) sleeping_apps: super::application_sleep::SleepingApps,
+    pub(super) web_positions: super::audit::WebPositions,
+    pub(super) web_navigation: super::audit::WebNavigation,
+    pub(super) structure: super::audit::StructuralNavigation,
+    navigation: object_navigation::NavigationState,
+    /// what remains of say-all from the position, if it is running (f11.015).
+    pub say_all: Option<SayAll>,
+    pub(super) web_say_all: Option<super::continuous_reading::WebSayAll>,
+    pub(super) say_all_on_page_load: bool,
+    /// say-all cut by a key, in case it needs to skip forward or back (f20.010).
+    pub paused: Option<say_all_skip::PausedSayAll>,
+    pub query_stream: RequestStream,
+    /// What Control silenced, until it goes on or is forgotten.
+    pub held: Option<speech_pause::HeldSpeech>,
+    pub(super) stream_lookup: Option<Box<super::continuous_reading::StreamLookup>>,
+    pub window_title: window_title::TitleRequest,
+    pub link: link_destination::LinkRequest,
+    pub selection: selection_current::SelectionRequest,
+    pub extents: size_position::ExtentsRequest,
+    pub actions: action_list::ActionsRequest,
+    /// when «where am I» was last pressed, to recognize a double press.
+    pub last_where_i_am: Option<Instant>,
+    /// when the time was last requested: the second press says the date (f20.029).
+    pub last_time: Option<Instant>,
+    pub stream_pending: bool,
+    pub first_part: FirstPart,
+    pub candidate_reverse: Option<ObjectAddress>,
+    pub loading: super::document_load::MemoryLoad,
+    /// the focus data for «where am I», in a separate buffer (f11.016).
+    pub continuation: TextFixed<CAPACITY_PHRASE_FOCUS>,
+    /// cause of the command announcements, for the journal.
+    pub cause: u32,
+    /// closing the reader with its shortcut was requested (f11.017).
+    pub exit_request: Option<Instant>,
+    /// Caps Lock and Num Lock, to say when they change.
+    pub lock_keys: super::lock_keys::LockKeys,
+    /// The voice that speaks and the one that the key goes over.
+    pub voice: voice_choice::VoiceChoice,
+    /// resolves the shortcuts for each key; if they could not be assembled, there are no shortcuts.
+    pub shortcuts: Option<application_layer::reader_keys::ProcessorShortcuts<'static>>,
+}
+
+impl CommandState {
+    /// empty state, with its buffer already reserved.
+    pub(super) fn new() -> Self {
+        Self {
+            character_attributes: super::character_attributes::AttributesCharacter::new(),
+            audit: None,
+            sleeping_apps: super::application_sleep::SleepingApps::default(),
+            web_positions: super::audit::WebPositions::default(),
+            web_navigation: super::audit::WebNavigation::default(),
+            structure: super::audit::StructuralNavigation::default(),
+            navigation: object_navigation::NavigationState::default(),
+            say_all: None,
+            web_say_all: None,
+            say_all_on_page_load: false,
+            paused: None,
+            held: None,
+            query_stream: RequestStream::default(),
+            stream_lookup: None,
+            window_title: window_title::TitleRequest::new(),
+            link: link_destination::LinkRequest::new(),
+            selection: selection_current::SelectionRequest::new(),
+            extents: size_position::ExtentsRequest::new(),
+            actions: action_list::ActionsRequest::new(),
+            last_where_i_am: None,
+            last_time: None,
+            stream_pending: false,
+            first_part: FirstPart::NotAwaited,
+            candidate_reverse: None,
+            loading: super::document_load::MemoryLoad::default(),
+            continuation: TextFixed::new(),
+            cause: 0,
+            exit_request: None,
+            lock_keys: super::lock_keys::LockKeys::default(),
+            voice: voice_choice::VoiceChoice::default(),
+            shortcuts: application_layer::reader_keys::processor_for(domain::ReaderKey::Insert)
+                .ok(),
+        }
+    }
+}
+
+/// Whether the user has asked to say all and nothing of it has been said yet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FirstPart {
+    Awaited,
+    NotAwaited,
+    /// Something was said, and then the application stopped answering.
+    Broken,
+}
+
+/// A reading of the text of the focus, and what the voice does with its last part.
+pub(super) struct SayAll {
+    pub course: ReadingCourse<ObjectAddress>,
+    pub waiting_order: Option<OrderOfReading>,
+    /// The text that the voice had no room for.
+    pub refused: Option<say_all_text::RefusedText>,
+}
+
+impl ReaderLoop {
+    /// executes the command that resolved a reader shortcut.
+    pub(super) fn execute_command(
+        &mut self,
+        reader_command: ReaderCommand,
+    ) -> Result<(), LoopError> {
+        self.forget_other_presses(reader_command);
+        if let Some(result) = self.execute_table_navigation(reader_command) {
+            return result;
+        }
+        if let Some(direction) = object_navigation::ObjectMove::from_command(reader_command) {
+            return self.navigate_object(direction);
+        }
+        if let Some(result) = self.execute_review_command(reader_command) {
+            return result;
+        }
+        self.execute_shortcut(reader_command)
+    }
+
+    // Only two presses in a row of the same command are a double one.
+    fn forget_other_presses(&mut self, command: ReaderCommand) {
+        if !matches!(command, ReaderCommand::SayTheTime) {
+            self.commands.last_time = None;
+        }
+        if !matches!(command, ReaderCommand::WhereIAmBasic) {
+            self.commands.last_where_i_am = None;
+        }
+    }
+
+    // Dispatch shortcuts after the table, object and review handlers.
+    fn execute_shortcut(&mut self, reader_command: ReaderCommand) -> Result<(), LoopError> {
+        match reader_command {
+            ReaderCommand::ToggleModeNavigationANDModeFocus => self.toggle_web_navigation(),
+            ReaderCommand::SayAllFromThePosition => self.start_say_all(),
+            ReaderCommand::WhereIAmBasic => self.say_where_i_am_pressed(),
+            ReaderCommand::ReadAttributesOfCharacter => self.request_attributes_character(),
+            ReaderCommand::ExitOfReader => self.close_per_shortcut(),
+            ReaderCommand::ChangeOfVoice => self.choose_next_voice(),
+            ReaderCommand::Activate => self.activate_navigated_object(),
+            _ => self.execute_window_command(reader_command),
+        }
+    }
+
+    /// says everything from the cursor if the focus has text; otherwise it says the full focus.
+    fn start_say_all(&mut self) -> Result<(), LoopError> {
+        if !super::reverberation::focus_allows_reading(
+            self.live.service_ref(),
+            self.bus.as_str(),
+            self.file_path.as_str(),
+        ) {
+            return self.say_where_i_am();
+        }
+        let Some(destination) = ObjectAddress::from_reference(self.text_source()) else {
+            return self.say_command_notice(CommandNotice::Unavailable);
+        };
+        let cursor = self.spoken_text.cursor;
+        let granularity = if self.programming_text() {
+            TextGranularity::Line
+        } else {
+            TextGranularity::Sentence
+        };
+        self.cancel_text_cursor();
+        self.commands.paused = None;
+        self.commands.say_all = Some(SayAll {
+            course: ReadingCourse::starting(destination, cursor, granularity),
+            waiting_order: None,
+            refused: None,
+        });
+        self.commands.first_part = FirstPart::Awaited;
+        self.request_line_say_all();
+        Ok(())
+    }
+
+    /// requests the next line if there is no other text request in flight.
+    pub(super) fn request_line_say_all(&mut self) {
+        let granularity = self
+            .commands
+            .say_all
+            .as_ref()
+            .map_or(TextGranularity::Line, |say| say.course.text.unit());
+        self.request_text_say_all(granularity);
+    }
+
+    /// assembles the full focus from the mirror and says it: that is «where am I».
+    fn say_where_i_am(&mut self) -> Result<(), LoopError> {
+        if !self.assemble_where_i_am() {
+            return self.say_command_notice(CommandNotice::NoFocus);
+        }
+        self.commands.cause = self.origin_state.of_source(self.indicator.now_ns());
+        self.say_response_command(self.commands.cause)?;
+        self.add_line_of_paragraph();
+        Ok(())
+    }
+
+    /// assembles in the buffer the full focus with what the mirror knows, without requesting
+    /// anything from the bus.
+    fn assemble_where_i_am(&mut self) -> bool {
+        self.phrase.clear();
+        let (service, language) = (self.live.service_ref(), self.language);
+        // a label may be of a password since its name was asked
+        self.announcement.relations.leave_private(service, language);
+        let mirror = service.mirror();
+        let Some(id) = mirror.id_of(self.bus.as_str(), self.file_path.as_str()) else {
+            return false;
+        };
+        let chain = AncestorChain::read(|ids| ancestors_in(mirror, id, ids));
+        let panel = super::overview::panel_in(mirror, chain.as_slice(), self.bus.as_str());
+        write_ancestors(
+            &mut self.phrase,
+            chain.as_slice(),
+            mirror,
+            AncestorPresentation {
+                overview: panel,
+                announced_overview: None,
+                include_child_count: false,
+            },
+            language,
+        );
+        let Some(accessible_object) =
+            object_of_mirror(service, self.bus.as_str(), self.file_path.as_str())
+        else {
+            return false;
+        };
+        let names = (mirror, &self.announcement.relations);
+        let _ = write_focus(
+            &mut self.phrase,
+            super::inverse_label::spoken_name(names, panel, &accessible_object, language),
+            accessible_object.role,
+            language,
+        );
+        let has_old_states = self.focus_has_old_states();
+        let continuation = &mut self.commands.continuation;
+        write_details(continuation, accessible_object, has_old_states, language);
+        if !self.commands.continuation.is_empty() {
+            let _ = self.phrase.write_str(", ");
+            let _ = self.phrase.write_str(self.commands.continuation.as_str());
+        }
+        super::related_context::add_context(&mut self.phrase, mirror, id, language);
+        !self.phrase.is_empty()
+    }
+}
+
+// Write what an object has apart from its name and its role.
+fn write_details<const N: usize>(
+    destination: &mut TextFixed<N>,
+    accessible_object: domain::AccessibleObject<'_>,
+    hides_states: bool,
+    language: messages::language::SessionLanguage,
+) {
+    destination.clear();
+    let segment_collection =
+        SegmentsPresentation::<CAPACITY_SEGMENTS>::populate(&[], accessible_object);
+    let spoken = FocusParts {
+        hides_states,
+        ..FocusParts::BOTH
+    };
+    // a fixed text never returns an error
+    let _ = write_focus_continuation(
+        destination,
+        &segment_collection,
+        accessible_object,
+        spoken,
+        language,
+    );
+}
+
+#[cfg(test)]
+mod test_suite {
+    use domain::{ClassAnnouncement, Priority, priority_of};
+
+    #[test]
+    fn commands_use_their_class_priority() {
+        // «where am I» interrupts and say-all lines are queued
+        assert_eq!(
+            priority_of(ClassAnnouncement::WhereIAm),
+            Priority::Interrupt
+        );
+        assert_eq!(priority_of(ClassAnnouncement::SayAll), Priority::Enqueue);
+    }
+}

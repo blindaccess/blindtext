@@ -12,10 +12,10 @@ workspace = true
 [dependencies]
 application_layer = { path = "../application_layer" }
 concurrency = { path = "../concurrency" }
-ffi_alsa = { path = "../ffi_alsa" }
 thiserror.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+ffi_alsa = { path = "../ffi_alsa" }
 ffi_pipewire = { path = "../ffi_pipewire" }
 ffi_linux = { path = "../ffi_linux" }

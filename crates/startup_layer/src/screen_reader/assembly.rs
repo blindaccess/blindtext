@@ -20,17 +20,16 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
-use super::registration::RecordInRing;
+use application_layer::marks::{Causes, Key, MarkFrame, NoticeCutoff, RecordInRing};
 
-use super::playback::Playback;
 use concurrency::Producer;
-use domain::ReaderKey;
+use domain::{ReaderKey, SourceEnergy};
 use ffi_pipewire::ConfigurationOutput;
 use infrastructure_audio::{
     BenchmarkSounds, ControlAudio, ErrorSounds, ProducerAudio, create_stream_audio,
 };
-use infrastructure_speech::{ControlOfSpeech, EngineReader};
-use infrastructure_wayland::{ErrorMonitorKeyboard, ErrorStartInput};
+use infrastructure_speech::EngineReader;
+use infrastructure_voice_output::{AudioRun, ClipOfKey, EachCall, Playback};
 use messages::speak_focus::{FREQUENCY_INVALIDATES, WITHOUT_MARK_AUDIO};
 
 mod accelerator;
@@ -39,22 +38,20 @@ mod engines;
 pub(in crate::screen_reader) use accelerator::take_device_left;
 
 use super::affinity::{Scheduling, SchedulingApplied};
-use super::audio_counters::CountersAudio;
 use super::configuration::ReaderConfig;
-use super::frame_state::MarkFrame;
-use super::input_entry::{Input, Keyboard, NoticeCutoff, PiecesCutoff, start_reader};
+use super::keyboard::{
+    ClientOfInput, DataKeyboard, FirstOpening, Keyboard, PiecesCutoff, ThreadOfInput,
+};
+use infrastructure_voice_output::CountersAudio;
 use messages::language::SessionLanguage;
 use messages::screen_reader::{MissingVoice, ReaderAnnouncement};
 
-use super::origin_state::{Causes, Key};
-use super::receiver::{CutoffFrame, ReceiverAudio};
-use super::speech_output::SpeechOutput;
-use super::startup_trace::{AudioStartupProbe, StartupTrace};
+use super::startup_trace::StartupTrace;
 use crate::diagnostics::bus::{Live, open_live};
 use engines::mount_engine;
+use infrastructure_voice_output::{BLOCK_AUDIO, SpeechOutput};
+use infrastructure_voice_output::{CutoffFrame, MAXIMUM_FRAMES, ReceiverAudio};
 
-/// samples of each block of the audio ring.
-pub const BLOCK_AUDIO: usize = 64;
 /// blocks that fit in the audio ring.
 const BLOCKS_IN_RING: usize = 128;
 /// `node.latency` frames that the stream asks of pipewire by default, counted at the graph's
@@ -62,8 +59,6 @@ const BLOCKS_IN_RING: usize = 128;
 /// measurements of decision 0057; this single place's value applies to the reader and to
 /// `diagnostico hablar-foco`.
 const LATENCY_FRAMES: u32 = 256;
-/// frames the stream accepts at most per cycle.
-pub(super) const MAXIMUM_FRAMES: usize = 4096;
 /// samples of the fade on cut, the same one `speech_output` uses.
 const SAMPLES_FADE: usize = 96;
 /// frames of one pipewire graph cycle with its default quantum (1024 at 48 kHz).
@@ -134,27 +129,54 @@ struct PartAudio {
     requested_entry: (u32, u32),
 }
 
+/// how the keyboard was opened at the start.
+#[derive(Default)]
+pub struct MountedInput {
+    /// the input thread and its client, if the keyboard monitor could be opened.
+    pub(super) opened: Option<(ThreadOfInput, ClientOfInput)>,
+    /// opening the input was attempted and failed: the command continues without a key cut.
+    pub(super) has_failed: bool,
+    /// another reader, such as Orca, has the keyboard monitor: it yields without a fight (f08.002).
+    pub(super) foreign: Option<ReaderAnnouncement>,
+}
+
+impl MountedInput {
+    // The keys stay with another reader, and this one says so.
+    fn left_to(notice: ReaderAnnouncement) -> Self {
+        Self {
+            foreign: Some(notice),
+            ..Self::default()
+        }
+    }
+
+    fn of_opening(opening: FirstOpening) -> Self {
+        match opening {
+            FirstOpening::Opened(thread, client) => Self {
+                opened: Some((thread, client)),
+                ..Self::default()
+            },
+            FirstOpening::Taken => Self::left_to(ReaderAnnouncement::KeyboardTaken),
+            FirstOpening::WithoutSession => Self::default(),
+            FirstOpening::Failed => Self {
+                has_failed: true,
+                ..Self::default()
+            },
+        }
+    }
+}
+
 /// everything the loop uses, already assembled.
 pub struct ReaderAssembly {
     pub voice: SpeechOutput,
     pub live: Live,
-    pub audio_stream: Playback,
-    /// the audio stream's control, to read what the callback counted on close.
-    pub control: ControlAudio,
-    /// what the audio callback counts.
-    pub counters: Arc<CountersAudio>,
-    /// the latency requested from pipewire, as `(pictures, base)`.
-    pub requested_entry: (u32, u32),
-    /// the input thread, if the keyboard monitor could be opened.
-    pub input_entry: Option<Input>,
-    /// opening the input was attempted and failed: the command continues without a key cut.
-    pub input_failed: bool,
-    /// another reader, such as Orca, has the keyboard monitor: it yields without a fight (f08.002).
-    pub keyboard_foreign: Option<ReaderAnnouncement>,
+    /// the stream that plays, with its control and what it counts.
+    pub audio: AudioRun,
+    /// how the keyboard monitor was opened.
+    pub input_entry: MountedInput,
     /// requested voice that could not be assembled and that prompted the eSpeak fallback.
     pub notice_speech: Option<MissingVoice>,
     /// what is needed to reopen the monitor when Orca releases the name.
-    pub keyboard: super::input_entry::Keyboard,
+    pub keyboard: Keyboard,
     /// the CPU and the share that were left for the kernel, the bus and the input.
     pub scheduling: SchedulingApplied,
 }
@@ -194,11 +216,11 @@ pub(super) fn mount(
         mount_speech_and_audio(frame_state, config, language, cutoff_frame, &mut startup)?;
     let speech_control = engine.control();
     // optional key cut; `Keyboard` keeps what is needed to reopen the monitor (f08.002)
-    let mut keyboard = data_keyboard.with(&audio.control, &speech_control);
-    let (input_entry, input_failed, keyboard_foreign) = if request.leaves_keyboard {
-        (None, false, Some(ReaderAnnouncement::KeyboardOccupied))
+    let mut keyboard = Keyboard::new(&audio.control, speech_control, data_keyboard);
+    let input_entry = if request.leaves_keyboard {
+        MountedInput::left_to(ReaderAnnouncement::KeyboardOccupied)
     } else {
-        open_input(&mut keyboard, speech_control, pieces)
+        MountedInput::of_opening(keyboard.open_first(pieces))
     };
     let live = open_live()?;
     if let Some(trace) = startup.trace {
@@ -207,17 +229,31 @@ pub(super) fn mount(
     Ok(ReaderAssembly {
         voice: mount_voice(engine, &audio.control, audio.producer, language)?,
         live,
-        audio_stream: audio.audio_stream,
-        control: audio.control,
-        counters: audio.counters,
-        requested_entry: audio.requested_entry,
+        audio: AudioRun::new(
+            audio.audio_stream,
+            audio.control,
+            audio.counters,
+            audio.requested_entry,
+            power_source,
+        ),
         input_entry,
-        input_failed,
-        keyboard_foreign,
         notice_speech,
         keyboard,
         scheduling: startup.scheduling.applied_item(),
     })
+}
+
+// What feeds the computer. Some laptops take long to answer.
+fn power_source() -> SourceEnergy {
+    infrastructure_system::read_source_energy().unwrap_or(SourceEnergy::Unrecognized)
+}
+
+// The recordings of the keys, which are only in Spanish.
+const fn clip_of_key(language: SessionLanguage) -> ClipOfKey {
+    match language {
+        SessionLanguage::Spanish => messages::key_clip_character,
+        SessionLanguage::English => |_| None,
+    }
 }
 
 /// sets up the voice output with the tones generated at the engine's frequency.
@@ -232,46 +268,9 @@ fn mount_voice(
         engine,
         control.clone(),
         producer,
-        language,
         sounds,
+        clip_of_key(language),
     ))
-}
-
-/// opens the keyboard monitor. a monitor with an owner is not a failure: it is another reader
-/// (f08.002).
-fn open_input(
-    keyboard: &mut Keyboard,
-    voice: ControlOfSpeech,
-    pieces: PiecesCutoff,
-) -> (Option<Input>, bool, Option<ReaderAnnouncement>) {
-    let own_service = keyboard.ensure_service();
-    let (control, key_button) = (keyboard.control.clone(), keyboard.key_button);
-    match start_reader(control, voice, pieces, key_button, own_service) {
-        Ok(input_entry) => (input_entry, false, None),
-        // the monitor has an owner: no fight, it is reported and waits without capturing
-        Err(ErrorStartInput::Monitor(ErrorMonitorKeyboard::Busy)) => {
-            (None, false, Some(ReaderAnnouncement::KeyboardTaken))
-        }
-        Err(error) => {
-            keyboard.desktop_updated = error.desktop_updated();
-            (None, true, None)
-        }
-    }
-}
-
-/// what the reopenable keyboard needs before the voice and the audio exist.
-pub(crate) struct DataKeyboard {
-    pub(crate) notice: Arc<NoticeCutoff>,
-    pub(crate) base: Instant,
-    pub(crate) causes: Arc<Causes>,
-    pub(crate) key_button: ReaderKey,
-}
-
-impl DataKeyboard {
-    /// sets up the reopenable keyboard with the voice and the audio already assembled.
-    fn with(&self, control: &ControlAudio, voice: &ControlOfSpeech) -> Keyboard {
-        Keyboard::new(control, voice, self)
-    }
 }
 
 // Carry startup-only scheduling and measurements while mounting the devices.
@@ -357,7 +356,7 @@ fn mount_audio(
     frame_state: MarkFrame,
     config: &ReaderConfig,
     cutoff: CutoffFrame,
-    audio_probe: Option<AudioStartupProbe>,
+    audio_probe: Option<EachCall>,
 ) -> Result<PartAudio, Box<dyn Error>> {
     let (control, producer, processor) = create_stream_audio::<BLOCK_AUDIO>(BLOCKS_IN_RING)?;
     let mut producer = match lead_in_samples(config.lead, frequency) {
@@ -376,7 +375,7 @@ fn mount_audio(
     let requested_entry = configuration.latency_requested();
     let frame_state = frame_state.with_frequency(frequency);
     let (receiver, counters) = ReceiverAudio::new(processor, frame_state, Some(cutoff));
-    let receiver = receiver.with_startup_probe(audio_probe);
+    let receiver = receiver.with_each_call(audio_probe);
     let audio_stream = Playback::open(configuration, receiver, frequency)?;
     Ok(PartAudio {
         control,

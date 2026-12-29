@@ -14,6 +14,8 @@ import unittest.mock
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from lib.script_tests import with_deadline
+
 ROOT = Path(__file__).resolve().parent.parent
 DEBIAN = ROOT / "project_data/debian"
 GREETER = ROOT / "project_data/greeter"
@@ -51,6 +53,15 @@ class ScriptTests(unittest.TestCase):
         for tool in TOOLS:
             (self.programs / tool).symlink_to(shutil.which(tool))
         self.program("sleep", "exit 0")
+
+    # The copy of a script asks for the open sessions to a folder with one desktop.
+    def isolate_sessions(self, script: Path) -> Path:
+        sessions = self.home / "sessions"
+        self.write(sessions / "1", f"UID={os.getuid()}\nTYPE=wayland\n")
+        text = script.read_text()
+        self.assertIn("=/run/systemd/sessions\n", text)
+        script.write_text(text.replace("=/run/systemd/sessions\n", f"={sessions}\n"))
+        return sessions
 
     def program(self, name, body):
         path = self.programs / name
@@ -94,6 +105,7 @@ class UninstallerTests(ScriptTests):
                      "recorded-files.sh", "voices.sh", "login-voice.sh", "vscode-accessibility.py"):
             shutil.copy(DEBIAN / name, self.package)
         shutil.copy(PLASMA, self.package)
+        self.sessions = self.isolate_sessions(self.package / "orca-sesion.sh")
         # the program of this account is one that some version published
         functions = self.package / "recorded-files.sh"
         known = f'older_program="{hashlib.sha256(b"reader").hexdigest()}\n'
@@ -197,15 +209,10 @@ echo "(uint32 $answer,)"
     # From a console nobody knows which desktop hears the Orca that is running.
     def test_an_orca_of_some_desktop_does_not_count_in_a_console(self) -> None:
         self.program("pgrep", "echo 1")
-        sessions = self.home / "sessions"
-        script = self.package / "orca-sesion.sh"
-        text = script.read_text().replace("=/run/systemd/sessions\n", f"={sessions}\n")
-        script.write_text(text)
-        for number in (1, 2):
-            self.write(sessions / str(number), f"UID={os.getuid()}\nTYPE=wayland\n")
+        self.write(self.sessions / "2", f"UID={os.getuid()}\nTYPE=wayland\n")
         self.uninstall("true", ["false"], status=1)
         self.assert_reader_stays()
-        (sessions / "2").unlink()
+        (self.sessions / "2").unlink()
         self.uninstall("true", ["false"])
         self.assertFalse(self.reader.exists())
 
@@ -754,6 +761,7 @@ class InstallerTests(ScriptTests):
         shutil.copy(DEBIAN / "recorded-files.sh", self.package)
         shutil.copy(DEBIAN / "voices.sh", self.package)
         shutil.copy(DEBIAN / "login-voice.sh", self.package)
+        self.isolate_sessions(self.package / "orca-sesion.sh")
         self.write(self.package / "90-blindtext-input.rules", "rule")
         self.write(self.package / "package-platform.sh", '''package_release() { echo debian13; }
 package_fits() { [ "$1" = "$2" ]; }
@@ -1064,6 +1072,31 @@ exec {shutil.which("sed")} "$@\"""")
         (self.programs / "sed").symlink_to(shutil.which("sed"))
         self.run_script(self.package / "desinstalar.sh", status=0)
         self.assertEqual(default.read_text(), "ThunarCompactView\n")
+
+    # A default that the installation did not change, or that the user fixed later, is not lost.
+    def test_thunar_keeps_the_view_that_the_user_fixed(self) -> None:
+        self.program("thunar", "exit 0")
+        self.program("xfconf-query", """setting=$HOME/xfconf$4
+case "$5" in
+  "") cat "$setting" 2>/dev/null && exit
+    echo "Property \\"$4\\" does not exist on channel \\"thunar\\"." >&2
+    exit 1 ;;
+  -r) rm "$setting" ;;
+  *) mkdir -p "$HOME/xfconf"; echo "$9" >"$setting" ;;
+esac""")
+        default = self.home / "xfconf/default-view"
+        for before in (None, "void"):
+            for chosen, installs in (("ThunarDetailsView", 1), ("ThunarCompactView", 2)):
+                default.unlink(missing_ok=True)
+                if before:
+                    self.write(default, f"{before}\n")
+                self.install(0)
+                self.write(default, f"{chosen}\n")
+                if installs == 2:
+                    self.install(0)
+                self.run_script(self.package / "desinstalar.sh", status=0)
+                with self.subTest(before=before, chosen=chosen):
+                    self.assertEqual(default.read_text(), f"{chosen}\n")
 
     # In Plasma its own switch starts the reader, unless nobody prepared it.
     def test_plasma_keeps_its_switch(self) -> None:
@@ -1672,6 +1705,25 @@ class ServiceScriptTests(ScriptTests):
             self.assertIn("no se borró nada", output)
         self.assertTrue(unit.is_fifo() and not (self.home / "orders").exists())
 
+    # Neither the removal nor an update waits for a pipe, and the other files stay.
+    @with_deadline(20)
+    def test_a_pipe_does_not_hold_the_service(self) -> None:
+        binary, unit, command = self.prepare_update()
+        self.run_script(*command, status=0)
+        record = self.home / ".local/state/blindtext/service-files"
+        for pipe, arguments in ((record, ("--desinstalar",)), (record, command[1:]),
+                                (unit, command[1:]), (binary, command[1:])):
+            kept = pipe.read_bytes()
+            others = {path: path.read_bytes() for path in (binary, unit, record) if path != pipe}
+            pipe.unlink()
+            os.mkfifo(pipe)
+            with self.subTest(pipe=pipe.name, arguments=arguments[0]):
+                self.assertNotIn("listo", self.run_script(command[0], *arguments, status=1))
+                self.assertTrue(pipe.is_fifo())
+                self.assertEqual({path: path.read_bytes() for path in others}, others)
+            pipe.unlink()
+            pipe.write_bytes(kept)
+
     # Whatever step fails, an update leaves both files as they were.
     def test_an_update_that_fails_changes_nothing(self) -> None:
         script = ROOT / "scripts/install-service.sh"
@@ -1772,7 +1824,13 @@ exec sh "$@"
         binary, unit, command = self.prepare_update()
         for stuck, gone in ((binary, unit), (unit, binary)):
             for changed in (False, True):
+                self.program("systemctl", "exit 0")
                 self.run_script(*command, status=0)
+                # a manager refuses to disable a unit that is not there
+                orders = self.home / "orders"
+                orders.unlink(missing_ok=True)
+                refusal = f"[ \"$2\" != disable ] || [ -e '{unit}' ]"
+                self.program("systemctl", f'echo "$2" >>"$HOME/orders"; {refusal}')
                 self.program("rm", f"""for path; do
   [ "$path" != '{stuck}' ] || [ -e "$HOME/free" ] || continue
   case "$path" in -*) ;; *) {shutil.which("rm")} -f -- "$path" ;; esac
@@ -1786,6 +1844,8 @@ done""")
                         self.write(stuck, "mine")
                     self.run_script(command[0], "--desinstalar", status=int(changed))
                     self.assertEqual(stuck.exists(), changed)
+                    if stuck == binary:
+                        self.assertEqual(orders.read_text().split().count("disable"), 1)
                 stuck.unlink(missing_ok=True)
 
     # A signal while the files go back does not lose the copy of the other one.
@@ -1853,6 +1913,23 @@ class LoginInstallerTests(ScriptTests):
         script = self.package / "install-login-reader.sh"
         self.run_script(script, "disable", *account, status=0, DESTDIR=str(self.system))
         return contents(self.system)
+
+    # Leaving with others still asking keeps a copy that is of somebody else.
+    def test_leaving_an_account_keeps_the_drafts(self) -> None:
+        self.install("first", "1000")
+        self.install("first", "1001")
+        runtime = self.system / "usr/local/libexec/blindtext-login"
+        self.write(runtime / "accounts.new", "mine")
+        self.disable("1000")
+        self.assertEqual((runtime / "accounts").read_text(), "1001\n")
+        self.assertEqual((runtime / "accounts").stat().st_mode & 0o777, 0o644)
+        self.assertEqual((runtime / "accounts.new").read_text(), "mine")
+        self.install("first", "1000")
+        before = contents(self.system)
+        self.program("mv", "exit 1")
+        script = self.package / "install-login-reader.sh"
+        self.run_script(script, "disable", "1000", status=1, DESTDIR=str(self.system))
+        self.assertEqual(contents(self.system), before)
 
     # Wherever an update fails, the installation that worked is still there.
     def test_a_failed_update_keeps_the_previous_installation(self):

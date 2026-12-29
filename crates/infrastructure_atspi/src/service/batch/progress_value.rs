@@ -1,15 +1,15 @@
 //! Reads the three numbers of a bar without blocking or requesting properties unrelated to the
 //! value.
 
-use domain::ProgressPercent;
+use application_layer::queries::{ProgressQueries, QueryRefusal, Reply};
+use domain::{ProgressPercent, ReferenceObject};
 
 use crate::batch::{ArgumentsBatch, INTERFACE_PROPERTIES, METHOD_PROPERTIES_GET};
 use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_VALUE, PROPERTY_ORG_A11Y_ATSPI_VALUE_CURRENT_VALUE,
     PROPERTY_ORG_A11Y_ATSPI_VALUE_MAXIMUM_VALUE, PROPERTY_ORG_A11Y_ATSPI_VALUE_MINIMUM_VALUE,
 };
-use crate::input_event::ReferenceObject;
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
 
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
 use super::value_current::fetch_value;
@@ -19,14 +19,6 @@ const PROPERTIES: [&str; 3] = [
     PROPERTY_ORG_A11Y_ATSPI_VALUE_MINIMUM_VALUE,
     PROPERTY_ORG_A11Y_ATSPI_VALUE_MAXIMUM_VALUE,
 ];
-
-/// The state of a bar's replies.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProgressResponse {
-    InProgress,
-    Measured(ProgressPercent),
-    Unavailable,
-}
 
 /// Storage of the three requests in flight.
 pub struct RequestProgress {
@@ -51,16 +43,14 @@ impl RequestProgress {
     }
 }
 
-impl ServiceMirror {
-    /// Requests in parallel the current value and the two ends of its scale.
-    ///
-    /// # Errors
-    /// The bus rejected the request for a property.
-    pub fn start_progress(
+impl ProgressQueries for ServiceMirror {
+    type Question = RequestProgress;
+
+    fn start_progress(
         &mut self,
         progress: &mut RequestProgress,
         source: ReferenceObject<'_>,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         self.cancel_progress(progress);
         for (request, property) in progress.fields.iter_mut().zip(PROPERTIES) {
             if let Err(error) = self.send_individual(
@@ -82,14 +72,10 @@ impl ServiceMirror {
         Ok(())
     }
 
-    /// Calculates the percentage when the three valid replies have arrived.
-    ///
-    /// # Errors
-    /// The connection loop was closed.
-    pub fn advance_progress(
+    fn advance_progress(
         &mut self,
         progress: &mut RequestProgress,
-    ) -> Result<ProgressResponse, ErrorService> {
+    ) -> Result<Reply<ProgressPercent>, QueryRefusal> {
         for (request, value) in progress.fields.iter_mut().zip(&mut progress.values) {
             if value.is_some() {
                 continue;
@@ -99,19 +85,18 @@ impl ServiceMirror {
                 EndIndividual::Response(Some(read)) => *value = Some(read),
                 EndIndividual::Response(None) | EndIndividual::Unsuccessful => {
                     self.cancel_progress(progress);
-                    return Ok(ProgressResponse::Unavailable);
+                    return Ok(Reply::Unavailable);
                 }
             }
         }
         let [Some(current), Some(minimum), Some(maximum)] = progress.values else {
-            return Ok(ProgressResponse::InProgress);
+            return Ok(Reply::Pending);
         };
         Ok(ProgressPercent::from_range(current, minimum, maximum)
-            .map_or(ProgressResponse::Unavailable, ProgressResponse::Measured))
+            .map_or(Reply::Unavailable, Reply::Ready))
     }
 
-    /// Cancels the queries and frees their contexts.
-    pub fn cancel_progress(&mut self, progress: &mut RequestProgress) {
+    fn cancel_progress(&mut self, progress: &mut RequestProgress) {
         for request in &mut progress.fields {
             self.cancel_individual(request);
         }

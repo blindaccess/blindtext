@@ -12,44 +12,38 @@
 mod character_attributes;
 mod collection;
 mod document_index;
-pub use character_attributes::{
-    RequestAttributesCharacter, SegmentFormat, StateAttributesCharacter,
-};
-pub use collection::{
-    CollectionOrigin, CollectionReply, RESULT_LIMIT, RequestCollection, mirror_collection,
-};
-pub(crate) use document_index::is_indexed;
-pub use document_index::{DocumentIndex, IndexedJump, compare_places, structural_roles};
+pub use character_attributes::RequestAttributesCharacter;
+pub use collection::RequestCollection;
+pub use document_index::DocumentIndex;
 mod navigation_target;
 mod notification_text;
-pub use notification_text::{AccessibleNotice, NotificationStartError, RequestNotification};
+pub use notification_text::RequestNotification;
 mod focus_search;
-pub use focus_search::{FocusSearchReply, RequestFocusSearch};
+pub use focus_search::RequestFocusSearch;
 mod rescued_focus;
-pub use rescued_focus::{RequestFocusRescued, StateFocusRescued};
+pub use rescued_focus::RequestFocusRescued;
 mod related_name;
-pub use related_name::{RelatedNameState, RequestNameRelated};
+pub use related_name::RequestNameRelated;
 mod action_list;
-pub use action_list::{AvailableAction, ObjectActions, RequestActions};
+pub use action_list::RequestActions;
 mod link_uri;
 pub use link_uri::RequestUri;
 mod extents;
-pub use crate::mirror::Extents;
-pub use extents::{RequestExtents, StateExtents};
+pub use accessible_mirror::Extents;
+pub use extents::RequestExtents;
 mod hyperlink;
 mod individual_query;
 mod object_attributes;
-pub use crate::batch::IndexLink;
-pub use hyperlink::{RequestLink, StateLink};
-pub use object_attributes::{ObjectAttributesReply, RequestObjectAttributes};
+pub use hyperlink::RequestLink;
+pub use object_attributes::RequestObjectAttributes;
 mod audio_stream;
-pub use audio_stream::{RequestStream, StateStream};
+pub use audio_stream::RequestStream;
 mod progress_value;
-pub use progress_value::{ProgressResponse, RequestProgress};
+pub use progress_value::RequestProgress;
 mod value_current;
-pub use value_current::{RequestValueCurrent, StateValueCurrent};
+pub use value_current::RequestValueCurrent;
 mod logical_parent;
-pub use logical_parent::{RequestParentLogical, StateParentLogical};
+pub use logical_parent::RequestParentLogical;
 mod audit;
 mod object_child;
 mod requests;
@@ -62,31 +56,27 @@ mod table_headers;
 mod table_navigation;
 mod table_row;
 mod window_review;
-pub use audit::{FragmentReview, RequestReview, StateReview, StripReview};
+pub use audit::{FragmentReview, RequestReview, StripReview};
 pub use label_at::RequestLabelAt;
-pub use object_child::{ObjectChildReply, RequestObjectChild};
-pub use review_focus::{RequestReviewFocus, ReviewFocusCall, ReviewFocusReply};
-pub use selected_child::{RequestSelectedChild, SelectedChildReply};
-pub use table_headers::{HeaderSources, RequestTableHeaders};
-pub use table_navigation::{RequestTableNavigation, TableNavigationQuery, TableNavigationReply};
+pub use object_child::RequestObjectChild;
+pub use review_focus::RequestReviewFocus;
+pub use selected_child::RequestSelectedChild;
+pub use table_headers::RequestTableHeaders;
+pub use table_navigation::RequestTableNavigation;
 pub use table_row::RequestTableRow;
 pub use window_review::{RequestPageSummary, RequestWindowReview};
 
 mod spoken_text;
-pub use spoken_text::{RequestText, StateText};
+pub use spoken_text::RequestText;
 mod selection_document;
-pub use selection_document::SelectionDocument;
 mod visited_link;
 pub use visited_link::RequestVisitedLink;
 mod selection_text;
-pub use selection_text::{
-    QuerySelectionText, RequestSelectionText, SelectionDifference, SelectionStartError,
-    StateSelectionText,
-};
+pub use selection_text::RequestSelectionText;
 mod processing_round;
 mod scheduling;
 
-pub use processing_round::{BatchFocus, StateBatchFocus};
+pub use processing_round::BatchFocus;
 
 // What a text has in the place of an object inside it.
 const OBJECT_REPLACEMENT: char = '\u{fffc}';
@@ -96,4 +86,4 @@ const PATIENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 pub(super) const REQUESTS_PER_ROUND: usize =
     super::OBJECTS_PER_ROUND * crate::batch::QUERIES_OF_PLAN;
 /// Bytes of the name of an application and of the path of an object, the same as in the mirror.
-pub(super) const CAPACITY_REFERENCE: usize = crate::mirror::MAXIMUM_PATH;
+pub(super) const CAPACITY_REFERENCE: usize = accessible_mirror::MAXIMUM_PATH;

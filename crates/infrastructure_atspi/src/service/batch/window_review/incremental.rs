@@ -4,15 +4,18 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use domain::{ObjectId, Role, object_current};
+use accessible_mirror::{
+    Mirror,
+    navigation_target::HEIGHT_MAXIMUM,
+    page_order::{is_inside, page_order_in},
+};
+use domain::{ObjectId, ReferenceObject, Role, object_current};
 
-use super::targets::{self, document_order_in, inside_review_document};
-use super::{RequestWindowReview, ReviewScope, StateReview, WindowReviewSource};
-use crate::input_event::ReferenceObject;
-use crate::mirror::Mirror;
-use crate::navigation_target::HEIGHT_MAXIMUM;
+use super::targets;
+use super::{RequestWindowReview, ReviewScope, WindowReviewSource};
 use crate::review_content::{reuse_completed_sources, reviewable_document_text};
 use crate::service::ServiceMirror;
+use application_layer::queries::{ReviewQueries, StateReview};
 
 const NEARBY_SOURCES: usize = 6;
 const EXPANDED_REVIEW_SLICE: Duration = Duration::from_micros(500);
@@ -56,7 +59,7 @@ impl DocumentExtent {
 impl RequestWindowReview {
     /// Report whether this request contains only the first review slice.
     #[must_use]
-    pub const fn nearby_only(&self) -> bool {
+    pub(in crate::service) const fn nearby_only(&self) -> bool {
         matches!(self.extent, DocumentExtent::Nearby)
     }
 }
@@ -64,7 +67,7 @@ impl RequestWindowReview {
 impl ServiceMirror {
     /// Prepare around the current anchor when the focused web tree is large.
     #[must_use]
-    pub fn request_interactive_document_review(
+    pub(in crate::service) fn request_interactive_document_review(
         &self,
         origin: ReferenceObject<'_>,
     ) -> Option<RequestWindowReview> {
@@ -87,7 +90,7 @@ impl ServiceMirror {
 
     /// Read the expanded set of sources after background discovery fills the mirror.
     #[must_use]
-    pub fn request_expanded_document_review(
+    pub(in crate::service) fn request_expanded_document_review(
         &self,
         previous: &RequestWindowReview,
         children: Option<Range<u32>>,
@@ -107,7 +110,10 @@ impl ServiceMirror {
     }
 
     /// Read more sources within a short background turn.
-    pub fn advance_expanded_review(&mut self, request: &mut RequestWindowReview) -> StateReview {
+    pub(in crate::service) fn advance_expanded_review(
+        &mut self,
+        request: &mut RequestWindowReview,
+    ) -> StateReview {
         let slice = Instant::now() + EXPANDED_REVIEW_SLICE;
         while Instant::now() < request.deadline.min(slice) {
             if request.active.is_none() && !self.start_next_review(request) {
@@ -151,8 +157,7 @@ fn reuse_document_sources(previous: &RequestWindowReview, request: &mut RequestW
 // Keep the nearest reviewable objects on each side of the cursor.
 fn nearby_sources(mirror: &Mirror, request: &RequestWindowReview) -> Vec<WindowReviewSource> {
     let mut root_steps = [(0, 0); HEIGHT_MAXIMUM];
-    let Some(anchor_order) =
-        document_order_in(mirror, request.anchor, request.root, &mut root_steps)
+    let Some(anchor_order) = page_order_in(mirror, request.anchor, request.root, &mut root_steps)
     else {
         return Vec::new();
     };
@@ -168,12 +173,12 @@ fn nearby_sources(mirror: &Mirror, request: &RequestWindowReview) -> Vec<WindowR
     {
         if view.role == Role::DocumentWeb
             || !object_current(view.states)
-            || !inside_review_document(mirror, view.id, request.root)
+            || !is_inside(mirror, view.id, request.root)
             || targets::repeats_parent_text(mirror, &view, false)
         {
             continue;
         }
-        if let Some(order) = document_order_in(mirror, view.id, request.root, &mut steps) {
+        if let Some(order) = page_order_in(mirror, view.id, request.root, &mut steps) {
             if order < anchor_order {
                 keep_nearby(&mut before, order, view.id, true);
             } else {

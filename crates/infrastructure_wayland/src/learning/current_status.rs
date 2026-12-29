@@ -1,11 +1,11 @@
 //! A local transition is confirmed only with the valid state of the owning monitor.
 
+use application_layer::reader_keys::ProcessorShortcuts;
 use std::time::{Duration, Instant};
 
-use domain::ReaderCommand;
+use domain::{KeyEvent, ReaderCommand};
 
-use crate::keyboard::EventKeyboard;
-use crate::{ProcessorShortcuts, StateControlKeyboard};
+use crate::StateControlKeyboard;
 
 use super::presses::Pressures;
 use super::{CauseLearning, DecisionLearning, StateLearning};
@@ -59,7 +59,7 @@ impl CycleLearning {
 
     fn decide(
         &mut self,
-        input_event: EventKeyboard,
+        input_event: KeyEvent,
         new_instance: bool,
         reader_command: Option<ReaderCommand>,
     ) -> DecisionLearning {
@@ -76,7 +76,7 @@ impl CycleLearning {
     pub(super) fn parse(
         &mut self,
         processor: &mut ProcessorShortcuts<'_>,
-        input_event: EventKeyboard,
+        input_event: KeyEvent,
     ) -> Result<DecisionLearning, CauseLearning> {
         let new_instance = self.presses.keep_running(input_event)?;
         let solved_state = processor

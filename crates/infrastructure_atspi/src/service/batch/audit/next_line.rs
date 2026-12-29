@@ -3,7 +3,8 @@
 use domain::RangeText;
 
 use super::protocol::Container;
-use super::{RequestReview, StateReview, Step};
+use super::{RequestReview, Step};
+use application_layer::queries::StateReview;
 
 impl RequestReview {
     // The next line begins right where this one ends, unless there is a line break in between.

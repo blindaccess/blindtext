@@ -95,15 +95,35 @@ mod linux {
     fn read_after_spin(receiver: &mut UnixStream, buffer: &mut [u8], spin: Duration) -> usize {
         let started = Instant::now();
         receiver.set_nonblocking(true).unwrap();
-        while started.elapsed() < spin {
+        let mut early = None;
+        while early.is_none() && started.elapsed() < spin {
             match receiver.read(buffer) {
-                Ok(read_bytes) => return read_bytes,
+                Ok(read_bytes) => early = Some(read_bytes),
                 Err(error) if error.kind() == ErrorKind::WouldBlock => std::hint::spin_loop(),
                 Err(error) => panic!("{error}"),
             }
         }
+        // the rest of the event is waited for, and not for ever
         receiver.set_nonblocking(false).unwrap();
-        receiver.read(buffer).unwrap()
+        receiver.set_read_timeout(Some(TIMEOUT)).unwrap();
+        early.unwrap_or_else(|| receiver.read(buffer).unwrap())
+    }
+
+    // The spin may find only the first part of an event; the rest comes later.
+    #[test]
+    fn the_rest_of_an_event_is_waited_for_after_a_spin() {
+        let (mut peer, mut receiver) = UnixStream::pair().unwrap();
+        peer.write_all(b"ab").unwrap();
+        let mut buffer = [0_u8; 4];
+        let first = read_after_spin(&mut receiver, &mut buffer, Duration::from_secs(1));
+        assert_eq!(first, 2);
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            peer.write_all(b"cd").unwrap();
+        });
+        receiver.read_exact(&mut buffer[first..]).unwrap();
+        assert_eq!(&buffer, b"abcd");
+        writer.join().unwrap();
     }
 
     // Delays through a thread in `recv`, after an optional spin, and the thread's CPU time.

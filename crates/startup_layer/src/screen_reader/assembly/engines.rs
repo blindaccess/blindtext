@@ -24,7 +24,7 @@ use messages::screen_reader::MissingVoice;
 use super::super::configuration::ReaderConfig;
 use super::ErrorSpeakFocus;
 use super::accelerator::accelerator;
-use crate::voices;
+use crate::voice_places;
 use installed::{models_installed, mount_installed, mount_rhvoice};
 
 mod installed;
@@ -101,8 +101,13 @@ fn mount_mixed(
 fn mount_navigation(config: &ReaderConfig) -> Option<Piper> {
     let voice = PathBuf::from(config.navigation_voice.as_ref()?.as_text());
     let name = voice.file_name()?.to_str()?.to_owned();
+    let card = voice.join(format!("{name}.onnx.json"));
+    let card = ffi_linux::read_regular(&card, MAX_BYTES_JSON as u64).ok()?;
+    if !shares_phonemes(&card) {
+        return None;
+    }
     let models = ModelsDaniela {
-        json: voice.join(format!("{name}.onnx.json")).into(),
+        json: CardVoice::Contents(card),
         parts: PartsModel::Split {
             encoder: voice.join(format!("transmision/{name}.encoder.onnx")),
             decoder: voice.join(format!("transmision/{name}.decoder.onnx")),
@@ -111,6 +116,14 @@ fn mount_navigation(config: &ReaderConfig) -> Option<Piper> {
         ..models_daniela(config)
     };
     Piper::create_for_ipa_with_policy(models, policy(config)).ok()
+}
+
+// Whether a voice understands the phonemes of Daniela: eSpeak gives both the same ones, in Spanish.
+fn shares_phonemes(card: &[u8]) -> bool {
+    ConfigurationPiper::from_json(card).is_ok_and(|voice| {
+        let language = voice.speech_espeak().split(['-', '_']).next();
+        language.is_some_and(|language| language.eq_ignore_ascii_case("es"))
+    })
 }
 
 fn mount_daniela(
@@ -184,7 +197,7 @@ fn find_daniela(config: &ReaderConfig) -> ModelsDaniela {
     if is_whole(&models) || config.voices.is_some() {
         return models;
     }
-    let shelf = voices::shelf();
+    let shelf = voice_places::shelf();
     let voice = shelf
         .voice("daniela")
         .and_then(|voice| voice.source.as_ref().ok());
@@ -210,11 +223,11 @@ fn is_whole(models: &ModelsDaniela) -> bool {
 /// The ONNX library and the voice that the configuration requests.
 fn models_daniela(config: &ReaderConfig) -> ModelsDaniela {
     let library = config.onnxruntime.as_ref().map_or_else(
-        || voices::home_path(".local/lib/blindtext/libonnxruntime.so"),
+        || voice_places::home_path(".local/lib/blindtext/libonnxruntime.so"),
         |file_path| PathBuf::from(file_path.as_text()),
     );
     let voice = config.voices.as_ref().map_or_else(
-        || voices::package_folder().join("es_AR-daniela-high"),
+        || voice_places::package_folder().join("es_AR-daniela-high"),
         |file_path| PathBuf::from(file_path.as_text()),
     );
     let (speed, duration) = pace_daniela(config);
@@ -263,7 +276,7 @@ mod tests_threshold {
     use super::{
         CardVoice, DanielaDuration, DanielaSpeed, InitialVoice, PartsModel, ReaderConfig,
         ReaderVoice, SessionLanguage, SpeechRate, initial_voice, is_whole, models_daniela,
-        pace_daniela, speed_espeak,
+        pace_daniela, shares_phonemes, speed_espeak,
     };
 
     #[test]
@@ -330,6 +343,25 @@ mod tests_threshold {
             std::fs::write(file, text).unwrap();
             assert_eq!(is_whole(&models), whole);
         }
+    }
+
+    // A voice of another language would say the Spanish phonemes as other words.
+    #[test]
+    fn a_voice_of_navigation_speaks_the_language_of_daniela() {
+        for (language, shares) in [
+            ("es-419", true),
+            ("es", true),
+            ("en-us", false),
+            ("et", false),
+        ] {
+            let card = format!(
+                r#"{{"audio":{{"sample_rate":22050}},"espeak":{{"voice":"{language}"}},
+                "num_symbols":256,"num_speakers":1,
+                "phoneme_id_map":{{"_":[0],"^":[1],"$":[2]}}}}"#
+            );
+            assert_eq!(shares_phonemes(card.as_bytes()), shares, "{language}");
+        }
+        assert!(!shares_phonemes(b"{}"));
     }
 
     #[test]

@@ -98,6 +98,13 @@ fn end_of_attribute(tokens: &[Token], contents: usize) -> usize {
     place
 }
 
+/// `true` if the last attribute that names the lint, which is the one in force, sets that level.
+fn is_in_force(attributes: &[AttributeInternal], tier: &str, lint: &str) -> bool {
+    let names_it = |a: &&AttributeInternal| a.lints.iter().any(|own| own == lint);
+    let last = attributes.iter().rev().find(names_it);
+    last.is_some_and(|a| a.is_value(tier, lint))
+}
+
 /// attributes each root must have, depending on whether it may or may not have `unsafe`.
 fn attributes_required(
     object_name: &str,
@@ -141,7 +148,7 @@ pub fn check_unsafe(origin_state: &str, files: &[FileSource]) -> Vec<Violation> 
             violations.extend(
                 attributes_required(origin_state)
                     .iter()
-                    .filter(|(_, tier, lint)| !present_items.iter().any(|a| a.is_value(tier, lint)))
+                    .filter(|(_, tier, lint)| !is_in_force(&present_items, tier, lint))
                     .map(|(attribute_field, _, _)| Violation::MissingAttribute {
                         object_name: origin_state.to_owned(),
                         file_path: file_item.file_path.clone(),
@@ -460,5 +467,21 @@ mod test_suite {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_later_attribute_that_lowers_the_protection_is_reported() {
+        let files = [root(WITH_UNSAFE)];
+        assert_eq!(check_unsafe("concurrency", &files), []);
+        let lowered = format!("#![allow(unsafe_op_in_unsafe_fn)]\n{WITH_UNSAFE}");
+        assert_eq!(check_unsafe("concurrency", &[root(&lowered)]), []);
+        let lowered = WITH_UNSAFE.replace("pub fn", "#![allow(unsafe_op_in_unsafe_fn)]\npub fn");
+        assert!(matches!(
+            check_unsafe("concurrency", &[root(&lowered)])[..],
+            [Violation::MissingAttribute {
+                attribute_field: AttributeRequired::DenyUnsafeOpEnUnsafeFn,
+                ..
+            }]
+        ));
     }
 }

@@ -8,8 +8,10 @@
 //! Requests block the thread that makes them, with a deadline. Loading and the batch run on the
 //! event consumer's thread; while they wait, events pile up in the channel ring.
 
+use application_layer::queries::ResultBatch;
 use std::time::{Duration, Instant};
 
+use accessible_mirror::{ErrorMirror, LimitsMirror, Mirror, PATH_ROOT};
 use infrastructure_dbus::{EndRequest, ErrorCable};
 use thiserror::Error;
 
@@ -28,7 +30,6 @@ use crate::generated::constants::{
 };
 use crate::generated::responses::read_response_org_a11y_atspi_application_get_application_bus_address;
 use crate::health::StateHealth;
-use crate::mirror::{ErrorMirror, LimitsMirror, Mirror, SummaryLoad};
 use crate::session::{ErrorSession, OptionsSession, SessionBus};
 use crate::straight::{ReasonWithoutDirect, decide_direct, direct_disabled};
 
@@ -41,15 +42,13 @@ mod events;
 mod focus_reconnection;
 mod labels;
 mod registration_deferred;
+mod startup_discovery;
 mod timing_values;
 mod without_cache;
 pub use batch::*;
 use connections::DirectConnection;
 pub use events::sort_batch;
-pub use labels::{LabelApplication, SourceLabel};
-pub use timing_values::{HandlerService, TimeHandler, TimesHandlers};
-/// Path of the root of each application.
-const PATH_ROOT: &[u8] = b"/org/a11y/atspi/accessible/root";
+pub use timing_values::{HandledSignal, TimeHandler, TimesHandlers};
 /// Maximum request rounds in one batch: one for each level that must be discovered.
 const ROUNDS_MAXIMUM: usize = 12;
 /// Maximum objects per round: what fits in flight at once.
@@ -63,7 +62,7 @@ const WITHOUT_CACHE_MAXIMUM: usize = 128;
 
 /// Why a service operation failed.
 #[derive(Debug, Error)]
-pub enum ErrorService {
+pub enum ErrorAtspi {
     #[error(transparent)]
     Session(#[from] ErrorSession),
     #[error(transparent)]
@@ -141,7 +140,7 @@ pub enum StateDirect {
 /// What was measured when an application's cache was loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReportLoad {
-    pub summary: SummaryLoad,
+    pub summary: crate::mirror_feed::SummaryLoad,
     /// Bytes of the `GetItems` reply, header included.
     pub bytes: usize,
     pub value_format: FormatCache,
@@ -157,26 +156,6 @@ pub struct SummaryApplication {
     /// `GetItems` did not fit in the session buffer.
     pub over_threshold: bool,
     pub straight: StateDirect,
-}
-
-/// What happened in a focus batch.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ResultBatch {
-    /// Request rounds made, each one a round trip.
-    pub round_trips: usize,
-    pub requests: usize,
-    pub replies_received: usize,
-    pub expired_items: usize,
-    pub faults: usize,
-    /// Objects that were asked for something.
-    pub objects: usize,
-    /// The deadline expired: the mirror has what arrived and nothing more.
-    pub deadline_elapsed: bool,
-    /// The application answered, and the object has more ancestors than the rounds of one batch.
-    pub too_deep: bool,
-    /// The walk up reached a window or the root.
-    pub complete_item: bool,
-    pub duration: Duration,
 }
 
 /// Service counters.
@@ -252,7 +231,7 @@ impl ServiceMirror {
         bus_address: String,
         limits: LimitsMirror,
         configuration: AtspiServiceConfig,
-    ) -> Result<Self, ErrorService> {
+    ) -> Result<Self, ErrorAtspi> {
         let mut service = Self {
             mirror: Mirror::new(limits)?,
             limits,
@@ -298,7 +277,7 @@ impl ServiceMirror {
         &mut self,
         bus: SessionBus,
         bus_address: String,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), ErrorAtspi> {
         let mirror = Mirror::new(self.limits)?;
         let open_items: Vec<String> = self
             .direct_routes
@@ -348,18 +327,12 @@ impl ServiceMirror {
         &self.latencies
     }
 
-    /// `true` if the application has an open direct connection.
-    #[must_use]
-    pub fn has_direct(&self, bus: &str) -> bool {
-        self.direct_routes.iter().any(|d| d.bus_application == bus)
-    }
-
     /// Lists the desktop applications and adds them to the mirror one by one. One that fails is
     /// listed in the summary with its error and does not stop the others.
     ///
     /// # Errors
     /// The applications could not be listed.
-    pub fn discover(&mut self) -> Result<Vec<SummaryApplication>, ErrorService> {
+    pub fn discover(&mut self) -> Result<Vec<SummaryApplication>, ErrorAtspi> {
         let applications = list_applications(&mut self.bus)?;
         let mut summaries = Vec::with_capacity(applications.len());
         for application_layer in &applications {
@@ -419,8 +392,8 @@ impl ServiceMirror {
     fn load_cache_report(&mut self, bus: &str) -> (Result<ReportLoad, String>, bool) {
         match self.load_cache(bus) {
             Ok(report) => (Ok(report), false),
-            Err(ErrorService::ItemsExceeded(bytes)) => {
-                (Err(ErrorService::ItemsExceeded(bytes).to_string()), true)
+            Err(ErrorAtspi::ItemsExceeded(bytes)) => {
+                (Err(ErrorAtspi::ItemsExceeded(bytes).to_string()), true)
             }
             Err(error) => (Err(error.to_string()), false),
         }
@@ -436,11 +409,11 @@ impl ServiceMirror {
             return StateDirect::Open;
         }
         if self.omitted_item(bus) {
-            return StateDirect::WithoutResponse(ErrorService::Omitted.to_string());
+            return StateDirect::WithoutResponse(ErrorAtspi::Omitted.to_string());
         }
         let direction_value = self.bus.invoke(
             bus,
-            PATH_ROOT,
+            PATH_ROOT.as_bytes(),
             INTERFACE_ORG_A11Y_ATSPI_APPLICATION,
             METHOD_ORG_A11Y_ATSPI_APPLICATION_GET_APPLICATION_BUS_ADDRESS,
             b"",
@@ -512,25 +485,6 @@ impl ServiceMirror {
         }
         if was || had_direct {
             self.summary_statistics.applications_removed += 1;
-        }
-    }
-
-    /// A signal from an application the mirror does not know, or its `Ready`: it is added, unless
-    /// it has already failed before.
-    fn detect_application(&mut self, bus: &str, cache_list: bool) {
-        if cache_list {
-            // With the cache ready, it is tried again even if it failed before.
-            self.without_cache.retain(|b| b != bus);
-        }
-        if self.without_cache.iter().any(|b| b == bus) {
-            return;
-        }
-        if self.mirror.application_layer(bus).is_some() {
-            if cache_list && !self.deferred_registration.incorporating(bus) {
-                self.schedule_reload_cache(bus);
-            }
-        } else if self.mirror.register_application(bus).is_ok() {
-            self.deferred_registration.schedule(bus);
         }
     }
 
@@ -640,7 +594,7 @@ impl ServiceMirror {
         file_path: &str,
         quantity: usize,
         per_direct: bool,
-    ) -> Result<Vec<Duration>, ErrorService> {
+    ) -> Result<Vec<Duration>, ErrorAtspi> {
         let Self {
             bus: session_bus,
             direct_routes,
@@ -658,7 +612,7 @@ impl ServiceMirror {
         let mut durations = Vec::new();
         durations
             .try_reserve_exact(quantity)
-            .map_err(|_| crate::mirror::ErrorMirror::WithoutMemory)?;
+            .map_err(|_| accessible_mirror::ErrorMirror::WithoutMemory)?;
         for _ in 0..quantity {
             let startup_state = Instant::now();
             session.call_to(
@@ -679,7 +633,7 @@ impl ServiceMirror {
     ///
     /// # Errors
     /// The bus loop ended with an error. A failed deregistration goes in the summary.
-    pub fn shut(mut self) -> Result<(), ErrorService> {
+    pub fn shut(mut self) -> Result<(), ErrorAtspi> {
         let open_items: Vec<String> = self
             .direct_routes
             .iter()
@@ -701,7 +655,7 @@ impl ServiceMirror {
     pub fn close_unregistering(
         mut self,
         deadline: Duration,
-    ) -> Result<SummaryDeregistration, ErrorService> {
+    ) -> Result<SummaryDeregistration, ErrorAtspi> {
         let summary = unregister_events(&mut self.bus, deadline);
         self.shut()?;
         Ok(summary)

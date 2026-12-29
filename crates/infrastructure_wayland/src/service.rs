@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use application_layer::CutoffImmediate;
 use concurrency::{Consumer, ErrorCreationRing, ErrorSending, Producer, Reading, create_ring};
-use domain::{OperatingMode, PolicyCutoffKeyboard};
+use domain::{KeyEvent, OperatingMode, PolicyCutoffKeyboard};
 use ffi_linux::{Alarm, WaitEpoll};
 use infrastructure_dbus::ErrorLoop;
 use thiserror::Error;
@@ -26,7 +26,6 @@ pub use close_out::{EndServiceInput, ErrorThreadInput, ThreadInput};
 
 use crate::exit_notice::NoticeOutput;
 use crate::input_cutoff::cut_per_event;
-use crate::keyboard::EventKeyboard;
 use crate::repetition::{ConfigurationRepetition, ErrorRepetition, Repeater};
 use crate::{
     ConfigurationMonitor, ErrorMonitorKeyboard, ErrorShutdownMonitor, EventWithCutoff,
@@ -229,7 +228,7 @@ struct Resources<V: CutoffImmediate, A: CutoffImmediate> {
     navigation_grabs: Option<NavigationGrabs>,
 }
 
-struct StartService<E> {
+struct PreparedStart<E> {
     output_result: Producer<E>,
     events: Consumer<E>,
     shared_value: Arc<Shared>,
@@ -374,11 +373,11 @@ where
     )
 }
 
-fn prepare_start_service<E>(buffer_capacity: usize) -> Result<StartService<E>, ErrorStartInput> {
+fn prepare_start_service<E>(buffer_capacity: usize) -> Result<PreparedStart<E>, ErrorStartInput> {
     let (output_result, events) = create_ring(buffer_capacity)?;
     let shared_value = Arc::new(Shared::new()?);
     let notice_monitor = Arc::new(Alarm::new().map_err(io::Error::from)?);
-    Ok(StartService {
+    Ok(PreparedStart {
         output_result,
         events,
         shared_value,
@@ -401,7 +400,7 @@ fn launch_service<V, A>(
     voice: V,
     audio: A,
     monitor: MonitorKeyboard,
-    startup_state: StartService<EventWithCutoff<V::Error, A::Error>>,
+    startup_state: PreparedStart<EventWithCutoff<V::Error, A::Error>>,
     repeater: Option<Repeater>,
 ) -> Result<(ThreadInput<V, A>, ClientInput<V::Error, A::Error>), ErrorStartInput>
 where
@@ -563,7 +562,7 @@ fn next_wait<V: CutoffImmediate, A: CutoffImmediate>(
 }
 
 fn publish_event_physical<V: CutoffImmediate, A: CutoffImmediate>(
-    input_event: EventKeyboard,
+    input_event: KeyEvent,
     resources: &mut Resources<V, A>,
     shared_value: &Shared,
     policy: PolicyCutoffKeyboard,
@@ -642,7 +641,7 @@ fn failure_system<V, A>(reason_code: ReasonEndInput, error: io::Error) -> EndWor
 
 #[cfg(test)]
 fn cut_and_publish<V: CutoffImmediate, A: CutoffImmediate>(
-    input_event: EventKeyboard,
+    input_event: KeyEvent,
     policy: PolicyCutoffKeyboard,
     voice: &V,
     audio: &A,
@@ -726,8 +725,8 @@ mod test_suite {
             if self.error { Err(self.step) } else { Ok(()) }
         }
     }
-    fn input_event() -> EventKeyboard {
-        EventKeyboard {
+    fn input_event() -> KeyEvent {
+        KeyEvent {
             released_resource: false,
             symbol: 97,
             current_status: 0xdead,
@@ -800,7 +799,7 @@ mod test_suite {
             step: 1,
             error: true,
         };
-        let original = EventKeyboard {
+        let original = KeyEvent {
             source_code: 0,
             ..input_event()
         };
@@ -845,7 +844,7 @@ mod test_suite {
             let current_status = repeater.as_mut().unwrap();
             current_status
                 .execute_processing(
-                    EventKeyboard {
+                    KeyEvent {
                         symbol: 0xFF63,
                         source_code: 118,
                         ..input_event()

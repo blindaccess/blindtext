@@ -37,6 +37,7 @@ finalize() {
     }
   fi
   rm -f "$latch/worktrees" "$latch/rutas" "$latch/version" "$latch/version-tag"
+  rm -rf -- "${latch:?}/tree"
   rmdir "$latch" || source_code=1
   exit "$source_code"
 }
@@ -67,6 +68,12 @@ only_the_version() { # VERIFIED COMMIT VERSION PACKAGES
     grep -vxF -e "-version = \"$before\"" -e "+version = \"$4\"")
   # nothing left is the good answer, and a search that failed is not one
   [ "$?" -eq 1 ] && [ -z "$changed" ]
+}
+
+# Tell whether the lock file of a commit fits its manifests: one that kept its old lines is in no diff.
+lock_fits() { # COMMIT
+  mkdir "$latch/tree" && git archive "$1" | tar -xf - -C "$latch/tree" &&
+    (cd "$latch/tree" && cargo metadata --locked --format-version 1 >/dev/null)
 }
 
 advance_main() {
@@ -160,6 +167,10 @@ print(" ".join(sorted({package["version"] for package in json.load(sys.stdin)["p
   released=$(git rev-parse HEAD) || exit 1
   only_the_version "$verified" "$released" "$version" "$expected" || {
     echo "error: el commit de versión trae otros cambios; no se etiquetó. para deshacerlo: git reset --soft $verified"
+    exit 1
+  }
+  lock_fits "$released" || {
+    echo "error: Cargo.lock no corresponde a la versión; no se etiquetó. para deshacerlo: git reset --soft $verified"
     exit 1
   }
   git tag -a "v$version" -m "build $version" "$released" || exit 1

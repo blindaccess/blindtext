@@ -1,12 +1,13 @@
 //! Bounded loss notices, ordered relative to the message ring.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use concurrency::{Consumer, ErrorCreationRing, Producer, Reading, create_ring};
 use infrastructure_dbus::{LONG_MAXIMUM_NAME, MessageText, validate_name_bus};
 
-use crate::applications::{ChangeApplication, NoticeRecord, detect_notice};
+use crate::applications::{ChangeApplication, NoticeRecord, SourceChange, detect_notice};
 
 const SLOTS_NOTIFICATIONS: usize = 128;
 
@@ -24,8 +25,17 @@ impl NameEmitter {
                 _,
             )) => bus.as_bytes(),
             Some(NoticeRecord::RecordAvailable) => return None,
-            None => message.masthead().data_fields.sender?.bytes(),
+            None => return Self::who_sent(message),
         };
+        Self::of_bytes(object_name)
+    }
+
+    // The application that sent a signal, whatever it says.
+    fn who_sent(message: &MessageText<'_>) -> Option<Self> {
+        Self::of_bytes(message.masthead().data_fields.sender?.bytes())
+    }
+
+    fn of_bytes(object_name: &[u8]) -> Option<Self> {
         if object_name.first() != Some(&b':') || validate_name_bus(object_name).is_err() {
             return None;
         }
@@ -49,6 +59,10 @@ impl NameEmitter {
 #[derive(Debug)]
 pub struct LossEvents {
     emitter: Option<NameEmitter>,
+    /// Who said from the desktop that the application came or left. Only the registry can.
+    teller: Option<NameEmitter>,
+    /// The teller was not the registry, so only its own signal was lost.
+    is_refuted: Cell<bool>,
     registry_restarted: bool,
 }
 
@@ -56,7 +70,15 @@ impl LossEvents {
     /// Unique name of the affected application, if it could be kept.
     #[must_use]
     pub fn emitter(&self) -> Option<&str> {
-        self.emitter.as_ref()?.spoken_text()
+        let teller = self.teller.as_ref().filter(|_| self.is_refuted.get());
+        teller.or(self.emitter.as_ref())?.spoken_text()
+    }
+
+    /// Decides whether the one that told of the application is believed.
+    pub(crate) fn judge(&self, is_believed: impl FnOnce(&str) -> bool) {
+        if let Some(teller) = self.teller.as_ref().and_then(NameEmitter::spoken_text) {
+            self.is_refuted.set(!is_believed(teller));
+        }
     }
 
     /// Tells whether the registry started again, so it knows nothing of the subscriptions.
@@ -69,6 +91,17 @@ impl LossEvents {
 struct Notice {
     sequence_chain: u64,
     emitter: NameEmitter,
+    teller: Option<NameEmitter>,
+}
+
+// Who tells from the desktop that an application came or left, which any program can send.
+fn teller_of(notice: Option<&NoticeRecord<'_>>, message: &MessageText<'_>) -> Option<NameEmitter> {
+    match notice? {
+        NoticeRecord::ApplicationInstance(_, SourceChange::Desktop) => {
+            NameEmitter::who_sent(message)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -100,17 +133,19 @@ impl NotificationsEmitter {
         if self.general_in_gap && self.last_general > delivered {
             return false;
         }
+        let teller = teller_of(notice.as_ref(), correspondence);
         if let Some(emitter) = NameEmitter::of_notice(notice, correspondence) {
-            if self
-                .dispatched
-                .iter()
-                .any(|notice| notice.sequence_chain > delivered && notice.emitter == emitter)
-            {
+            if self.dispatched.iter().any(|notice| {
+                notice.sequence_chain > delivered
+                    && notice.emitter == emitter
+                    && notice.teller == teller
+            }) {
                 return false;
             }
             let notice = Notice {
                 sequence_chain,
                 emitter: emitter.clone(),
+                teller: teller.clone(),
             };
             if self.pending_queue.transmit_message(notice).is_ok() {
                 if self.dispatched.len() == SLOTS_NOTIFICATIONS {
@@ -121,6 +156,7 @@ impl NotificationsEmitter {
                     self.dispatched.push(Notice {
                         sequence_chain,
                         emitter,
+                        teller,
                     });
                 }
                 return true;
@@ -183,6 +219,8 @@ impl NotificationsReceiver {
             self.deliver(notice.sequence_chain);
             return Some(LossEvents {
                 emitter: Some(notice.emitter),
+                teller: notice.teller,
+                is_refuted: Cell::new(false),
                 registry_restarted: false,
             });
         }
@@ -193,6 +231,8 @@ impl NotificationsReceiver {
         let restarted = &self.marks.registry_restarted;
         Some(LossEvents {
             emitter: None,
+            teller: None,
+            is_refuted: Cell::new(false),
             registry_restarted: restarted.swap(false, Ordering::AcqRel),
         })
     }

@@ -1,0 +1,18 @@
+[package]
+name = "infrastructure_voice_output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+application_layer = { path = "../application_layer" }
+concurrency = { path = "../concurrency" }
+domain = { path = "../domain" }
+ffi_pipewire = { path = "../ffi_pipewire" }
+infrastructure_audio = { path = "../infrastructure_audio" }
+infrastructure_speech = { path = "../infrastructure_speech" }

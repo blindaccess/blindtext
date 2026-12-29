@@ -1,6 +1,5 @@
 //! Hand the reader name from one `BlindText` instance to another.
 
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use infrastructure_dbus::{
@@ -38,12 +37,6 @@ impl Watcher {
         self.request_reader_name(READER_NAME, flags)?;
         self.wait_for_handoff()?;
         self.request_reader_name(READER_NAME, ALLOW_REPLACEMENT | DO_NOT_QUEUE)
-    }
-
-    // Read the replacement signal without querying the bus from the reader loop.
-    #[must_use]
-    pub fn reader_replaced(&self) -> bool {
-        self.reader_replaced.load(Ordering::Acquire)
     }
 
     // Request ownership without leaving an instance queued on the bus.

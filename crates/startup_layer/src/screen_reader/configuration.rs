@@ -108,6 +108,25 @@ pub struct ReaderConfig {
     pub stop_core_ms: Option<u64>,
 }
 
+#[cfg(target_os = "linux")]
+impl ReaderConfig {
+    /// What the loop has to know to say the texts.
+    #[must_use]
+    pub const fn of_texts(&self) -> reader_loop::event_loop::TextPreferences {
+        reader_loop::event_loop::TextPreferences {
+            echo: self.reverberation,
+            indentation: self.indentation,
+            programming_profile: self.programming_profile,
+            capitals: self.capitals,
+            web_mode: self.web_mode,
+            announces_format: self.format_to_the_navigate,
+            voice: self.voice,
+            say_all_on_page_load: self.say_all_on_page_load,
+            adaptive_terminal: self.adaptive_terminal_output,
+        }
+    }
+}
+
 impl Default for ReaderConfig {
     fn default() -> Self {
         Self {

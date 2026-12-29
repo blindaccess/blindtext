@@ -123,7 +123,7 @@ mod linux {
         let (audio, mut producer, processor) = create_stream_audio::<4>(2)?;
         let control_speech = engine.control();
         keyboard_common::control_positive();
-        let input_event = infrastructure_wayland::keyboard::EventKeyboard {
+        let input_event = domain::KeyEvent {
             released_resource: false,
             symbol: 0xFFE3,
             current_status: 0,

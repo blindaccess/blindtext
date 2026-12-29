@@ -58,12 +58,11 @@ fn percentiles(mut micros: Vec<u64>) -> Option<[u64; 4]> {
 mod linux {
     use std::time::Duration;
 
+    use accessible_mirror::LimitsMirror;
     use std::collections::HashSet;
 
     use domain::{Role, allows_simular_focus};
     use infrastructure_atspi::access_path::{BusEnvironment, TIMEOUT_DEREGISTRATION};
-    use infrastructure_atspi::mirror::LimitsMirror;
-    use infrastructure_atspi::mirror::table::TableApplication;
     use infrastructure_atspi::service::{
         AtspiServiceConfig, ServiceMirror, StateDirect, SummaryApplication,
     };
@@ -248,8 +247,8 @@ mod linux {
                 .application_layer(bus)
                 .map_or((0, 0), |application_layer| {
                     let total = mirror
-                        .table(application_layer)
-                        .map_or(0, TableApplication::occupied_items);
+                        .usage(application_layer)
+                        .map_or(0, |usage| usage.objects);
                     let only = mirror
                         .objects_of(application_layer)
                         .filter(|view| {
@@ -459,21 +458,20 @@ mod linux {
     ) -> Outcome {
         let mirror = service.mirror();
         for (application_layer, bus) in mirror.applications() {
-            let Some(table) = mirror.table(application_layer) else {
+            let Some(usage) = mirror.usage(application_layer) else {
                 continue;
             };
-            let summary_statistics = table.summary_statistics();
             output_result.text_line(
                 texts::TYPE_MIRROR_APPLICATION,
                 &[
                     ("bus", bus.into()),
-                    ("objetos", number(table.occupied_items())),
-                    ("capacidad", number(table.buffer_capacity())),
-                    ("arena_vivos", number(table.arena().living())),
-                    ("arena_ocupados", number(table.arena().in_use())),
-                    ("arena_tope", number(table.arena().limit())),
-                    ("expulsiones", integer(summary_statistics.evictions)),
-                    ("compactaciones", integer(summary_statistics.compactions)),
+                    ("objetos", number(usage.objects)),
+                    ("capacidad", number(usage.capacity)),
+                    ("arena_vivos", number(usage.living_text)),
+                    ("arena_ocupados", number(usage.written_text)),
+                    ("arena_tope", number(usage.text_limit)),
+                    ("expulsiones", integer(usage.evictions)),
+                    ("compactaciones", integer(usage.compactions)),
                     ("directa", service.has_direct(bus).into()),
                 ],
             )?;

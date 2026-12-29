@@ -3,7 +3,9 @@
 //! Everything that arrives is untrusted: an unexpected type or a truncated body gives an error and
 //! the datum stays as it was, stale.
 
-use infrastructure_dbus::{Amount, ErrorCable, MessageText};
+use accessible_mirror::{EditorObject, PlanQuery, interfaces::Interfaces};
+use application_layer::queries::{IndexLink, Toolkit};
+use infrastructure_dbus::{Amount, ErrorCable, List, MessageText};
 use thiserror::Error;
 
 use crate::generated::constants::{
@@ -17,11 +19,9 @@ use crate::generated::constants::{
     METHOD_ORG_A11Y_ATSPI_HYPERLINK_GET_OBJECT, METHOD_ORG_A11Y_ATSPI_HYPERLINK_GET_URI,
     METHOD_ORG_A11Y_ATSPI_HYPERTEXT_GET_LINK, PROPERTY_ORG_A11Y_ATSPI_VALUE_CURRENT_VALUE,
 };
-use crate::mirror::interfaces::Interfaces;
-use crate::mirror::{EditorObject, PlanQuery};
+use crate::interface_names::interface_named;
 use crate::responses::{apply_attributes, apply_property, apply_relations, apply_token};
 use crate::states::set_from_list;
-use crate::toolkit::ToolkitAdapter;
 
 mod arguments;
 mod collection;
@@ -60,28 +60,11 @@ impl ModeToken {
     /// Select the property mode for the declared toolkit.
     #[must_use]
     pub fn of_toolkit(toolkit: Option<&str>) -> Self {
-        ToolkitAdapter::from_toolkit_name(toolkit).property_mode()
-    }
-}
-
-/// Zero-based index of a Hypertext link.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IndexLink(i32);
-
-impl IndexLink {
-    #[must_use]
-    pub const fn new(input_value: i32) -> Option<Self> {
-        if input_value < 0 {
-            None
-        } else {
-            Some(Self(input_value))
+        match Toolkit::of_name(toolkit) {
+            Toolkit::Gtk | Toolkit::Other => Self::GetAll,
+            // Qt is asked for each property, and so is the one that does not say what it is.
+            Toolkit::Qt | Toolkit::Unknown => Self::PerProperties,
         }
-    }
-
-    // The link that comes after this one in the same text.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn following(self) -> Option<Self> {
-        self.0.checked_add(1).map(Self)
     }
 }
 
@@ -209,7 +192,7 @@ impl Query {
                 INTERFACE_ORG_A11Y_ATSPI_VALUE,
                 PROPERTY_ORG_A11Y_ATSPI_VALUE_CURRENT_VALUE,
             ),
-            Self::Link(IndexLink(item_index)) => ArgumentsBatch::Integer(item_index),
+            Self::Link(item_index) => ArgumentsBatch::Integer(item_index.place()),
             Self::FirstAnchor | Self::Uri => ArgumentsBatch::Integer(0),
             _ => ArgumentsBatch::NothingSelected,
         }
@@ -262,6 +245,20 @@ pub(crate) fn reference(input_value: Amount<'_>) -> Option<(&str, &str)> {
     Some((bus.spoken_text().ok()?, file_path.spoken_text()))
 }
 
+// Read the names of the interfaces of an object, and keep the ones that the reader uses.
+fn read_interfaces(names: List<'_>) -> Result<Interfaces, ErrorBatch> {
+    let mut interfaces = Interfaces::default();
+    for name in names {
+        let Amount::StringValue(name) = name? else {
+            return Err(ErrorBatch::TypeUnexpected);
+        };
+        if let Some(interface) = interface_named(name.spoken_text()?) {
+            interfaces.add(interface);
+        }
+    }
+    Ok(interfaces)
+}
+
 /// Saves to the mirror the reply of a query. `draft` is the working buffer for packing
 /// attributes and relations.
 ///
@@ -284,14 +281,7 @@ pub fn apply_response(
             editor.states(set_from_list(listing)?);
         }
         (Query::Interfaces, Amount::List(listing)) => {
-            let mut interfaces = Interfaces::default();
-            for element in listing {
-                let Amount::StringValue(object_name) = element? else {
-                    return Err(ErrorBatch::TypeUnexpected);
-                };
-                interfaces.add_to_end(object_name.spoken_text()?);
-            }
-            editor.interfaces(interfaces);
+            editor.interfaces(read_interfaces(listing)?);
         }
         (Query::EntryRecord, Amount::Dictionary(entries)) => apply_token(entries, editor)?,
         (Query::Attributes, Amount::Dictionary(entries)) => {
@@ -354,7 +344,7 @@ pub fn queries_of_plan(
 #[cfg(test)]
 mod test_suite {
     use super::{ModeToken, QUERIES_OF_PLAN, Query, queries_of_plan};
-    use crate::mirror::PlanQuery;
+    use accessible_mirror::PlanQuery;
 
     fn only_token() -> PlanQuery {
         PlanQuery {
@@ -436,6 +426,20 @@ mod test_suite {
         };
         let mut destination = [Query::TableIndex; QUERIES_OF_PLAN];
         let quantity = queries_of_plan(plan, ModeToken::PerProperties, &mut destination);
-        assert_eq!(quantity, QUERIES_OF_PLAN);
+        assert_eq!(
+            destination[..quantity],
+            [
+                Query::TokenName,
+                Query::TokenDescription,
+                Query::TokenParent,
+                Query::TokenChildren,
+                Query::TableIndex,
+                Query::Role,
+                Query::States,
+                Query::Interfaces,
+                Query::Attributes,
+                Query::Relations,
+            ]
+        );
     }
 }

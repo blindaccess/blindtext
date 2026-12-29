@@ -7,35 +7,31 @@ use std::process::Command;
 use ffi_linux::{SignalTermination, SignalsTermination, name_a_thread};
 use infrastructure_system::SystemdNotify;
 
-use super::VoiceKey;
+use reader_loop::VoiceKey;
+use reader_loop::surroundings::{Lifecycle, SessionEnd};
+
 use super::startup_trace::StartupTrace;
 
 // Preserve the core thread name used by the diagnostics.
 const THREAD_CORE: &str = "hilo_nucleo";
 
-// Choose whether to exit or rebuild with fresh preferences.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SessionEnd {
-    Stop,
-    Reload,
-    /// Rebuild with the voice that the user has just chosen.
-    VoiceChosen,
-}
-
-// Keep signals blocked through shutdown and process replacement.
-pub(super) struct ReaderSession {
+/// Keep signals blocked through shutdown and process replacement.
+pub struct ReaderSession {
     signals: SignalsTermination,
     manager: Option<SystemdNotify>,
     ready: bool,
     /// The processors of this process before any thread was pinned to one of them.
     #[cfg(target_os = "linux")]
     processors: Option<ffi_linux::MaskCpu>,
-    pub(super) startup_trace: Option<StartupTrace>,
+    pub startup_trace: Option<StartupTrace>,
 }
 
 impl ReaderSession {
-    // Block lifecycle signals before starting any reader workers.
-    pub(super) fn new(manager: Option<SystemdNotify>) -> io::Result<Self> {
+    /// Block lifecycle signals before starting any reader workers.
+    ///
+    /// # Errors
+    /// The signals cannot be blocked, or the thread has no name.
+    pub fn new(manager: Option<SystemdNotify>) -> io::Result<Self> {
         name_a_thread(THREAD_CORE)?;
         Ok(Self {
             signals: SignalsTermination::install_project()?,
@@ -47,8 +43,9 @@ impl ReaderSession {
         })
     }
 
-    // Consume the service's failure marker before starting or reloading.
-    pub(super) fn take_failure_marker(&self) -> bool {
+    /// Consume the service's failure marker before starting or reloading.
+    #[must_use]
+    pub fn take_failure_marker(&self) -> bool {
         self.manager.is_some()
             && std::env::var_os("RUNTIME_DIRECTORY").is_some_and(|directory| {
                 let path = std::path::PathBuf::from(directory);
@@ -56,29 +53,11 @@ impl ReaderSession {
             })
     }
 
-    // Keep the existing termination behavior for unmanaged readers.
-    pub(super) fn receive(&self) -> io::Result<Option<SessionEnd>> {
-        Ok(self.signals.receive()?.map(|signal| match signal {
-            SignalTermination::Hup if self.manager.is_some() => SessionEnd::Reload,
-            _ => SessionEnd::Stop,
-        }))
-    }
-
-    // Announce readiness once audio connects, then keep the watchdog current.
-    pub(super) fn check_service(&mut self, audio_connected: bool) -> io::Result<()> {
-        if let Some(manager) = &mut self.manager {
-            if self.ready {
-                manager.tick()?;
-            } else if audio_connected {
-                manager.ready()?;
-                self.ready = true;
-            }
-        }
-        Ok(())
-    }
-
-    // Tell the service manager why the current run is ending.
-    pub(super) fn finish(&mut self, end: SessionEnd) -> io::Result<()> {
+    /// Tell the service manager why the current run is ending.
+    ///
+    /// # Errors
+    /// The service manager, or the file of the startup marks, does not take it.
+    pub fn finish(&mut self, end: SessionEnd) -> io::Result<()> {
         self.ready = false;
         let notification = match (&mut self.manager, end) {
             (Some(manager), SessionEnd::Reload | SessionEnd::VoiceChosen) => manager.reloading(),
@@ -91,8 +70,8 @@ impl ReaderSession {
         notification
     }
 
-    // Reload with a fresh process image for engines with process-wide state.
-    pub(super) fn reload(self, end: SessionEnd) -> io::Error {
+    /// Reload with a fresh process image for engines with process-wide state.
+    pub fn reload(self, end: SessionEnd) -> io::Error {
         // the new process would take the processor of this thread for all that it may use
         #[cfg(target_os = "linux")]
         match self.processors.as_ref().map(ffi_linux::set_thread) {
@@ -112,5 +91,28 @@ impl ReaderSession {
         let error = command.args(arguments).exec();
         drop(self);
         error
+    }
+}
+
+impl Lifecycle for ReaderSession {
+    // Keep the existing termination behavior for unmanaged readers.
+    fn receive(&self) -> io::Result<Option<SessionEnd>> {
+        Ok(self.signals.receive()?.map(|signal| match signal {
+            SignalTermination::Hup if self.manager.is_some() => SessionEnd::Reload,
+            _ => SessionEnd::Stop,
+        }))
+    }
+
+    // Announce readiness once audio connects, then keep the watchdog current.
+    fn check_service(&mut self, audio_connected: bool) -> io::Result<()> {
+        if let Some(manager) = &mut self.manager {
+            if self.ready {
+                manager.tick()?;
+            } else if audio_connected {
+                manager.ready()?;
+                self.ready = true;
+            }
+        }
+        Ok(())
     }
 }

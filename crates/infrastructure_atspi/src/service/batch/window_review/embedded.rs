@@ -2,21 +2,23 @@
 
 use std::time::Instant;
 
-use domain::{ObjectId, PositionCursor, ReviewPoint, Role, TextFixed, object_current};
+use accessible_mirror::{MAXIMUM_TEXT, Mirror, interfaces::Interface, option_flags};
+use domain::{
+    ObjectId, PositionCursor, ReferenceObject, ReviewPoint, Role, TextFixed, object_current,
+    whole_words,
+};
 
 use super::super::OBJECT_REPLACEMENT;
-use super::super::hyperlink::{RequestLink, StateLink};
+use super::super::hyperlink::RequestLink;
 use super::super::selection_text::walk::width;
 use super::WindowReviewSource;
-use crate::generated::constants::INTERFACE_ORG_A11Y_ATSPI_HYPERTEXT;
-use crate::input_event::ReferenceObject;
-use crate::mirror::{Mirror, table::option_flags};
 use crate::service::ServiceMirror;
+use application_layer::queries::{AskedLink, LinkQueries, Reply};
 
 /// Links that one view resolves: those of a window, or those of a whole page.
 const WINDOW_LINKS: usize = 64;
 const PAGE_LINKS: usize = 4_096;
-const EMBEDDED_NAME_BYTES: usize = 4096;
+const EMBEDDED_NAME_BYTES: usize = MAXIMUM_TEXT;
 
 // Keeps the marker's point and its validated offset.
 #[derive(Clone, Copy)]
@@ -164,7 +166,7 @@ impl DocumentLinks {
     fn accept_link(&mut self, service: &mut ServiceMirror, marker: EmbeddedPoint) -> bool {
         let mut name = TextFixed::<EMBEDDED_NAME_BYTES>::new();
         let state = service.advance_link(&mut self.request, &mut name);
-        if matches!(state, Ok(StateLink::InProgress)) {
+        if matches!(state, Ok(Reply::Pending)) {
             return false;
         }
         self.current = None;
@@ -173,7 +175,7 @@ impl DocumentLinks {
             self.pending.push(marker);
             return true;
         }
-        if !matches!(state, Ok(StateLink::Completed)) {
+        if !matches!(state, Ok(Reply::Ready(()))) {
             self.leave(marker);
             return true;
         }
@@ -198,7 +200,10 @@ impl DocumentLinks {
             return true;
         }
         if is_old {
-            target.name = name.as_str().into();
+            self.unfinished |= name.trimmed();
+            target.name = whole_name(name.as_str(), name.trimmed()).into();
+        } else {
+            self.unfinished |= may_be_cut(&target.name);
         }
         self.add_target(target);
         true
@@ -227,7 +232,7 @@ impl DocumentLinks {
 fn has_hypertext(mirror: &Mirror, object: ObjectId) -> bool {
     mirror.accessible_object(object).is_some_and(|view| {
         !view.obsolete(option_flags::OBSOLETE_INTERFACES)
-            && view.interfaces.has(INTERFACE_ORG_A11Y_ATSPI_HYPERTEXT)
+            && view.interfaces.has(Interface::Hypertext)
     })
 }
 
@@ -278,6 +283,16 @@ enum LeftOut {
     Unknown,
 }
 
+// The mirror cuts a name that is too long, and does not keep whether it did.
+const fn may_be_cut(name: &str) -> bool {
+    name.len() > MAXIMUM_TEXT - char::MAX_LEN_UTF8
+}
+
+// A name without the word that was cut, which could be half of a number.
+fn whole_name(name: &str, is_cut: bool) -> &str {
+    if is_cut { whole_words(name) } else { name }
+}
+
 // Verifies the parent relationship and excludes password fields.
 fn public_child(
     mirror: &Mirror,
@@ -303,12 +318,12 @@ fn public_child(
     if view.role == Role::DocumentWeb && view.amount_children.is_some_and(|count| count > 0) {
         return Err(LeftOut::Excluded);
     }
-    let name = view.as_domain().object_name.unwrap_or_default().into();
+    let name = view.as_domain().object_name.unwrap_or_default();
     Ok(EmbeddedTarget {
         marker,
         point,
         object,
-        name,
+        name: whole_name(name, may_be_cut(name)).into(),
         own_line: matches!(
             view.role,
             Role::SpreadsheetCell
@@ -322,16 +337,25 @@ fn public_child(
 
 #[cfg(test)]
 mod tests {
+    // Half of a number is not said, and a name that fits is not touched.
+    #[test]
+    fn a_name_that_was_cut_leaves_its_last_word() {
+        assert_eq!(super::whole_name("Total 1500", true), "Total");
+        assert_eq!(super::whole_name("Total 1500", false), "Total 1500");
+        assert!(super::may_be_cut(&"x".repeat(super::MAXIMUM_TEXT)));
+        assert!(!super::may_be_cut("Total 1500"));
+    }
+
     use std::sync::Arc;
 
+    use accessible_mirror::{LimitsMirror, interfaces::Interfaces};
     use domain::{RangeText, StateSet};
 
     use std::fmt::Write as _;
 
     use super::*;
-    use crate::mirror::LimitsMirror;
-    use crate::mirror::interfaces::Interfaces;
-    use crate::review_content::{FragmentReview, StateReview, WindowReviewContent};
+    use crate::review_content::{FragmentReview, WindowReviewContent};
+    use application_layer::queries::StateReview;
 
     // A paragraph with an image in the middle of its text.
     fn paragraph() -> (Mirror, WindowReviewSource) {
@@ -343,7 +367,7 @@ mod tests {
         ] {
             let mut object = mirror.edit(":1.1", path).unwrap();
             let mut interfaces = Interfaces::default();
-            interfaces.add_to_end(INTERFACE_ORG_A11Y_ATSPI_HYPERTEXT);
+            interfaces.add(Interface::Hypertext);
             object.index_card("Offline", "", 0, Some((":1.1", parent)));
             object.role(role.input_value());
             object.states(StateSet::default());

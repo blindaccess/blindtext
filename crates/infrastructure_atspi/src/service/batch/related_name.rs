@@ -1,22 +1,14 @@
 //! Asynchronous and bounded query of a relation target's name.
 
-use domain::TextFixed;
+use application_layer::queries::{AskedName, NameQueries, QueryRefusal, Reply};
+use domain::{ReferenceObject, TextFixed};
 use infrastructure_dbus::{Amount, MessageText};
 
-use crate::input_event::ReferenceObject;
 use crate::responses::text_of_the_variant;
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
 
 use super::CAPACITY_REFERENCE;
 use super::individual_query::{EndIndividual, NameStep, RequestIndividual, only_value};
-
-/// State of a related-name request.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RelatedNameState {
-    InProgress,
-    Completed,
-    Unsuccessful,
-}
 
 /// Reusable storage of an individual name request.
 pub struct RequestNameRelated {
@@ -43,12 +35,6 @@ impl RequestNameRelated {
         }
     }
 
-    /// Indicates whether a request is in flight.
-    #[must_use]
-    pub const fn active_state(&self) -> bool {
-        self.request.active_state()
-    }
-
     // Keep whose name it is.
     fn address(&mut self, bus: &str, file_path: &str) {
         for (kept, text) in self.place.iter_mut().zip([bus, file_path]) {
@@ -65,19 +51,36 @@ impl RequestNameRelated {
     }
 }
 
-impl ServiceMirror {
-    /// Requests the name of an object, without waiting for the reply. A private one has none, and
-    /// its role is asked before if it is not known. A previous request in the same storage is
-    /// cancelled first.
-    ///
-    /// # Errors
-    /// The application is not registered or the request could not be sent.
-    pub fn start_name_related(
+pub(super) fn copy_name<const N: usize>(
+    correspondence: &MessageText<'_>,
+    destination: &mut TextFixed<N>,
+) -> bool {
+    let Some(Amount::Alternative(variant)) = only_value(correspondence) else {
+        return false;
+    };
+    let Ok(object_name) = text_of_the_variant(variant) else {
+        return false;
+    };
+    destination.clear();
+    let _ = std::fmt::Write::write_str(destination, object_name);
+    true
+}
+
+impl AskedName for RequestNameRelated {
+    fn active_state(&self) -> bool {
+        self.request.active_state()
+    }
+}
+
+impl NameQueries for ServiceMirror {
+    type Question = RequestNameRelated;
+
+    fn start_name_related(
         &mut self,
         request: &mut RequestNameRelated,
         bus: &str,
         file_path: &str,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         request.address(bus, file_path);
         let source = ReferenceObject {
             sender: bus,
@@ -87,9 +90,7 @@ impl ServiceMirror {
         Ok(())
     }
 
-    /// Takes the name that the mirror already has of a public object, and notes whose it is.
-    #[must_use]
-    pub fn known_name_related<const N: usize>(
+    fn known_name_related<const N: usize>(
         &mut self,
         request: &mut RequestNameRelated,
         source: ReferenceObject<'_>,
@@ -111,21 +112,15 @@ impl ServiceMirror {
         true
     }
 
-    /// Whether the object of the last name is still public, and it can be said.
-    #[must_use]
-    pub fn is_related_public(&self, request: &RequestNameRelated) -> bool {
+    fn is_related_public(&self, request: &RequestNameRelated) -> bool {
         self.stayed_public(&request.request, request.source())
     }
 
-    /// Collects the name without blocking; the buffer truncates at character boundaries.
-    ///
-    /// # Errors
-    /// The connection loop was closed.
-    pub fn advance_name_related<const N: usize>(
+    fn advance_name_related<const N: usize>(
         &mut self,
         request: &mut RequestNameRelated,
         destination: &mut TextFixed<N>,
-    ) -> Result<RelatedNameState, ErrorService> {
+    ) -> Result<Reply, QueryRefusal> {
         if request.step == NameStep::Role {
             let [bus, path] = &*request.place;
             let source = ReferenceObject {
@@ -134,16 +129,16 @@ impl ServiceMirror {
             };
             return Ok(
                 match self.follow_public_name(&mut request.request, source)? {
-                    EndIndividual::InProgress => RelatedNameState::InProgress,
+                    EndIndividual::InProgress => Reply::Pending,
                     EndIndividual::Response(step) => {
                         request.step = step;
                         if step == NameStep::Refused {
-                            RelatedNameState::Unsuccessful
+                            Reply::Unavailable
                         } else {
-                            RelatedNameState::InProgress
+                            Reply::Pending
                         }
                     }
-                    EndIndividual::Unsuccessful => RelatedNameState::Unsuccessful,
+                    EndIndividual::Unsuccessful => Reply::Unavailable,
                 },
             );
         }
@@ -151,35 +146,15 @@ impl ServiceMirror {
             copy_name(correspondence, destination)
         })?;
         Ok(match end_point {
-            EndIndividual::InProgress => RelatedNameState::InProgress,
-            EndIndividual::Response(true) if self.is_related_public(request) => {
-                RelatedNameState::Completed
-            }
-            EndIndividual::Response(_) | EndIndividual::Unsuccessful => {
-                RelatedNameState::Unsuccessful
-            }
+            EndIndividual::InProgress => Reply::Pending,
+            EndIndividual::Response(true) if self.is_related_public(request) => Reply::Ready(()),
+            EndIndividual::Response(_) | EndIndividual::Unsuccessful => Reply::Unavailable,
         })
     }
 
-    /// Cancels the request and discards its later replies.
-    pub fn cancel_name_related(&mut self, request: &mut RequestNameRelated) {
+    fn cancel_name_related(&mut self, request: &mut RequestNameRelated) {
         self.cancel_individual(&mut request.request);
     }
-}
-
-pub(super) fn copy_name<const N: usize>(
-    correspondence: &MessageText<'_>,
-    destination: &mut TextFixed<N>,
-) -> bool {
-    let Some(Amount::Alternative(variant)) = only_value(correspondence) else {
-        return false;
-    };
-    let Ok(object_name) = text_of_the_variant(variant) else {
-        return false;
-    };
-    destination.clear();
-    let _ = std::fmt::Write::write_str(destination, object_name);
-    true
 }
 
 #[cfg(test)]

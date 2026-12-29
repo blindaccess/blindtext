@@ -2,17 +2,18 @@
 
 use std::time::{Duration, Instant};
 
-use domain::{PositionCursor, RangeText, Role, State, TextFixed, object_current};
+use accessible_mirror::{Question, option_flags};
+use domain::{PositionCursor, RangeText, ReferenceObject, Role, State, TextFixed, object_current};
 
 use super::walk::{Need, Selected, Walk};
-use super::{QuerySelectionText, RequestSelectionText, StateSelectionText, range_of, text_of};
+use super::{RequestSelectionText, range_of, text_of};
 use crate::batch::Query;
-use crate::input_event::ReferenceObject;
-use crate::mirror::{Question, table::option_flags};
-use crate::service::IndexLink;
-use crate::service::batch::hyperlink::{RequestLink, StateLink};
+use crate::service::ServiceMirror;
+use crate::service::batch::hyperlink::RequestLink;
 use crate::service::batch::individual_query::{EndIndividual, role_of};
-use crate::service::{ErrorService, ServiceMirror};
+use application_layer::queries::{
+    AskedLink, IndexLink, LinkQueries, QueryRefusal, QuerySelectionText, Reply, StateSelectionText,
+};
 
 /// How long a selection can take before it is told without its text.
 const MAXIMUM_TIME: Duration = Duration::from_millis(400);
@@ -72,7 +73,7 @@ impl ObjectsOfSelection {
     }
 
     // Keep which answer comes now, or that the question waits for room. Tells whether it was sent.
-    fn note_sent(&mut self, step: Step, refusal: Option<&ErrorService>) -> bool {
+    fn note_sent(&mut self, step: Step, refusal: Option<&QueryRefusal>) -> bool {
         self.step = match refusal {
             Some(refusal) if refusal.lacks_room() => Step::Unsent,
             _ => step,
@@ -97,7 +98,7 @@ impl ObjectsOfSelection {
 impl ServiceMirror {
     /// Whether the text of an object can have others inside it, as in an editor or a page.
     #[must_use]
-    pub fn has_text_of_objects(&self, bus: &str, file_path: &str) -> bool {
+    pub(in crate::service) fn has_text_of_objects(&self, bus: &str, file_path: &str) -> bool {
         let mirror = self.mirror();
         mirror
             .id_of(bus, file_path)
@@ -124,7 +125,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestSelectionText,
         out: &mut TextFixed<N>,
-    ) -> Result<StateSelectionText, ErrorService> {
+    ) -> Result<StateSelectionText, QueryRefusal> {
         if std::mem::take(&mut request.objects.is_new) {
             out.clear();
         }
@@ -171,7 +172,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestSelectionText,
         out: &mut TextFixed<N>,
-    ) -> Result<Turn, ErrorService> {
+    ) -> Result<Turn, QueryRefusal> {
         match request.objects.step {
             Step::Rest | Step::Unsent => Ok(Turn::GoOn),
             Step::Text => self.take_text(request, out),
@@ -206,7 +207,7 @@ impl ServiceMirror {
             sender: request.bus.as_str(),
             file_path: request.objects.walk.path(),
         };
-        let Ok(method) = QuerySelectionText::Content(range).method() else {
+        let Ok(method) = super::method_of(QuerySelectionText::Content(range)) else {
             return false;
         };
         let sent = self.send_individual(&mut request.individual, source, method);
@@ -237,7 +238,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestSelectionText,
         out: &mut TextFixed<N>,
-    ) -> Result<Turn, ErrorService> {
+    ) -> Result<Turn, QueryRefusal> {
         let bus = request.bus.as_str();
         let mut roles = request.objects.walk.roles();
         if roles.any(|(role, path)| self.mirror.may_be_protected(role, bus, path)) {
@@ -262,15 +263,15 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestSelectionText,
         out: &mut TextFixed<N>,
-    ) -> Result<Turn, ErrorService> {
+    ) -> Result<Turn, QueryRefusal> {
         let objects = &mut *request.objects;
         match self.advance_link(&mut objects.link, &mut TextFixed::<1>::new())? {
-            StateLink::InProgress => return Ok(Turn::Wait),
-            StateLink::Unsuccessful => {
+            Reply::Pending => return Ok(Turn::Wait),
+            Reply::Unavailable => {
                 objects.walk.pass_unreadable(out);
                 return Ok(Turn::GoOn);
             }
-            StateLink::Completed => {
+            Reply::Ready(()) => {
                 objects.link_before = objects.walk.link();
                 objects.walk.note_link(objects.link.item_index());
             }
@@ -294,7 +295,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestSelectionText,
         out: &mut TextFixed<N>,
-    ) -> Result<Turn, ErrorService> {
+    ) -> Result<Turn, QueryRefusal> {
         let role = match self.advance_individual(&mut request.individual, role_of)? {
             EndIndividual::InProgress => return Ok(Turn::Wait),
             EndIndividual::Response(role) => role,
@@ -323,7 +324,7 @@ impl ServiceMirror {
             sender: request.bus.as_str(),
             file_path: objects.link.path_anchor(),
         };
-        let method = QuerySelectionText::FirstRange.method().ok();
+        let method = super::method_of(QuerySelectionText::FirstRange).ok();
         let sent = method
             .filter(|_| is_public)
             .map(|method| self.send_individual(&mut request.individual, source, method));
@@ -343,7 +344,7 @@ impl ServiceMirror {
         request: &mut RequestSelectionText,
         is_block: bool,
         out: &mut TextFixed<N>,
-    ) -> Result<Turn, ErrorService> {
+    ) -> Result<Turn, QueryRefusal> {
         let reply = self.advance_individual(&mut request.individual, range_of)?;
         let is_protected = self.may_be_protected(request);
         let objects = &mut *request.objects;

@@ -1,10 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::keyboard::EventKeyboard;
-use crate::modifiers::{ProfileKeyboard, prepare_modifiers_reader};
-use crate::shortcut_table::{AssociationShortcut, TableShortcuts};
 use crate::{OperationControlKeyboard, StateCaptureKeyboard, StateControlKeyboard, StateShortcuts};
+use application_layer::reader_keys::{
+    AssociationShortcut, ProfileKeyboard, TableShortcuts, prepare_modifiers_reader,
+};
+use domain::KeyEvent;
 
 const ASSOCIATIONS: [AssociationShortcut; 2] = [
     AssociationShortcut {
@@ -31,8 +32,8 @@ fn processor(operation_mode: OperatingMode) -> ProcessorShortcuts<'static> {
     )
 }
 
-fn input_event(symbol: u32, source_code: u16, released_resource: bool) -> EventKeyboard {
-    EventKeyboard {
+fn input_event(symbol: u32, source_code: u16, released_resource: bool) -> KeyEvent {
+    KeyEvent {
         symbol,
         source_code,
         released_resource,

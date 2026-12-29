@@ -23,14 +23,11 @@ use messages::speak_focus::{
 use super::audio_report::{ReportAudio, print_output as print_audio};
 use crate::diagnostics::output_result::Output;
 use crate::diagnostics::text_line::Data;
-use crate::screen_reader::Log;
-use crate::screen_reader::continuation_stages::StageContinuation;
-use crate::screen_reader::cut_stages::StageCutoff;
-use crate::screen_reader::echo_stages::StageEcho;
-use crate::screen_reader::event_loop::{Counters, SourceName};
-use crate::screen_reader::stages::Stage;
-use crate::screen_reader::text_stages::StageText;
-use crate::screen_reader::voice_stages::StageSpeech;
+use application_layer::marks::{
+    Stage, StageContinuation, StageCutoff, StageEcho, StageSpeech, StageText,
+};
+use reader_loop::event_loop::{Counters, SourceName};
+use reader_loop::journal::Log;
 
 /// prints everything from the close, in order: what was said, the marks and the counts. the marks
 /// come from two rings: the loop's and the audio callback's; they are printed one after the other,

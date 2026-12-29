@@ -1,9 +1,9 @@
 //! spoken expansion of dates and times in Spanish.
 
 use crate::write_cardinal;
-use domain::{Date, Hour};
 use std::fmt::{self, Write};
 
+use domain::{Date, Hour};
 /// writes a date as day, month and year in Spanish.
 ///
 /// # Errors
@@ -77,9 +77,9 @@ const fn name_month(month: u8) -> &'static str {
 #[allow(clippy::expect_used)]
 mod test_suite {
     use super::{write_date, write_time};
-    use domain::{Date, Hour};
     use std::fmt::{self, Write};
 
+    use domain::{Date, Hour};
     #[test]
     fn writes_leap_day_and_iso_date_as_words() {
         let calendar_date = Date::new(29, 2, 2000).expect("fecha validada");

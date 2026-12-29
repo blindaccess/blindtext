@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -81,16 +82,35 @@ fn callback_clears_flag_and_wakes_once() {
 // The writer that sleeps is the one that wakes up, without waiting for its limit.
 #[test]
 fn the_notice_reaches_the_registered_thread() {
-    const LIMIT: Duration = Duration::from_secs(20);
-    let (_control, mut producer, mut processor) = scenario();
+    const LIMIT: Duration = Duration::from_secs(5);
+    let (control, mut producer, mut processor) = scenario();
     assert_eq!(producer.author(&[1., 2., 3.]), Ok(2));
+    let (consume, asked) = mpsc::channel::<()>();
+    let (finish, ended) = mpsc::channel::<()>();
+    // the processor stays alive until the write is confirmed
+    let consumer = thread::spawn(move || {
+        asked.recv().unwrap();
+        processor.process_and_notify(&mut [0.; 2]);
+        let _ = ended.recv();
+    });
+    // a notice left from before would end the wait by itself
+    thread::park_timeout(Duration::ZERO);
+    assert_eq!(producer.author(&[3.]), Ok(0));
+    assert!(waiting(&control));
     let start = Instant::now();
-    thread::spawn(move || processor.process_and_notify(&mut [0.; 2]));
-    while producer.author(&[3.]) == Ok(0) {
-        assert!(start.elapsed() < LIMIT);
+    consume.send(()).unwrap();
+    let written = loop {
+        // only the notice ends this wait before the limit
         thread::park_timeout(LIMIT);
-    }
-    assert!(start.elapsed() < LIMIT);
+        let written = producer.author(&[3.]);
+        if written != Ok(0) || start.elapsed() >= LIMIT {
+            break written;
+        }
+    };
+    assert_eq!(written, Ok(1));
+    assert!(start.elapsed() < LIMIT, "nobody woke the writer");
+    finish.send(()).unwrap();
+    consumer.join().unwrap();
 }
 
 #[test]

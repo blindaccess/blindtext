@@ -11,15 +11,17 @@ blindtext es un servicio de sesión. lo usa una persona ciega, por teclado y bra
 de adentro hacia afuera:
 
 - `domain`: modelo accesible propio: rol, estado, relación, objeto, foco, texto, presentación abstracta. sin entrada ni salida, sin d-bus.
+- `accessible_mirror`: la copia en memoria de lo que dicen las aplicaciones, y las preguntas que se le hacen. recibe cambios con nombre y tarjetas enteras; no conoce d-bus ni at-spi. depende solo de `domain`.
 - `application_layer`: casos de uso por flujo y puertos como traits.
 - `messages`: único lugar con textos para el usuario, separado por módulo. depende de `domain`.
 - `infrastructure_*`: un crate por tecnología, cada uno implementa puertos.
 - `concurrency`: anillos sin bloqueos, contador de generación y arenas. sin dependencias. es uno de los dos lugares con `unsafe`, porque estas estructuras no se pueden escribir sin él. también el cálculo puro de percentiles y etapas de latencia (`concurrency::latencia`, sin `unsafe`), que usan `blindtext diagnostico latencia` y `latency_benchmark`; ver decisión 0052. y la política pura de espera del lazo del núcleo (`concurrency::PoliticaEspera`, sin `unsafe`): girar un rato acotado antes de dormir solo con actividad reciente; ver decisión 0056.
 - `ffi_*`: enlaces con `unsafe` aislado hacia bibliotecas c y llamadas del kernel.
-- `startup_layer`: binario `blindtext`, única raíz de composición, con la línea de comandos y el lazo del lector.
+- `reader_loop`: el lazo del lector. es la presentación: recibe cada evento, le pregunta a las piezas y hace lo que dicen. habla con el teclado, la sesión, la voz y las aplicaciones por puertos. solo `applications.rs` elige quién trae las aplicaciones, y `architecture_tests/tests/reader_loop.rs` no deja que otro archivo nombre un adaptador.
+- `startup_layer`: binario `blindtext`, única raíz de composición, con la línea de comandos, el armado y los diagnósticos.
 - `architecture_tests`: lee `cargo metadata` y falla si una dependencia va en sentido contrario.
 
-las reglas del lazo del lector pasan de a una de `startup_layer` a `application_layer`: cada pieza decide con lo que recibe como argumento y el lazo hace lo que ella dice. el orden y las reglas están en la decisión [0136](decisiones/0136-the-reader-loop-is-taken-apart.md). ya pasaron `waiting_speech`, lo que espera la voz, `continuous_reading`, leer todo, `selection_watch`, la selección, `progress_watch`, las barras de progreso, `live_regions`, las regiones vivas, `spoken_focus`, lo último que se dijo del foco, `typed_letters`, las letras que se escriben, `text_edits`, lo que se borra, se corta o se pega, `focus_questions`, cuándo volver a preguntar por el foco, `hidden_controls`, los controles que tapa un panel vacío, `focus_confirmation`, si un objeto tiene de verdad el foco, `desktop_notices`, los avisos del escritorio, `switcher_choice`, lo que se elige con Alt+Tab, `awaited_sound`, lo que todavía no empezó a oírse, y `prepared_windows`, la ventana que se prepara antes de su foco.
+las reglas del lazo del lector pasan de a una de `reader_loop` a `application_layer`: cada pieza decide con lo que recibe como argumento y el lazo hace lo que ella dice. el orden y las reglas están en la decisión [0136](decisiones/0136-the-reader-loop-is-taken-apart.md). ya pasaron `waiting_speech`, lo que espera la voz, `continuous_reading`, leer todo, `selection_watch`, la selección, `progress_watch`, las barras de progreso, `live_regions`, las regiones vivas, `spoken_focus`, lo último que se dijo del foco, `typed_letters`, las letras que se escriben, `text_edits`, lo que se borra, se corta o se pega, `focus_questions`, cuándo volver a preguntar por el foco, `hidden_controls`, los controles que tapa un panel vacío, `focus_confirmation`, si un objeto tiene de verdad el foco, `desktop_notices`, los avisos del escritorio, `switcher_choice`, lo que se elige con Alt+Tab, `awaited_sound`, lo que todavía no empezó a oírse, y `prepared_windows`, la ventana que se prepara antes de su foco.
 
 ## workspace
 
@@ -29,14 +31,16 @@ interfaces/                   copia fija de los xml oficiales
 crates/
   concurrency/
   domain/
+  accessible_mirror/         espejo local: objetos, textos, relaciones y qué quedó viejo
   messages/
   application_layer/
   infrastructure_dbus/       cable d-bus propio: mensajes, autenticación, direcciones, conexión y lectura con descriptores
-  infrastructure_atspi/      proxies generados, conexión, espejo local
+  infrastructure_atspi/      proxies generados, conexión y traducción de mensajes al espejo
   infrastructure_wayland/    monitor de teclado, localizador de puntero, portales
   infrastructure_input/    evdev, uinput
   infrastructure_audio/      pipewire, alsa, anillo, mezcla
   infrastructure_speech/        onnx, piper, kokoro, espeak, ssip, spiel
+  infrastructure_voice_output/ une el motor de voz con la salida de sonido; es la voz que conoce el lazo
   infrastructure_acceleration/ detección de hardware y banco de selección
   infrastructure_system/    tiempo real, afinidad, pm qos, systemd, logind
   infrastructure_config/ toml, perfiles, diccionarios
@@ -48,6 +52,7 @@ crates/
   ffi_espeak/
   ffi_rhvoice/
   ffi_rubberband/             ajuste de tono mono en el hilo de voz
+  reader_loop/                el lazo
   startup_layer/
   keyboard_capture/            prueba del canal con un proceso aparte; el lector no lo usa (ver r10)
   interface_generator/       herramienta que produce código desde xml
@@ -60,17 +65,20 @@ reglas de dependencia:
 
 - `concurrency` no depende de ningún crate propio.
 - `domain` no depende de ningún crate propio.
+- `accessible_mirror` depende solo de `domain`.
 - `messages` depende solo de `domain`.
-- `application_layer` depende de `domain`, `messages` y `concurrency`.
-- `infrastructure_*` depende de `application_layer`, `domain`, `concurrency` y de sus `ffi_*`.
-- `infrastructure_*` no depende de otra infraestructura, salvo `infrastructure_atspi` y `infrastructure_wayland` sobre `infrastructure_dbus`.
-- `startup_layer` compone todo con genéricos, sin contenedor.
+- `application_layer` depende de `domain`, `accessible_mirror`, `messages` y `concurrency`.
+- `infrastructure_*` depende de `application_layer`, `accessible_mirror`, `domain`, `concurrency` y de sus `ffi_*`.
+- `infrastructure_*` no depende de otra infraestructura, salvo `infrastructure_atspi` y `infrastructure_wayland` sobre `infrastructure_dbus`, e `infrastructure_voice_output` sobre `infrastructure_audio` e `infrastructure_speech`.
+- `reader_loop` depende de las capas internas y de `infrastructure_atspi`, que nombra un solo archivo.
+- `startup_layer` compone todo con genéricos, sin contenedor. nadie depende de `startup_layer`.
 
 ## enlaces ffi permitidos por infraestructura
 
 la prueba de capas aplica estos pares explícitos. cualquier enlace nuevo requiere justificar su tecnología aquí y actualizar la política; no hay permiso general a toda la familia ffi.
 
 - aceleración: `ffi_linux` sólo para el `dlopen` que detecta bibliotecas sin enlazarlas.
+- salida de voz: `ffi_pipewire`, para el flujo que suena.
 - audio: `ffi_pipewire`, `ffi_alsa` y `ffi_linux` sólo para leer la política de planificación del hilo del callback desde ese mismo hilo.
 - d-bus, entrada y sistema: cada uno puede usar `ffi_linux`.
 - wayland: `ffi_linux` sólo para `eventfd` y `epoll` del servicio de entrada; la espera de los descriptores del monitor y la parada no agregan permisos de evdev/uinput ni dependen de otro adaptador.

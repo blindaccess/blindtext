@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 use domain::Priority;
 
+use super::orders::TypeOrder;
+use super::{Active, EngineMixed, Synthesis, neural_voice};
 use crate::phonemes::CAPACITY_PHONEMES;
 use crate::{
     ErrorEngineSpeech, ErrorPhonemes, Espeak, IdPhonemes, Piper, StatePhonemes, request_ipa_daniela,
@@ -63,14 +65,60 @@ impl Phonemizer {
     }
 }
 
+impl EngineMixed {
+    // Ask for the phonemes of the portion that comes now.
+    pub(super) fn read_portion(
+        &mut self,
+        id: u64,
+        target: TypeOrder,
+    ) -> Result<Synthesis, ErrorEngineSpeech> {
+        let request = Phonemizer::launch(&mut self.espeak, id, self.portions.current())?;
+        Ok(Synthesis::Phonemes(request, target))
+    }
+
+    // Give the phonemes to their voice once they come. If they had no room, half of the text goes first.
+    pub(super) fn hand_over(
+        &mut self,
+        active: &mut Active,
+        submission: IdPhonemes,
+        target: TypeOrder,
+    ) -> Result<(), ErrorEngineSpeech> {
+        let answer = self
+            .phonemizer
+            .collect(&mut self.espeak, active.id, submission);
+        match answer {
+            Ok(None) => {}
+            Ok(Some(ipa)) => {
+                let voice = neural_voice(&mut self.piper, &mut self.navigation, target);
+                speak(voice, active.id, ipa)?;
+                active.synthesis = Synthesis::Neural(target);
+            }
+            Err(error) if is_too_long(&error) && self.portions.halve() => {
+                active.synthesis = self.read_portion(active.id, target)?;
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+}
+
 /// Queues the IPA of an order in the voice that speaks it.
-pub(super) fn speak(voice: &mut Piper, id: u64, ipa: &str) -> Result<(), ErrorEngineSpeech> {
+fn speak(voice: &mut Piper, id: u64, ipa: &str) -> Result<(), ErrorEngineSpeech> {
     voice
         .start_ipa_adapted(ipa, Priority::Enqueue)
         .map_err(|source_object| ErrorEngineSpeech::AnnouncementPiper {
             id,
             source_object: Box::new(source_object),
         })
+}
+
+// Whether an order failed because its phonemes have no room, so that half of it may have.
+fn is_too_long(error: &ErrorEngineSpeech) -> bool {
+    matches!(
+        error,
+        ErrorEngineSpeech::AnnouncementIpa { source_object: ErrorPhonemes::Espeak(failure), .. }
+            if failure.is_too_long()
+    )
 }
 
 fn failure_ipa(id: u64, source_object: ErrorPhonemes) -> ErrorEngineSpeech {

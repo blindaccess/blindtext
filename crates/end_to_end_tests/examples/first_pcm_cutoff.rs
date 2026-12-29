@@ -14,6 +14,9 @@
 //! worker waits for room in its ring for about 350 ms, and a cut during that time tests the
 //! backpressure. It prints one line per phrase (`cutoff: ...`) and a summary per phrase.
 
+#[cfg(any(target_os = "linux", test))]
+#[path = "support/measured_rounds.rs"]
+mod measured_rounds;
 #[cfg(target_os = "linux")]
 #[path = "support/ring_capacity.rs"]
 mod ring_capacity;
@@ -29,6 +32,7 @@ mod measurement {
     use ffi_espeak::PreparationEspeak;
     use infrastructure_speech::{ConfigurationEspeak, Espeak};
 
+    use super::measured_rounds::measured_rounds;
     use super::ring_capacity::ring_capacity;
 
     const PHRASES: [&str; 3] = ["Aceptar, botón", "Cancelar, botón", "texto"];
@@ -46,10 +50,7 @@ mod measurement {
 
     pub fn execute() -> Result<(), Box<dyn Error>> {
         let mut call_arguments = std::env::args().skip(1);
-        let rounds: usize = call_arguments
-            .next()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(60);
+        let rounds = measured_rounds(call_arguments.next().as_deref())?;
         let pause_ms: u64 = call_arguments
             .next()
             .and_then(|v| v.parse().ok())
@@ -60,7 +61,8 @@ mod measurement {
         let frequency = f64::from(engine.frequency());
         let control = engine.control();
         let mut randomness = 0x2545_F491_4F6C_DD1D_u64;
-        let mut measured_values = Vec::with_capacity(rounds);
+        let mut measured_values = Vec::new();
+        measured_values.try_reserve(rounds)?;
         let mut previous: Option<Instant> = None;
         for turnaround in 0..rounds {
             let phrase = turnaround % PHRASES.len();

@@ -131,9 +131,19 @@ leave_account() { # ACCOUNT
     disable_reader
     return 0
   fi
-  printf '%s\n' "$others" >"$root$accounts.new"
-  mv -f -- "$root$accounts.new" "$root$accounts"
+  replace_accounts "$others" || return 1
   echo "The login screen goes on speaking for the others who asked for it."
+}
+
+# Write the accounts through a copy of its own, and remove only that one if it fails.
+replace_accounts() { # ACCOUNTS
+  temporary=$(mktemp "$root$accounts.XXXXXX") || return 1
+  if ! { printf '%s\n' "$1" >"$temporary" && chmod 644 "$temporary" &&
+    mv -fT -- "$temporary" "$root$accounts"; }; then
+    rm -f -- "$temporary"
+    return 1
+  fi
+  temporary=
 }
 
 # Print who asks for the reader now. An installation without a note was made by hand.

@@ -23,6 +23,11 @@ impl RegistryName {
         self.0.is_empty()
     }
 
+    /// Whether this name may be the one of the registry. Until it answers, any may.
+    pub(in crate::service) fn may_be(&self, name: &str) -> bool {
+        self.is_unknown() || self.0 == name
+    }
+
     /// Whether a message comes from the registry, once it is known.
     pub(in crate::service) fn sends(&self, message: &MessageText<'_>) -> bool {
         !self.is_unknown() && sender_is(message, &self.0)

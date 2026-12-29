@@ -3,23 +3,87 @@
 use ffi_linux::{DeviceInput, EventInputRaw};
 
 use super::attempt::FirstKeys;
-use super::held::{KeyChange, Meaning};
+use super::held::{HeldKeys, KeyChange, Meaning, last_changes};
+use super::output::Output;
 use super::{ErrorKeyboardSet, KeyboardSet, deliver};
 
 impl KeyboardSet {
-    /// Gives what came to the last keyboard while it was being taken. A press that the applications
-    /// had is paid with a whole tap, so the key does not stay down for them.
+    /// Gives what came to the last keyboard while it was being taken. A key that the applications saw
+    /// go down is down from the beginning, and goes up where it really did, so a chord stays a chord.
     pub(super) fn deliver_first<E: From<ErrorKeyboardSet>>(
         &mut self,
-        first: &FirstKeys,
+        first: FirstKeys,
         decide: &mut impl FnMut(KeyChange) -> Result<bool, E>,
     ) -> Result<(), E> {
-        for code in &first.owed {
+        let position = self.captured.len().saturating_sub(1);
+        for code in first.owed {
+            let change = self.captured[position].held.hold(code, first.time);
+            if self.is_held_elsewhere(position, Meaning::Change(change)) {
+                continue;
+            }
+            self.captured[position].owed.push(code);
+            self.output.send(code, true)?;
+            decide(change)?;
+        }
+        self.apply(position, &first.events, decide)
+    }
+
+    /// Gives the applications a turn of a wheel, or the key that nobody takes.
+    pub(super) fn pass<E: From<ErrorKeyboardSet>>(
+        &mut self,
+        position: usize,
+        meaning: Meaning,
+        decide: &mut impl FnMut(KeyChange) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        match meaning {
+            Meaning::Change(change) => {
+                let owed = &mut self.captured[position].owed;
+                deliver_or_pay(&mut self.output, owed, change, decide)
+            }
+            Meaning::Turn { wheel, amount } => Ok(self.output.turn(wheel, amount)?),
+            Meaning::Lost | Meaning::Nothing => Ok(()),
+        }
+    }
+
+    /// Asks again the keyboards that could not tell which keys are down. Nobody may touch them, and
+    /// a key that went up would repeat for ever.
+    pub(super) fn settle_unsure<E: From<ErrorKeyboardSet>>(
+        &mut self,
+        decide: &mut impl FnMut(KeyChange) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        let indexes: Vec<_> = self
+            .captured
+            .iter()
+            .filter(|keyboard| keyboard.is_unsure)
+            .map(|keyboard| keyboard.index)
+            .collect();
+        for index in indexes {
+            // one of them may have changed the others, so each one is found again
+            let mut keyboards = self.captured.iter();
+            if let Some(position) = keyboards.position(|keyboard| keyboard.index == index) {
+                self.recover(position, &[], decide)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Pays the releases that the applications did not receive.
+    fn pay_owed(&mut self, owed: &[u16]) -> Result<(), ErrorKeyboardSet> {
+        for code in owed {
             self.output.send(*code, true)?;
             self.output.send(*code, false)?;
         }
-        let position = self.captured.len().saturating_sub(1);
-        self.apply(position, &first.events, decide)
+        Ok(())
+    }
+
+    /// Gives the applications what came while a keyboard was tried and could not be kept. The reader
+    /// does not have it, so it hears of nothing.
+    pub(super) fn pay_back(&mut self, first: &FirstKeys) -> Result<(), ErrorKeyboardSet> {
+        self.pay_owed(&first.owed)?;
+        for (change, _) in last_changes(HeldKeys::new(), &first.events) {
+            self.output.send(change.code, change.pressed)?;
+        }
+        Ok(())
     }
 
     /// Goes on after a loss: releases the keys that went up in it, and then follows the events that
@@ -39,7 +103,7 @@ impl KeyboardSet {
         let is_down = |code| down.as_ref().is_none_or(|keys| keys.is_pressed(code));
         for change in keyboard.held.release_absent(is_down, &later) {
             if !self.is_held_elsewhere(position, Meaning::Change(change))
-                && let Err(error) = deliver(&mut self.output, change, decide)
+                && let Err(error) = self.pass(position, Meaning::Change(change), decide)
             {
                 self.give_back(position, &later);
                 return Err(error);
@@ -59,6 +123,22 @@ impl KeyboardSet {
             }
         }
     }
+}
+
+/// Gives a key to who takes it. The release of one that the applications saw go down is always theirs.
+pub(super) fn deliver_or_pay<E: From<ErrorKeyboardSet>>(
+    output: &mut Output,
+    owed: &mut Vec<u16>,
+    change: KeyChange,
+    decide: &mut impl FnMut(KeyChange) -> Result<bool, E>,
+) -> Result<(), E> {
+    let place = owed.iter().position(|code| *code == change.code);
+    let Some(place) = place.filter(|_| !change.pressed) else {
+        return deliver(output, change, decide);
+    };
+    owed.swap_remove(place);
+    output.send(change.code, false)?;
+    decide(change).map(|_| ())
 }
 
 /// Asks for the keys that are down through another opening of the keyboard: the question would

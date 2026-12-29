@@ -21,10 +21,10 @@ mod bus;
 mod linux {
     use std::time::{Duration, Instant};
 
+    use accessible_mirror::LimitsMirror;
     use infrastructure_atspi::access_path::{SummaryDeregistration, unregister_events};
     use infrastructure_atspi::event_list::{RECORD_DESTINATION, session_events};
     use infrastructure_atspi::generated::constants::METHOD_ORG_A11Y_ATSPI_REGISTRY_DEREGISTER_EVENT;
-    use infrastructure_atspi::mirror::LimitsMirror;
     use infrastructure_atspi::service::{AtspiServiceConfig, ServiceMirror};
     use infrastructure_atspi::session::SessionBus;
     use infrastructure_dbus::{RequestBus, decode_response_request_name};

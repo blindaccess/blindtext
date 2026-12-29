@@ -100,7 +100,7 @@ pub fn summarize(marks: &[Mark], schema: &SchemaStages, losses: u64) -> SummaryS
     let mut series: Vec<Vec<u64>> = vec![Vec::new(); stages.len().saturating_sub(1)];
     let mut total: Vec<u64> = Vec::new();
     let mut unfinished_items = 0;
-    for hours in group_per_cause(marks).values() {
+    for hours in group_per_cause(marks, stages).values() {
         let ordered: Option<Vec<u64>> = stages.iter().map(|e| hours.get(e).copied()).collect();
         let Some(ordered) = ordered.filter(|hours| hours.is_sorted()) else {
             unfinished_items += 1;
@@ -138,9 +138,9 @@ pub fn summarize(marks: &[Mark], schema: &SchemaStages, losses: u64) -> SummaryS
 }
 
 /// time of each stage per cause; for a repeated stage, keeps the first one.
-fn group_per_cause(marks: &[Mark]) -> BTreeMap<u32, BTreeMap<u8, u64>> {
+fn group_per_cause(marks: &[Mark], stages: &[u8]) -> BTreeMap<u32, BTreeMap<u8, u64>> {
     let mut per_cause: BTreeMap<u32, BTreeMap<u8, u64>> = BTreeMap::new();
-    for mark in marks {
+    for mark in marks.iter().filter(|mark| stages.contains(&mark.stage)) {
         per_cause
             .entry(mark.cause)
             .or_default()
@@ -267,5 +267,14 @@ mod test_suite {
         let r = summarize(&marks, &schema(&[1, 2]), 0);
         assert_eq!((r.complete_items, r.unfinished_items), (1, 0));
         assert_eq!(r.spans[0].percentiles.p50, 10);
+    }
+
+    #[test]
+    fn a_cause_with_only_foreign_stages_does_not_exist() {
+        let marks = [mark(1, 1, 0), mark(2, 1, 10), mark(9, 2, 5)];
+        let r = summarize(&marks, &schema(&[1, 2]), 0);
+        assert_eq!((r.complete_items, r.unfinished_items), (1, 0));
+        let alone = summarize(&[mark(9, 2, 5)], &schema(&[1, 2]), 0);
+        assert_eq!(alone, summarize(&[], &schema(&[1, 2]), 0));
     }
 }

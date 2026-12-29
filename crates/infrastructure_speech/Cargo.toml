@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+application_layer = { path = "../application_layer" }
 concurrency = { path = "../concurrency" }
 domain = { path = "../domain" }
 ffi_linux = { path = "../ffi_linux" }
@@ -21,7 +22,6 @@ miniz_oxide = "0.9.1"
 unicode-normalization = "0.1.25"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-application_layer = { path = "../application_layer" }
 ffi_espeak = { path = "../ffi_espeak" }
 ffi_rhvoice = { path = "../ffi_rhvoice" }
 ffi_rubberband = { path = "../ffi_rubberband" }

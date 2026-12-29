@@ -73,8 +73,9 @@ impl PageLines {
         is_second
     }
 
-    /// Takes the lines of the whole page without losing the one that was being said.
-    pub fn replace_rows(&mut self, rows: ReviewRows) {
+    /// Takes the lines of the whole page without losing the one that was being said. Tells whether it
+    /// could: without that line nobody knows where to go on.
+    pub fn replace_rows(&mut self, rows: ReviewRows) -> bool {
         let mut cursor = ReviewCursor::default();
         let point = self.cursor.source_position(&self.rows);
         if point.is_some_and(|point| cursor.locate_source(&rows, point)) {
@@ -95,7 +96,10 @@ impl PageLines {
             self.cursor = cursor;
             self.started = false;
             self.part = 0..0;
+        } else {
+            return false;
         }
+        true
     }
 }
 

@@ -11,15 +11,15 @@ static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 #[cfg(target_os = "linux")]
 mod linux {
     use super::keyboard_common;
-    use domain::{OperatingMode, PolicyCutoffKeyboard, ReaderCommand};
-    use infrastructure_wayland::keyboard::EventKeyboard;
-    use infrastructure_wayland::modifiers::{ProfileKeyboard, prepare_modifiers_reader};
+    use application_layer::reader_keys::{
+        AssociationShortcut, EventResolved, ProcessorShortcuts, ProfileKeyboard, TableShortcuts,
+        prepare_modifiers_reader,
+    };
+    use domain::{KeyEvent, OperatingMode, PolicyCutoffKeyboard, ReaderCommand};
     use infrastructure_wayland::repetition::ConfigurationRepetition;
-    use infrastructure_wayland::shortcut_table::{AssociationShortcut, TableShortcuts};
     use infrastructure_wayland::{
-        ClientInput, ConfigurationMonitor, ConfigurationServiceInput, EventResolved,
-        ProcessorShortcuts, ReasonEndInput, ThreadInput, start_service_input_with_repetition,
-        start_service_input_with_shortcuts_exact,
+        ClientInput, ConfigurationMonitor, ConfigurationServiceInput, ReasonEndInput, ThreadInput,
+        start_service_input_with_repetition, start_service_input_with_shortcuts_exact,
     };
     use std::convert::Infallible;
     use std::error::Error;
@@ -75,7 +75,7 @@ mod linux {
         let discharge = following(&mut client, &mut processor, &mut wait_period, upper_bound)?;
         validate_value(&discharge, 0xff63, true, 0, None)?;
         if discharge.input_event.input_event
-            != (EventKeyboard {
+            != (KeyEvent {
                 released_resource: true,
                 ..insert.input_event.input_event
             })
@@ -188,7 +188,7 @@ mod linux {
                 },
             )?;
             if original
-                != (EventKeyboard {
+                != (KeyEvent {
                     released_resource: original.released_resource,
                     ..starting.input_event.input_event
                 })

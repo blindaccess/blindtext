@@ -2,12 +2,12 @@
 
 use std::time::{Duration, Instant};
 
+use accessible_mirror::Mirror;
 use infrastructure_dbus::MessageText;
 
 use crate::event_channel::EventRaw;
 use crate::event_filter::must_decode;
 use crate::input_event::{AtspiEvent, decode_event};
-use crate::mirror::Mirror;
 
 use super::ServiceMirror;
 
@@ -128,8 +128,8 @@ impl ServiceMirror {
 #[allow(clippy::unwrap_used)]
 mod test_suite {
     use super::{Duration, FocusInReconnection, Instant, MessageText, Mirror, decode_event};
-    use crate::mirror::LimitsMirror;
     use crate::tests_common::input_event;
+    use accessible_mirror::LimitsMirror;
 
     fn observe(
         navigation_target: &mut FocusInReconnection,

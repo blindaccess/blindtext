@@ -1,16 +1,15 @@
 //! Reads the content of a notification with non-blocking AT-SPI requests.
 
+use application_layer::queries::{AccessibleNotice, AskedNotice, NoticeQueries, QueryRefusal};
 use std::fmt::Write as _;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use domain::{Role, TextFixed};
-use thiserror::Error;
+use accessible_mirror::Question;
+use domain::{ReferenceObject, TextFixed};
 
 use crate::batch::Query;
-use crate::input_event::ReferenceObject;
-use crate::mirror::Question;
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
 
 use super::CAPACITY_REFERENCE;
 use super::individual_query::{EndIndividual, RequestIndividual};
@@ -41,38 +40,6 @@ enum Step {
     Relations,
     Name,
     Children,
-}
-
-/// Identifies the root role of an accessible notice.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AccessibleNotice {
-    #[default]
-    DesktopNotification,
-    InformationBar,
-    Alert,
-    Popup,
-    LegacyNotification,
-}
-
-impl AccessibleNotice {
-    /// Keep role validation tied to the requested notice.
-    const fn role(self) -> Role {
-        match self {
-            Self::DesktopNotification => Role::Notification,
-            Self::InformationBar => Role::BarOfInformation,
-            Self::Alert | Self::LegacyNotification => Role::Alert,
-            Self::Popup => Role::Panel,
-        }
-    }
-}
-
-/// Distinguishes an invalid reference from a failure of the accessibility channel.
-#[derive(Debug, Error)]
-pub enum NotificationStartError {
-    #[error("la referencia de la notificación no es válida")]
-    InvalidReference,
-    #[error(transparent)]
-    Service(#[from] ErrorService),
 }
 
 /// What is known of a part of the notice.
@@ -130,32 +97,6 @@ impl RequestNotification {
         }
     }
 
-    /// Indicates whether the request is waiting for a reply, or for its place.
-    #[must_use]
-    pub const fn active_state(&self) -> bool {
-        self.is_postponed || self.request.active_state()
-    }
-
-    /// Recognizes the source of a request in flight.
-    #[must_use]
-    pub fn matches(&self, source: ReferenceObject<'_>) -> bool {
-        self.active_state()
-            && self.sender.as_str() == source.sender
-            && self.paths[0].as_str() == source.file_path
-    }
-
-    /// Whether a notice comes from this application.
-    #[must_use]
-    pub fn is_from(&self, sender: &str) -> bool {
-        self.sender.as_str() == sender
-    }
-
-    /// Whether the notice may have words that were not read.
-    #[must_use]
-    pub const fn is_cut(&self) -> bool {
-        self.is_cut
-    }
-
     // Tell whether the time is over. A notice that is one for sure then has words that were not read.
     fn has_run_out(&mut self, now: Instant) -> bool {
         let is_over = now >= self.deadline;
@@ -204,17 +145,35 @@ impl RequestNotification {
     }
 }
 
-impl ServiceMirror {
-    /// Validate the notice role before reading its text.
-    ///
-    /// # Errors
-    /// The reference does not fit or the bus rejected the request.
-    pub fn start_notification(
+impl AskedNotice for RequestNotification {
+    fn active_state(&self) -> bool {
+        self.is_postponed || self.request.active_state()
+    }
+
+    fn matches(&self, source: ReferenceObject<'_>) -> bool {
+        self.active_state()
+            && self.sender.as_str() == source.sender
+            && self.paths[0].as_str() == source.file_path
+    }
+
+    fn is_from(&self, sender: &str) -> bool {
+        self.sender.as_str() == sender
+    }
+
+    fn is_cut(&self) -> bool {
+        self.is_cut
+    }
+}
+
+impl NoticeQueries for ServiceMirror {
+    type Question = RequestNotification;
+
+    fn start_notification(
         &mut self,
         pending: &mut RequestNotification,
         source: ReferenceObject<'_>,
         notice: AccessibleNotice,
-    ) -> Result<(), NotificationStartError> {
+    ) -> Result<(), QueryRefusal> {
         self.cancel_notification(pending);
         pending.sender.clear();
         let _ = pending.sender.write_str(source.sender);
@@ -224,7 +183,7 @@ impl ServiceMirror {
         pending.is_cut = false;
         pending.add_path(source.file_path, 0);
         if pending.sender.trimmed() || pending.length == 0 {
-            return Err(NotificationStartError::InvalidReference);
+            return Err(QueryRefusal::Impossible);
         }
         let now = Instant::now();
         pending.limit = now + LONGEST_NOTICE;
@@ -233,15 +192,11 @@ impl ServiceMirror {
         Ok(())
     }
 
-    /// Collects a reply and opens the next request, until the text is complete.
-    ///
-    /// # Errors
-    /// The bus closed or rejected the next request.
-    pub fn advance_notification<const N: usize>(
+    fn advance_notification<const N: usize>(
         &mut self,
         pending: &mut RequestNotification,
         text: &mut TextFixed<N>,
-    ) -> Result<bool, ErrorService> {
+    ) -> Result<bool, QueryRefusal> {
         let outcome = if pending.is_postponed {
             self.follow_postponed(pending)
         } else {
@@ -255,11 +210,18 @@ impl ServiceMirror {
         outcome
     }
 
+    fn cancel_notification(&mut self, pending: &mut RequestNotification) {
+        self.cancel_individual(&mut pending.request);
+        pending.is_postponed = false;
+    }
+}
+
+impl ServiceMirror {
     // Ask what had no room before. Tells whether the time is over.
     fn follow_postponed(
         &mut self,
         pending: &mut RequestNotification,
-    ) -> Result<bool, ErrorService> {
+    ) -> Result<bool, QueryRefusal> {
         self.send_notification_step(pending, pending.step)?;
         Ok(pending.is_postponed && pending.has_run_out(Instant::now()))
     }
@@ -269,7 +231,7 @@ impl ServiceMirror {
         &mut self,
         pending: &mut RequestNotification,
         text: &mut TextFixed<N>,
-    ) -> Result<bool, ErrorService> {
+    ) -> Result<bool, QueryRefusal> {
         let step = pending.step;
         let reply = self.collect_notification_step(pending, text, step)?;
         let now = Instant::now();
@@ -297,18 +259,12 @@ impl ServiceMirror {
         Ok(!pending.active_state())
     }
 
-    /// Cancels the request when the bus is lost.
-    pub fn cancel_notification(&mut self, pending: &mut RequestNotification) {
-        self.cancel_individual(&mut pending.request);
-        pending.is_postponed = false;
-    }
-
     /// Sends one query per turn and keeps the original address, or waits for a place.
     fn send_notification_step(
         &mut self,
         pending: &mut RequestNotification,
         step: Step,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         let bus = pending.sender.as_str();
         let file_path = pending.paths[pending.next].as_str();
         let source = ReferenceObject {
@@ -348,7 +304,7 @@ impl ServiceMirror {
         pending: &mut RequestNotification,
         text: &mut TextFixed<N>,
         step: Step,
-    ) -> Result<EndIndividual<bool>, ErrorService> {
+    ) -> Result<EndIndividual<bool>, QueryRefusal> {
         match step {
             Step::Role => {
                 let root = (pending.next == 0).then(|| pending.notice.role());
@@ -400,7 +356,7 @@ impl ServiceMirror {
 mod test_suite {
     use super::super::individual_query::test_suite::{answer, response_relations};
     use super::super::related_name::test_suite::response_name;
-    use domain::Relation;
+    use domain::{Relation, Role};
     use infrastructure_dbus::MessageText;
 
     use super::*;

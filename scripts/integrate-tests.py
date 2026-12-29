@@ -201,5 +201,20 @@ assert not git(main, 'status', '--porcelain')
 assert git(agent, 'diff', '--cached', '--name-only', '-z').strip('\0') == 'código.rs'
 assert 'código.rs' not in git(agent, 'ls-tree', '-r', '-z', '--name-only', 'v1.01.36')
 print('camino normal aprobado')
+# The lock file that goes back to the old one after it was read leaves no line in the diff.
+git(main, 'reset', '-q', '--hard', base)
+git(agent, 'tag', '-d', 'v1.01.36')
+git(agent, 'reset', '-q', '--hard', start)
+(agent / 'Cargo.lock').write_text('version = "1.1.35"\n')
+git(agent, 'commit', '-qam', 'bloqueo con paquetes locales')
+outcome = integrate_packages('1.1.36', '''case "$*" in
+  check*) sed -i.bak "s/1.1.35/1.1.36/" Cargo.toml Cargo.lock && rm Cargo.toml.bak Cargo.lock.bak ;;
+  *--locked*) grep -q 1.1.36 Cargo.lock || exit 101 ;;
+  metadata*) git checkout -q -- Cargo.lock ;;
+esac
+''')
+assert outcome.returncode == 1 and 'no se etiquetó' in outcome.stdout, outcome
+assert git(main, 'rev-parse', 'HEAD') == base and not git(agent, 'tag', '--list', 'v1.01.36')
+print('bloqueo anterior en el commit de versión aprobado')
 shutil.rmtree(ROOT)
-print('15 escenarios aprobados; repositorios aislados eliminados')
+print('16 escenarios aprobados; repositorios aislados eliminados')

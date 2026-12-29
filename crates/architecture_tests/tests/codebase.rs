@@ -42,10 +42,13 @@ fn graph_of_repository() -> &'static GraphCrates {
 fn finds_all_the_owned_crates() {
     let object_graph = graph_of_repository();
     let names: Vec<_> = object_graph.names_own().collect();
-    assert_eq!(names.len(), 27, "crates propios encontrados: {names:?}");
+    assert_eq!(names.len(), 30, "crates propios encontrados: {names:?}");
     for anticipated in [
         "domain",
+        "accessible_mirror",
         "application_layer",
+        "infrastructure_voice_output",
+        "reader_loop",
         "startup_layer",
         "ffi_linux",
         "ffi_rhvoice",
@@ -100,12 +103,18 @@ fn includes_normal_transitive_dependencies() {
 
 #[test]
 fn failed_cargo_command_reports_clear_error() {
-    // a folder outside the repository, with no Cargo.toml
-    let without_manifest = std::env::temp_dir();
-    let error = execute_cargo_metadata(&binary_cargo(), &without_manifest)
-        .expect_err("cargo no puede leer metadata sin manifiesto");
+    // a folder with its own broken manifest, wherever the temporary folder is
+    let name = format!("broken-manifest-{}", std::process::id());
+    let folder = std::env::temp_dir().join(&name);
+    std::fs::create_dir_all(&folder).expect("a new folder");
+    std::fs::write(folder.join("Cargo.toml"), "[package]\n").expect("a manifest");
+    let outcome = execute_cargo_metadata(&binary_cargo(), &folder);
+    std::fs::remove_dir_all(&folder).expect("the folder goes away");
+    let error = outcome.expect_err("cargo cannot read a broken manifest");
     assert!(matches!(error, ErrorCargoMetadata::CargoFailure { .. }));
     assert!(error.to_string().starts_with("cargo metadata falló con"));
+    let manifest = format!("{name}/Cargo.toml");
+    assert!(error.to_string().contains(&manifest), "{error}");
 }
 
 #[test]

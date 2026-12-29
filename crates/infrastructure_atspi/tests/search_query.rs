@@ -2,13 +2,14 @@
 
 #![allow(clippy::unwrap_used)]
 
-use domain::{Role, State, StateSet};
-use infrastructure_atspi::mirror::attributes::{
-    Attributes, Relation, Relations, add_attribute, add_relation,
+use accessible_mirror::interfaces::Interface;
+use accessible_mirror::{
+    LimitsMirror, Mirror,
+    attributes::{Attributes, Relation, Relations, add_attribute, add_relation},
+    interfaces::Interfaces,
+    option_flags,
 };
-use infrastructure_atspi::mirror::interfaces::Interfaces;
-use infrastructure_atspi::mirror::table::option_flags;
-use infrastructure_atspi::mirror::{LimitsMirror, Mirror};
+use domain::{Role, State, StateSet};
 
 const BUS: &str = ":1.9";
 
@@ -29,7 +30,7 @@ fn finish_work(mirror: &mut Mirror, file_path: &str, parent_node: Option<(&str, 
     editor.role(43);
     editor.states(StateSet::from_bits(1 << 12));
     let mut interfaces = Interfaces::default();
-    interfaces.add_to_end("org.a11y.atspi.Text");
+    interfaces.add(Interface::Text);
     editor.interfaces(interfaces);
 }
 
@@ -68,7 +69,7 @@ fn queried_item_enters_mirror_and_no_longer_counts_as_marker() {
     assert_eq!(view.object_name, Some("nombre"));
     assert_eq!(view.role, Role::from_value(43));
     assert!(view.states.includes(State::Focused));
-    assert!(view.interfaces.has("org.a11y.atspi.Text"));
+    assert!(view.interfaces.has(Interface::Text));
     assert_eq!(view.amount_children, Some(3));
     assert_eq!(mirror.parent_of(BUS, "/o"), Some((BUS, "/padre")));
     let parent_node = mirror.id_of(BUS, "/padre").unwrap();

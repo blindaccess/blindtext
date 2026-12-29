@@ -3,35 +3,25 @@
 use std::error::Error;
 use std::time::Duration;
 
-use infrastructure_wayland::coexistence::{self, ReaderOwnershipError, Watcher};
+use application_layer::session_bus::SessionBus;
+use infrastructure_wayland::coexistence::{ReaderOwnershipError, Watcher};
 use messages::language::SessionLanguage;
 use messages::screen_reader::{reader_already_running, reader_ownership_failure};
 
-use super::event_loop::{Coexistence, ReaderLoop};
-use super::input_entry::Keyboard;
+use reader_loop::event_loop::{Coexistence, ReaderLoop};
+use reader_loop::surroundings::{ReaderLaunch, Surroundings};
+
+use super::keyboard::Keyboard;
+use super::session_link::{SESSION_BUS, connect, reconnect};
 use super::thread_priority::ThreadPriority;
 
-const SESSION_BUS: &str = "DBUS_SESSION_BUS_ADDRESS";
 const CONNECTION_ATTEMPTS: u8 = 5;
 const CONNECTION_PAUSE: Duration = Duration::from_millis(200);
-
-// Keep diagnostics outside named ownership of the real reader.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReaderLaunch {
-    Diagnostic,
-    Standard,
-    Replace,
-}
-
-/// The connection with the session bus.
-pub(crate) struct SessionLink {
-    pub(super) watcher: Watcher,
-}
 
 // The connection, if there is one, whether this reader has a name in the bus, and whether Orca was
 // already there.
 pub(super) struct InitialCoexistence {
-    link: Option<SessionLink>,
+    session: Option<Watcher>,
     has_name: bool,
     pub(super) orca: bool,
 }
@@ -49,8 +39,18 @@ pub(super) fn with_coexistence(
         have: !without_keyboard,
         orca: initial.orca,
     };
-    let (link, has_name) = (initial.link, initial.has_name);
-    let coexistence = Coexistence::new(link, has_name, keyboard, current_status, priority);
+    let has_name = initial.has_name;
+    let session = initial
+        .session
+        .map(|session| Box::new(session) as Box<dyn SessionBus>);
+    let surroundings = Surroundings {
+        session,
+        connect: reconnect,
+        has_name,
+        keyboard: Box::new(keyboard),
+        priority: Box::new(priority),
+    };
+    let coexistence = Coexistence::new(surroundings, current_status);
     // only a diagnostic has no name in the bus
     event_loop
         .with_coexistence(coexistence)
@@ -64,30 +64,30 @@ pub(super) fn start_coexistence(
 ) -> Result<InitialCoexistence, Box<dyn Error>> {
     let replace = launch == ReaderLaunch::Replace;
     let has_name = launch != ReaderLaunch::Diagnostic;
-    let mut link = connect_with_patience();
-    if link.is_none() && replace {
+    let mut session = connect_with_patience();
+    if session.is_none() && replace {
         return Err(reader_ownership_failure(language).into());
     }
-    if let Some(link) = link.as_mut().filter(|_| has_name) {
-        link.watcher
+    if let Some(session) = session.as_mut().filter(|_| has_name) {
+        session
             .claim_reader(replace)
             .map_err(|failure| match failure {
                 ReaderOwnershipError::AlreadyOwned if !replace => reader_already_running(language),
                 _ => reader_ownership_failure(language),
             })?;
     }
-    let orca = link
+    let orca = session
         .as_ref()
-        .is_some_and(|link| link.watcher.look_at_orca().is_present);
+        .is_some_and(|session| session.look_at_orca().is_present);
     Ok(InitialCoexistence {
-        link,
+        session,
         has_name,
         orca,
     })
 }
 
 // Try again if there is a session bus that did not answer, as while the session is starting.
-fn connect_with_patience() -> Option<SessionLink> {
+fn connect_with_patience() -> Option<Watcher> {
     std::env::var_os(SESSION_BUS)?;
     for _ in 1..CONNECTION_ATTEMPTS {
         if let Some(connection) = connect(&std::thread::current()) {
@@ -96,11 +96,4 @@ fn connect_with_patience() -> Option<SessionLink> {
         std::thread::sleep(CONNECTION_PAUSE);
     }
     connect(&std::thread::current())
-}
-
-// Connect to the optional session bus, which wakes the thread of the reader.
-pub(super) fn connect(reader: &std::thread::Thread) -> Option<SessionLink> {
-    std::env::var_os(SESSION_BUS)?;
-    let watcher = coexistence::watch(reader).ok()?;
-    Some(SessionLink { watcher })
 }

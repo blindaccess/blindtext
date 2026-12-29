@@ -164,15 +164,7 @@ mod linux {
         std::io::stdout().flush()?;
 
         if consumption {
-            // The control waits on the pipe: it adds no periodic wakeups to the measurement.
-            println!("consumo listo ciclo {cycle} activa {}", u8::from(active));
-            std::io::stdout().flush()?;
-            let mut response = String::new();
-            std::io::stdin().read_line(&mut response)?;
-            if response != format!("consumo-finalizado-{cycle}\n") {
-                return Err(std::io::Error::other("audio.confirmacion_consumo_invalida").into());
-            }
-            check_state(&audio_stream)?;
+            check_consumption(&audio_stream, cycle, active)?;
         }
 
         if battery {
@@ -215,6 +207,41 @@ mod linux {
         );
         std::io::stdout().flush()?;
         Ok(())
+    }
+
+    // Wait for the control to measure, and check that the output kept doing what was measured.
+    fn check_consumption(
+        audio_stream: &StreamOutput<Recipient>,
+        cycle: u8,
+        active: bool,
+    ) -> Result<(), Box<dyn Error>> {
+        let before = audio_stream.processed_items();
+        // The control waits on the pipe: it adds no periodic wakeups to the measurement.
+        println!("consumo listo ciclo {cycle} activa {}", u8::from(active));
+        std::io::stdout().flush()?;
+        let mut response = String::new();
+        std::io::stdin().read_line(&mut response)?;
+        if response != format!("consumo-finalizado-{cycle}\n") {
+            return Err(std::io::Error::other("audio.confirmacion_consumo_invalida").into());
+        }
+        check_state(audio_stream)?;
+        let at_end = audio_stream.processed_items();
+        // an output that stopped during the interval does not advance after it either
+        thread::sleep(Duration::from_millis(100));
+        check_state(audio_stream)?;
+        if !consumption_held(active, [before, at_end, audio_stream.processed_items()]) {
+            return Err(std::io::Error::other("audio.consumo_medido_en_otro_estado").into());
+        }
+        Ok(())
+    }
+
+    // An awake output advances up to after the interval, and an idle one never does.
+    fn consumption_held(active: bool, [before, at_end, later]: [u64; 3]) -> bool {
+        if active {
+            before < at_end && at_end < later
+        } else {
+            before == at_end && at_end == later
+        }
     }
 
     fn measure_windows(
@@ -319,7 +346,19 @@ mod linux {
 
     #[cfg(test)]
     mod test_suite {
-        use super::read_order;
+        use super::{consumption_held, read_order};
+
+        #[test]
+        fn a_measured_output_must_keep_its_state() {
+            assert!(consumption_held(true, [10, 90, 100]));
+            assert!(consumption_held(false, [10, 10, 10]));
+            // stopped before the interval, or during it
+            assert!(!consumption_held(true, [10, 10, 10]));
+            assert!(!consumption_held(true, [10, 50, 50]));
+            // woke up during the interval, or after it
+            assert!(!consumption_held(false, [10, 50, 50]));
+            assert!(!consumption_held(false, [10, 10, 20]));
+        }
 
         #[test]
         fn normal_order_is_preserved_and_alternation_occurs_only_on_consume() {

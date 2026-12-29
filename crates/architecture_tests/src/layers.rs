@@ -10,10 +10,12 @@ use crate::violations::{Provenance, Violation};
 pub enum Layer {
     Concurrency,
     Domain,
+    Mirror,
     Messages,
     ApplicationInstance,
     Ffi,
     Infrastructure,
+    Presentation,
     Startup,
     CaptureKeyboard,
     BenchmarkLatency,
@@ -22,24 +24,32 @@ pub enum Layer {
     TestsExtremeTOExtreme,
 }
 
+/// The name of each layer in the messages.
+const NAMES: [(Layer, &str); 14] = [
+    (Layer::Concurrency, "concurrencia"),
+    (Layer::Domain, "dominio"),
+    (Layer::Mirror, "espejo"),
+    (Layer::Messages, "mensajes"),
+    (Layer::ApplicationInstance, "aplicacion"),
+    (Layer::Ffi, "ffi"),
+    (Layer::Infrastructure, "infraestructura"),
+    (Layer::Presentation, "presentacion"),
+    (Layer::Startup, "arranque"),
+    (Layer::CaptureKeyboard, "captura_teclado"),
+    (Layer::BenchmarkLatency, "banco_latencia"),
+    (Layer::GeneratorInterfaces, "generador_interfaces"),
+    (Layer::TestsArchitecture, "pruebas_arquitectura"),
+    (Layer::TestsExtremeTOExtreme, "pruebas_extremo_a_extremo"),
+];
+
 impl Layer {
     /// layer name in messages: the crate's name if unique, or the family prefix.
     #[must_use]
     pub fn object_name(self) -> &'static str {
-        match self {
-            Self::Concurrency => "concurrencia",
-            Self::Domain => "dominio",
-            Self::Messages => "mensajes",
-            Self::ApplicationInstance => "aplicacion",
-            Self::Ffi => "ffi",
-            Self::Infrastructure => "infraestructura",
-            Self::Startup => "arranque",
-            Self::CaptureKeyboard => "captura_teclado",
-            Self::BenchmarkLatency => "banco_latencia",
-            Self::GeneratorInterfaces => "generador_interfaces",
-            Self::TestsArchitecture => "pruebas_arquitectura",
-            Self::TestsExtremeTOExtreme => "pruebas_extremo_a_extremo",
-        }
+        NAMES
+            .iter()
+            .find_map(|(layer, name)| (*layer == self).then_some(*name))
+            .unwrap_or("sin nombre")
     }
 
     /// test crates may name any own crate, because in development they have no limit.
@@ -63,13 +73,16 @@ enum Permission {
 }
 
 /// the only infrastructure that may rely on another: `(origin_state, destination)`.
-const EXCEPTIONS_BETWEEN_INFRASTRUCTURES: [(&str, &str); 2] = [
+const EXCEPTIONS_BETWEEN_INFRASTRUCTURES: [(&str, &str); 4] = [
     ("infrastructure_atspi", "infrastructure_dbus"),
     ("infrastructure_wayland", "infrastructure_dbus"),
+    // it joins the engine that speaks with the output that sounds
+    ("infrastructure_voice_output", "infrastructure_audio"),
+    ("infrastructure_voice_output", "infrastructure_speech"),
 ];
 
 /// links of each infrastructure; they are shared only when both technologies use them.
-const LINKS_FFI: [(&str, &str); 17] = [
+const LINKS_FFI: [(&str, &str); 18] = [
     // `dlopen` to detect inference libraries without linking them (f13.005)
     ("infrastructure_acceleration", "ffi_linux"),
     // test only: the reservation counter of the focus batch (f11.031)
@@ -83,6 +96,7 @@ const LINKS_FFI: [(&str, &str); 17] = [
     ("infrastructure_input", "ffi_linux"),
     ("infrastructure_input", "ffi_xkbcommon"),
     ("infrastructure_system", "ffi_linux"),
+    ("infrastructure_voice_output", "ffi_pipewire"),
     ("infrastructure_wayland", "ffi_linux"),
     ("infrastructure_wayland", "ffi_xkbcommon"),
     ("infrastructure_speech", "ffi_onnxruntime"),
@@ -94,11 +108,13 @@ const LINKS_FFI: [(&str, &str); 17] = [
 ];
 
 /// production crates that exist on their own, one per layer.
-const CRATES_UNIQUE: [(&str, Layer); 10] = [
+const CRATES_UNIQUE: [(&str, Layer); 12] = [
     ("concurrency", Layer::Concurrency),
     ("domain", Layer::Domain),
+    ("accessible_mirror", Layer::Mirror),
     ("messages", Layer::Messages),
     ("application_layer", Layer::ApplicationInstance),
+    ("reader_loop", Layer::Presentation),
     ("startup_layer", Layer::Startup),
     ("keyboard_capture", Layer::CaptureKeyboard),
     ("latency_benchmark", Layer::BenchmarkLatency),
@@ -135,25 +151,40 @@ fn privileges(layer: Layer) -> &'static [Permission] {
         | Layer::GeneratorInterfaces
         | Layer::TestsArchitecture
         | Layer::TestsExtremeTOExtreme => &[],
-        Layer::Messages => &[OfLayer(Layer::Domain)],
+        // the copy in memory of what the applications say knows nothing of how they say it
+        Layer::Mirror | Layer::Messages => &[OfLayer(Layer::Domain)],
         Layer::ApplicationInstance => &[
             OfLayer(Layer::Domain),
+            OfLayer(Layer::Mirror),
             OfLayer(Layer::Messages),
             OfLayer(Layer::Concurrency),
         ],
         Layer::Infrastructure => &[
             OfLayer(Layer::ApplicationInstance),
             OfLayer(Layer::Domain),
+            OfLayer(Layer::Mirror),
             OfLayer(Layer::Concurrency),
+        ],
+        // The loop still names some adapters by itself. `tests/reader_loop.rs` only lets that go down.
+        Layer::Presentation => &[
+            OfLayer(Layer::Concurrency),
+            OfLayer(Layer::Domain),
+            OfLayer(Layer::Mirror),
+            OfLayer(Layer::Messages),
+            OfLayer(Layer::ApplicationInstance),
+            OfLayer(Layer::Infrastructure),
+            OfLayer(Layer::Ffi),
         ],
         // everything except the test crates, banco_latencia, captura_teclado and
         // generador_interfaces
         Layer::Startup => &[
             OfLayer(Layer::Concurrency),
             OfLayer(Layer::Domain),
+            OfLayer(Layer::Mirror),
             OfLayer(Layer::Messages),
             OfLayer(Layer::ApplicationInstance),
             OfLayer(Layer::Infrastructure),
+            OfLayer(Layer::Presentation),
             OfLayer(Layer::Ffi),
         ],
         // binary with sensitive permissions: only the link with the kernel
@@ -288,6 +319,7 @@ mod test_suite {
             ("application_layer", "concurrency"),
             ("infrastructure_dbus", "concurrency"),
             ("infrastructure_dbus", "ffi_linux"),
+            ("infrastructure_voice_output", "ffi_pipewire"),
             ("infrastructure_wayland", "ffi_linux"),
             ("infrastructure_atspi", "application_layer"),
             ("infrastructure_atspi", "domain"),
@@ -458,6 +490,7 @@ mod test_suite {
             ("infrastructure_acceleration", "ffi_linux"),
             ("infrastructure_speech", "ffi_rhvoice"),
             ("infrastructure_dbus", "ffi_linux"),
+            ("infrastructure_voice_output", "ffi_pipewire"),
             ("infrastructure_wayland", "ffi_linux"),
         ] {
             assert!(

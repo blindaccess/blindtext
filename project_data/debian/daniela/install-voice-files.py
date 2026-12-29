@@ -20,6 +20,7 @@ from piper_profile_metadata import (
     file_identity,
     machine_identity,
     measurement_turn,
+    read_record,
     record_files,
 )
 
@@ -132,8 +133,7 @@ def foreign_files(package: Path, staged_files: list[StagedFile]) -> list[StagedF
     if not (Path.home() / RECORD).exists():
         older.update((package / "older-files").read_text(encoding="utf-8").splitlines())
     for record in (Path.home() / RECORD, Path.home() / READER_RECORD):
-        if record.exists():
-            noted.update(record.read_text(encoding="utf-8").splitlines())
+        noted.update(read_record(record))
     foreign = []
     for staged in staged_files:
         if staged.backup is None or staged.destination.name in MEASURED:

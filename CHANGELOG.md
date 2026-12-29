@@ -1,5 +1,37 @@
 # Cambios
 
+## 1.08.22
+
+- «Decir la selección» ya no afirma que no hay nada seleccionado en un campo de texto que en ese momento no se puede
+  leer: dice que no se sabe.
+- Si se perdieron avisos de una aplicación, una respuesta anterior ya no vuelve a dar por buena la etiqueta vieja del
+  campo.
+- Una aplicación colgada ya no frena el arranque ni las teclas: el lector espera medio segundo a todas juntas y toma a
+  las que faltan después. Si se cae la conexión con las aplicaciones, volver a conectarse tampoco frena las teclas.
+- El teclado propio del lector no deja una tecla apretada si llegó justo al tomarlo o si se perdieron avisos, y no pasa
+  a otro escritorio si hay más de uno abierto.
+- Una celda sin nombre dice el texto de su párrafo, también al ir a ella sola y no solo al leer la fila.
+- Un control ya no dice «contraído» y «expandido» a la vez.
+- El aviso largo de una aplicación, el nombre largo de un enlace elegido y un dato largo de una tabla dicen que hay más
+  texto. Dos datos de una tabla que empiezan igual se dicen los dos.
+- Una línea con mucha sangría ya no se da por vacía si después tiene texto.
+- «Leer todo» avisa al final si el navegador dio solo una parte de la página.
+- Los avisos de una página se oyen aunque el foco esté dentro de muchos contenedores.
+- El resumen de una página avisa si no se pudo hacer o si le puede faltar un formulario. La lista de encabezados, enlaces
+  y demás ya no se da por completa si el navegador dejó uno afuera.
+- En la revisión de una página, buscar o ir al foco manda sobre un salto anterior que no llegó.
+- La revisión de Chrome lee bien una línea con emojis.
+- Si la voz está llena, lo que se averigua de un control se dice detrás de su nombre, y no se pierde.
+- «Dónde estoy» detallado distingue una barra de estado que no se pudo leer de una que no está.
+- Una selección que no se puede leer se avisa siempre, y una palabra que no se pudo leer al escribir, en su campo.
+- Una voz que no se pudo guardar no se da por guardada. Si vuelve Daniela, Insert+0 vuelve a la voz mixta.
+- La voz de navegación tiene que hablar español, como Daniela. Un texto muy largo con la voz mixta se lee entero. Una voz
+  de Piper con varias personas ofrece a todas aunque también esté partida en dos archivos.
+- Los instaladores no se quedan esperando si alguno de sus registros no es un archivo común, y al quitar la vista de
+  Thunar o una cuenta del ingreso no tocan lo que no cambiaron.
+- Por dentro, el lazo del lector ya no conoce a ningún adaptador: el teclado, la sesión, la voz y las aplicaciones son
+  puertos. La verificación compara la velocidad con la versión anterior.
+
 ## 1.08.21
 
 - Lo que esperaba lugar en la voz no se dice si el campo pasó a ser una contraseña: una línea, una letra, el texto de

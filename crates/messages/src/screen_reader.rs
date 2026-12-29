@@ -1,8 +1,9 @@
 //! The real reader's texts.
 
 use std::borrow::Cow;
+use std::fmt::Write as _;
 
-use domain::VoiceName;
+use domain::{TextFixed, VoiceName, whole_words};
 
 use crate::language::SessionLanguage;
 
@@ -317,9 +318,9 @@ pub fn write_summary_load(
 ///
 /// # Errors
 /// Propagates the buffer write error.
-pub fn write_link_selected(
-    destination: &mut impl std::fmt::Write,
-    object_name: &str,
+pub fn write_link_selected<const N: usize>(
+    destination: &mut TextFixed<N>,
+    (object_name, is_cut): (&str, bool),
     language: SessionLanguage,
 ) -> std::fmt::Result {
     let object_name = object_name.trim();
@@ -327,7 +328,15 @@ pub fn write_link_selected(
         destination.write_str(language.text("Enlace seleccionado", "Link selected"))?;
     } else {
         let status = language.text("enlace seleccionado", "link selected");
-        write!(destination, "{object_name}, {status}")?;
+        let room = N.saturating_sub(status.len() + ", ".len());
+        if !is_cut && object_name.len() <= room {
+            return write!(destination, "{object_name}, {status}");
+        }
+        // a name that does not fit leaves its place to what has happened, and says so
+        let more = name_cut(language);
+        let room = object_name.floor_char_boundary(room.saturating_sub(more.len()));
+        let name = whole_words(&object_name[..room]);
+        write!(destination, "{name}{more}, {status}")?;
     }
     Ok(())
 }
@@ -566,8 +575,35 @@ fn write_header(
 
 #[cfg(test)]
 mod tests {
-    use super::{DynamicHeadersNotice, write_dynamic_headers, write_table_headers};
+    use super::{
+        DynamicHeadersNotice, TextFixed, write_dynamic_headers, write_link_selected,
+        write_table_headers,
+    };
     use crate::language::SessionLanguage;
+
+    // What happened to a link is said however long its name is.
+    #[test]
+    fn a_long_name_leaves_place_to_the_link() {
+        let long = "name ".repeat(40);
+        for (name, is_cut, said) in [
+            ("News", false, "News, link selected"),
+            (
+                "News of to",
+                true,
+                "News of, there is more text, link selected",
+            ),
+            ("", false, "Link selected"),
+            (
+                long.as_str(),
+                false,
+                "name, there is more text, link selected",
+            ),
+        ] {
+            let mut text = TextFixed::<64>::new();
+            write_link_selected(&mut text, (name, is_cut), SessionLanguage::English).unwrap();
+            assert!(!text.trimmed() && text.as_str().ends_with(said), "{text:?}");
+        }
+    }
 
     // A header that was not read is told apart from one that does not exist.
     #[test]

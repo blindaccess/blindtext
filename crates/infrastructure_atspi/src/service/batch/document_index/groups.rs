@@ -1,15 +1,14 @@
 //! Load a very wide document in groups around the object being read.
 
+use application_layer::queries::PageIndex;
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use accessible_mirror::{Mirror, navigation_target::HEIGHT_MAXIMUM, page_order::page_order_in};
 use domain::{NavigationDirection, ObjectId};
 
 use super::super::window_review::discovery::{CHILDREN_PER_GROUP, wide_root};
-use super::super::window_review::targets::document_order_in;
 use super::{DocumentDiscovery, DocumentIndex, IndexStage};
-use crate::mirror::Mirror;
-use crate::navigation_target::HEIGHT_MAXIMUM;
 use crate::service::ServiceMirror;
 
 // Forget the oldest groups before the mirror needs their slots.
@@ -101,7 +100,7 @@ impl RequestedGroups {
 // Find the group of the child of the root that contains this object.
 fn group_of(mirror: &Mirror, root: ObjectId, object: ObjectId) -> Option<u32> {
     let mut steps = [(0, 0); HEIGHT_MAXIMUM];
-    match document_order_in(mirror, object, root, &mut steps)?.first() {
+    match page_order_in(mirror, object, root, &mut steps)?.first() {
         None => Some(0),
         Some(&(u32::MAX, _)) => None,
         Some(&(index, _)) => Some(index / CHILDREN_PER_GROUP),
@@ -111,7 +110,11 @@ fn group_of(mirror: &Mirror, root: ObjectId, object: ObjectId) -> Option<u32> {
 impl DocumentIndex {
     /// Bound the children of the root that can be read around an object without a gap.
     #[must_use]
-    pub fn readable_children(&self, mirror: &Mirror, object: ObjectId) -> Option<Range<u32>> {
+    pub(in crate::service) fn readable_children(
+        &self,
+        mirror: &Mirror,
+        object: ObjectId,
+    ) -> Option<Range<u32>> {
         if !wide_root(mirror, self.root) {
             return None;
         }
@@ -123,7 +126,7 @@ impl DocumentIndex {
 
 impl ServiceMirror {
     /// Request the group of an object, or the one next to its run on that side.
-    pub fn extend_document_index(
+    pub(in crate::service) fn extend_document_index(
         &self,
         index: &mut DocumentIndex,
         object: ObjectId,

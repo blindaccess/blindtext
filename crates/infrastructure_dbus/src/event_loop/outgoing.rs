@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::os::fd::BorrowedFd;
 
 use ffi_linux::{Errno, WaitEpoll, send_bytes};
 
@@ -11,10 +12,19 @@ use crate::request_table::EndRequest;
 /// Messages that fit without asking for more memory. The output is almost always empty.
 const USUAL_MESSAGES: usize = 256;
 
+/// What a message of the output is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Carried {
+    Request(u32),
+    /// The answer of the responder, which waits to know that it went out.
+    Answer,
+    /// A refusal of the loop, of which the responder knows nothing.
+    Refusal,
+}
+
 /// One message of the output, with the bytes of it that are left.
 struct Frame {
-    /// The request that it carries, or nothing if it is an answer.
-    serial: Option<u32>,
+    carried: Carried,
     left: usize,
     is_whole: bool,
 }
@@ -27,16 +37,16 @@ impl Outgoing {
         Self(VecDeque::with_capacity(USUAL_MESSAGES))
     }
 
-    pub(super) fn push(&mut self, serial: Option<u32>, length: usize) {
+    pub(super) fn push(&mut self, carried: Carried, length: usize) {
         self.0.push_back(Frame {
-            serial,
+            carried,
             left: length,
             is_whole: true,
         });
     }
 
     // Forget the messages that went out, and note how much is left of the first one. Gives how many
-    // answers are gone.
+    // answers of the responder are gone.
     fn note_sent(&mut self, mut bytes: usize) -> usize {
         let mut answers = 0_usize;
         while let Some(frame) = self.0.front_mut().filter(|_| bytes > 0) {
@@ -46,7 +56,7 @@ impl Outgoing {
                 return answers;
             }
             bytes = bytes.saturating_sub(frame.left);
-            answers = answers.saturating_add(usize::from(frame.serial.is_none()));
+            answers = answers.saturating_add(usize::from(frame.carried == Carried::Answer));
             self.0.pop_front();
         }
         answers
@@ -55,7 +65,7 @@ impl Outgoing {
     // Take out a request of which nothing has gone, and tell its place in the output. One that
     // went in part has to end, because the other side is already reading it.
     fn retire(&mut self, serial: u32) -> Option<Range<usize>> {
-        let is_unsent = |frame: &Frame| frame.serial == Some(serial) && frame.is_whole;
+        let is_unsent = |frame: &Frame| frame.carried == Carried::Request(serial) && frame.is_whole;
         let index = self.0.iter().position(is_unsent)?;
         let start = self.0.iter().take(index).map(|frame| frame.left).sum();
         let frame = self.0.remove(index)?;
@@ -67,7 +77,7 @@ impl LoopDbus {
     // Count a request that was written at the end of the output.
     pub(super) fn note_queued(&mut self, serial: u32, length: usize) {
         self.ready_state = self.ready_state.saturating_add(length);
-        self.outgoing.push(Some(serial), length);
+        self.outgoing.push(Carried::Request(serial), length);
     }
 
     // Take a request that has ended out of what is still to be sent.
@@ -112,6 +122,24 @@ impl LoopDbus {
         wait_period: &WaitEpoll,
         writing_assembled: &mut bool,
     ) -> Result<Output, ErrorLoop> {
+        let state = self.send_ready(|socket, bytes| send_bytes(socket, bytes))?;
+        if state == Output::ClosedState {
+            return Ok(state);
+        }
+        self.answer_held();
+        let pending = self.ready_state > 0;
+        if pending != *writing_assembled {
+            wait_period.change(self.connection.as_fd(), TOKEN_SOCKET, pending)?;
+            *writing_assembled = pending;
+        }
+        Ok(state)
+    }
+
+    // Hand the output to `send` while it accepts it, and keep only what it did not take.
+    fn send_ready(
+        &mut self,
+        mut send: impl FnMut(BorrowedFd<'_>, &[u8]) -> Result<usize, Errno>,
+    ) -> Result<Output, ErrorLoop> {
         let mut delivered_message = 0;
         let mut state = Output::Open;
         while delivered_message < self.ready_state {
@@ -119,7 +147,7 @@ impl LoopDbus {
                 .output_result
                 .get(delivered_message..self.ready_state)
                 .unwrap_or_default();
-            match send_bytes(self.connection.as_fd(), project_data) {
+            match send(self.connection.as_fd(), project_data) {
                 Ok(0) | Err(Errno::AGAIN) => break,
                 Ok(quantity) => delivered_message = delivered_message.saturating_add(quantity),
                 Err(Errno::INTR) => {}
@@ -138,15 +166,6 @@ impl LoopDbus {
             let answers = self.outgoing.note_sent(delivered_message);
             self.confirm_method_replies(answers);
         }
-        if state == Output::ClosedState {
-            return Ok(state);
-        }
-        self.answer_held();
-        let pending = self.ready_state > 0;
-        if pending != *writing_assembled {
-            wait_period.change(self.connection.as_fd(), TOKEN_SOCKET, pending)?;
-            *writing_assembled = pending;
-        }
         Ok(state)
     }
 }
@@ -159,8 +178,13 @@ mod tests {
     #[test]
     fn a_message_is_taken_out_only_if_nothing_of_it_went() {
         let mut outgoing = Outgoing::new();
-        for (serial, length) in [(Some(1), 10), (Some(2), 20), (None, 5), (Some(3), 30)] {
-            outgoing.push(serial, length);
+        for (carried, length) in [
+            (Carried::Request(1), 10),
+            (Carried::Request(2), 20),
+            (Carried::Answer, 5),
+            (Carried::Request(3), 30),
+        ] {
+            outgoing.push(carried, length);
         }
         assert_eq!(outgoing.retire(2), Some(10..30));
         assert_eq!(outgoing.retire(2), None);
@@ -172,17 +196,28 @@ mod tests {
         assert!(outgoing.0.is_empty());
         // an answer is confirmed when it is gone, whatever happens to the ones after it
         for length in [10, 20, 5] {
-            outgoing.push(None, length);
+            outgoing.push(Carried::Answer, length);
         }
         assert_eq!(outgoing.note_sent(12), 1);
         assert_eq!(outgoing.note_sent(23), 2);
     }
 
+    // The responder does not know the refusals, and one of them is not the answer that it waits for.
+    #[test]
+    fn a_refusal_that_goes_out_confirms_no_answer() {
+        let mut outgoing = Outgoing::new();
+        outgoing.push(Carried::Refusal, 10);
+        outgoing.push(Carried::Answer, 20);
+        for (bytes, answers) in [(10, 0), (5, 0), (15, 1)] {
+            assert_eq!(outgoing.note_sent(bytes), answers);
+        }
+    }
+
     #[test]
     fn a_request_that_went_in_part_stays() {
         let mut outgoing = Outgoing::new();
-        outgoing.push(Some(1), 10);
-        outgoing.push(Some(2), 10);
+        outgoing.push(Carried::Request(1), 10);
+        outgoing.push(Carried::Request(2), 10);
         assert_eq!(outgoing.note_sent(4), 0);
         assert_eq!(outgoing.retire(1), None);
         assert_eq!(outgoing.retire(2), Some(6..16));
@@ -270,6 +305,37 @@ mod tests {
         let mut ended = Vec::new();
         client.gather(|request| ended.push((request.context(), request.end_point())));
         ended
+    }
+
+    // A write that takes a part of a message and then finds no room loses and repeats nothing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_partial_write_goes_on_where_it_stopped() {
+        let mut partial = 0;
+        for step in 1..200 {
+            let (mut event_loop, mut client, _peer) = event_loop();
+            for context in 0..3 {
+                ask(&mut client, context, None);
+            }
+            assert!(!event_loop.handle_commands());
+            let expected = event_loop.output_result[..event_loop.ready_state].to_vec();
+            let mut wire = Vec::new();
+            while event_loop.ready_state > 0 {
+                let mut is_full = false;
+                let state = event_loop.send_ready(|_, bytes| {
+                    if std::mem::replace(&mut is_full, true) {
+                        return Err(Errno::AGAIN);
+                    }
+                    let taken = step.min(bytes.len());
+                    wire.extend_from_slice(&bytes[..taken]);
+                    Ok(taken)
+                });
+                assert!(matches!(state, Ok(Output::Open)));
+                partial += usize::from(event_loop.outgoing.0.front().is_some_and(|f| !f.is_whole));
+            }
+            assert_eq!(wire, expected, "{step}");
+        }
+        assert!(partial > 0, "no write stopped inside a message");
     }
 
     // While nothing can go out, a short request ends in its time behind a long one, and the long

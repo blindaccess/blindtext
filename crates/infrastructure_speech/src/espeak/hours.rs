@@ -6,6 +6,7 @@
 //! reads them once on close, converts them to its mark clock and prints them; a time that was not
 //! noted stays empty. The record is reserved when the engine is created, never on the fast path.
 
+use application_layer::voice_port::HoursSpeech;
 use std::sync::atomic::{AtomicU64, Ordering, fence};
 use std::time::{Duration, Instant};
 
@@ -38,15 +39,6 @@ pub(super) struct Tracking {
     pub(super) new_instance: Option<(u64, concurrency::MarkGeneration)>,
     pub(super) last_entry: u64,
     pub(super) separate: bool,
-}
-
-/// The times of an order, relative to the process's monotonic clock.
-#[derive(Clone, Copy, Debug)]
-pub struct HoursSpeech {
-    pub order: u64,
-    pub taken: Option<Instant>,
-    pub first_pcm: Option<Instant>,
-    pub end_point: Option<Instant>,
 }
 
 /// The three times of an order in nanoseconds from the base.

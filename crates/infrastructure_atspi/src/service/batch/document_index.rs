@@ -2,74 +2,25 @@
 
 mod groups;
 
-use std::cmp::Ordering;
+use application_layer::queries::{IndexedJump, PageIndex, PageIndexQueries};
 use std::collections::BTreeMap;
 use std::ops::Bound::{Excluded, Unbounded};
+use std::ops::Range;
 
-use domain::{NavigationDirection, ObjectId, Role, StructuralElement};
+use accessible_mirror::{
+    ApplicationId, INDEXED_ROLES, Mirror,
+    navigation_target::{HEIGHT_MAXIMUM, web_document},
+    page_order::{category_index, matches_role, page_order_in},
+};
+use domain::{NavigationDirection, ObjectId, StructuralElement};
 
 use self::groups::RequestedGroups;
-use super::collection::matches_role;
 use super::window_review::discovery::{DiscoveryScope, DocumentDiscovery};
-use super::window_review::targets::document_order_in;
-use crate::mirror::{ApplicationId, Mirror};
-use crate::navigation_target::{HEIGHT_MAXIMUM, web_document};
 use crate::service::ServiceMirror;
 
 const INDEX_SLICE: usize = 256;
 type OrderStep = (u32, u32);
 type OrderedObjects = BTreeMap<Box<[OrderStep]>, ObjectId>;
-
-// Map each supported category to its own ordered entries.
-const CATEGORIES: [&[Role]; 4] = [
-    &[Role::Title],
-    &[Role::Link],
-    &[
-        Role::FieldOfText,
-        Role::FrameCombined,
-        Role::ControlButton,
-        Role::CheckboxOfVerification,
-        Role::ButtonOfOption,
-        Role::FieldNumeric,
-    ],
-    &[Role::Grid, Role::TableInTree],
-];
-
-// Use the same role sets for provider requests and the local index.
-#[must_use]
-pub const fn structural_roles(element: StructuralElement) -> Option<&'static [Role]> {
-    let Some(category) = category_index(element) else {
-        return None;
-    };
-    Some(CATEGORIES[category])
-}
-
-/// Compares where two objects are in a document. One without a known place goes last.
-#[must_use]
-pub fn compare_places(
-    mirror: &Mirror,
-    document: ObjectId,
-    (first, second): (Option<ObjectId>, Option<ObjectId>),
-) -> Ordering {
-    let (mut one, mut two) = ([(0, 0); HEIGHT_MAXIMUM], [(0, 0); HEIGHT_MAXIMUM]);
-    let first = first.and_then(|id| document_order_in(mirror, id, document, &mut one));
-    let second = second.and_then(|id| document_order_in(mirror, id, document, &mut two));
-    match (first, second) {
-        (Some(first), Some(second)) => first.cmp(second),
-        _ => second.is_some().cmp(&first.is_some()),
-    }
-}
-
-// Select a category without examining unrelated roles.
-const fn category_index(element: StructuralElement) -> Option<usize> {
-    Some(match element {
-        StructuralElement::Title => 0,
-        StructuralElement::Link => 1,
-        StructuralElement::FieldOfForm => 2,
-        StructuralElement::Grid => 3,
-        _ => return None,
-    })
-}
 
 enum IndexStage {
     Discovering(Box<DocumentDiscovery>),
@@ -86,86 +37,12 @@ pub struct DocumentIndex {
     revision: u64,
     /// The objects that had come by themselves when the index was complete.
     additions: u64,
-    entries: [OrderedObjects; CATEGORIES.len()],
+    entries: [OrderedObjects; INDEXED_ROLES.len()],
     stage: IndexStage,
     groups: RequestedGroups,
 }
 
-/// A local jump may hit a boundary or need the provider's current tree.
-pub enum IndexedJump {
-    Unavailable,
-    Boundary,
-    Found(ObjectId),
-}
-
-/// Whether the objects of a role are among the destinations of an index.
-pub(crate) fn is_indexed(role: Role) -> bool {
-    CATEGORIES.iter().any(|roles| roles.contains(&role))
-}
-
 impl DocumentIndex {
-    /// Check the root and revision before retaining work or using an answer.
-    #[must_use]
-    pub fn tracks(&self, mirror: &Mirror, document: ObjectId) -> bool {
-        self.root == document
-            && mirror.collection_revision(document) == Some(self.revision)
-            && (!self.complete() || mirror.structural_additions(self.application) == self.additions)
-    }
-
-    /// Report when every object of the document was indexed.
-    #[must_use]
-    pub fn complete(&self) -> bool {
-        matches!(self.stage, IndexStage::Complete)
-    }
-
-    /// Report when discovery has finished adding objects to the mirror.
-    #[must_use]
-    pub fn discovered(&self) -> bool {
-        !matches!(self.stage, IndexStage::Discovering(_))
-    }
-
-    /// Find the nearest match on the requested side of the review cursor.
-    #[must_use]
-    pub fn jump(
-        &self,
-        mirror: &Mirror,
-        document: ObjectId,
-        anchor: ObjectId,
-        element: StructuralElement,
-        direction: NavigationDirection,
-    ) -> IndexedJump {
-        if !matches!(self.stage, IndexStage::Complete) || !self.tracks(mirror, document) {
-            return IndexedJump::Unavailable;
-        }
-        let mut steps = [(0, 0); HEIGHT_MAXIMUM];
-        let (Some(category), Some(order)) = (
-            category_index(element),
-            document_order_in(mirror, anchor, document, &mut steps),
-        ) else {
-            return IndexedJump::Unavailable;
-        };
-        let entries = &self.entries[category];
-        let candidate = match direction {
-            NavigationDirection::Next => entries
-                .range::<[OrderStep], _>((Excluded(order), Unbounded))
-                .next(),
-            NavigationDirection::Previous => entries
-                .range::<[OrderStep], _>((Unbounded, Excluded(order)))
-                .next_back(),
-        };
-        let Some((key, &id)) = candidate else {
-            return IndexedJump::Boundary;
-        };
-        if !mirror
-            .accessible_object(id)
-            .is_some_and(|view| matches_role(&view, CATEGORIES[category]))
-            || document_order_in(mirror, id, document, &mut steps) != Some(key.as_ref())
-        {
-            return IndexedJump::Unavailable;
-        }
-        IndexedJump::Found(id)
-    }
-
     // Traverse the document from its root with the mirror's whole budget.
     fn start_discovery(&self, mirror: &Mirror) -> Option<DocumentDiscovery> {
         let (_, file_path) = mirror.reference(self.root)?;
@@ -185,11 +62,11 @@ impl DocumentIndex {
         }
         let mut steps = [(0, 0); HEIGHT_MAXIMUM];
         for view in mirror.objects_in_slots(self.application, first..end) {
-            if let Some(category) = CATEGORIES
+            if let Some(category) = INDEXED_ROLES
                 .iter()
                 .position(|roles| matches_role(&view, roles))
                 && web_document(mirror, view.id) == Some(self.root)
-                && let Some(order) = document_order_in(mirror, view.id, self.root, &mut steps)
+                && let Some(order) = page_order_in(mirror, view.id, self.root, &mut steps)
             {
                 self.entries[category].insert(order.into(), view.id);
             }
@@ -202,10 +79,70 @@ impl DocumentIndex {
     }
 }
 
-impl ServiceMirror {
-    /// Start discovering the focused document without waiting for its provider.
-    #[must_use]
-    pub fn start_document_index(&self, root: ObjectId) -> Option<DocumentIndex> {
+impl PageIndex for DocumentIndex {
+    fn tracks(&self, mirror: &Mirror, document: ObjectId) -> bool {
+        self.root == document
+            && mirror.collection_revision(document) == Some(self.revision)
+            && (!self.complete() || mirror.structural_additions(self.application) == self.additions)
+    }
+
+    fn complete(&self) -> bool {
+        matches!(self.stage, IndexStage::Complete)
+    }
+
+    fn discovered(&self) -> bool {
+        !matches!(self.stage, IndexStage::Discovering(_))
+    }
+
+    fn jump(
+        &self,
+        mirror: &Mirror,
+        document: ObjectId,
+        anchor: ObjectId,
+        element: StructuralElement,
+        direction: NavigationDirection,
+    ) -> IndexedJump {
+        if !matches!(self.stage, IndexStage::Complete) || !self.tracks(mirror, document) {
+            return IndexedJump::Unavailable;
+        }
+        let mut steps = [(0, 0); HEIGHT_MAXIMUM];
+        let (Some(category), Some(order)) = (
+            category_index(element),
+            page_order_in(mirror, anchor, document, &mut steps),
+        ) else {
+            return IndexedJump::Unavailable;
+        };
+        let entries = &self.entries[category];
+        let candidate = match direction {
+            NavigationDirection::Next => entries
+                .range::<[OrderStep], _>((Excluded(order), Unbounded))
+                .next(),
+            NavigationDirection::Previous => entries
+                .range::<[OrderStep], _>((Unbounded, Excluded(order)))
+                .next_back(),
+        };
+        let Some((key, &id)) = candidate else {
+            return IndexedJump::Boundary;
+        };
+        if !mirror
+            .accessible_object(id)
+            .is_some_and(|view| matches_role(&view, INDEXED_ROLES[category]))
+            || page_order_in(mirror, id, document, &mut steps) != Some(key.as_ref())
+        {
+            return IndexedJump::Unavailable;
+        }
+        IndexedJump::Found(id)
+    }
+
+    fn readable_children(&self, mirror: &Mirror, object: ObjectId) -> Option<Range<u32>> {
+        self.readable_children(mirror, object)
+    }
+}
+
+impl PageIndexQueries for ServiceMirror {
+    type Index = DocumentIndex;
+
+    fn start_document_index(&self, root: ObjectId) -> Option<DocumentIndex> {
         let mirror = self.mirror();
         let (sender, _) = mirror.reference(root)?;
         let mut index = DocumentIndex {
@@ -224,8 +161,7 @@ impl ServiceMirror {
         Some(index)
     }
 
-    /// Populate the mirror or advance one slice of indexing work.
-    pub fn advance_document_index(&mut self, index: &mut DocumentIndex) {
+    fn advance_document_index(&mut self, index: &mut DocumentIndex) {
         match &mut index.stage {
             IndexStage::Discovering(discovery) => {
                 if discovery.advance(self, &index.sender, index.root) {
@@ -249,10 +185,18 @@ impl ServiceMirror {
         }
     }
 
-    /// Cancel the old traversal when its document or revision changes.
-    pub fn cancel_document_index(&mut self, mut index: DocumentIndex) {
+    fn cancel_document_index(&mut self, mut index: DocumentIndex) {
         if let IndexStage::Discovering(discovery) = &mut index.stage {
             discovery.cancel(self);
         }
+    }
+
+    fn extend_document_index(
+        &self,
+        index: &mut DocumentIndex,
+        object: ObjectId,
+        side: Option<NavigationDirection>,
+    ) -> bool {
+        self.extend_document_index(index, object, side)
     }
 }

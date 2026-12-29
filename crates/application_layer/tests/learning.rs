@@ -1,9 +1,88 @@
 //! Presentation contract: prepare whole before affecting the engine.
 #![allow(clippy::unwrap_used)]
-mod common;
-use application_layer::{KeyboardHelpError, LearningAnnouncement, PresentHelpKeyboard};
-use common::{DoubleSpeech, Failure, user_profile};
-use domain::{NavigationDirection, Priority, ReaderCommand, StructuralElement};
+use application_layer::{
+    ChunkSpeech, KeyboardHelpError, LearningAnnouncement, PresentHelpKeyboard, SpeechEngine,
+};
+use domain::{
+    Language, NavigationDirection, NumberStyle, Priority, Profile, PunctuationLevel, ReaderCommand,
+    StructuralElement, StyleUppercase, Verbosity,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    Speech,
+    Capacity,
+}
+
+/// A voice that only keeps what it is told.
+struct DoubleSpeech {
+    spoken_text: [u8; 1024],
+    used: usize,
+    beginnings: u32,
+    cancellations: u32,
+    fail_start: bool,
+    precedence: Option<Priority>,
+}
+
+impl Default for DoubleSpeech {
+    fn default() -> Self {
+        Self {
+            spoken_text: [0; 1024],
+            used: 0,
+            beginnings: 0,
+            cancellations: 0,
+            fail_start: false,
+            precedence: None,
+        }
+    }
+}
+
+impl DoubleSpeech {
+    fn announcement(&self) -> &str {
+        std::str::from_utf8(&self.spoken_text[..self.used]).unwrap()
+    }
+}
+
+impl SpeechEngine for DoubleSpeech {
+    type Error = Failure;
+    fn launch(&mut self, spoken_text: &str, precedence: Priority) -> Result<(), Failure> {
+        self.beginnings += 1;
+        if self.fail_start {
+            return Err(Failure::Speech);
+        }
+        let destination = self
+            .spoken_text
+            .get_mut(..spoken_text.len())
+            .ok_or(Failure::Capacity)?;
+        destination.copy_from_slice(spoken_text.as_bytes());
+        self.used = spoken_text.len();
+        self.precedence = Some(precedence);
+        Ok(())
+    }
+    fn synthesize(&mut self, destination: &mut [f32]) -> Result<ChunkSpeech, Failure> {
+        let quantity = destination.len().min(2);
+        destination[..quantity].fill(0.5);
+        Ok(ChunkSpeech {
+            samples: quantity,
+            completed_record: true,
+        })
+    }
+    fn cancel(&mut self) -> Result<(), Failure> {
+        self.cancellations += 1;
+        Ok(())
+    }
+}
+
+fn user_profile(language: &str) -> Profile<'_> {
+    Profile {
+        object_name: "pruebas",
+        language: Language::new(language).unwrap(),
+        verbosity: Verbosity::Brief,
+        level_score: PunctuationLevel::NothingSelected,
+        style_uppercase: StyleUppercase::Nothing,
+        style_numbers: NumberStyle::Words,
+    }
+}
 
 #[test]
 fn describes_parameterized_action_without_running_it_or_cancelling_speech() {

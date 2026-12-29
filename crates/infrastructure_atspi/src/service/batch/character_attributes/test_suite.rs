@@ -7,7 +7,7 @@ use super::{
     CharacterColor, FontStyle, FormatProvider, MAXIMUM_ATTRIBUTES, MessageText, UnderlineStyle,
     read_format,
 };
-use crate::toolkit::ToolkitAdapter;
+use application_layer::queries::Toolkit;
 
 fn response(entries: &[(&str, &str)], startup_state: i32, end_point: i32) -> Vec<u8> {
     let mut bytes = vec![0; 8192];
@@ -279,8 +279,7 @@ fn converts_16_bit_gtk_palette_without_confusing_web_palette() {
         2,
     );
     let correspondence = MessageText::decode_message(&bytes).unwrap();
-    let scale_extent =
-        FormatProvider::from_toolkit_adapter(ToolkitAdapter::from_toolkit_name(Some("GTK")));
+    let scale_extent = FormatProvider::from_toolkit_adapter(Toolkit::of_name(Some("GTK")));
     let colors = read_format(&correspondence, 1, scale_extent)
         .unwrap()
         .value_format

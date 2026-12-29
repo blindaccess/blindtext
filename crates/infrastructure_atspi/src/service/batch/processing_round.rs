@@ -7,25 +7,17 @@
 
 use std::time::{Duration, Instant};
 
+use accessible_mirror::Question;
 use domain::TextFixed;
 
 use crate::batch::Query;
-use crate::mirror::Question;
 use crate::session::BatchInFlight;
 
-use super::super::{OBJECTS_PER_ROUND, ResultBatch, connections::DirectConnectionId};
+use super::super::{OBJECTS_PER_ROUND, connections::DirectConnectionId};
 use super::requests::Task;
 use super::scheduling::Rise;
 use super::{CAPACITY_REFERENCE, REQUESTS_PER_ROUND};
-
-/// How a focus batch that does not block is going.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StateBatchFocus {
-    /// There are still requests in flight or rounds to open.
-    InProgress,
-    /// The batch finished: what the mirror has is what there is.
-    Completed(ResultBatch),
-}
+use application_layer::queries::ResultBatch;
 
 /// Whether the current round has finished.
 pub(super) enum RoundAdvanced {

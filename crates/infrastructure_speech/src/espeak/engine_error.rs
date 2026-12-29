@@ -76,3 +76,38 @@ pub enum ErrorEngineSpeech {
     #[error("voz.solicitud_ajuste_invalida")]
     RequestSettingInvalidates,
 }
+
+#[cfg(target_os = "linux")]
+impl From<ErrorEngineSpeech> for application_layer::SpeechRefusal {
+    // Tell the reader what it can do about it, and keep the cause of a failure.
+    fn from(error: ErrorEngineSpeech) -> Self {
+        match error {
+            ErrorEngineSpeech::QueueFull => Self::NoRoom,
+            ErrorEngineSpeech::TextLong | ErrorEngineSpeech::TextWithNul => Self::Unsayable,
+            error => Self::Failed(Box::new(error)),
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod test_suite {
+    use application_layer::SpeechRefusal;
+
+    use super::*;
+
+    // Only a full queue is worth waiting for, and a broken engine keeps the reason.
+    #[test]
+    fn each_error_tells_what_can_be_done() {
+        let refusal = |error: ErrorEngineSpeech| SpeechRefusal::from(error);
+        assert!(matches!(
+            refusal(ErrorEngineSpeech::QueueFull),
+            SpeechRefusal::NoRoom
+        ));
+        for error in [ErrorEngineSpeech::TextLong, ErrorEngineSpeech::TextWithNul] {
+            assert!(matches!(refusal(error), SpeechRefusal::Unsayable));
+        }
+        let failed = refusal(ErrorEngineSpeech::Disconnected);
+        assert!(matches!(failed, SpeechRefusal::Failed(_)));
+        assert_eq!(failed.to_string(), "voz.desconectado");
+    }
+}

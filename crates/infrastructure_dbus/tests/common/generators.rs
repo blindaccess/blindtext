@@ -155,13 +155,28 @@ fn file_path() -> impl Strategy<Value = String> {
 
 fn signature_of_value() -> impl Strategy<Value = String> {
     value_type()
+        .prop_filter("firma corta", fits_signature)
         .prop_map(|value_type| value_type.signature_text())
-        .prop_filter("firma corta", |signature| signature.len() <= 255)
+}
+
+/// A variant writes its content with its own signature, which has the same limit of 255 bytes.
+pub fn fits_signature(value_type: &Kind) -> bool {
+    value_type.signature_text().len() <= 255
 }
 
 /// A value for a type. Variants choose their content up to 3 levels deeper.
 pub fn data_record(type_request: Kind) -> BoxedStrategy<Data> {
     data_with_variants(type_request, 3)
+}
+
+// The types that a variant may carry at this level.
+fn variant_content(variants: u32) -> BoxedStrategy<Kind> {
+    let interior = if variants == 0 {
+        type_basic().boxed()
+    } else {
+        value_type().boxed()
+    };
+    interior.prop_filter("firma corta", fits_signature).boxed()
 }
 
 fn data_with_variants(type_request: Kind, variants: u32) -> BoxedStrategy<Data> {
@@ -179,23 +194,14 @@ fn data_with_variants(type_request: Kind, variants: u32) -> BoxedStrategy<Data> 
         Kind::StringValue => string().prop_map(Data::StringValue).boxed(),
         Kind::DirectoryPath => file_path().prop_map(Data::DirectoryPath).boxed(),
         Kind::MethodSignature => signature_of_value().prop_map(Data::MethodSignature).boxed(),
-        Kind::Alternative => {
-            let interior = if variants == 0 {
-                type_basic().boxed()
-            } else {
-                value_type().boxed()
-            };
-            interior
-                .prop_flat_map(move |interior| {
-                    let value_copy = interior.clone();
-                    data_with_variants(interior, variants.saturating_sub(1)).prop_map(
-                        move |data_record| {
-                            Data::Alternative(value_copy.clone(), Box::new(data_record))
-                        },
-                    )
-                })
-                .boxed()
-        }
+        Kind::Alternative => variant_content(variants)
+            .prop_flat_map(move |interior| {
+                let value_copy = interior.clone();
+                data_with_variants(interior, variants.saturating_sub(1)).prop_map(
+                    move |data_record| Data::Alternative(value_copy.clone(), Box::new(data_record)),
+                )
+            })
+            .boxed(),
         Kind::List(element) => {
             let value_copy = (*element).clone();
             prop::collection::vec(data_with_variants(*element, variants), 0..4)

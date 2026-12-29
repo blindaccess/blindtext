@@ -1,23 +1,14 @@
 //! Asynchronous and bounded query of the logical parent.
 
-use domain::TextFixed;
+use application_layer::queries::{ParentQueries, QueryRefusal, Search};
+use domain::{ReferenceObject, TextFixed};
 use infrastructure_dbus::{Amount, List, MessageText};
 
 use crate::batch::Query;
 use crate::batch::reference;
-use crate::input_event::ReferenceObject;
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
 
 use super::individual_query::{EndIndividual, RequestIndividual, only_value};
-
-/// State of a logical parent request.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StateParentLogical {
-    InProgress,
-    WithoutParent,
-    Found,
-    Unsuccessful,
-}
 
 /// Reusable storage for an individual logical parent request.
 pub struct RequestParentLogical(RequestIndividual);
@@ -36,51 +27,6 @@ impl RequestParentLogical {
     }
 }
 
-impl ServiceMirror {
-    /// Requests Accessible.GetRelationSet, without waiting for the reply. A previous request in the
-    /// same storage is cancelled first.
-    ///
-    /// # Errors
-    /// The application is not registered or the request could not be sent.
-    pub fn start_parent_logical(
-        &mut self,
-        request: &mut RequestParentLogical,
-        accessible_object: ReferenceObject<'_>,
-    ) -> Result<(), ErrorService> {
-        self.start_individual(
-            &mut request.0,
-            accessible_object.sender,
-            accessible_object.file_path,
-            Query::Relations,
-        )
-    }
-
-    /// Collects the parent without blocking; rejects references that do not fit completely.
-    ///
-    /// # Errors
-    /// The connection loop was closed.
-    pub fn advance_parent_logical<const B: usize, const R: usize>(
-        &mut self,
-        request: &mut RequestParentLogical,
-        bus: &mut TextFixed<B>,
-        file_path: &mut TextFixed<R>,
-    ) -> Result<StateParentLogical, ErrorService> {
-        let end_point = self.advance_individual(&mut request.0, |correspondence| {
-            copy_parent(correspondence, bus, file_path)
-        })?;
-        Ok(match end_point {
-            EndIndividual::InProgress => StateParentLogical::InProgress,
-            EndIndividual::Response(current_status) => current_status,
-            EndIndividual::Unsuccessful => StateParentLogical::Unsuccessful,
-        })
-    }
-
-    /// Cancels the request and discards its later replies.
-    pub fn cancel_parent_logical(&mut self, request: &mut RequestParentLogical) {
-        self.cancel_individual(&mut request.0);
-    }
-}
-
 enum ParentRead<'a> {
     Root,
     Destination(ReferenceObject<'a>),
@@ -90,20 +36,20 @@ fn copy_parent<const B: usize, const R: usize>(
     correspondence: &MessageText<'_>,
     bus: &mut TextFixed<B>,
     file_path: &mut TextFixed<R>,
-) -> StateParentLogical {
+) -> Search {
     let (object_name, pathway) = match read_parent(correspondence) {
-        Some(ParentRead::Root) => return StateParentLogical::WithoutParent,
+        Some(ParentRead::Root) => return Search::Nothing,
         Some(ParentRead::Destination(reference)) => (reference.sender, reference.file_path),
-        None => return StateParentLogical::Unsuccessful,
+        None => return Search::Unavailable,
     };
     if object_name.len() > B || pathway.len() > R {
-        return StateParentLogical::Unsuccessful;
+        return Search::Unavailable;
     }
     bus.clear();
     file_path.clear();
     let _ = std::fmt::Write::write_str(bus, object_name);
     let _ = std::fmt::Write::write_str(file_path, pathway);
-    StateParentLogical::Found
+    Search::Found
 }
 
 fn read_parent<'a>(correspondence: &'a MessageText<'_>) -> Option<ParentRead<'a>> {
@@ -154,15 +100,50 @@ fn destination_unique(mut destinations: List<'_>) -> Option<ReferenceObject<'_>>
         })
 }
 
+impl ParentQueries for ServiceMirror {
+    type Question = RequestParentLogical;
+
+    fn start_parent_logical(
+        &mut self,
+        request: &mut RequestParentLogical,
+        accessible_object: ReferenceObject<'_>,
+    ) -> Result<(), QueryRefusal> {
+        self.start_individual(
+            &mut request.0,
+            accessible_object.sender,
+            accessible_object.file_path,
+            Query::Relations,
+        )
+    }
+
+    fn advance_parent_logical<const B: usize, const R: usize>(
+        &mut self,
+        request: &mut RequestParentLogical,
+        bus: &mut TextFixed<B>,
+        file_path: &mut TextFixed<R>,
+    ) -> Result<Search, QueryRefusal> {
+        let end_point = self.advance_individual(&mut request.0, |correspondence| {
+            copy_parent(correspondence, bus, file_path)
+        })?;
+        Ok(match end_point {
+            EndIndividual::InProgress => Search::Pending,
+            EndIndividual::Response(current_status) => current_status,
+            EndIndividual::Unsuccessful => Search::Unavailable,
+        })
+    }
+
+    fn cancel_parent_logical(&mut self, request: &mut RequestParentLogical) {
+        self.cancel_individual(&mut request.0);
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
     use super::super::individual_query::test_suite::response_relations;
     use super::*;
 
-    fn read_from(
-        groups: &[(u32, &[(&str, &str)])],
-    ) -> (StateParentLogical, TextFixed<16>, TextFixed<64>) {
+    fn read_from(groups: &[(u32, &[(&str, &str)])]) -> (Search, TextFixed<16>, TextFixed<64>) {
         let bytes = response_relations(groups);
         let correspondence = MessageText::decode_message(&bytes).unwrap();
         let mut bus = TextFixed::new();
@@ -176,34 +157,28 @@ mod test_suite {
 
     #[test]
     fn distinguishes_absence_from_single_parent() {
-        assert_eq!(read_from(&[]).0, StateParentLogical::WithoutParent);
-        assert_eq!(
-            read_from(&[(8, &[(":1.2", "/otro")])]).0,
-            StateParentLogical::WithoutParent
-        );
+        assert_eq!(read_from(&[]).0, Search::Nothing);
+        assert_eq!(read_from(&[(8, &[(":1.2", "/otro")])]).0, Search::Nothing);
         let (current_status, bus, file_path) = read_from(&[(7, &[(":1.2", "/padre")])]);
-        assert_eq!(current_status, StateParentLogical::Found);
+        assert_eq!(current_status, Search::Found);
         assert_eq!((bus.as_str(), file_path.as_str()), (":1.2", "/padre"));
     }
 
     #[test]
     fn rejects_null_ambiguous_and_duplicate_parent() {
-        assert_eq!(
-            read_from(&[(7, &[("", "/padre")])]).0,
-            StateParentLogical::Unsuccessful
-        );
+        assert_eq!(read_from(&[(7, &[("", "/padre")])]).0, Search::Unavailable);
         assert_eq!(
             read_from(&[(7, &[(":1.2", "/org/a11y/atspi/null")])]).0,
-            StateParentLogical::Unsuccessful
+            Search::Unavailable
         );
         assert_eq!(
             read_from(&[(7, &[(":1.2", "/a"), (":1.2", "/b")])]).0,
-            StateParentLogical::Unsuccessful
+            Search::Unavailable
         );
-        assert_eq!(
-            read_from(&[(7, &[]), (7, &[])]).0,
-            StateParentLogical::Unsuccessful
-        );
+        assert_eq!(read_from(&[(7, &[]), (7, &[])]).0, Search::Unavailable);
+        // two groups that are each valid on their own
+        let groups: [(u32, &[(&str, &str)]); 2] = [(7, &[(":1.2", "/a")]), (7, &[(":1.3", "/b")])];
+        assert_eq!(read_from(&groups).0, Search::Unavailable);
     }
 
     #[test]
@@ -214,7 +189,7 @@ mod test_suite {
         let mut file_path = TextFixed::<64>::new();
         assert_eq!(
             copy_parent(&correspondence, &mut bus, &mut file_path),
-            StateParentLogical::Unsuccessful
+            Search::Unavailable
         );
         assert!(bus.is_empty());
     }

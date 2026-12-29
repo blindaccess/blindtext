@@ -5,9 +5,8 @@
 //! that add information (inserted text, children, windows, announcements) are never overridden
 //! among themselves. The priority comes from `docs/referencia/15-orca-paridad.md`.
 
-use crate::input_event::{
-    AtspiEvent, ReferenceObject, changes_geometry_terminal, updates_terminal,
-};
+use crate::input_event::{AtspiEvent, changes_geometry_terminal, updates_terminal};
+use domain::ReferenceObject;
 
 /// Priority of an event, from lowest to highest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

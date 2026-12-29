@@ -6,6 +6,7 @@
 //! each turn of the loop. The text is copied into a fixed caller buffer; what does not fit is
 //! truncated at a character boundary and marked.
 
+use application_layer::queries::{AskedText, QueryRefusal, Reply, TextQueries};
 use std::time::Instant;
 
 use domain::{ObjectId, TextFixed, TextGranularity};
@@ -20,7 +21,7 @@ use self::copying::copy_text;
 use self::query::QueryText;
 use super::selection_text::walk::width;
 use super::{PATIENT_TIMEOUT, character_attributes::read_position, requests::session_for};
-use crate::service::{ErrorService, ServiceMirror, connections::DirectConnectionId};
+use crate::service::{ServiceMirror, connections::DirectConnectionId};
 
 /// The value of the at-spi enumeration.
 const fn wire_value(granularity: TextGranularity) -> u32 {
@@ -30,17 +31,6 @@ const fn wire_value(granularity: TextGranularity) -> u32 {
         TextGranularity::Sentence => 2,
         TextGranularity::Line => 3,
     }
-}
-
-/// How the text request is going.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StateText {
-    /// The request is still in flight.
-    InProgress,
-    /// The reply arrived and the text is in the buffer.
-    Completed,
-    /// The request timed out or failed: there is no text.
-    Unsuccessful,
 }
 
 /// A text request in flight. The last movement wins: whoever requests again cancels the previous
@@ -72,12 +62,6 @@ impl Default for RequestText {
 }
 
 impl RequestText {
-    /// Whether the last question ended without an answer.
-    #[must_use]
-    pub const fn is_unanswered(&self) -> bool {
-        self.unanswered
-    }
-
     /// Empty request, with its storage ready to be reused.
     #[must_use]
     pub fn new() -> Self {
@@ -95,49 +79,11 @@ impl RequestText {
         }
     }
 
-    /// The places that a part of the received text takes in the application.
-    #[must_use]
-    pub fn places_of(&self, text: &str) -> usize {
-        text.chars().map(|it| width(it, self.is_wide)).sum()
-    }
-
     /// Whether the application counts some characters of the received text as two places. The text that was kept
     /// may be only its beginning.
     #[must_use]
     pub const fn is_wide(&self) -> bool {
         self.is_wide
-    }
-
-    /// `true` if the request is still in flight.
-    #[must_use]
-    pub const fn active_state(&self) -> bool {
-        self.active_state
-    }
-
-    /// The place that was asked, also when the application had to say it first.
-    #[must_use]
-    pub const fn offset(&self) -> i32 {
-        match self.search_query {
-            QueryText::Fragment(offset, _)
-            | QueryText::CharacterLiteral(offset)
-            | QueryText::Between(offset, _) => offset,
-            QueryText::AtCaret(_) | QueryText::Whole => 0,
-        }
-    }
-
-    /// The place that was asked, unless the application has not said where its cursor is.
-    #[must_use]
-    pub const fn known_offset(&self) -> Option<i32> {
-        match self.search_query {
-            QueryText::AtCaret(_) => None,
-            _ => Some(self.offset()),
-        }
-    }
-
-    /// The range occupied by the received text, as `(start, end)`.
-    #[must_use]
-    pub const fn range_extent(&self) -> (i32, i32) {
-        (self.startup_state, self.end_point)
     }
 }
 
@@ -156,31 +102,62 @@ struct ReceivedText {
 impl ReceivedText {
     // What the only answer of a question means. One that cannot be read is not an answer, and the
     // application may give a better one.
-    const fn end(&self, request: &mut RequestText) -> StateText {
+    const fn end(&self, request: &mut RequestText) -> Reply {
         request.active_state = false;
         request.unanswered = self.range_extent.is_none() && !self.failed;
         if self.range_extent.is_some() {
-            StateText::Completed
+            Reply::Ready(())
         } else {
-            StateText::Unsuccessful
+            Reply::Unavailable
         }
     }
 }
 
-impl ServiceMirror {
-    /// Builds the text request and sends it without waiting for the reply. The request times out
-    /// after seconds, not with the focus deadline: a busy application still answers later.
-    ///
-    /// # Errors
-    /// The application is not registered, the loop was closed, or the request could not be built.
-    pub fn start_text(
+impl AskedText for RequestText {
+    fn is_unanswered(&self) -> bool {
+        self.unanswered
+    }
+
+    fn places_of(&self, text: &str) -> usize {
+        text.chars().map(|it| width(it, self.is_wide)).sum()
+    }
+
+    fn active_state(&self) -> bool {
+        self.active_state
+    }
+
+    fn offset(&self) -> i32 {
+        match self.search_query {
+            QueryText::Fragment(offset, _)
+            | QueryText::CharacterLiteral(offset)
+            | QueryText::Between(offset, _) => offset,
+            QueryText::AtCaret(_) | QueryText::Whole => 0,
+        }
+    }
+
+    fn known_offset(&self) -> Option<i32> {
+        match self.search_query {
+            QueryText::AtCaret(_) => None,
+            _ => Some(self.offset()),
+        }
+    }
+
+    fn range_extent(&self) -> (i32, i32) {
+        (self.startup_state, self.end_point)
+    }
+}
+
+impl TextQueries for ServiceMirror {
+    type Question = RequestText;
+
+    fn start_text(
         &mut self,
         request: &mut RequestText,
         bus: &str,
         file_path: &str,
         offset: i32,
         granularity: TextGranularity,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         self.start_request_text(
             request,
             bus,
@@ -189,69 +166,98 @@ impl ServiceMirror {
         )
     }
 
-    /// Asks for the text around the cursor of the application, wherever it is.
-    ///
-    /// # Errors
-    /// The same as [`Self::start_text`].
-    pub fn start_text_at_caret(
+    fn start_text_at_caret(
         &mut self,
         request: &mut RequestText,
-        source: crate::input_event::ReferenceObject<'_>,
+        source: domain::ReferenceObject<'_>,
         granularity: TextGranularity,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         let search_query = QueryText::AtCaret(granularity);
         self.start_request_text(request, source.sender, source.file_path, search_query)
     }
 
-    /// Reads a literal character with `Text.GetText`, including line breaks.
-    ///
-    /// # Errors
-    /// The application is not registered or the request could not be sent.
-    pub fn start_character_literal(
+    fn start_character_literal(
         &mut self,
         request: &mut RequestText,
         bus: &str,
         file_path: &str,
         offset: i32,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         self.start_request_text(request, bus, file_path, QueryText::CharacterLiteral(offset))
     }
 
-    /// Asks for the characters between two places.
-    ///
-    /// # Errors
-    /// The application is not registered or the request was not sent.
-    pub fn start_text_range(
+    fn start_text_range(
         &mut self,
         request: &mut RequestText,
-        source: crate::input_event::ReferenceObject<'_>,
+        source: domain::ReferenceObject<'_>,
         range: std::ops::Range<i32>,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         let search_query = QueryText::Between(range.start, range.end);
         self.start_request_text(request, source.sender, source.file_path, search_query)
     }
 
-    /// Requests the full text of an accessible object.
-    ///
-    /// # Errors
-    /// The application is not registered or the request could not be issued.
-    pub fn start_whole_text(
+    fn start_whole_text(
         &mut self,
         request: &mut RequestText,
-        source: crate::input_event::ReferenceObject<'_>,
-    ) -> Result<(), ErrorService> {
+        source: domain::ReferenceObject<'_>,
+    ) -> Result<(), QueryRefusal> {
         self.start_request_text(request, source.sender, source.file_path, QueryText::Whole)
     }
 
+    fn advance_text<const N: usize>(
+        &mut self,
+        request: &mut RequestText,
+        destination: &mut TextFixed<N>,
+    ) -> Result<Reply, QueryRefusal> {
+        let mut received = self.receive_text(request, destination)?;
+        if let Some(fragment) = received.fragment {
+            if self.ask_fragment(request, fragment) {
+                return Ok(Reply::Pending);
+            }
+            received.failed = true;
+        }
+        (request.startup_state, request.end_point) = received.range_extent.unwrap_or_default();
+        if received.failed && request.straight.is_some() && self.ask_through_the_bus(request) {
+            return Ok(Reply::Pending);
+        }
+        if received.expired {
+            request.active_state = false;
+            request.unanswered = true;
+            return Ok(Reply::Unavailable);
+        }
+        if request.batch.completed_record(1) {
+            return Ok(received.end(request));
+        }
+        if Instant::now() > request.upper_bound {
+            self.cancel_text(request);
+            request.unanswered = true;
+            return Ok(Reply::Unavailable);
+        }
+        Ok(Reply::Pending)
+    }
+
+    fn cancel_text(&mut self, request: &mut RequestText) {
+        if !request.active_state {
+            return;
+        }
+        request.active_state = false;
+        if let Some(session) = session_for(&mut self.bus, &mut self.direct_routes, request.straight)
+        {
+            session.cancel_batch(&mut request.batch);
+        }
+    }
+}
+
+impl ServiceMirror {
     fn start_request_text(
         &mut self,
         request: &mut RequestText,
         bus: &str,
         file_path: &str,
         search_query: QueryText,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         if self.mirror.application_layer(bus).is_none() {
-            return Err(crate::mirror::ErrorMirror::ApplicationUnknown.into());
+            return Err(accessible_mirror::ErrorMirror::ApplicationUnknown.into());
         }
         // the question before may still hold its place in the connection
         self.cancel_text(request);
@@ -288,7 +294,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestText,
         destination: &mut TextFixed<N>,
-    ) -> Result<ReceivedText, ErrorService> {
+    ) -> Result<ReceivedText, QueryRefusal> {
         let mut received = ReceivedText::default();
         let straight = request.straight;
         let Some(session) = session_for(&mut self.bus, &mut self.direct_routes, straight) else {
@@ -316,55 +322,6 @@ impl ServiceMirror {
         };
         Ok(received)
     }
-
-    /// Collects whatever is there of the request without blocking. If the reply arrived, copies the
-    /// text into the caller's buffer, truncated at a character boundary if it does not fit.
-    ///
-    /// # Errors
-    /// The connection loop was closed.
-    pub fn advance_text<const N: usize>(
-        &mut self,
-        request: &mut RequestText,
-        destination: &mut TextFixed<N>,
-    ) -> Result<StateText, ErrorService> {
-        let mut received = self.receive_text(request, destination)?;
-        if let Some(fragment) = received.fragment {
-            if self.ask_fragment(request, fragment) {
-                return Ok(StateText::InProgress);
-            }
-            received.failed = true;
-        }
-        (request.startup_state, request.end_point) = received.range_extent.unwrap_or_default();
-        if received.failed && request.straight.is_some() && self.ask_through_the_bus(request) {
-            return Ok(StateText::InProgress);
-        }
-        if received.expired {
-            request.active_state = false;
-            request.unanswered = true;
-            return Ok(StateText::Unsuccessful);
-        }
-        if request.batch.completed_record(1) {
-            return Ok(received.end(request));
-        }
-        if Instant::now() > request.upper_bound {
-            self.cancel_text(request);
-            request.unanswered = true;
-            return Ok(StateText::Unsuccessful);
-        }
-        Ok(StateText::InProgress)
-    }
-
-    /// Cancels the request if it is still in flight. Its replies, if they arrive, are discarded.
-    pub fn cancel_text(&mut self, request: &mut RequestText) {
-        if !request.active_state {
-            return;
-        }
-        request.active_state = false;
-        if let Some(session) = session_for(&mut self.bus, &mut self.direct_routes, request.straight)
-        {
-            session.cancel_batch(&mut request.batch);
-        }
-    }
 }
 
 // Send the question. Nothing is said without its text, and the next key cancels the wait.
@@ -373,7 +330,7 @@ fn send(
     request: &mut RequestText,
     bus: &str,
     file_path: &str,
-) -> Result<(), ErrorService> {
+) -> Result<(), QueryRefusal> {
     let (interface, member, call_arguments) = request.search_query.call();
     let requests = [RequestBatch {
         destination: Some(bus),

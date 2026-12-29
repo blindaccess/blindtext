@@ -16,12 +16,21 @@ fn real_batch_requires_linux() {}
 mod private_bus;
 
 #[cfg(target_os = "linux")]
+#[path = "common/fake_peer.rs"]
+mod fake_peer;
+
+#[cfg(target_os = "linux")]
 mod linux {
+    use std::os::unix::net::UnixListener;
+    use std::thread;
     use std::time::Duration;
 
+    use super::fake_peer;
     use super::private_bus::BusPrivate;
     use infrastructure_atspi::batch::ArgumentsBatch;
-    use infrastructure_atspi::session::{ErrorSession, RequestBatch, SessionBus};
+    use infrastructure_atspi::session::{
+        ErrorSession, OptionsSession, REQUESTS_SESSION, RequestBatch, SessionBus,
+    };
     use infrastructure_dbus::{Amount, EndRequest, decode_response_name_has_owner};
 
     const TIMEOUT: Duration = Duration::from_secs(5);
@@ -96,6 +105,62 @@ mod linux {
             .unwrap();
         assert_eq!(id_loose, ids[0]);
         session.shut().unwrap();
+    }
+
+    // An application that answers only when a whole window has arrived, the last call first.
+    fn answer_by_windows(server: &UnixListener, total: usize) {
+        let mut stream = fake_peer::accept(server);
+        let mut answered = 0;
+        while answered < total {
+            let window = REQUESTS_SESSION.min(total - answered);
+            let calls: Vec<_> = (0..window)
+                .map(|_| fake_peer::read_call(&mut stream).expect("a whole window"))
+                .collect();
+            for call in calls.iter().rev() {
+                fake_peer::answer(&mut stream, call.serial, Some("s"), |body| {
+                    body.write_string(&call.text).unwrap();
+                });
+            }
+            answered += window;
+        }
+    }
+
+    #[test]
+    fn requests_go_out_by_windows_and_each_reply_reaches_its_index() {
+        const TOTAL: usize = 40;
+        let folder = tempfile::tempdir().unwrap();
+        let file_path = folder.path().join("peer.sock");
+        let server = UnixListener::bind(&file_path).unwrap();
+        let application = thread::spawn(move || answer_by_windows(&server, TOTAL));
+        let address = format!("unix:path={}", file_path.display());
+        let options = OptionsSession::straight();
+        let mut session = SessionBus::open_with(&address, TIMEOUT, options, |_| {}).unwrap();
+        let names: Vec<String> = (0..TOTAL).map(|index| format!("item {index}")).collect();
+        let requests: Vec<_> = names
+            .iter()
+            .map(|name| RequestBatch {
+                destination: None,
+                file_path: FILE_PATH,
+                interface: BUS,
+                member: "Echo",
+                call_arguments: ArgumentsBatch::AText(name),
+            })
+            .collect();
+        let mut echoed = vec![String::new(); TOTAL];
+        let summary = session
+            .call_batch(&requests, TIMEOUT, |item_index, _, correspondence| {
+                let correspondence = correspondence.as_ref().unwrap();
+                if let Some(Ok(Amount::StringValue(text))) = correspondence.input_values().next() {
+                    text.spoken_text()
+                        .unwrap()
+                        .clone_into(&mut echoed[item_index]);
+                }
+            })
+            .unwrap();
+        assert_eq!(summary.replies_received, TOTAL);
+        assert_eq!(echoed, names);
+        session.shut().unwrap();
+        application.join().unwrap();
     }
 
     #[test]

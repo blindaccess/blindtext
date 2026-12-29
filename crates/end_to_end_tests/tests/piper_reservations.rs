@@ -3,7 +3,9 @@
 #![allow(clippy::unwrap_used)]
 
 use ffi_linux::{AllocatorCounter, count_reservations};
-use infrastructure_speech::piper::{ConfigurationPiper, ErrorEncodingPiper};
+use infrastructure_speech::piper::{
+    ConfigurationPiper, ErrorConfigurationPiper, ErrorEncodingPiper, MAX_BYTES_JSON,
+};
 use std::hint::black_box;
 
 #[global_allocator]
@@ -129,7 +131,7 @@ fn configuration_rejects_out_of_contract_data() {
         ("[14]", "[]"),
         ("[14]", "[256]"),
         ("[1]", "[7]"),
-        ("espeak\"", "text\""),
+        ("\"phoneme_type\":\"espeak\"", "\"phoneme_type\":\"text\""),
         ("\"num_speakers\":1", "\"num_speakers\":0"),
         (
             "\"num_speakers\":1",
@@ -148,6 +150,21 @@ fn configuration_rejects_out_of_contract_data() {
             "{change_event}"
         );
     }
-    assert!(ConfigurationPiper::from_json(&vec![b' '; 65_537]).is_err());
-    assert!(ConfigurationPiper::from_json(&[0xff]).is_err());
+}
+
+// The size is checked before reading, so a valid voice with one byte more is refused for its size.
+#[test]
+fn configuration_has_a_longest_size_and_is_utf8() {
+    let mut voice = SPEECH.to_vec();
+    voice.resize(MAX_BYTES_JSON, b' ');
+    assert!(ConfigurationPiper::from_json(&voice).is_ok());
+    voice.push(b' ');
+    assert!(matches!(
+        ConfigurationPiper::from_json(&voice),
+        Err(ErrorConfigurationPiper::LimitJson)
+    ));
+    assert!(matches!(
+        ConfigurationPiper::from_json(&[0xff]),
+        Err(ErrorConfigurationPiper::Utf8Invalid)
+    ));
 }

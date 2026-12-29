@@ -442,6 +442,15 @@ mod linux {
             );
         }
         #[test]
+        fn needs_the_whole_mixed_stretch_before_the_mute() {
+            for (mixed, accepted) in [(511, false), (512, true)] {
+                let mut trace = vec![0.15625; mixed];
+                trace.extend([0.125; 256]);
+                assert_eq!(analyze_trace(&trace, mixed).is_ok(), accepted, "{mixed}");
+            }
+        }
+
+        #[test]
         fn rejects_nan_in_both_segments() {
             let mut trace = vec![0.15625; 512];
             trace.extend([0.125; 256]);

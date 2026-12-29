@@ -1,7 +1,7 @@
 //! Decoding of `KeyEvent` from `org.freedesktop.a11y.KeyboardMonitor`.
 
+use domain::KeyEvent;
 use infrastructure_dbus::{ErrorCable, MessageText, TypeMessage};
-use std::num::NonZeroU32;
 use thiserror::Error;
 
 pub const PATH_MONITOR_KEYBOARD: &str = "/org/freedesktop/a11y/Manager";
@@ -16,41 +16,6 @@ pub(crate) fn rule_events(owner: &str) -> String {
         "type='signal',sender='{owner}',path='{PATH_MONITOR_KEYBOARD}',\
          interface='{INTERFACE_MONITOR_KEYBOARD}',member='{MEMBER_EVENT_KEYBOARD}'"
     )
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EventKeyboard {
-    pub released_resource: bool,
-    pub current_status: u32,
-    pub symbol: u32,
-    pub unichar: u32,
-    pub source_code: u16,
-}
-
-impl EventKeyboard {
-    #[must_use]
-    pub fn character(self) -> Option<char> {
-        char::from_u32(self.unichar).filter(|_| self.unichar != 0)
-    }
-
-    /// Queries num lock with an explicit mask of the current map.
-    ///
-    /// `None` means unknown mapping; mod2 is not assumed and the original state is not changed. If
-    /// the map assigns several equivalent bits, one active in the given mask is enough.
-    #[must_use]
-    pub fn lock_numeric_active(self, mask: Option<NonZeroU32>) -> Option<bool> {
-        mask.map(|mask| self.current_status & mask.get() != 0)
-    }
-
-    #[must_use]
-    pub const fn control_check(self) -> bool {
-        matches!(self.symbol, 0xFFE3 | 0xFFE4)
-    }
-
-    #[must_use]
-    pub const fn pressed_key(self) -> bool {
-        !self.released_resource
-    }
 }
 
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
@@ -73,7 +38,7 @@ pub enum ErrorEventKeyboard {
 pub fn decode_message(
     correspondence: &MessageText<'_>,
     asset_owner: &str,
-) -> Result<Option<EventKeyboard>, ErrorEventKeyboard> {
+) -> Result<Option<KeyEvent>, ErrorEventKeyboard> {
     if !asset_owner.starts_with(':')
         || infrastructure_dbus::validate_name_bus(asset_owner.as_bytes()).is_err()
     {
@@ -105,7 +70,7 @@ pub fn decode_message(
         return Err(ErrorEventKeyboard::SignatureInvalidates);
     }
     let mut message_body = correspondence.message_body();
-    let input_event = EventKeyboard {
+    let input_event = KeyEvent {
         released_resource: message_body.read_boolean()?,
         current_status: message_body.read_u32()?,
         symbol: message_body.read_u32()?,
@@ -124,6 +89,8 @@ pub fn decode_message(
 #[cfg(test)]
 mod test_suite {
     #![allow(clippy::unwrap_used)]
+
+    use std::num::NonZeroU32;
 
     use super::*;
     use infrastructure_dbus::{
@@ -171,7 +138,7 @@ mod test_suite {
         bytes
     }
 
-    fn decode_bytes(bytes: &[u8]) -> Result<Option<EventKeyboard>, ErrorEventKeyboard> {
+    fn decode_bytes(bytes: &[u8]) -> Result<Option<KeyEvent>, ErrorEventKeyboard> {
         decode_message(&MessageText::decode_message(bytes)?, OWNER)
     }
 
@@ -387,7 +354,7 @@ mod test_suite {
     }
     #[test]
     fn num_lock_distinguishes_unknown_maps_and_preserves_unrelated_bits() {
-        let mut input_event = EventKeyboard {
+        let mut input_event = KeyEvent {
             released_resource: false,
             current_status: 0x8000_0010,
             symbol: 97,

@@ -253,9 +253,43 @@ extern "C" fn audio(samples: *const i16, quantity: c_uint, context: *mut c_void)
             context.cancelled_request = true;
             0
         }
-        Err(_) => {
+        Err(payload) => {
+            // dropping it could panic again, which in here would abort the process
+            std::mem::forget(payload);
             context.error = Some(ErrorRhvoice::Callback);
             0
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::panic)]
+mod test_suite {
+    use std::panic::panic_any;
+
+    use super::*;
+
+    struct PanicsOnDrop;
+
+    impl Drop for PanicsOnDrop {
+        fn drop(&mut self) {
+            panic!("the second panic");
+        }
+    }
+
+    // A second panic inside the callback would abort the whole test process.
+    #[test]
+    fn a_panic_whose_value_panics_on_drop_is_only_an_error() {
+        let mut receive = |_: &[i16]| -> bool { panic_any(PanicsOnDrop) };
+        let mut context = Context {
+            frequency: 24_000,
+            receive: &mut receive,
+            cancelled_request: false,
+            error: None,
+        };
+        let samples = [1_i16];
+        let answer = audio(samples.as_ptr(), 1, (&raw mut context).cast());
+        assert_eq!(answer, 0);
+        assert!(matches!(context.error, Some(ErrorRhvoice::Callback)));
     }
 }

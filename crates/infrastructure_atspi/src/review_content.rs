@@ -1,21 +1,17 @@
 //! Share completed review ranges while a new set of sources is prepared.
 
+use application_layer::queries::StateReview;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use accessible_mirror::{ViewObject, interfaces::Interface, option_flags};
 use domain::{ObjectId, RangeText, State, TextFixed};
-
-use crate::generated::constants::{
-    INTERFACE_ORG_A11Y_ATSPI_COMPONENT, INTERFACE_ORG_A11Y_ATSPI_TEXT,
-};
-use crate::mirror::{ViewObject, table::option_flags};
 
 pub(crate) const BYTES_FRAGMENT: usize = 1024;
 
 // Screen-order review needs a visible text provider with geometry.
 pub(crate) fn reviewable_text(view: &ViewObject<'_>) -> bool {
-    reviewable_in_state(view, State::VisibleInScreen)
-        && view.interfaces.has(INTERFACE_ORG_A11Y_ATSPI_COMPONENT)
+    reviewable_in_state(view, State::VisibleInScreen) && view.interfaces.has(Interface::Component)
 }
 
 // Document order can include text providers without geometry.
@@ -33,7 +29,7 @@ fn reviewable_in_state(view: &ViewObject<'_>, visible: State) -> bool {
         && !view.obsolete(REQUIRED)
         && !view.role.is_private()
         && view.states.includes(visible)
-        && view.interfaces.has(INTERFACE_ORG_A11Y_ATSPI_TEXT)
+        && view.interfaces.has(Interface::Text)
 }
 
 // Store the vertical bounds reported for a line of text.
@@ -51,15 +47,6 @@ pub struct FragmentReview {
     pub strip_off: Option<StripReview>,
     /// The application counts some characters of the whole text as two places.
     pub is_wide: bool,
-}
-
-// Represent progress and completeness independently of the provider transport.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StateReview {
-    InProgress,
-    CompleteState,
-    Partial,
-    FailedAttempt,
 }
 
 // Keep each object's text available until its next invalidation.
@@ -101,10 +88,10 @@ pub(crate) fn reuse_completed_sources(
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use crate::mirror::{LimitsMirror, Mirror, interfaces::Interfaces};
-    use domain::{Role, StateSet};
     use std::fmt::Write as _;
 
+    use accessible_mirror::{LimitsMirror, Mirror, interfaces::Interfaces};
+    use domain::{Role, StateSet};
     // A text-only object can be read in document order without a screen rectangle.
     #[test]
     fn document_review_accepts_text_without_component() {
@@ -117,7 +104,7 @@ mod test_suite {
         mirror.register_application(":1.1").unwrap();
         let mut text = mirror.edit(":1.1", "/text").unwrap();
         let mut interfaces = Interfaces::default();
-        interfaces.add_to_end(INTERFACE_ORG_A11Y_ATSPI_TEXT);
+        interfaces.add(Interface::Text);
         text.interfaces(interfaces);
         text.role(Role::Paragraph.input_value());
         let mut states = StateSet::default();

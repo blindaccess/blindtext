@@ -120,6 +120,13 @@ pub(crate) const fn allows_say_state(states: StateSet, current_status: State) ->
     }
 }
 
+/// An object that is declared both expanded and collapsed: how it is stays unknown until it says one.
+const fn contradicts_itself(states: StateSet, current_status: State) -> bool {
+    matches!(current_status, State::Collapsed | State::ExpandedState)
+        && states.includes(State::Collapsed)
+        && states.includes(State::ExpandedState)
+}
+
 /// An expandable object that is declared neither expanded nor collapsed is collapsed.
 pub(crate) const fn implicitly_collapsed(states: StateSet) -> bool {
     states.includes(State::Expandable)
@@ -194,6 +201,7 @@ pub fn sort_presentation<'a>(
                 .filter(|current_status| {
                     accessible_object.states.includes(*current_status)
                         && allows_say_state(accessible_object.states, *current_status)
+                        && !contradicts_itself(accessible_object.states, *current_status)
                 })
                 .map(PresentationData::State)
         }))
@@ -494,6 +502,39 @@ mod test_suite {
             !sort_presentation(&[], checkbox)
                 .any(|data_record| data_record == PresentationData::StateAbsent(State::Marked))
         );
+    }
+
+    // Both ends at once tell nothing, and each one alone is told.
+    #[test]
+    fn an_object_that_contradicts_itself_tells_no_end() {
+        let ends = [State::Collapsed, State::ExpandedState];
+        for told in [&ends[..], &ends[..1], &ends[1..]] {
+            let mut states = StateSet::default();
+            states.insert_item(State::Expandable);
+            states.insert_item(State::Sensitive);
+            for end in told {
+                states.insert_item(*end);
+            }
+            let button = AccessibleObject {
+                id: ObjectId::new(1).unwrap(),
+                role: Role::ControlButton,
+                states,
+                object_name: None,
+                details: None,
+                parent_node: None,
+                amount_children: None,
+                size_of_group: None,
+                index_in_parent: None,
+                attributes: Attributes::default(),
+            };
+            let said = sort_presentation(&[], button).filter_map(|data_record| match data_record {
+                PresentationData::State(state) if ends.contains(&state) => Some(state),
+                _ => None,
+            });
+            let said: Vec<_> = said.collect();
+            let expected = if told.len() == 1 { told } else { &[] };
+            assert_eq!(said, expected);
+        }
     }
 
     #[test]

@@ -2,9 +2,9 @@
 
 use crate::lexicon::name_symbol;
 use crate::numbers::write_cardinal;
-use domain::PunctuationLevel;
 use std::fmt::{self, Write};
 
+use domain::PunctuationLevel;
 /// Writes a description of the consecutive spans that reach the threshold.
 ///
 /// Short spans are kept literally. Known symbols that the selected level suppresses are omitted;
@@ -168,9 +168,9 @@ mod test_suite {
     #![allow(clippy::unwrap_used)]
 
     use super::write_repetitions;
-    use domain::PunctuationLevel;
     use std::fmt::{self, Write};
 
+    use domain::PunctuationLevel;
     #[test]
     fn transforms_unicode_spans_and_preserves_prefixes_and_suffixes() {
         let mut output_result = String::new();

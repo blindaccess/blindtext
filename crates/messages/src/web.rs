@@ -44,7 +44,7 @@ const SUMMARY_NAMES: [(bool, [&str; 2], [&str; 2]); 5] = [
     (false, ["enlace", "enlaces"], ["link", "links"]),
 ];
 
-/// Appends the nonzero counts from the loaded document.
+/// Appends the nonzero counts from the loaded document, or that nothing could be counted.
 ///
 /// # Errors
 /// Returns a formatting error if the destination is full.
@@ -81,6 +81,12 @@ pub fn write_page_summary(
             language.text(spanish[form], english[form])
         )?;
         separator = ", ";
+    }
+    if summary.partial && counts == [0; 5] {
+        destination.write_str(language.text(
+            ". No se pudo hacer el resumen de la página",
+            ". The page summary could not be made",
+        ))?;
     }
     Ok(())
 }
@@ -311,6 +317,20 @@ mod test_suite {
     use domain::PageSummary;
 
     use super::{SessionLanguage, write_page_summary};
+
+    // A page that could not be counted is not an empty one.
+    #[test]
+    fn a_page_without_a_summary_says_so() {
+        for (partial, said) in [(false, ""), (true, ". The page summary could not be made")] {
+            let summary = PageSummary {
+                partial,
+                ..PageSummary::default()
+            };
+            let mut text = String::new();
+            write_page_summary(&mut text, SessionLanguage::English, &summary).unwrap();
+            assert_eq!(text, said);
+        }
+    }
 
     // Only a number that agrees with its noun is written in words.
     #[test]

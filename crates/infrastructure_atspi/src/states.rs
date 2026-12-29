@@ -143,13 +143,6 @@ pub const fn state_of_value(input_value: u32) -> Option<State> {
     State::from_value(input_value)
 }
 
-/// Virtual containers manage children that a read must not materialize.
-pub(crate) fn can_request_children(states: Option<StateSet>) -> bool {
-    states.is_some_and(|states| {
-        !states.includes(State::ManagesDescendants) && !states.includes(State::Invalid)
-    })
-}
-
 #[cfg(test)]
 mod tests_detail {
     use super::*;
@@ -195,16 +188,6 @@ mod tests_detail {
         let another_item = crate::tests_common::socket_available(":1.2", ":1.2");
         let correspondence = MessageText::decode_message(&another_item).unwrap();
         assert!(set_from_response(&correspondence).is_none());
-    }
-
-    #[test]
-    fn queries_only_children_with_known_nonvirtual_states() {
-        assert!(!can_request_children(None));
-        let mut states = StateSet::default();
-        assert!(can_request_children(Some(states)));
-        states.insert_item(State::ManagesDescendants);
-        assert!(!can_request_children(Some(states)));
-        assert!(!can_request_children(Some(StateSet::from_bits(1))));
     }
 
     #[test]

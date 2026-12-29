@@ -4,9 +4,11 @@
 //! it in some of its starts. Its refusal is not final, so it is asked some more times. Without its
 //! cache the reader would not even know the name of the application.
 
+use crate::mirror_feed::MirrorFeed;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use accessible_mirror::{Effect, ErrorMirror, Mirror};
 use infrastructure_dbus::{EndRequest, ErrorLoop, MessageText};
 
 use crate::batch::ArgumentsBatch;
@@ -14,10 +16,9 @@ use crate::cache::ItemsCache;
 use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_CACHE, METHOD_ORG_A11Y_ATSPI_CACHE_GET_ITEMS,
 };
-use crate::mirror::{Effect, ErrorMirror, Mirror};
 use crate::session::{BYTES_MESSAGE_SESSION, ErrorSession, RequestBatch, RequestLoose, SessionBus};
 
-use super::{ErrorService, ReportLoad, ServiceMirror};
+use super::{ErrorAtspi, ReportLoad, ServiceMirror};
 
 const PATH_CACHE: &[u8] = b"/org/a11y/atspi/cache";
 /// The wait before asking again an application that did not serve its cache, four times longer each
@@ -133,12 +134,12 @@ impl CacheDeferred {
 
 impl ServiceMirror {
     /// Requests a load at startup or during an explicit discovery.
-    pub(crate) fn load_cache(&mut self, bus: &str) -> Result<ReportLoad, ErrorService> {
+    pub(crate) fn load_cache(&mut self, bus: &str) -> Result<ReportLoad, ErrorAtspi> {
         if self.mirror.application_layer(bus).is_none() {
             return Err(ErrorMirror::ApplicationUnknown.into());
         }
         if self.omitted_item(bus) {
-            return Err(ErrorService::Omitted);
+            return Err(ErrorAtspi::Omitted);
         }
         let startup_state = Instant::now();
         let request = request_cache(bus);
@@ -203,7 +204,7 @@ impl ServiceMirror {
         if self.deferred_cache.course.is_some()
             || self.deferred_cache.next_due(Instant::now()).is_some()
         {
-            self.measure_maintenance(super::HandlerService::Reload, Self::advance_reload);
+            self.measure_maintenance(super::HandledSignal::Reload, Self::advance_reload);
         }
     }
 
@@ -310,7 +311,7 @@ impl ServiceMirror {
         &mut self,
         bus: &str,
         response: Result<ReportLoad, ErrorSession>,
-    ) -> Result<ReportLoad, ErrorService> {
+    ) -> Result<ReportLoad, ErrorAtspi> {
         match response {
             Ok(report) => {
                 self.summary_statistics.items_maximum =
@@ -321,7 +322,7 @@ impl ServiceMirror {
             Err(ErrorSession::WithoutResponse(EndRequest::OverLimit)) => {
                 self.summary_statistics.exceeded_limits += 1;
                 self.give_life(bus);
-                Err(ErrorService::ItemsExceeded(BYTES_MESSAGE_SESSION))
+                Err(ErrorAtspi::ItemsExceeded(BYTES_MESSAGE_SESSION))
             }
             Err(error) => {
                 match error {

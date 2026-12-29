@@ -27,7 +27,17 @@ show_thunar_list() {
   write_thunar /last-view "$view_told" || return 1
   # without a fixed view Thunar opens the last one
   default_thunar=$(read_thunar /default-view) || return 1
-  case $default_thunar in '' | void) ;; *) write_thunar /default-view "$view_told" ;; esac
+  case $default_thunar in '' | void | "$view_told") return 0 ;; esac
+  note_fixed_default "$default_thunar" && write_thunar /default-view "$view_told"
+}
+
+# A default that the user fixed after the first installation is noted before it is changed.
+note_fixed_default() { # VIEW
+  noted_default=$(sed -n 2p "$note_thunar") || return 1
+  case $noted_default in '' | void) ;; *) return 0 ;; esac
+  noted_last=$(sed -n 1p "$note_thunar") &&
+    printf '%s\n%s\n' "$noted_last" "$1" >"$note_thunar.new" &&
+    mv -f -- "$note_thunar.new" "$note_thunar"
 }
 
 # Give the folders their view back, unless the user has chosen another one since then.
@@ -37,8 +47,12 @@ restore_thunar_view() {
   command -v xfconf-query >/dev/null 2>&1 || return 0
   # a note that cannot be read is not one of views that were never chosen
   last_thunar=$(sed -n 1p "$note_thunar") && default_thunar=$(sed -n 2p "$note_thunar") &&
-    restore_thunar_setting /last-view "$last_thunar" &&
-    restore_thunar_setting /default-view "$default_thunar" || return 1
+    restore_thunar_setting /last-view "$last_thunar" || return 1
+  # a default that was not fixed was never changed, so what it says now is of the user
+  case $default_thunar in
+    '' | void) ;;
+    *) restore_thunar_setting /default-view "$default_thunar" || return 1 ;;
+  esac
   rm -f -- "$note_thunar"
 }
 

@@ -2,17 +2,19 @@
 
 #![forbid(unsafe_code)]
 
+mod accessible_event;
 mod accessible_object;
 mod braille_style;
 mod cell_name;
 mod change_text;
-pub use cell_name::is_cell_coordinate;
+pub use cell_name::{hides_cell_content, is_cell_coordinate};
 mod character_format;
 mod clip_key;
 mod current_status;
 mod daniela_duration;
 mod electron;
 mod inference_device;
+mod key_event;
 mod live_region;
 mod object_address;
 mod page_summary;
@@ -31,6 +33,10 @@ mod stream_reader;
 mod text_fixed;
 mod tone_daniela;
 
+pub use accessible_event::{
+    AccessibleEvent, ChildChange, DocumentChange, EventText, EventValue, Happening, ObjectProperty,
+    WindowChange,
+};
 pub use accessible_object::{
     AccessibleObject, ApplicationActive, Attributes, Focus, ObjectId, WindowActive,
 };
@@ -45,6 +51,7 @@ pub use character_format::{
 pub use clip_key::KeyClipCharacter;
 pub use current_status::{State, StateSet};
 pub use electron::ElectronApplication;
+pub use key_event::KeyEvent;
 mod web_container;
 mod web_metadata;
 pub use daniela_duration::DanielaDuration;

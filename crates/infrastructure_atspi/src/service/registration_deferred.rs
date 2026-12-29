@@ -292,7 +292,7 @@ impl ServiceMirror {
             || self.registration_deferred.retry.is_due(Instant::now())
             || !self.registration_deferred.for_incorporate.is_empty()
         {
-            self.measure_maintenance(super::HandlerService::Recovery, Self::advance_recovery);
+            self.measure_maintenance(super::HandledSignal::Recovery, Self::advance_recovery);
         }
     }
 
@@ -343,58 +343,4 @@ impl ServiceMirror {
 
 #[cfg(all(test, target_os = "linux"))]
 #[allow(clippy::unwrap_used)]
-mod test_suite {
-    use super::{RecordDeferred, RecordInProgress, ResponseRecord, SessionBus, TaskRecord};
-    use crate::tests_common::private_bus::BusPrivate;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn lists_applications_after_subscription_error() {
-        let private = BusPrivate::new();
-        let deadline = Duration::from_secs(2);
-        let mut session =
-            SessionBus::open_resource(&private.direction_value, deadline, |_| {}).unwrap();
-        let mut registration = RecordDeferred::new();
-        registration.submit_request();
-        registration.submit_request();
-
-        // There is no owner of the registry name. The failure of the first request does not prevent
-        // completing the second.
-        assert!(registration.move_ahead(&mut session, deadline).is_none());
-        let upper_bound = Instant::now() + deadline;
-        let summary = loop {
-            // A notice may correspond to the session's opening request.
-            assert!(session.wait_results(upper_bound).unwrap());
-            if let Some(summary) = registration.move_ahead(&mut session, deadline) {
-                break summary;
-            }
-        };
-        assert!(!summary.subscribed);
-        assert!(summary.applications.is_none());
-        assert!(registration.move_ahead(&mut session, deadline).is_none());
-        assert!(registration.course.is_none());
-        assert!(registration.retry.due().is_some());
-    }
-
-    #[test]
-    fn removal_invalidates_pending_list_and_retries_once() {
-        let deadline = Duration::from_secs(2);
-        let mut registration = RecordDeferred::new();
-        let mut course = RecordInProgress::new(TaskRecord::applications(false), deadline);
-        course.delivered_message = true;
-        registration.course = Some(course);
-        for retry in [false, true] {
-            registration.note_removal(":1.5");
-            let task = registration.course.unwrap().task;
-            let outcome =
-                registration.finish_step(task, ResponseRecord::Applications(vec![]), deadline);
-            if retry {
-                assert!(outcome.unwrap().applications.is_none());
-            } else {
-                assert!(outcome.is_none());
-                registration.course.as_mut().unwrap().delivered_message = true;
-            }
-        }
-        assert!(registration.course.is_none());
-    }
-}
+mod test_suite;

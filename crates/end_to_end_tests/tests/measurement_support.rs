@@ -12,13 +12,14 @@ mod ring_capacity;
 #[path = "../examples/support/retry_until.rs"]
 mod retry_until;
 
+use std::cell::Cell;
 use std::convert::Infallible;
 use std::io;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use cutoff_trials::{Clock, Waits, distance, report, series, trial, trial_with};
-use retry_until::{ROOM, empty_in_time};
+use retry_until::{ROOM, empty_by};
 use ring_capacity::ring_capacity;
 
 const WAITS: Waits = Waits {
@@ -139,29 +140,46 @@ fn the_ring_has_a_finite_capacity() {
     }
 }
 
-// A device that always says that it is ready, and never takes anything, does not hold the trial. This
-// one gives up by itself much later, so that a limit that is lost fails instead of hanging.
+// A device that always says that it is ready, and never takes anything, does not hold the trial. The
+// clock is of the test, so the load of the computer changes nothing.
 #[test]
 fn a_device_that_takes_nothing_ends_in_its_time() {
-    let start = Instant::now();
-    let mut attempts = 0;
-    let ended = empty_in_time(
-        &mut attempts,
-        Duration::from_millis(50),
-        |attempts| {
-            *attempts += 1;
-            if start.elapsed() > Duration::from_secs(2) {
-                return Err(io::Error::from(io::ErrorKind::BrokenPipe));
-            }
-            Ok(false)
-        },
-        |_, _| Ok(()),
-    );
-    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
-    assert!(attempts > 1 && start.elapsed() >= Duration::from_millis(50));
-    // it rests until the limit of the whole sending, and ends as soon as it has room
+    let room = Duration::from_millis(50);
+    // one rest that lasts too long, or several that fit in the room
+    for (rest, expected) in [(51, 1), (10, 5)] {
+        let start = Instant::now();
+        let time = Cell::new(start);
+        let mut attempts = 0;
+        let ended = empty_by(
+            || time.get(),
+            &mut attempts,
+            room,
+            |attempts| {
+                *attempts += 1;
+                // a limit that is lost fails instead of hanging
+                if *attempts > 100 {
+                    return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+                }
+                Ok(false)
+            },
+            |_, limit| {
+                assert_eq!(limit, start + room);
+                time.set(time.get() + Duration::from_millis(rest));
+                Ok(())
+            },
+        );
+        assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(attempts, expected);
+    }
+}
+
+// It ends as soon as the device has room.
+#[test]
+fn a_device_with_room_ends_the_sending() {
+    let time = Instant::now();
     let (mut attempts, mut rests) = (0, 0);
-    let ended = empty_in_time(
+    let ended = empty_by(
+        || time,
         &mut attempts,
         ROOM,
         |attempts| {
@@ -170,7 +188,7 @@ fn a_device_that_takes_nothing_ends_in_its_time() {
         },
         |_, limit| {
             rests += 1;
-            assert!(limit > Instant::now());
+            assert_eq!(limit, time + ROOM);
             Ok(())
         },
     );

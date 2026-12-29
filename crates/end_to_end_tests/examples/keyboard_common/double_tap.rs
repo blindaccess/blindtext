@@ -1,7 +1,7 @@
 //! Common implementation of the double-tap probes; does not measure latency.
 
 use crate::keyboard_common;
-use infrastructure_wayland::keyboard::EventKeyboard;
+use domain::KeyEvent;
 
 #[derive(Clone, Copy)]
 pub struct CodesKeyboard {
@@ -15,7 +15,7 @@ pub fn execute(
     codes: Option<CodesKeyboard>,
     notify_second_fast: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use infrastructure_wayland::modifiers::{AssignmentModifier, ModifiersVirtual};
+    use application_layer::reader_keys::{AssignmentModifier, ModifiersVirtual};
     use infrastructure_wayland::{ConfigurationMonitor, MonitorKeyboard};
     use std::io::Write;
     use std::time::{Duration, Instant};
@@ -103,7 +103,7 @@ impl OperatingMode {
 
 fn read_caps(
     monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    modifiers: &mut infrastructure_wayland::modifiers::ModifiersVirtual,
+    modifiers: &mut application_layer::reader_keys::ModifiersVirtual,
     codes: Option<CodesKeyboard>,
     upper_bound: std::time::Instant,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -125,7 +125,7 @@ fn read_caps(
 
 fn read_escape_barrier(
     monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    modifiers: &mut infrastructure_wayland::modifiers::ModifiersVirtual,
+    modifiers: &mut application_layer::reader_keys::ModifiersVirtual,
     codes: Option<CodesKeyboard>,
     upper_bound: std::time::Instant,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -146,9 +146,9 @@ fn read_escape_barrier(
 }
 
 fn process_measured(
-    modifiers: &mut infrastructure_wayland::modifiers::ModifiersVirtual,
-    input_event: EventKeyboard,
-) -> Result<infrastructure_wayland::modifiers::EventWithModifiers, Box<dyn std::error::Error>> {
+    modifiers: &mut application_layer::reader_keys::ModifiersVirtual,
+    input_event: KeyEvent,
+) -> Result<application_layer::reader_keys::EventWithModifiers, Box<dyn std::error::Error>> {
     let (outcome, reservations) =
         ffi_linux::count_reservations(|| modifiers.execute_processing(input_event));
     if reservations != 0 {
@@ -158,7 +158,7 @@ fn process_measured(
 }
 
 fn validate_key(
-    input_event: EventKeyboard,
+    input_event: KeyEvent,
     released_resource: bool,
     code_pressed: Option<u16>,
     symbol: u32,
@@ -182,7 +182,7 @@ fn next_event(
     monitor: &mut infrastructure_wayland::MonitorKeyboard,
     register_entry: bool,
     upper_bound: std::time::Instant,
-) -> Result<EventKeyboard, Box<dyn std::error::Error>> {
+) -> Result<KeyEvent, Box<dyn std::error::Error>> {
     while std::time::Instant::now() < upper_bound {
         if let Some(input_event) = keyboard_common::next_event_measured(monitor)? {
             if register_entry {
@@ -197,7 +197,7 @@ fn next_event(
 
 fn read_letter(
     monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    modifiers: &mut infrastructure_wayland::modifiers::ModifiersVirtual,
+    modifiers: &mut application_layer::reader_keys::ModifiersVirtual,
     symbol: u32,
     codes: Option<CodesKeyboard>,
     upper_bound: std::time::Instant,
@@ -235,7 +235,7 @@ fn read_letter(
     Ok(())
 }
 
-fn register_event(input_event: EventKeyboard) {
+fn register_event(input_event: KeyEvent) {
     println!(
         "crudo liberada {} estado {} simbolo {} unichar {} codigo {}",
         input_event.released_resource,

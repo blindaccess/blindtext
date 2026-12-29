@@ -2,14 +2,19 @@
 
 #![allow(clippy::unwrap_used)]
 
+use accessible_mirror::navigation_target::web_document;
+
 #[path = "common/mirror_messages.rs"]
 mod armed;
 
+use accessible_mirror::{
+    LimitsMirror, Mirror,
+    navigation_target::{ancestor_nodes, ancestors_in, search_focused},
+};
 use armed::{BUS, EntryRecord, ROOT};
 use domain::{ObjectId, Role, State};
 use infrastructure_atspi::cache::ItemsCache;
-use infrastructure_atspi::mirror::{LimitsMirror, Mirror};
-use infrastructure_atspi::navigation_target::{ancestor_nodes, ancestors_in, search_focused};
+use infrastructure_atspi::mirror_feed::MirrorFeed;
 use infrastructure_dbus::MessageText;
 
 const OTHER_BUS: &str = ":1.9";
@@ -160,8 +165,6 @@ fn oversized_string_preserves_existing_buffer_contents() {
 // Reach a nested frame beyond the spoken ancestor list.
 #[test]
 fn document_lookup_crosses_deep_wrappers() {
-    use infrastructure_atspi::navigation_target::web_document;
-
     let mut mirror = mirror_empty();
     let paths: Vec<_> = (0..16).map(|index| format!("/section{index}")).collect();
     let mut document = EntryRecord::new("/document", armed::NULL);

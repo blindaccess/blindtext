@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use super::outgoing::Carried;
 use super::{ConfigurationLoop, ErrorLoop, LoopDbus, ThreadLoop};
 use crate::{
     ClientLoop, ConnectionUnix, DataFields, ErrorCable, Flags, InputConnection, MessageText,
@@ -165,7 +166,7 @@ impl LoopDbus {
         let written = write_refusal(output.unwrap_or_default(), methods.serial, (call, sender));
         if let Ok(length) = written {
             self.ready_state = self.ready_state.saturating_add(length);
-            self.outgoing.push(None, length);
+            self.outgoing.push(Carried::Refusal, length);
             methods.serial = methods.serial.wrapping_add(1).max(1 << 31);
         }
         !matches!(written, Err(ErrorCable::BufferInsufficient { .. }))
@@ -190,7 +191,7 @@ impl LoopDbus {
                 .includes(Flags::WITHOUT_RESPONSE)
         {
             self.ready_state = self.ready_state.saturating_add(length);
-            self.outgoing.push(None, length);
+            self.outgoing.push(Carried::Answer, length);
             methods.serial = methods.serial.wrapping_add(1).max(1 << 31);
         }
         !matches!(reply, Err(ErrorCable::BufferInsufficient { .. }))

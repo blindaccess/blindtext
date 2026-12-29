@@ -4,17 +4,17 @@
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
+use accessible_mirror::LimitsMirror;
+#[cfg(target_os = "linux")]
+use application_layer::queries::StateReview;
+#[cfg(target_os = "linux")]
+use domain::ReferenceObject;
+#[cfg(target_os = "linux")]
 use infrastructure_atspi::access_path::{
     AccessibleObject, BusEnvironment, connect_bus_accessibility,
 };
 #[cfg(target_os = "linux")]
-use infrastructure_atspi::input_event::ReferenceObject;
-#[cfg(target_os = "linux")]
-use infrastructure_atspi::mirror::LimitsMirror;
-#[cfg(target_os = "linux")]
-use infrastructure_atspi::service::{
-    AtspiServiceConfig, RequestReview, ServiceMirror, StateReview,
-};
+use infrastructure_atspi::service::{AtspiServiceConfig, RequestReview, ServiceMirror};
 
 #[cfg(target_os = "linux")]
 fn print_output(fragments: &[infrastructure_atspi::service::FragmentReview]) {

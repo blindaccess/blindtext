@@ -2,10 +2,14 @@
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::Thread;
 
-use domain::{KEY_SAY_ALL, OperatingMode};
+use application_layer::keyboard_port::{
+    KeyCut, KeyReader, KeyboardEnded, KeyboardUnreachable, ReceivedKey,
+};
+use domain::{KEY_SAY_ALL, KeyEvent, OperatingMode};
 
-use crate::keyboard::EventKeyboard;
+use crate::input_cutoff::EventWithCutoff;
 use crate::reader_grabs::KEYPAD_INSERT;
 use crate::repetition::Repeater;
 use crate::service::{ClientInput, Shared};
@@ -23,7 +27,7 @@ pub(in crate::service) struct CaptureRequests {
 
 impl CaptureRequests {
     // Restore the current table after the first non-modifier press.
-    pub(in crate::service) fn observe(&self, mode: OperatingMode, event: EventKeyboard) {
+    pub(in crate::service) fn observe(&self, mode: OperatingMode, event: KeyEvent) {
         if mode == OperatingMode::PassThrough
             && event.pressed_key()
             && !crate::input_cutoff::is_modifier(event.symbol)
@@ -54,59 +58,70 @@ impl CaptureRequests {
 
 impl Shared {
     // Tell whether a held key that the reader repeats by itself goes on.
-    pub(in crate::service) fn goes_on(&self, event: EventKeyboard, repeater: &Repeater) -> bool {
+    pub(in crate::service) fn goes_on(&self, event: KeyEvent, repeater: &Repeater) -> bool {
         self.capture.repeats(event.symbol, repeater.is_alone())
+    }
+
+    // Wake the thread of the keyboard, which looks at what is asked of it.
+    fn tell(&self) -> Result<(), KeyboardUnreachable> {
+        Ok(self.notice_stop.wake().map_err(io::Error::from)?)
     }
 }
 
-impl<V, A> ClientInput<V, A> {
-    /// Requests the table for the web cursor or returns the keys to the application.
-    ///
-    /// # Errors
-    /// Could not wake the input thread.
-    pub fn request_web_navigation(&self, active: bool) -> io::Result<()> {
-        let requested = &self.shared_value.capture.requested;
-        if requested.load(Ordering::Relaxed) != active {
-            requested.store(active, Ordering::Release);
-            self.shared_value
-                .notice_stop
-                .wake()
-                .map_err(io::Error::from)?;
+impl<V, A> KeyReader for ClientInput<V, A> {
+    fn next_key(&mut self) -> Result<Option<ReceivedKey>, KeyboardEnded> {
+        match self.next_event() {
+            Ok(event) => Ok(event.map(|event| received(&event))),
+            Err(reason) => Err(KeyboardEnded { code: reason as u8 }),
         }
-        Ok(())
     }
 
-    /// Tells whether the arrows go through a table, where a held one goes on.
-    pub fn follow_table(&self, active: bool) {
-        let arrows = &self.shared_value.capture.table_arrows;
-        arrows.store(active, Ordering::Release);
+    fn wake(&self, reader: Thread) {
+        self.register_consumer(reader);
     }
 
-    /// Release the grabs until the next ordinary key press.
-    ///
-    /// # Errors
-    /// The input worker could not be woken.
-    pub fn pass_next_key(&self) -> io::Result<()> {
+    fn pass_next_key(&self) -> Result<(), KeyboardUnreachable> {
         self.shared_value
             .capture
             .bypass
             .store(true, Ordering::Release);
-        self.shared_value
-            .notice_stop
-            .wake()
-            .map_err(io::Error::from)
+        self.shared_value.tell()
     }
 
-    /// Consume the compositor confirmation once.
-    #[must_use]
-    pub fn take_pass_confirmation(&self) -> bool {
+    fn take_pass_confirmation(&self) -> bool {
         let ready = &self.shared_value.capture.ready;
         ready.load(Ordering::Acquire) && ready.swap(false, Ordering::AcqRel)
     }
 
-    /// Last state confirmed by the compositor.
-    #[must_use]
-    pub fn web_navigation_active(&self) -> bool {
+    fn follow_table(&self, active: bool) {
+        let arrows = &self.shared_value.capture.table_arrows;
+        arrows.store(active, Ordering::Release);
+    }
+
+    fn request_web_navigation(&self, active: bool) -> Result<(), KeyboardUnreachable> {
+        let requested = &self.shared_value.capture.requested;
+        if requested.load(Ordering::Relaxed) == active {
+            return Ok(());
+        }
+        requested.store(active, Ordering::Release);
+        self.shared_value.tell()
+    }
+
+    fn web_navigation_active(&self) -> bool {
         self.shared_value.capture.active.load(Ordering::Acquire)
+    }
+}
+
+// Leave out why a cut failed: the reader only needs to know that the voice goes on.
+const fn received<V, A>(event: &EventWithCutoff<V, A>) -> ReceivedKey {
+    ReceivedKey {
+        key: event.input_event,
+        captured_mode: event.captured_mode,
+        cut: match event.result_cutoff {
+            None => KeyCut::NotAsked,
+            Some(Ok(())) => KeyCut::Done,
+            Some(Err(_)) => KeyCut::Failed,
+        },
+        answered: event.answered,
     }
 }

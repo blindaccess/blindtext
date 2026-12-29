@@ -10,8 +10,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+accessible_mirror = { path = "../accessible_mirror" }
 domain = { path = "../domain" }
 messages = { path = "../messages" }
+concurrency = { path = "../concurrency" }
 thiserror.workspace = true
 
 [dev-dependencies]

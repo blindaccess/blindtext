@@ -1,3 +1,4 @@
+use application_layer::queries::SelectionDocument;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use infrastructure_dbus::{Amount, MessageText, Values};
@@ -8,22 +9,6 @@ use crate::batch::reference;
 const SIGNATURE: &[u8] = b"a((so)i(so)ib)";
 const MAXIMUM_RANGES: usize = 32;
 const OBJECT_NULL: &str = "/org/a11y/atspi/null";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SelectionDocument {
-    WithoutCrossing,
-    BetweenObjects { quantity: u32, signature: u64 },
-}
-
-impl SelectionDocument {
-    #[must_use]
-    pub const fn quantity(self) -> u32 {
-        match self {
-            Self::WithoutCrossing => 0,
-            Self::BetweenObjects { quantity, .. } => quantity,
-        }
-    }
-}
 
 pub(super) fn read_selection_document(
     correspondence: &MessageText<'_>,

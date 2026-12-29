@@ -2,8 +2,8 @@ use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_COMPONENT, METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_SIZE,
 };
 use crate::generated::responses::read_response_org_a11y_atspi_component_get_size;
-use crate::input_event::ReferenceObject;
 use crate::session::{ErrorSession, SessionBus};
+use domain::ReferenceObject;
 
 mod space;
 pub use space::{ComponentLayer, PointWindow, read_center, read_layer, read_path_in_point};

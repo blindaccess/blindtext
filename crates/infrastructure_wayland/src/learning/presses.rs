@@ -1,8 +1,7 @@
 //! Presses observed from a known initial rest, without inferring the physical state.
 
-use crate::keyboard::EventKeyboard;
-
 use super::CauseLearning;
+use domain::KeyEvent;
 
 const CAPACITY_PRESSURES: usize = 32;
 
@@ -12,10 +11,7 @@ pub(super) struct Pressures {
 }
 
 impl Pressures {
-    pub(super) fn keep_running(
-        &mut self,
-        input_event: EventKeyboard,
-    ) -> Result<bool, CauseLearning> {
+    pub(super) fn keep_running(&mut self, input_event: KeyEvent) -> Result<bool, CauseLearning> {
         if input_event.source_code == 0 {
             return Err(CauseLearning::CodeAbsent);
         }

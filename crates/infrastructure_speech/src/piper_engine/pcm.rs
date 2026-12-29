@@ -52,8 +52,9 @@ impl MessagePcm {
     }
 }
 
-/// Failures in a row that can wait while a notice looks for the audio behind them.
-const MAXIMUM_FAILURES: usize = 64;
+/// Failures in a row that can wait while a notice looks for the audio behind them: all the messages
+/// that the ring holds at once.
+const MAXIMUM_FAILURES: usize = PCM_FRAMES;
 
 #[derive(Default)]
 struct ConsumptionPcm {

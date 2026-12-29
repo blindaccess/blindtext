@@ -74,6 +74,36 @@ class InstallOpenvinoTests(unittest.TestCase):
         self.assertTrue(record)
         self.assertTrue(all(Path(line[66:]).is_file() for line in record))
 
+    # A record that cannot be written leaves nothing published, and the next run installs.
+    def test_a_record_that_fails_publishes_nothing(self) -> None:
+        with patch.object(Path, "replace", side_effect=OSError("full")):
+            code, output = self.install(SETTINGS["FILES"])
+        self.assertEqual(code, 1, output)
+        self.check_nothing_installed()
+        self.assertEqual(list((self.root / ".config/blindtext").iterdir()), [])
+        code, output = self.install(SETTINGS["FILES"])
+        self.assertEqual(code, 0, output)
+
+    # A record that is a pipe is refused at once.
+    @with_deadline(20)
+    def test_a_pipe_as_record_does_not_hold_the_installer(self) -> None:
+        record = self.root / ".config/blindtext/openvino-files"
+        record.parent.mkdir(parents=True)
+        os.mkfifo(record)
+        code, output = self.install(SETTINGS["FILES"])
+        self.assertEqual(code, 1, output)
+        self.assertIn("No pude leer el registro", output)
+        self.check_nothing_installed()
+
+    # A file with the old name of the copy is not of the installer.
+    def test_a_draft_beside_the_record_stays(self) -> None:
+        draft = self.root / ".config/blindtext/openvino-files.new"
+        draft.parent.mkdir(parents=True)
+        draft.write_text("mine")
+        code, output = self.install(SETTINGS["FILES"])
+        self.assertEqual(code, 0, output)
+        self.assertEqual(draft.read_text(), "mine")
+
     def test_rejects_another_runtime_version(self):
         (self.libraries / "libonnxruntime.so").write_bytes(b"other")
         code, output = self.install(SETTINGS["FILES"])

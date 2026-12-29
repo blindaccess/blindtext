@@ -6,14 +6,14 @@
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use domain::{RangeText, TextFixed, whole_words};
+use domain::{RangeText, ReferenceObject, TextFixed, whole_words};
 
 use super::super::selection_text::walk::width;
 use super::protocol::Container;
-use super::{FragmentReview, MAXIMUM_DOCUMENT_FRAGMENTS, RequestReview, StateText, Step, TIMEOUT};
-use crate::input_event::ReferenceObject;
+use super::{FragmentReview, MAXIMUM_DOCUMENT_FRAGMENTS, RequestReview, Step, TIMEOUT};
 use crate::review_content::BYTES_FRAGMENT;
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
+use application_layer::queries::{AskedText, QueryRefusal, Reply, TextQueries};
 
 /// A part is a line to go through with the arrows, and its numbers in words have to fit in a phrase.
 const PART_BYTES: usize = 400;
@@ -49,10 +49,12 @@ impl RequestReview {
                 is_wide,
             });
         }
-        if range_extent.is_empty_value() || self.fragments.len() >= MAXIMUM_DOCUMENT_FRAGMENTS {
+        if range_extent.is_empty_value() {
             self.incomplete();
         } else if remaining.is_empty_value() {
             self.advance_after_line(view, rest.end_point(), None, true);
+        } else if self.fragments.len() >= MAXIMUM_DOCUMENT_FRAGMENTS {
+            self.incomplete();
         } else {
             self.step = Step::Part(view, remaining);
         }
@@ -66,7 +68,7 @@ impl ServiceMirror {
         request: &mut RequestReview,
         view: Container,
         rest: RangeText,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         if !request.text_line.active_state() {
             let end = rest.end_point().min(rest.startup_state() + PART_BYTES);
             let source = ReferenceObject {
@@ -79,14 +81,14 @@ impl ServiceMirror {
         }
         let mut text = TextFixed::<BYTES_FRAGMENT>::new();
         match self.advance_text(&mut request.text_line, &mut text)? {
-            StateText::InProgress => {}
-            StateText::Completed => {
+            Reply::Pending => {}
+            Reply::Ready(()) => {
                 let is_wide = request.text_line.is_wide();
                 request.save_part(view, rest, (text.as_str(), is_wide));
                 // a long line has as long as it needs while its parts go on coming
                 request.upper_bound = Instant::now() + TIMEOUT;
             }
-            StateText::Unsuccessful => request.incomplete(),
+            Reply::Unavailable => request.incomplete(),
         }
         Ok(())
     }
@@ -95,7 +97,7 @@ impl ServiceMirror {
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use crate::service::StateReview;
+    use application_layer::queries::StateReview;
 
     const VIEW: Container = Container {
         x: 0,
@@ -202,6 +204,23 @@ mod test_suite {
         assert!(request.step == Step::Line(VIEW, 1_201));
         // the next line is not the same one
         assert!(!request.skips_line_break(VIEW, 1_201, Some(range(1_201, 1_204))));
+    }
+
+    // The last place is taken by the end of the text, so nothing is missing.
+    #[test]
+    fn a_full_review_is_whole_if_nothing_follows() {
+        for (length, status) in [
+            (4_096, StateReview::CompleteState),
+            (4_097, StateReview::Partial),
+        ] {
+            let mut request = request(length);
+            for start in 0..MAXIMUM_DOCUMENT_FRAGMENTS {
+                let line = RangeText::new(start, start + 1, 5_000).unwrap();
+                request.save_part(VIEW, line, ("a", false));
+            }
+            assert_eq!(request.fragments.len(), MAXIMUM_DOCUMENT_FRAGMENTS);
+            assert_eq!(request.current_status, status);
+        }
     }
 
     // A single word without end is cut where it no longer fits, and an empty answer ends the reading.

@@ -18,16 +18,15 @@
 use std::os::fd::BorrowedFd;
 use std::time::{Duration, Instant};
 
-use application_layer::CutoffImmediate;
+use application_layer::{
+    CutoffImmediate,
+    reader_keys::{ErrorModifiersVirtual, ProcessorShortcuts},
+};
 use domain::{OperatingMode, PolicyCutoffKeyboard, ReaderCommand};
 use infrastructure_dbus::ErrorLoop;
 use thiserror::Error;
 
-use crate::modifiers::ErrorModifiersVirtual;
-use crate::{
-    ErrorMonitorKeyboard, ErrorShutdownMonitor, EventWithCutoff, MonitorKeyboard,
-    ProcessorShortcuts,
-};
+use crate::{ErrorMonitorKeyboard, ErrorShutdownMonitor, EventWithCutoff, MonitorKeyboard};
 
 mod current_status;
 mod presses;

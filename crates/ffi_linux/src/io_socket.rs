@@ -28,6 +28,14 @@ pub fn send_bytes<Fd: AsFd>(socket: Fd, project_data: &[u8]) -> rustix::io::Resu
     send(socket, project_data, SendFlags::NOSIGNAL)
 }
 
+/// Bytes that have arrived at this end of a stream socket and nobody has read.
+///
+/// # Errors
+/// System errors of the query.
+pub fn bytes_queued<Fd: AsFd>(socket: Fd) -> rustix::io::Result<u64> {
+    rustix::io::ioctl_fionread(socket)
+}
+
 /// Receives bytes into the caller's buffer, without allocating memory.
 ///
 /// Returns zero when the peer closed the connection. A call with an empty buffer may return zero

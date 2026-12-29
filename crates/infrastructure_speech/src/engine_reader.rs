@@ -9,14 +9,14 @@
 
 use std::thread::Thread;
 
-use application_layer::{ChunkSpeech, CutoffImmediate, SpeechEngine};
+use application_layer::{ChunkSpeech, CutoffImmediate, SpeechEngine, voice_port::HoursSpeech};
 use domain::{KeyClipCharacter, Priority};
 use thiserror::Error;
 
 use crate::Rhvoice;
 pub use crate::engine_mixed::{ControlMixed, EngineMixed};
 use crate::espeak::{
-    ControlSpeech, ErrorConsumerSpeech, ErrorControlSpeech, ErrorEngineSpeech, Espeak, HoursSpeech,
+    ControlSpeech, ErrorConsumerSpeech, ErrorControlSpeech, ErrorEngineSpeech, Espeak,
 };
 use crate::piper_engine::{ControlPiper, ErrorPiperEngine, Piper};
 

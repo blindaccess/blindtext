@@ -1,20 +1,20 @@
-//! Advances the focus batch without blocking, over the batch's fixed storage (f11.031).
+//! Advances the focus batch without blocking, over its fixed storage, which is used again (f11.031).
 //!
 //! `advance_batch_focus` sends what fits, collects what there is and opens the next round, without
-//! waiting. The blocking version only adds the wait. A batch is used again without reserving
-//! memory.
+//! waiting. The blocking version only adds the wait.
 
+use application_layer::queries::{CardQueries, QueryRefusal, ResultBatch, StateBatchFocus};
 use std::time::{Duration, Instant};
 
+use accessible_mirror::{ErrorMirror, Mirror, Question};
 use infrastructure_dbus::{EndRequest, ErrorCable, MessageText};
 
 use crate::batch::{ModeToken, Query, apply_response};
 use crate::health::StateHealth;
-use crate::mirror::{ErrorMirror, Mirror, Question};
 use crate::session::ErrorSession;
 
-use super::super::{ErrorService, HEIGHT_MAXIMUM, ROUNDS_MAXIMUM, ResultBatch, ServiceMirror};
-use super::processing_round::{BatchFocus, RoundAdvanced, StateBatchFocus};
+use super::super::{HEIGHT_MAXIMUM, ROUNDS_MAXIMUM, ServiceMirror};
+use super::processing_round::{BatchFocus, RoundAdvanced};
 use super::requests::{RequestsRound, session_for};
 use super::scheduling::{PlanOfRound, ends_here, known, plan_round, repeats_role};
 use super::{CAPACITY_REFERENCE, PATIENT_TIMEOUT};
@@ -54,57 +54,25 @@ impl DestinationRound<'_, '_> {
     }
 }
 
-impl ServiceMirror {
-    /// Builds the focus batch of an object: role, states, attributes, relations, interfaces and its
-    /// parents up to the window. Only what the mirror lacks or has stale is asked.
-    ///
-    /// The batch has a deadline. If it expires, the mirror keeps what arrived and the result says
-    /// so; whoever presents uses what there is.
-    ///
-    /// # Errors
-    /// The application is not registered, or the loop was closed.
-    pub fn batch_focus(&mut self, bus: &str, file_path: &str) -> Result<ResultBatch, ErrorService> {
-        let mut batch = self.start_batch_focus(bus, file_path)?;
-        loop {
-            match self.advance_batch_focus(&mut batch)? {
-                StateBatchFocus::Completed(outcome) => return Ok(outcome),
-                StateBatchFocus::InProgress => {
-                    self.wait_batch_focus(&batch)?;
-                }
-            }
-        }
-    }
+impl CardQueries for ServiceMirror {
+    type CardQuestion = BatchFocus;
 
-    /// Builds the focus batch for the object and sends the first round without waiting for replies.
-    /// The batch advances with [`advance_batch_focus`](Self::advance_batch_focus), which does not
-    /// block, and can be cancelled with [`cancel_batch_focus`](Self::cancel_batch_focus).
-    ///
-    /// # Errors
-    /// The application is not registered, or the first send failed.
-    pub fn start_batch_focus(
+    fn start_batch_focus(
         &mut self,
         bus: &str,
         file_path: &str,
-    ) -> Result<BatchFocus, ErrorService> {
+    ) -> Result<BatchFocus, QueryRefusal> {
         let mut batch = BatchFocus::new();
         self.restart_batch_focus(&mut batch, bus, file_path)?;
         Ok(batch)
     }
 
-    /// Leaves a used batch ready for another object, keeping its storage: does not reserve memory.
-    /// It is the way to serve consecutive focuses without reserving per focus (f11.031).
-    ///
-    /// The first round is sent at once: the deadline runs from here, and it can expire before the
-    /// next turn of a loop that sleeps. If it cannot be sent, the next advance reports it.
-    ///
-    /// # Errors
-    /// The application is not registered.
-    pub fn restart_batch_focus(
+    fn restart_batch_focus(
         &mut self,
         batch: &mut BatchFocus,
         bus: &str,
         file_path: &str,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         self.check_object(bus, file_path)?;
         self.cancel_batch_focus(batch);
         let startup_state = Instant::now();
@@ -124,42 +92,22 @@ impl ServiceMirror {
         Ok(())
     }
 
-    /// Ask at once about an object of a busy application, which answers when it can.
-    ///
-    /// # Errors
-    /// The application is not registered, or the first request could not be sent.
-    pub fn send_patient_focus(
+    fn send_patient_focus(
         &mut self,
         batch: &mut BatchFocus,
         bus: &str,
         file_path: &str,
-    ) -> Result<StateBatchFocus, ErrorService> {
+    ) -> Result<StateBatchFocus, QueryRefusal> {
         self.check_object(bus, file_path)?;
         self.cancel_batch_focus(batch);
         batch.restart_service(bus, file_path, Instant::now(), PATIENT_TIMEOUT);
         self.advance_batch_focus(batch)
     }
 
-    // Only a whole path of a known application can be asked.
-    fn check_object(&self, bus: &str, file_path: &str) -> Result<(), ErrorMirror> {
-        if self.mirror.application_layer(bus).is_none() {
-            return Err(ErrorMirror::ApplicationUnknown);
-        }
-        if file_path.len() > CAPACITY_REFERENCE {
-            return Err(ErrorMirror::PathTooLong);
-        }
-        Ok(())
-    }
-
-    /// Advances the focus batch without blocking: sends what fits, collects what arrived, and opens
-    /// the next round when the previous one has finished. Applies the replies to the mirror.
-    ///
-    /// # Errors
-    /// The connection loop was closed or a request could not be built.
-    pub fn advance_batch_focus(
+    fn advance_batch_focus(
         &mut self,
         batch: &mut BatchFocus,
-    ) -> Result<StateBatchFocus, ErrorService> {
+    ) -> Result<StateBatchFocus, QueryRefusal> {
         loop {
             if batch.completed_record {
                 return Ok(StateBatchFocus::Completed(batch.outcome));
@@ -178,11 +126,55 @@ impl ServiceMirror {
         }
     }
 
+    fn cancel_batch_focus(&mut self, batch: &mut BatchFocus) {
+        if !batch.in_progress {
+            return;
+        }
+        let Some(session) = session_for(&mut self.bus, &mut self.direct_routes, batch.straight)
+        else {
+            return;
+        };
+        session.cancel_batch(&mut batch.batch);
+    }
+}
+
+impl ServiceMirror {
+    /// Builds the focus batch of an object: role, states, attributes, relations, interfaces and its
+    /// parents up to the window. Only what the mirror lacks or has stale is asked.
+    ///
+    /// The batch has a deadline. If it expires, the mirror keeps what arrived and the result says
+    /// so; whoever presents uses what there is.
+    ///
+    /// # Errors
+    /// The application is not registered, or the loop was closed.
+    pub fn batch_focus(&mut self, bus: &str, file_path: &str) -> Result<ResultBatch, QueryRefusal> {
+        let mut batch = self.start_batch_focus(bus, file_path)?;
+        loop {
+            match self.advance_batch_focus(&mut batch)? {
+                StateBatchFocus::Completed(outcome) => return Ok(outcome),
+                StateBatchFocus::InProgress => {
+                    self.wait_batch_focus(&batch)?;
+                }
+            }
+        }
+    }
+
+    // Only a whole path of a known application can be asked.
+    fn check_object(&self, bus: &str, file_path: &str) -> Result<(), ErrorMirror> {
+        if self.mirror.application_layer(bus).is_none() {
+            return Err(ErrorMirror::ApplicationUnknown);
+        }
+        if file_path.len() > CAPACITY_REFERENCE {
+            return Err(ErrorMirror::PathTooLong);
+        }
+        Ok(())
+    }
+
     /// Opens the next round if none is in progress. Returns the result if the batch finished.
     fn open_if_missing(
         &mut self,
         batch: &mut BatchFocus,
-    ) -> Result<Option<StateBatchFocus>, ErrorService> {
+    ) -> Result<Option<StateBatchFocus>, QueryRefusal> {
         let remaining = batch.upper_bound.saturating_duration_since(Instant::now());
         let toolkit = self
             .label_of(batch.bus.as_str())
@@ -201,6 +193,7 @@ impl ServiceMirror {
         // The record mode comes from the toolkit of the batch's application (decision 0067): Qt and
         // unknown-toolkit ones are not sent `GetAll`.
         let operation_mode = ModeToken::of_toolkit(toolkit);
+        let place = (batch.current_bus, batch.current_path);
         let (quantity, rises) = plan_round(
             &self.mirror,
             &mut batch.current_bus,
@@ -217,8 +210,12 @@ impl ServiceMirror {
             batch.outcome.complete_item = true;
             return Ok(Some(self.finish_batch_focus(batch)));
         }
+        if let Err(error) = self.open_round(batch, remaining) {
+            // nothing was asked, so the next advance plans the same round
+            (batch.current_bus, batch.current_path) = place;
+            return Err(error);
+        }
         batch.processing_round += 1;
-        self.open_round(batch, remaining)?;
         batch.in_progress = true;
         Ok(None)
     }
@@ -229,7 +226,7 @@ impl ServiceMirror {
         &mut self,
         batch: &mut BatchFocus,
         deadline: Duration,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         let straight = self.id_direct(batch.bus.as_str());
         let session = session_for(&mut self.bus, &mut self.direct_routes, straight)
             .ok_or(ErrorSession::WithoutResponse(EndRequest::ClosedState))?;
@@ -265,7 +262,7 @@ impl ServiceMirror {
 
     /// Sends what is missing of the current round and collects what arrived, applying it to the
     /// mirror. Returns whether the round finished.
-    fn advance_round(&mut self, batch: &mut BatchFocus) -> Result<RoundAdvanced, ErrorService> {
+    fn advance_round(&mut self, batch: &mut BatchFocus) -> Result<RoundAdvanced, QueryRefusal> {
         if !batch.in_progress {
             return Ok(RoundAdvanced::ClosedState);
         }
@@ -347,18 +344,6 @@ impl ServiceMirror {
             return Some(self.finish_batch_focus(batch));
         }
         None
-    }
-
-    /// Asks to cancel the batch's requests still in flight. Their results are discarded.
-    pub fn cancel_batch_focus(&mut self, batch: &mut BatchFocus) {
-        if !batch.in_progress {
-            return;
-        }
-        let Some(session) = session_for(&mut self.bus, &mut self.direct_routes, batch.straight)
-        else {
-            return;
-        };
-        session.cancel_batch(&mut batch.batch);
     }
 
     /// Waits until the batch's margin for some result to arrive. It may return earlier.

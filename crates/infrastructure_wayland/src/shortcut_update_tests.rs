@@ -936,10 +936,11 @@ fn timeout_is_terminal_and_records_shutdown_error() {
     assert!(guard.error_expiry().to_string().contains("Some(9)"));
 }
 
-fn processor_for_learning() -> crate::ProcessorShortcuts<'static> {
-    use crate::modifiers::{ProfileKeyboard, prepare_modifiers_reader};
-    use crate::shortcut_table::TableShortcuts;
-    crate::ProcessorShortcuts::new(
+fn processor_for_learning() -> application_layer::reader_keys::ProcessorShortcuts<'static> {
+    use application_layer::reader_keys::{
+        ProfileKeyboard, TableShortcuts, prepare_modifiers_reader,
+    };
+    application_layer::reader_keys::ProcessorShortcuts::new(
         TableShortcuts::new(&[]).unwrap(),
         prepare_modifiers_reader(ProfileKeyboard::Desktop, false, &[]).unwrap(),
         domain::OperatingMode::Focus,

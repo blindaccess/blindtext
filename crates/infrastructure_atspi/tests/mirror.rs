@@ -5,11 +5,12 @@
 #[path = "common/mirror_messages.rs"]
 mod armed;
 
+use accessible_mirror::interfaces::Interface;
+use accessible_mirror::{Effect, LimitsMirror, Mirror, Question, option_flags};
 use armed::{BUS, EntryRecord, EventTest, ROOT, ValueEvent};
 use domain::{ObjectId, Role, State, StateSet};
 use infrastructure_atspi::cache::ItemsCache;
-use infrastructure_atspi::mirror::table::option_flags;
-use infrastructure_atspi::mirror::{Effect, LimitsMirror, Mirror, Question};
+use infrastructure_atspi::mirror_feed::MirrorFeed;
 use infrastructure_dbus::MessageText;
 
 fn limits() -> LimitsMirror {
@@ -275,8 +276,8 @@ fn load_preserves_role_states_text_parent_index_and_interfaces() {
         assert!(button.states.includes(State::Focusable));
         assert!(button.states.includes(State::EnabledState));
         assert!(!button.states.includes(State::Focused));
-        assert!(button.interfaces.has("org.a11y.atspi.Action"));
-        assert!(!button.interfaces.has("org.a11y.atspi.Text"));
+        assert!(button.interfaces.has(Interface::Action));
+        assert!(!button.interfaces.has(Interface::Text));
         // the old signature does not carry the index
         assert_eq!(button.index_in_parent, if former { None } else { Some(0) });
         let window_frame = mirror.accessible_object(id(&mirror, "/marco")).unwrap();
@@ -504,7 +505,7 @@ fn a_new_object_keeps_the_changes_that_come_before_its_card() {
     editor.states(StateSet::from_bits(1 << State::Focused as u32));
     editor.role(7);
     editor.index_card("Recordar", "", 0, Some((BUS, "/marco")));
-    editor.interfaces(infrastructure_atspi::mirror::interfaces::Interfaces::default());
+    editor.interfaces(accessible_mirror::interfaces::Interfaces::default());
     let view = mirror.accessible_object(id(&mirror, "/casilla")).unwrap();
     assert!(view.states.includes(State::Marked));
     assert!(view.states.includes(State::Focused));
@@ -834,15 +835,8 @@ fn limit_evicts_least_used_entry_and_keeps_rest_consistent() {
         let id_path = mirror.id_of(BUS, file_path).unwrap();
         assert!(mirror.accessible_object(id_path).is_some());
     }
-    let table = mirror.table(application_layer).unwrap();
-    assert!(table.occupied_items() <= 16);
-    assert!(
-        mirror
-            .summary_statistics(application_layer)
-            .unwrap()
-            .evictions
-            > 100
-    );
+    let usage = mirror.usage(application_layer).unwrap();
+    assert!(usage.objects <= 16 && usage.evictions > 100);
     assert!(mirror.objects() <= 16);
     // what follows in the path index is the same as in the global index and in the table
     let living = routes
@@ -850,8 +844,8 @@ fn limit_evicts_least_used_entry_and_keeps_rest_consistent() {
         .filter_map(|file_path| mirror.id_of(BUS, file_path))
         .count();
     let indicator = usize::from(mirror.id_of(BUS, ROOT).is_some());
-    assert_eq!(living + indicator, table.occupied_items());
-    assert_eq!(mirror.objects(), table.occupied_items());
+    assert_eq!(living + indicator, usage.objects);
+    assert_eq!(mirror.objects(), usage.objects);
 }
 
 #[test]

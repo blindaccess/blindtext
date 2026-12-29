@@ -50,6 +50,25 @@ impl SessionBus {
         )
     }
 
+    /// The connection to a bus whose results and signals are for another thread.
+    pub(crate) fn open_bus_for<F>(
+        addresses: &str,
+        deadline: Duration,
+        signals: F,
+        consumer: std::thread::Thread,
+    ) -> Result<Self, ErrorSession>
+    where
+        F: FnMut(&MessageText<'_>) + Send + 'static,
+    {
+        Self::open_with_consumer(
+            addresses,
+            deadline,
+            OptionsSession::bus(),
+            signals,
+            consumer,
+        )
+    }
+
     pub(crate) fn open_direct_for(
         addresses: &str,
         deadline: Duration,

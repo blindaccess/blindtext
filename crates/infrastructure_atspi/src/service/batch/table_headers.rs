@@ -1,15 +1,15 @@
 //! Row and column headers when the table publishes its objects.
 
+use application_layer::queries::{AskedHeaders, HeaderQueries, HeaderSources};
 use std::time::{Duration, Instant};
 
-use domain::{TablePosition, TextFixed};
+use domain::{ReferenceObject, TablePosition, TextFixed};
 
 use crate::batch::{ArgumentsBatch, Query};
 use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_TABLE, METHOD_ORG_A11Y_ATSPI_TABLE_GET_ACCESSIBLE_AT,
     METHOD_ORG_A11Y_ATSPI_TABLE_GET_COLUMN_HEADER, METHOD_ORG_A11Y_ATSPI_TABLE_GET_ROW_HEADER,
 };
-use crate::input_event::ReferenceObject;
 use crate::service::ServiceMirror;
 
 use super::CAPACITY_REFERENCE;
@@ -93,13 +93,6 @@ fn header_method(
     }
 }
 
-/// Row and column that the user pinned as headers; `None` uses the provider's.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub struct HeaderSources {
-    pub column_headers_row: Option<i32>,
-    pub row_headers_column: Option<i32>,
-}
-
 pub struct RequestTableHeaders {
     row: Header,
     column: Header,
@@ -120,29 +113,26 @@ impl RequestTableHeaders {
             column: Header::new(),
         }
     }
+}
 
-    /// Name of the row header, which is empty if the table has none. Nothing if it was not read.
-    #[must_use]
-    pub fn row(&self) -> Option<&str> {
+impl AskedHeaders for RequestTableHeaders {
+    fn row(&self) -> Option<&str> {
         self.row.name()
     }
 
-    /// Name of the column header, which is empty if the table has none. Nothing if it was not read.
-    #[must_use]
-    pub fn column(&self) -> Option<&str> {
+    fn column(&self) -> Option<&str> {
         self.column.name()
     }
 
-    /// Whether some name is longer than what was kept of it.
-    #[must_use]
-    pub const fn is_cut(&self) -> bool {
+    fn is_cut(&self) -> bool {
         self.row.is_cut() || self.column.is_cut()
     }
 }
 
-impl ServiceMirror {
-    /// Requests both headers without waiting for the provider.
-    pub fn start_table_headers(
+impl HeaderQueries for ServiceMirror {
+    type Question = RequestTableHeaders;
+
+    fn start_table_headers(
         &mut self,
         request: &mut RequestTableHeaders,
         table: ReferenceObject<'_>,
@@ -164,6 +154,37 @@ impl ServiceMirror {
         self.start_header(&mut request.column, table, column_method);
     }
 
+    fn advance_table_headers(
+        &mut self,
+        request: &mut RequestTableHeaders,
+        table: ReferenceObject<'_>,
+    ) -> bool {
+        self.advance_header(&mut request.row, table);
+        self.advance_header(&mut request.column, table);
+        if (request.row.stage, request.column.stage) != (Stage::End, Stage::End) {
+            return false;
+        }
+        // the first one that came may have changed while the other one was asked
+        for header in [&mut request.row, &mut request.column] {
+            let (question, path) = (header.request.question, header.path.as_str());
+            if !header.label.is_empty()
+                && self.mirror.took_private_role(question, table.sender, path)
+            {
+                header.label.clear();
+            }
+        }
+        true
+    }
+
+    fn cancel_table_headers(&mut self, request: &mut RequestTableHeaders) {
+        self.cancel_individual(&mut request.row.request);
+        self.cancel_individual(&mut request.column.request);
+        request.row.stage = Stage::End;
+        request.column.stage = Stage::End;
+    }
+}
+
+impl ServiceMirror {
     // Asks for a cell without leaving data from a previous query.
     fn start_header(
         &mut self,
@@ -196,29 +217,6 @@ impl ServiceMirror {
             Stage::End => Ok(()),
         };
         header.is_unsent = sent.is_err();
-    }
-
-    /// Returns whether the two queries have already finished.
-    pub fn advance_table_headers(
-        &mut self,
-        request: &mut RequestTableHeaders,
-        table: ReferenceObject<'_>,
-    ) -> bool {
-        self.advance_header(&mut request.row, table);
-        self.advance_header(&mut request.column, table);
-        if (request.row.stage, request.column.stage) != (Stage::End, Stage::End) {
-            return false;
-        }
-        // the first one that came may have changed while the other one was asked
-        for header in [&mut request.row, &mut request.column] {
-            let (question, path) = (header.request.question, header.path.as_str());
-            if !header.label.is_empty()
-                && self.mirror.took_private_role(question, table.sender, path)
-            {
-                header.label.clear();
-            }
-        }
-        true
     }
 
     // Follows each reference until its name, without blocking.
@@ -293,14 +291,6 @@ impl ServiceMirror {
         // half a number would look like another one
         header.label.drop_cut_word();
         Stage::End
-    }
-
-    /// Removes the queries replaced by another shortcut.
-    pub fn cancel_table_headers(&mut self, request: &mut RequestTableHeaders) {
-        self.cancel_individual(&mut request.row.request);
-        self.cancel_individual(&mut request.column.request);
-        request.row.stage = Stage::End;
-        request.column.stage = Stage::End;
     }
 }
 

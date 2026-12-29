@@ -181,6 +181,22 @@ fn truncated_item_returns_error_without_panic() {
     assert!(outcome.is_err());
 }
 
+// With the list cut as much as the body, the error has to come from reading the item itself.
+#[test]
+fn a_truncated_item_is_an_error_of_the_iterator() {
+    let mut buffer_data = [0_u8; 2048];
+    let length = message_of_items(&mut buffer_data, NEW, false, &["uno"]);
+    let body = u32::from_le_bytes(buffer_data[4..8].try_into().unwrap()) as usize;
+    let start = length - body;
+    let mut project_data = buffer_data[..length - 20].to_vec();
+    project_data[4..8].copy_from_slice(&u32::try_from(body - 20).unwrap().to_le_bytes());
+    let list = u32::from_le_bytes(project_data[start..start + 4].try_into().unwrap()) - 20;
+    project_data[start..start + 4].copy_from_slice(&list.to_le_bytes());
+    let correspondence = MessageText::decode_message(&project_data).unwrap();
+    let mut items = ItemsCache::from_message(&correspondence).unwrap();
+    assert!(matches!(items.next(), Some(Err(_))));
+}
+
 #[test]
 fn add_accessible_accepts_both_signatures() {
     for (signature, former) in [(&NEW[1..], false), (&OLD[1..], true)] {

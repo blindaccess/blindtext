@@ -4,21 +4,21 @@
 //! round. Both come through the same connection but reach the input thread by separate ways.
 
 use concurrency::Reading;
+use domain::KeyEvent;
 use infrastructure_dbus::AnswerCount;
 
 use super::{ErrorMonitorKeyboard, MonitorKeyboard, StateMonitor};
-use crate::keyboard::EventKeyboard;
 
 /// A key, and how many answers had come before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ReceivedKey {
-    pub(crate) event: EventKeyboard,
+    pub(crate) event: KeyEvent,
     pub(crate) after: u64,
 }
 
 impl ReceivedKey {
     /// Notes a key in the thread that receives both.
-    pub(super) fn new(event: EventKeyboard, state: &StateMonitor) -> Self {
+    pub(super) fn new(event: KeyEvent, state: &StateMonitor) -> Self {
         let after = state.answers.get().map_or(0, AnswerCount::now);
         Self { event, after }
     }
@@ -28,7 +28,7 @@ impl MonitorKeyboard {
     /// Removes at most one event; connected and empty is none, closed is an error.
     /// # Errors
     /// Returns terminal protocol, overflow or connection errors.
-    pub fn next_event(&mut self) -> Result<Option<EventKeyboard>, ErrorMonitorKeyboard> {
+    pub fn next_event(&mut self) -> Result<Option<KeyEvent>, ErrorMonitorKeyboard> {
         Ok(self.next_received()?.map(|key| key.event))
     }
 

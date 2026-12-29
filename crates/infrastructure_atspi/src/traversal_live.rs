@@ -16,10 +16,8 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use domain::StateSet;
-
-/// root path of an application.
-pub const PATH_ROOT: &str = "/org/a11y/atspi/accessible/root";
+use accessible_mirror::PlanQuery;
+use domain::{State, StateSet};
 
 /// an accessible object: bus name and path.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -57,10 +55,14 @@ pub struct TokenLive {
 }
 
 impl TokenLive {
-    // Unknown states leave the children unasked, so a node that may have some is not whole.
+    // Unknown or invalid states leave the children unasked, so a node that may have some is not
+    // whole. Virtual containers are left out on purpose.
     fn has_unread_children(&self) -> bool {
+        let unasked = self.states.is_none_or(|states| {
+            states.includes(State::Invalid) && !states.includes(State::ManagesDescendants)
+        });
         self.children_failed
-            || self.states.is_none() && self.children.is_none() && self.children_declared != Some(0)
+            || unasked && self.children.is_none() && self.children_declared != Some(0)
     }
 }
 
@@ -224,7 +226,6 @@ pub use linux::traverse_application;
 pub use node::read_node;
 
 use crate::batch::{ModeToken, QUERIES_OF_PLAN, Query, queries_of_plan};
-use crate::mirror::PlanQuery;
 
 /// requests of a live node, without counting the children: the card —which with `Properties.Get` is
 /// four— the role and the states. the choice of the card's mode follows decision 0067 and comes
@@ -254,11 +255,10 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use super::node::read_node;
-    use super::{
-        EndTraversal, LimitsTraversal, PATH_ROOT, Reading, ReferenceLive, Traversal, traverse,
-    };
+    use super::{EndTraversal, LimitsTraversal, Reading, ReferenceLive, Traversal, traverse};
     use crate::batch::ModeToken;
     use crate::service::ServiceMirror;
+    use accessible_mirror::PATH_ROOT;
 
     /// traverses the live tree of the application `bus` over the accessibility bus. an application
     /// omitted by health is not touched; one that does not answer is marked, and one that answers

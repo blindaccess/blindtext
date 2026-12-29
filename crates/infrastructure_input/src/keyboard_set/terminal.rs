@@ -153,8 +153,8 @@ fn serves(number: u32, home: Option<u32>, desktops: &[u32]) -> bool {
     // A text console counts only when no desktop is open, and another desktop has its own reader.
     let is_desktop = desktops.is_empty() || desktops.contains(&number);
     let leaves_home = home.is_some_and(|home| home != number && desktops.contains(&home));
-    // With several desktops and no known home, this one may be the desktop of another reader.
-    let is_known = home.is_some() || desktops.len() < 2;
+    // With several desktops and the own one unknown or gone, this one may be of another reader.
+    let is_known = home == Some(number) || desktops.len() < 2;
     is_desktop && is_known && !leaves_home
 }
 
@@ -206,6 +206,8 @@ mod test_suite {
         assert!(serves(2, None, &[2]) && serves(4, Some(4), &[2, 4]));
         // The user left the first desktop and opened another one.
         assert!(serves(4, Some(2), &[4]));
+        // It opened two, and nobody can tell which one has no reader.
+        assert!(!serves(4, Some(2), &[4, 6]) && !serves(6, Some(2), &[4, 6]));
     }
 
     // The desktop ended and its user has a text login: the reader does not go there. One that was

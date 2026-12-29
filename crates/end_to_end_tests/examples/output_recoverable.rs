@@ -16,6 +16,9 @@ mod linux {
     };
     use infrastructure_audio::{OutputRecoverable, PolicyRecovery, StateRecovery};
 
+    // Half of each phase is played, so the other half waits when the server goes, however late.
+    const FRAMES_PLAYED: u64 = 8_192;
+
     #[derive(Default)]
     struct Counters {
         enabled: AtomicBool,
@@ -28,6 +31,21 @@ mod linux {
         error_dsp: AtomicBool,
         destructions: AtomicU64,
         destructor_other_thread: AtomicBool,
+        frames_taken: AtomicU64,
+        empty_losses: AtomicU64,
+    }
+
+    impl Counters {
+        // Let the new phase be consumed, from its first frame.
+        fn start_phase(&self) {
+            self.frames_taken.store(0, Ordering::Relaxed);
+            self.enabled.store(true, Ordering::Release);
+        }
+
+        // A failed callback, or a lost server with nothing left to drop.
+        fn failed(&self) -> bool {
+            self.error_dsp.load(Ordering::Acquire) || self.empty_losses.load(Ordering::Acquire) > 0
+        }
     }
 
     struct Recipient {
@@ -50,11 +68,16 @@ mod linux {
         }
 
         fn execute_processing(&mut self, output_result: &mut [f32]) {
-            if !self.counters.enabled.load(Ordering::Acquire) {
+            let held = self.counters.frames_taken.load(Ordering::Relaxed) >= FRAMES_PLAYED;
+            if held || !self.counters.enabled.load(Ordering::Acquire) {
                 output_result.fill(0.0);
                 self.counters.callbacks.fetch_add(1, Ordering::Release);
                 return;
             }
+            let frames = output_result.len() as u64 / 2;
+            self.counters
+                .frames_taken
+                .fetch_add(frames, Ordering::Relaxed);
             match self.mix.process_callback(output_result) {
                 Some(summary) => {
                     self.counters
@@ -96,6 +119,12 @@ mod linux {
         receiver.counters.enabled.store(false, Ordering::Release);
         match receiver.mix.discard_for_reconnection() {
             Ok(dropped_items) => {
+                // counted for each loss: what one dropped says nothing about the next
+                let empty = u64::from(dropped_items == 0);
+                receiver
+                    .counters
+                    .empty_losses
+                    .fetch_add(empty, Ordering::Release);
                 receiver
                     .counters
                     .dropped_items
@@ -191,7 +220,7 @@ mod linux {
                     counters.enabled.store(false, Ordering::Release);
                     voice.author(left, stale_item)?;
                     sounds.author(right, stale_item)?;
-                    counters.enabled.store(true, Ordering::Release);
+                    counters.start_phase();
                     resets_previous = resets;
                     phase_next += 1;
                     println!(
@@ -269,7 +298,7 @@ mod linux {
         drop(receiver);
         if counters.destructions.load(Ordering::Acquire) != 1
             || counters.destructor_other_thread.load(Ordering::Acquire)
-            || counters.error_dsp.load(Ordering::Acquire)
+            || counters.failed()
         {
             return Err(std::io::Error::other("audio.destruccion_o_dsp_invalido").into());
         }

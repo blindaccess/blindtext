@@ -5,9 +5,10 @@
 #[path = "common/mirror_messages.rs"]
 mod armed;
 
+use accessible_mirror::{LimitsMirror, Mirror, Question};
 use armed::{BUS, EntryRecord, EventTest, ROOT, ValueEvent};
 use domain::{Role, State, StateSet};
-use infrastructure_atspi::mirror::{LimitsMirror, Mirror, Question};
+use infrastructure_atspi::mirror_feed::MirrorFeed;
 use infrastructure_dbus::MessageText;
 
 const FIELD: &str = "/field";

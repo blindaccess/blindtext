@@ -1,8 +1,11 @@
+use application_layer::queries::{
+    AskedFormat, FormatQueries, QueryRefusal, Reply, SegmentFormat, Toolkit,
+};
 use std::fmt::Write as _;
 
 use domain::{
     CharacterColor, CharacterFormat, CharacterLanguage, CharacterTypography, FontStyle, RangeText,
-    UnderlineStyle,
+    ReferenceObject, UnderlineStyle,
 };
 use infrastructure_dbus::{Amount, Dictionary, MessageText};
 
@@ -12,9 +15,7 @@ use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_TEXT, METHOD_ORG_A11Y_ATSPI_TEXT_GET_ATTRIBUTE_RUN,
     PROPERTY_ORG_A11Y_ATSPI_TEXT_CARET_OFFSET,
 };
-use crate::input_event::ReferenceObject;
-use crate::service::{ErrorService, ServiceMirror};
-use crate::toolkit::ToolkitAdapter;
+use crate::service::ServiceMirror;
 
 mod composition;
 mod paragraph;
@@ -31,10 +32,10 @@ enum FormatProvider {
 
 impl FormatProvider {
     // Select the attribute units used by the provider.
-    const fn from_toolkit_adapter(adapter: ToolkitAdapter) -> Self {
+    const fn from_toolkit_adapter(adapter: Toolkit) -> Self {
         match adapter {
-            ToolkitAdapter::Gtk => Self::Gtk,
-            ToolkitAdapter::Qt | ToolkitAdapter::Other | ToolkitAdapter::Unknown => Self::Atspi,
+            Toolkit::Gtk => Self::Gtk,
+            Toolkit::Qt | Toolkit::Other | Toolkit::Unknown => Self::Atspi,
         }
     }
 
@@ -55,17 +56,6 @@ impl FormatProvider {
             Self::Gtk => metric / UNITS_PANGO_PER_PIXEL,
         })
     }
-}
-
-pub enum StateAttributesCharacter {
-    InProgress,
-    Format,
-    Unsuccessful,
-}
-
-pub struct SegmentFormat {
-    pub value_format: CharacterFormat,
-    pub range_extent: RangeText,
 }
 
 #[derive(Clone, Copy)]
@@ -97,20 +87,20 @@ impl RequestAttributesCharacter {
     }
 }
 
-impl RequestAttributesCharacter {
-    pub fn take_segment(&mut self) -> Option<SegmentFormat> {
+impl AskedFormat for RequestAttributesCharacter {
+    fn take_segment(&mut self) -> Option<SegmentFormat> {
         self.range_segment.take()
     }
 }
 
-impl ServiceMirror {
-    /// # Errors
-    /// The provider is not available or the query could not be sent.
-    pub fn start_attributes_character(
+impl FormatQueries for ServiceMirror {
+    type Question = RequestAttributesCharacter;
+
+    fn start_attributes_character(
         &mut self,
         request: &mut RequestAttributesCharacter,
         accessible_object: ReferenceObject<'_>,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         request.phase = Phase::Position;
         request.range_segment = None;
         self.send_individual(
@@ -127,59 +117,36 @@ impl ServiceMirror {
         )
     }
 
-    /// # Errors
-    /// The query channel was closed or the request for the segment could not be sent.
-    pub fn advance_attributes_character(
+    fn advance_attributes_character(
         &mut self,
         request: &mut RequestAttributesCharacter,
         accessible_object: ReferenceObject<'_>,
-    ) -> Result<StateAttributesCharacter, ErrorService> {
+    ) -> Result<Reply, QueryRefusal> {
         let Phase::Format(item_position) = request.phase else {
             return self.advance_position_character(request, accessible_object);
         };
         // Use the same toolkit selection as the focus batch.
         let provider = FormatProvider::from_toolkit_adapter(
             self.label_of(accessible_object.sender)
-                .map_or(ToolkitAdapter::Unknown, |label| label.toolkit_adapter()),
+                .map_or(Toolkit::Unknown, |label| label.family()),
         );
         let end_point = self.advance_individual(&mut request.individual, |correspondence| {
             request.range_segment = read_format(correspondence, item_position, provider);
             request.range_segment.is_some()
         })?;
         Ok(match end_point {
-            EndIndividual::InProgress => StateAttributesCharacter::InProgress,
-            EndIndividual::Response(true) => StateAttributesCharacter::Format,
-            EndIndividual::Response(false) | EndIndividual::Unsuccessful => {
-                StateAttributesCharacter::Unsuccessful
-            }
+            EndIndividual::InProgress => Reply::Pending,
+            EndIndividual::Response(true) => Reply::Ready(()),
+            EndIndividual::Response(false) | EndIndividual::Unsuccessful => Reply::Unavailable,
         })
     }
 
-    fn advance_position_character(
-        &mut self,
-        request: &mut RequestAttributesCharacter,
-        accessible_object: ReferenceObject<'_>,
-    ) -> Result<StateAttributesCharacter, ErrorService> {
-        match self.advance_individual(&mut request.individual, read_position)? {
-            EndIndividual::InProgress => Ok(StateAttributesCharacter::InProgress),
-            EndIndividual::Response(Some(item_position)) => {
-                self.start_segment_attributes(request, accessible_object, item_position)?;
-                Ok(StateAttributesCharacter::InProgress)
-            }
-            EndIndividual::Response(None) | EndIndividual::Unsuccessful => {
-                Ok(StateAttributesCharacter::Unsuccessful)
-            }
-        }
-    }
-
-    /// # Errors
-    /// The provider is not available or the query could not be sent.
-    pub fn start_segment_attributes(
+    fn start_segment_attributes(
         &mut self,
         request: &mut RequestAttributesCharacter,
         accessible_object: ReferenceObject<'_>,
         item_position: i32,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         request.range_segment = None;
         self.send_individual(
             &mut request.individual,
@@ -194,9 +161,26 @@ impl ServiceMirror {
         Ok(())
     }
 
-    pub fn cancel_attributes_character(&mut self, request: &mut RequestAttributesCharacter) {
+    fn cancel_attributes_character(&mut self, request: &mut RequestAttributesCharacter) {
         request.range_segment = None;
         self.cancel_individual(&mut request.individual);
+    }
+}
+
+impl ServiceMirror {
+    fn advance_position_character(
+        &mut self,
+        request: &mut RequestAttributesCharacter,
+        accessible_object: ReferenceObject<'_>,
+    ) -> Result<Reply, QueryRefusal> {
+        match self.advance_individual(&mut request.individual, read_position)? {
+            EndIndividual::InProgress => Ok(Reply::Pending),
+            EndIndividual::Response(Some(item_position)) => {
+                self.start_segment_attributes(request, accessible_object, item_position)?;
+                Ok(Reply::Pending)
+            }
+            EndIndividual::Response(None) | EndIndividual::Unsuccessful => Ok(Reply::Unavailable),
+        }
     }
 }
 

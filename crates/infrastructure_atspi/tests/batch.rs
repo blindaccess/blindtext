@@ -2,10 +2,10 @@
 
 #![allow(clippy::unwrap_used)]
 
+use accessible_mirror::interfaces::Interface;
+use accessible_mirror::{LimitsMirror, Mirror, option_flags};
 use domain::{Role, State};
 use infrastructure_atspi::batch::{ErrorBatch, Query, apply_response};
-use infrastructure_atspi::mirror::table::option_flags;
-use infrastructure_atspi::mirror::{LimitsMirror, Mirror};
 use infrastructure_dbus::{
     DataFields, DirectoryPath, Flags, MessageText, MethodSignature, OrderBytes, TypeMessage,
     TypeUnique, Writer, WriterMessage,
@@ -165,7 +165,7 @@ fn seven_queries_complete_unknown_object() {
     assert_eq!(view.amount_children, Some(4));
     assert_eq!(view.index_in_parent, Some(2));
     assert!(view.states.includes(State::Focused));
-    assert!(view.interfaces.has("org.a11y.atspi.Action"));
+    assert!(view.interfaces.has(Interface::Action));
     assert!(!view.with_data_obsolete());
     assert_eq!(view.parent_node, mirror.id_of(BUS, "/padre"));
     assert_eq!(

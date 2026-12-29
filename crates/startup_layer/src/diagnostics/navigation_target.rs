@@ -36,16 +36,18 @@ mod geometry;
 mod linux {
     use std::time::{Duration, Instant};
 
-    use domain::State;
-    use infrastructure_atspi::access_path::{
-        AccessibleObject, TIMEOUT_DEREGISTRATION, read_data_application,
+    use accessible_mirror::{
+        Mirror, ViewObject,
+        navigation_target::{ObjectFocused, ancestor_nodes, search_focused},
+        option_flags,
     };
+    use domain::State;
     use infrastructure_atspi::batch_events::BatchEvents;
-    use infrastructure_atspi::mirror::interfaces::INTERFACES_OBJECT;
-    use infrastructure_atspi::mirror::table::option_flags;
-    use infrastructure_atspi::mirror::{Mirror, ViewObject};
-    use infrastructure_atspi::navigation_target::{ObjectFocused, ancestor_nodes, search_focused};
     use infrastructure_atspi::service::sort_batch;
+    use infrastructure_atspi::{
+        access_path::{AccessibleObject, TIMEOUT_DEREGISTRATION, read_data_application},
+        interface_names::INTERFACE_NAMES,
+    };
     use messages::text_role;
 
     use super::Outcome;
@@ -233,9 +235,9 @@ mod linux {
         for object_name in names_of_states(view.states) {
             output_result.text_line(texts::TYPE_FOCUS_STATE, &[("nombre", object_name.into())])?;
         }
-        for object_name in INTERFACES_OBJECT
+        for (_, object_name) in INTERFACE_NAMES
             .iter()
-            .filter(|object_name| view.interfaces.has(object_name))
+            .filter(|(interface, _)| view.interfaces.has(*interface))
         {
             let short_value = object_name
                 .strip_prefix(PREFIX_INTERFACE)

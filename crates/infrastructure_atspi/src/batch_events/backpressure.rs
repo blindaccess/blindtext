@@ -1,14 +1,13 @@
 //! Loss checks and selective recovery of the mirror.
 
+use crate::mirror_feed::MirrorFeed;
+use accessible_mirror::{LimitsMirror, Mirror, interfaces::Interfaces, option_flags};
 use domain::{ObjectId, State};
 use infrastructure_dbus::MessageText;
 
-use super::{BatchEvents, InputBatch, lost_events_of};
+use super::{BatchEvents, InputBatch};
 use crate::event_channel::{InputChannel, ReceiverEvents, create_channel_events};
 use crate::input_event::decode_event;
-use crate::mirror::interfaces::Interfaces;
-use crate::mirror::table::option_flags;
-use crate::mirror::{LimitsMirror, Mirror};
 use crate::tests_common::{input_event, socket_available};
 
 const A: &str = ":1.7";
@@ -231,6 +230,30 @@ fn one_hundred_thousand_focuses_saturated_preserve_the_last_for_confirm() {
     println!("señales=100001, reemplazadas=99996, candidato=:1.8");
 }
 
+// Any program may say that another one came, and only the registry is believed. Of the others, it is
+// their own signal that was lost.
+#[test]
+fn a_false_notice_does_not_take_the_data_of_another_application() {
+    let (mut emitter, mut receiver) = create_channel_events(1).unwrap();
+    let root = "/org/a11y/atspi/accessible/root";
+    let child = Some((B, root));
+    let notice = input_event("Object", A, root, "ChildrenChanged", "add", 0, child);
+    let notice = MessageText::decode_message(&notice).unwrap();
+    for (registry, lost) in [(A, B), (":1.1", A)] {
+        for _ in 0..8 {
+            emitter.publish_value(&notice);
+        }
+        let mut seen = Vec::new();
+        while let Some(entry) = receiver.following() {
+            if let InputChannel::Loss(loss) = entry {
+                loss.judge(|teller| teller == registry);
+                seen.push(loss.emitter().unwrap().to_owned());
+            }
+        }
+        assert_eq!(seen, [lost]);
+    }
+}
+
 #[test]
 fn later_normal_focus_cancels_rescue_before_presentation() {
     let (mut emitter, mut receiver) = create_channel_events(1).unwrap();
@@ -262,8 +285,8 @@ fn losses_are_reported_for_their_emitter() {
     let mut verification_batch = BatchEvents::new();
     let mut lost = (false, false);
     while verification_batch.populate(&mut receiver) != 0 {
-        lost.0 |= lost_events_of(&verification_batch, A);
-        lost.1 |= lost_events_of(&verification_batch, B);
+        lost.0 |= verification_batch.lost_events_of(A);
+        lost.1 |= verification_batch.lost_events_of(B);
     }
     assert_eq!(lost, (true, false));
 }

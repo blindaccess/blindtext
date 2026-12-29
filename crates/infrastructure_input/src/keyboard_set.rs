@@ -18,11 +18,12 @@ mod output;
 mod recovery;
 mod terminal;
 
-use attempt::{Attempt, OwnInput, capture};
+use attempt::{Attempt, OwnInput, capture, witness_of};
 use following::has_passing_problem;
 pub use held::KeyChange;
 use held::{HeldKeys, Meaning, is_press, last_changes};
 use output::Output;
+use recovery::deliver_or_pay;
 use terminal::Terminal;
 
 /// Above every keyboard's token, which is its index.
@@ -56,6 +57,9 @@ struct Captured {
     index: u32,
     input: OwnInput,
     held: HeldKeys,
+    /// The keys that the applications saw go down in the keyboard itself, and whose release has to
+    /// reach them even if the reader takes it.
+    owed: Vec<u16>,
     /// Events were lost, and the keyboard could not tell yet which keys are down.
     is_unsure: bool,
 }
@@ -117,8 +121,9 @@ impl KeyboardSet {
     }
 
     /// Whether a keyboard waits for another attempt, or its device for another question.
-    const fn has_pending(&self) -> bool {
-        !self.waiting.is_empty() || self.is_exploring
+    fn has_pending(&self) -> bool {
+        let is_unsure = self.captured.iter().any(|keyboard| keyboard.is_unsure);
+        !self.waiting.is_empty() || self.is_exploring || is_unsure
     }
 
     /// Taps a key without meaning, only while this user's terminal is visible.
@@ -148,6 +153,7 @@ impl KeyboardSet {
             return Ok(());
         }
         self.next_attempt = Instant::now() + RETRY;
+        self.settle_unsure(decide)?;
         // a question that fails again waits for the next attempt
         if self.is_exploring
             && let explored = self.inventory.retry_exploration()
@@ -178,9 +184,14 @@ impl KeyboardSet {
                         index,
                         input,
                         held: HeldKeys::new(),
+                        owed: Vec::new(),
                         is_unsure: false,
                     });
-                    self.deliver_first(&first, decide)?;
+                    self.deliver_first(first, decide)?;
+                }
+                Attempt::GivenBack(first) => {
+                    self.waiting.push(index);
+                    self.pay_back(&first)?;
                 }
                 Attempt::InUse => self.waiting.push(index),
                 Attempt::Unsuitable => {}
@@ -249,7 +260,7 @@ impl KeyboardSet {
             if meaning == Meaning::Lost {
                 return self.recover(position, &events[offset + 1..], decide);
             }
-            if let Err(error) = pass(&mut self.output, meaning, decide) {
+            if let Err(error) = self.pass(position, meaning, decide) {
                 self.give_back(position, &events[offset + 1..]);
                 return Err(error);
             }
@@ -278,7 +289,7 @@ impl KeyboardSet {
         for change in keyboard.held.release_all() {
             let is_held = |other: &Captured| other.held.has(change.code);
             if !self.captured.iter().any(is_held) {
-                deliver(&mut self.output, change, decide)?;
+                deliver_or_pay(&mut self.output, &mut keyboard.owed, change, decide)?;
             }
         }
         Ok(())
@@ -307,14 +318,16 @@ impl KeyboardSet {
             let position = self.captured.len();
             let read = unread.filter(|(reading, _)| *reading == position);
             let mut events = read.map_or_else(Vec::new, |(_, events)| events.to_vec());
-            keyboard.input.read_the_rest(&mut events);
+            keyboard
+                .input
+                .close(witness_of(keyboard.index), &mut events);
             for (change, is_known) in last_changes(keyboard.held, &events) {
                 let is_held = |other: &Captured| other.held.has(change.code);
                 if !change.pressed && self.captured.iter().any(is_held) {
                     continue;
                 }
                 if is_known {
-                    deliver(&mut self.output, change, decide)?;
+                    deliver_or_pay(&mut self.output, &mut keyboard.owed, change, decide)?;
                 } else {
                     self.output.send(change.code, change.pressed)?;
                 }
@@ -333,19 +346,6 @@ fn usable(
         Ok(report) => Ok(Some(report)),
         Err(_) if is_open => Ok(None),
         Err(error) => Err(error.into()),
-    }
-}
-
-/// Gives the applications a turn of a wheel, or the key that nobody takes.
-fn pass<E: From<ErrorKeyboardSet>>(
-    output: &mut Output,
-    meaning: Meaning,
-    decide: &mut impl FnMut(KeyChange) -> Result<bool, E>,
-) -> Result<(), E> {
-    match meaning {
-        Meaning::Change(change) => deliver(output, change, decide),
-        Meaning::Turn { wheel, amount } => Ok(output.turn(wheel, amount)?),
-        Meaning::Lost | Meaning::Nothing => Ok(()),
     }
 }
 

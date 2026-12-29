@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use miniz_oxide::deflate::compress_to_vec;
 
 use super::archive::checksum;
-use super::{Lack, Speaker, VoiceShelf, VoiceSource, look_for_voices};
+use super::look_for_voices;
+use application_layer::voice_choice::{Lack, Speaker, VoiceShelf, VoiceSource};
 
 mod refused;
 

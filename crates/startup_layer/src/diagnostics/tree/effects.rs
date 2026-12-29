@@ -1,9 +1,8 @@
 //! Effects of the signals applied to the mirror during the tree diagnostic.
 
-use infrastructure_atspi::mirror::{Effect, Mirror};
-
 use crate::diagnostics::output_result::{Output, number};
 use crate::diagnostics::texts;
+use accessible_mirror::{Effect, Mirror};
 
 /// what the events did to the mirror.
 #[derive(Default)]
@@ -100,17 +99,17 @@ pub(super) fn dump_times(
     Ok(())
 }
 
-fn name_handler(handler: infrastructure_atspi::service::HandlerService) -> &'static str {
-    use infrastructure_atspi::service::HandlerService;
+fn name_handler(handler: infrastructure_atspi::service::HandledSignal) -> &'static str {
+    use infrastructure_atspi::service::HandledSignal;
     match handler {
-        HandlerService::Addition => texts::HANDLER_ADDITION,
-        HandlerService::Removal => texts::HANDLER_REMOVAL,
-        HandlerService::Record => texts::HANDLER_RECORD,
-        HandlerService::CacheList => texts::HANDLER_CACHE_LIST,
-        HandlerService::Mirror => texts::HANDLER_MIRROR,
-        HandlerService::Filter => texts::HANDLER_FILTER,
-        HandlerService::Incorporation => texts::HANDLER_INCORPORATION,
-        HandlerService::Reload => texts::HANDLER_RELOAD,
-        HandlerService::Recovery => texts::HANDLER_RECOVERY,
+        HandledSignal::Addition => texts::HANDLER_ADDITION,
+        HandledSignal::Removal => texts::HANDLER_REMOVAL,
+        HandledSignal::Record => texts::HANDLER_RECORD,
+        HandledSignal::CacheList => texts::HANDLER_CACHE_LIST,
+        HandledSignal::Mirror => texts::HANDLER_MIRROR,
+        HandledSignal::Filter => texts::HANDLER_FILTER,
+        HandledSignal::Incorporation => texts::HANDLER_INCORPORATION,
+        HandledSignal::Reload => texts::HANDLER_RELOAD,
+        HandledSignal::Recovery => texts::HANDLER_RECOVERY,
     }
 }

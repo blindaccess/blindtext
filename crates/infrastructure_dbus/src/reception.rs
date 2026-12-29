@@ -686,12 +686,14 @@ mod test_suite {
         let mut reception = Reception::new(&mut storage);
         let mut seen_items = 0_u32;
         while !socket.is_empty() || reception.long_accumulated() > 0 {
-            read_of_socket(&mut socket, &mut reception, 65536).unwrap();
+            let read = read_of_socket(&mut socket, &mut reception, 65536).unwrap();
+            let before = seen_items;
             while let Some(correspondence) = reception.first_message().unwrap() {
                 seen_items += 1;
                 assert_eq!(&correspondence[8..12], &seen_items.to_le_bytes());
                 reception.consume_first_message().unwrap();
             }
+            assert!(read > 0 || seen_items > before, "no progress");
         }
         assert_eq!(seen_items, 327);
     }
@@ -741,7 +743,8 @@ mod test_suite {
         let mut complete_values = Vec::new();
         let mut skipped = 0;
         while !socket.is_empty() || reception.long_accumulated() > 0 {
-            read_of_socket(&mut socket, &mut reception, 50).unwrap();
+            let read = read_of_socket(&mut socket, &mut reception, 50).unwrap();
+            let before = (complete_values.len(), skipped);
             loop {
                 if let Some(bytes) = reception.first_message().unwrap() {
                     complete_values.push(bytes.to_vec());
@@ -754,6 +757,10 @@ mod test_suite {
                     break;
                 }
             }
+            assert!(
+                read > 0 || (complete_values.len(), skipped) != before,
+                "no progress"
+            );
         }
         assert_eq!(skipped, 1);
         assert_eq!(complete_values, [message_with_body(5), following]);
@@ -772,6 +779,7 @@ mod test_suite {
         let mut missing = large.len() - LONG_HEADER_FIXED;
         while missing > 0 {
             let free = reception.space_free().len();
+            assert!(free > 0, "no room while skipping");
             assert_eq!(free, missing.min(64));
             reception.confirm(free).unwrap();
             missing -= free;

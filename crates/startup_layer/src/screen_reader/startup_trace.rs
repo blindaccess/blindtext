@@ -6,9 +6,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ffi_linux::{monotonic_micros, open_only_name};
+use infrastructure_voice_output::EachCall;
 
-// Keep startup-only marks separate from the reader's focus timing rings.
-pub(super) struct StartupTrace {
+/// Keep startup-only marks separate from the reader's focus timing rings.
+pub struct StartupTrace {
     file: PathBuf,
     started: i128,
     voice_ready: i128,
@@ -28,22 +29,23 @@ impl StartupTrace {
         })
     }
 
-    // Record when the selected voice is ready to accept speech.
-    pub(super) fn voice_ready(&mut self) {
+    /// Record when the selected voice is ready to accept speech.
+    pub fn voice_ready(&mut self) {
         self.voice_ready = monotonic_micros();
     }
 
-    // Record when the AT-SPI connection is ready for discovery.
-    pub(super) fn bus_connected(&mut self) {
+    /// Record when the AT-SPI connection is ready for discovery.
+    pub fn bus_connected(&mut self) {
         self.bus_connected = monotonic_micros();
     }
 
-    // Share a single atomic mark with the PipeWire callback.
-    pub(super) fn audio_probe(&self) -> AudioStartupProbe {
-        AudioStartupProbe {
+    /// Share a single atomic mark with the `PipeWire` callback.
+    pub fn audio_probe(&self) -> EachCall {
+        let mut probe = AudioStartupProbe {
             ready: Arc::clone(&self.audio_ready),
             recorded: false,
-        }
+        };
+        Box::new(move || probe.mark())
     }
 
     // Append one record at shutdown. A pipe that nobody reads must not hold the reader.
@@ -61,15 +63,15 @@ impl StartupTrace {
     }
 }
 
-// Mark the first PipeWire request for frames without allocating or writing a file.
-pub(super) struct AudioStartupProbe {
+/// Mark the first `PipeWire` request for frames without allocating or writing a file.
+struct AudioStartupProbe {
     ready: Arc<AtomicU64>,
     recorded: bool,
 }
 
 impl AudioStartupProbe {
     // Use the first callback as evidence that the stream can deliver audio.
-    pub(super) fn mark(&mut self) {
+    fn mark(&mut self) {
         if !self.recorded {
             let time = u64::try_from(monotonic_micros()).unwrap_or_default();
             self.ready.store(time, Ordering::Release);

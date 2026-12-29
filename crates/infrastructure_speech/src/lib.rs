@@ -24,8 +24,8 @@ pub use espeak::cache::hits_cache_espeak;
 #[cfg(target_os = "linux")]
 pub use espeak::{
     ConfigurationEspeak, ControlSpeech, ErrorConsumerSpeech, ErrorControlSpeech, ErrorEngineSpeech,
-    Espeak, FailureSynthesis, HoursSpeech, blocks_of_speech, hours_speech, request_ipa_daniela,
-    start_spelling, take_new_order, without_activity,
+    Espeak, FailureSynthesis, blocks_of_speech, hours_speech, request_ipa_daniela, start_spelling,
+    take_new_order, without_activity,
 };
 #[cfg(target_os = "linux")]
 pub use piper_engine::{

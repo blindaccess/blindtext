@@ -19,7 +19,7 @@
     )
 )]
 
-pub use domain::{ChangeText, ReferenceObject};
+use domain::{ChangeText, ReferenceObject};
 
 use infrastructure_dbus::{Alternative, Amount, Dictionary, ErrorCable, MessageText, TypeMessage};
 use thiserror::Error;

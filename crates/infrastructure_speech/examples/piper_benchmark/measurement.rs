@@ -17,6 +17,8 @@ use super::accelerator::AcceleratorDaniela;
 use super::model::ModelProbe;
 
 const CAPACITY_IDS: usize = 4096;
+/// More frames than the phrase of the rehearsal has, the same ones as in the reader.
+const REHEARSAL_FRAMES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(127);
 /// Level under which a sample is not voice, as the stream trims it.
 const SILENCE: f32 = 0.003;
 
@@ -92,7 +94,9 @@ impl<'model> MeterPiper<'model> {
             )
         };
         let (duration, ceiling) = (user_profile.duration, user_profile.ceiling);
-        let mut space_decoding = vec![0.0; message_decoder.capacity_area(ceiling)?];
+        // the rehearsal decodes its whole phrase at once, however short the pieces of the profile are
+        let widest = ceiling.max(REHEARSAL_FRAMES);
+        let mut space_decoding = vec![0.0; message_decoder.capacity_area(widest)?];
         let mut ids = vec![0; CAPACITY_IDS];
         let mut area = AreaEncodingPiper::new(&mut ids);
         let cost = warm_daniela(

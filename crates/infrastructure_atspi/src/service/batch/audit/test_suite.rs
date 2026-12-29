@@ -1,7 +1,7 @@
 use super::geometry::geometry_unknown;
 use super::next_line::next_displacement;
 use super::{range_line, skips_bounded_ranges};
-use crate::mirror::Extents;
+use accessible_mirror::Extents;
 
 #[test]
 fn preserves_empty_line_and_advances_one_character() {
@@ -48,7 +48,7 @@ fn reads_without_geometry_only_when_every_measure_is_unknown() {
 fn a_line_of_one_letter_is_not_skipped() {
     let line = |start, end| domain::RangeText::new(start, end, end).unwrap();
     let view = super::protocol::box_validated(0, 0, 10, 10).unwrap();
-    let object = crate::input_event::ReferenceObject {
+    let object = domain::ReferenceObject {
         sender: ":1.1",
         file_path: "/text",
     };
@@ -71,7 +71,7 @@ fn a_line_of_one_letter_is_not_skipped() {
 // Chromium may not know where an object is, and then its lines are read as they come.
 #[test]
 fn a_line_is_kept_when_its_object_has_no_box() {
-    let object = crate::input_event::ReferenceObject {
+    let object = domain::ReferenceObject {
         sender: ":1.1",
         file_path: "/text",
     };

@@ -4,17 +4,18 @@ use std::io;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use application_layer::CutoffImmediate;
-use domain::{KEY_SAY_ALL, OperatingMode, SHORTCUTS_READER, ShortcutReader};
+use application_layer::{
+    CutoffImmediate,
+    reader_keys::{CAPS_LOCK, NUM_LOCK, idle_locks},
+};
+use domain::{KEY_SAY_ALL, KeyEvent, OperatingMode, SHORTCUTS_READER, ShortcutReader};
 use ffi_linux::WaitEpoll;
 
 use super::held_key::{HeldKey, KindGrab};
 use super::{DetailEndInput, EndWork, ReasonEndInput, Resources, Shared, failure_system};
-use crate::keyboard::EventKeyboard;
 use crate::monitor::ReceivedKey;
 use crate::pane::DURATION_WINDOW;
 use crate::reader_grabs::KEYPAD_INSERT;
-use crate::shortcut_table::{CAPS_LOCK, NUM_LOCK, idle_locks};
 use crate::{ErrorMonitorKeyboard, MonitorKeyboard, StateShortcuts};
 
 mod capture;
@@ -62,7 +63,7 @@ struct LastPress([Option<(u16, Instant)>; 8]);
 
 impl LastPress {
     // Tell whether the key was already down.
-    fn repeats(&mut self, event: EventKeyboard, now: Instant) -> bool {
+    fn repeats(&mut self, event: KeyEvent, now: Instant) -> bool {
         let is_same =
             |held: &Option<(u16, Instant)>| held.is_some_and(|(code, _)| code == event.source_code);
         let previous = self.0.iter().position(is_same).and_then(|place| {
@@ -136,11 +137,7 @@ impl NavigationGrabs {
     }
 
     // Tell whether a held key repeats a command that answers only once.
-    pub(super) fn already_answered(
-        &mut self,
-        event: EventKeyboard,
-        capture: &CaptureRequests,
-    ) -> bool {
+    pub(super) fn already_answered(&mut self, event: KeyEvent, capture: &CaptureRequests) -> bool {
         let repeated = self.last_press.repeats(event, Instant::now());
         let with_reader = self.held.is_down();
         repeated
@@ -342,8 +339,8 @@ mod test_suite {
     use super::*;
 
     // One press or release of a key.
-    fn event(symbol: u32, source_code: u16, released_resource: bool) -> EventKeyboard {
-        EventKeyboard {
+    fn event(symbol: u32, source_code: u16, released_resource: bool) -> KeyEvent {
+        KeyEvent {
             released_resource,
             current_status: 0,
             symbol,

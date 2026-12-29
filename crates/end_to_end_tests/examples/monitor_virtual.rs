@@ -13,13 +13,11 @@ static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use domain::{OperatingMode, ReaderCommand};
-    use infrastructure_wayland::keyboard::EventKeyboard;
-    use infrastructure_wayland::modifiers::{
-        AssignmentModifier, ProfileKeyboard, prepare_modifiers_reader,
+    use application_layer::reader_keys::{
+        AssignmentModifier, AssociationShortcut, ProcessorShortcuts, ProfileKeyboard,
+        TableShortcuts, prepare_modifiers_reader,
     };
-    use infrastructure_wayland::shortcut_processor::ProcessorShortcuts;
-    use infrastructure_wayland::shortcut_table::{AssociationShortcut, TableShortcuts};
+    use domain::{KeyEvent, OperatingMode, ReaderCommand};
     use infrastructure_wayland::{
         ClientInput, ConfigurationMonitor, ConfigurationServiceInput, ReasonEndInput,
         start_service_input_with_shortcuts_exact,
@@ -313,7 +311,7 @@ mod linux {
         second_entry: bool,
         upper_bound: Instant,
         wait_period: &mut ffi_linux::WaitEpoll,
-    ) -> Outcome<EventKeyboard> {
+    ) -> Outcome<KeyEvent> {
         while Instant::now() < upper_bound {
             // The processor is measured apart, so that counters are not nested.
             client.consume_notice()?;

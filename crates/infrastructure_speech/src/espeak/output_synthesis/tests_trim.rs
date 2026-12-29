@@ -177,6 +177,29 @@ fn cutoff_command_does_not_publish_queued_audio() {
     assert_eq!(samples, expected_items);
 }
 
+// The cut comes when the samples are already in the block, before the end of the phrase.
+#[test]
+fn a_cut_before_the_end_leaves_what_was_held() {
+    let shared_value = Shared::capacity_limited(8).unwrap();
+    let (mut transmit_message, mut receive) = create_ring(8).unwrap();
+    for (samples, is_cut) in [([5, 6], true), ([7, 8], false)] {
+        let order = order(&shared_value, 1);
+        let mut output_result =
+            OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None);
+        assert!(output_result.receive(&samples));
+        if is_cut {
+            shared_value.epoch.move_ahead().unwrap();
+        }
+        assert_eq!(output_result.finalize(), !is_cut);
+        let heard = if is_cut {
+            Vec::new()
+        } else {
+            samples.map(scale_up).to_vec()
+        };
+        assert_eq!(clear_out(&mut receive), (heard, !is_cut));
+    }
+}
+
 #[test]
 fn empty_synthesis_publishes_neither_audio_nor_pause() {
     let shared_value = Shared::capacity_limited(8).unwrap();

@@ -10,40 +10,27 @@
 //! the consumer keeps a single handle: this type. the session and the channel are replaced
 //! internally.
 //!
-//! there is no own thread or sleeping wait: [`manage`](ServiceReconnectable::manage) is called in
-//! the consumer's loop, makes at most one attempt per call and respects a growing wait between
-//! attempts (from `wait_initial` to `wait_maximum`, with no attempt cap: a reader who gives up
-//! leaves the user without a computer). an attempt blocks the thread while it lasts: in the worst
-//! case a few `timeout_connection` deadlines (connect, request the address, `AddMatch`; the first
-//! failure cuts the attempt) plus, once connected, the registry and rediscovery with the normal
-//! deadline of the service's requests; a hung application costs one deadline and is skipped
-//! (`health`). meanwhile the events wait in the ring.
+//! [`manage`](ServiceReconnectable::manage) is called in the consumer's loop and never waits. it
+//! starts one attempt at a time in its own thread and respects a growing wait between attempts (from
+//! `wait_initial` to `wait_maximum`, with no attempt cap: a reader who gives up leaves the user
+//! without a computer). the registry and the applications are asked in the following turns.
 //!
 //! announcing with voice is pending phase f11, which does not yet exist: `manage` returns the
 //! typed fact ([`NoticeBus`]) so the application layer can announce it.
 
+use application_layer::queries::NoticeBus;
 use std::time::{Duration, Instant};
 
-use crate::access_path::{
-    BusEnvironment, ResultActivation, SummaryDeregistration, connect_bus_accessibility,
-    register_rules,
-};
+use crate::access_path::{BusEnvironment, ResultActivation, SummaryDeregistration};
 use crate::batch_events::BatchEvents;
-use crate::event_channel::{ReceiverEvents, create_channel_events};
-use crate::mirror::LimitsMirror;
+use crate::event_channel::ReceiverEvents;
 use crate::registration_events::register_event;
-use crate::service::{AtspiServiceConfig, ErrorService, ServiceMirror};
+use crate::service::{AtspiServiceConfig, ErrorAtspi, ServiceMirror};
 use crate::session::{ErrorSession, SessionBus};
+use accessible_mirror::LimitsMirror;
 
-/// what happened to the accessibility bus. it is what the application layer must announce with
-/// voice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoticeBus {
-    /// the connection was lost: the mirror is out of date and no events arrive until reconnection.
-    Lost,
-    /// it reconnected: the mirror was emptied and the applications are rediscovered.
-    Reconnected,
-}
+mod attempt;
+use attempt::{Attempt, Established, establish};
 
 /// whether the connection to the accessibility bus is alive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +100,7 @@ pub struct ServiceReconnectable<P: FnMut() -> BusEnvironment> {
     current_status: BusState,
     failures: u32,
     next_attempt: Instant,
+    attempt: Option<Attempt>,
     /// Initial session activation report, absent without a session bus.
     pub initial_activation: Option<ResultActivation>,
     /// Why the session bus could not turn the accessibility on. The reader works without it.
@@ -129,23 +117,23 @@ impl<P: FnMut() -> BusEnvironment> ServiceReconnectable<P> {
     pub fn open_resource(
         mut provider: P,
         options: OptionsReconnectable,
-    ) -> Result<Self, ErrorService> {
+    ) -> Result<Self, ErrorAtspi> {
         let environment = provider();
         let Established {
             mut accessibility,
             direction_value,
             receiver,
             activation,
-        } = establish_connection(
+        } = establish(
             &environment,
             options.timeout_connection,
             options.slots_channel,
+            &std::thread::current(),
         )?;
         let (initial_activation, session_failure) = match activation {
             Ok(activation) => (activation, None),
             Err(error) => (None, Some(error)),
         };
-        register_rules(&mut accessibility)?;
         let (registry, unconfirmed) = subscribe(&mut accessibility, options.require_record)?;
         let mut service = ServiceMirror::new(
             accessibility,
@@ -165,6 +153,7 @@ impl<P: FnMut() -> BusEnvironment> ServiceReconnectable<P> {
             current_status: BusState::Connected,
             failures: 0,
             next_attempt: Instant::now(),
+            attempt: None,
             initial_activation,
             session_failure,
         })
@@ -196,6 +185,8 @@ impl<P: FnMut() -> BusEnvironment> ServiceReconnectable<P> {
     /// Sleeps until an event arrives or `upper_bound` expires. It may return earlier, without events.
     pub fn wait_until_ready(&self, upper_bound: Instant) {
         let upper_bound = match self.current_status {
+            // the attempt wakes this thread when it ends
+            BusState::Lost if self.attempt.is_some() => upper_bound,
             // lost: wake in time for the next attempt
             BusState::Lost => upper_bound.min(self.next_attempt.max(Instant::now())),
             BusState::Connected => [
@@ -209,7 +200,7 @@ impl<P: FnMut() -> BusEnvironment> ServiceReconnectable<P> {
         self.receiver.wait_until_ready(upper_bound);
     }
 
-    /// checks whether the bus was lost and, if it is time, tries to reconnect. returns the new
+    /// checks whether the bus was lost and, if it is time, tries to reconnect without waiting. returns the new
     /// fact, if there is one. call it on each turn of the consumer's loop, after draining the
     /// channel.
     pub fn manage(&mut self, currently: Instant) -> Option<NoticeBus> {
@@ -227,40 +218,38 @@ impl<P: FnMut() -> BusEnvironment> ServiceReconnectable<P> {
                 self.service.note_bus_lost();
                 Some(NoticeBus::Lost)
             }
-            BusState::Lost => {
-                if currently < self.next_attempt {
-                    return None;
-                }
-                if self.reconnect().is_ok() {
-                    self.current_status = BusState::Connected;
-                    self.failures = 0;
-                    return Some(NoticeBus::Reconnected);
-                }
-                self.service.note_reconnection_failed();
-                self.failures = self.failures.saturating_add(1);
-                self.next_attempt = Instant::now() + self.options.policy.wait_after(self.failures);
-                None
-            }
+            BusState::Lost => self.reconnect(currently),
         }
     }
 
-    /// one attempt: connects, repeats `AddMatch` and replaces session and channel. the service
-    /// schedules the registry recovery for the following turns.
-    fn reconnect(&mut self) -> Result<(), ErrorService> {
-        let environment = (self.provider)();
-        let Established {
-            mut accessibility,
-            direction_value,
-            receiver,
-            ..
-        } = establish_connection(
-            &environment,
-            self.options.policy.timeout_connection,
-            self.options.slots_channel,
-        )?;
-        register_rules(&mut accessibility)?;
-        self.service.replace_bus(accessibility, direction_value)?;
-        self.receiver = receiver;
+    /// Starts an attempt in its time, and takes what the one in progress has brought.
+    fn reconnect(&mut self, currently: Instant) -> Option<NoticeBus> {
+        let Some(attempt) = &self.attempt else {
+            if currently >= self.next_attempt {
+                let deadline = self.options.policy.timeout_connection;
+                let slots = self.options.slots_channel;
+                self.attempt = Some(Attempt::start((self.provider)(), deadline, slots));
+            }
+            return None;
+        };
+        let outcome = attempt.outcome()?;
+        self.attempt = None;
+        if outcome.and_then(|new| self.adopt(new)).is_ok() {
+            self.current_status = BusState::Connected;
+            self.failures = 0;
+            return Some(NoticeBus::Reconnected);
+        }
+        self.service.note_reconnection_failed();
+        self.failures = self.failures.saturating_add(1);
+        self.next_attempt = Instant::now() + self.options.policy.wait_after(self.failures);
+        None
+    }
+
+    /// Replaces the session and the channel. The service schedules the registry for the next turns.
+    fn adopt(&mut self, new: Established) -> Result<(), ErrorAtspi> {
+        self.service
+            .replace_bus(new.accessibility, new.direction_value)?;
+        self.receiver = new.receiver;
         Ok(())
     }
 
@@ -272,7 +261,7 @@ impl<P: FnMut() -> BusEnvironment> ServiceReconnectable<P> {
     pub fn close_unregistering(
         self,
         deadline: Duration,
-    ) -> Result<SummaryDeregistration, ErrorService> {
+    ) -> Result<SummaryDeregistration, ErrorAtspi> {
         if self.current_status == BusState::Lost {
             self.service.shut()?;
             return Ok(SummaryDeregistration {
@@ -289,7 +278,7 @@ impl<P: FnMut() -> BusEnvironment> ServiceReconnectable<P> {
 fn subscribe(
     accessibility: &mut SessionBus,
     require_record: bool,
-) -> Result<(String, Option<usize>), ErrorService> {
+) -> Result<(String, Option<usize>), ErrorAtspi> {
     let mut registry = String::new();
     for (index, &event) in crate::event_list::reader_events().iter().enumerate() {
         match register_event(accessibility, event) {
@@ -299,55 +288,6 @@ fn subscribe(
         }
     }
     Ok((registry, None))
-}
-
-/// The accessibility bus with its channel, and what the session bus said about the accessibility.
-struct Established {
-    accessibility: SessionBus,
-    direction_value: String,
-    receiver: ReceiverEvents,
-    activation: Result<Option<ResultActivation>, ErrorSession>,
-}
-
-/// opens the channel and the connection to the accessibility bus, and activates accessibility if
-/// needed. Without the session bus accessibility cannot be activated, but an accessibility bus that
-/// was already opened works anyway.
-///
-/// if `AT_SPI_BUS_ADDRESS` is set and fails, it tries again by asking the session bus for the
-/// address: after a restart the process variable kept the old address.
-fn establish_connection(
-    environment: &BusEnvironment,
-    deadline: Duration,
-    slots: usize,
-) -> Result<Established, ErrorService> {
-    let mut candidates = vec![environment.clone()];
-    if environment.accessibility.is_some() && environment.session.is_some() {
-        candidates.push(BusEnvironment {
-            accessibility: None,
-            session: environment.session.clone(),
-        });
-    }
-    let mut last_entry: Option<ErrorSession> = None;
-    for candidate in candidates {
-        let (mut emitter, receiver) = create_channel_events(slots)
-            .map_err(|error| ErrorService::Channel(error.to_string()))?;
-        match connect_bus_accessibility(&candidate, deadline, move |event_signal| {
-            emitter.publish_value(event_signal);
-        }) {
-            Ok(mut connection) => {
-                // Preserve the launch transition without an extra bus request.
-                let activation = connection.activate();
-                return Ok(Established {
-                    accessibility: connection.accessibility,
-                    direction_value: connection.direction_value,
-                    receiver,
-                    activation,
-                });
-            }
-            Err(error) => last_entry = Some(error),
-        }
-    }
-    Err(last_entry.map_or(ErrorService::Channel(String::new()), ErrorService::from))
 }
 
 #[cfg(test)]

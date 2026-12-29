@@ -1,14 +1,18 @@
 //! Bounded text-selection queries on the focused object.
 
+use application_layer::queries::{
+    AskedSelection, QueryRefusal, QuerySelectionText, SelectionDifference, SelectionQueries,
+    StateSelectionText,
+};
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use domain::{RangeText, TextFixed};
+use domain::{RangeText, ReferenceObject, TextFixed};
 use infrastructure_dbus::MessageText;
 
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
-use super::selection_document::{SelectionDocument, read_selection_document};
+use super::selection_document::read_selection_document;
 use crate::batch::ArgumentsBatch;
 use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_DOCUMENT, INTERFACE_ORG_A11Y_ATSPI_TEXT,
@@ -19,96 +23,11 @@ use crate::generated::responses::{
     read_response_org_a11y_atspi_text_get_nselections,
     read_response_org_a11y_atspi_text_get_selection, read_response_org_a11y_atspi_text_get_text,
 };
-use crate::input_event::ReferenceObject;
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
 
 mod objects;
 pub(in crate::service::batch) mod walk;
 use objects::ObjectsOfSelection;
-pub use walk::SelectionDifference;
-
-#[derive(Clone, Copy)]
-pub enum QuerySelectionText {
-    DocumentText,
-    Quantity,
-    FirstRange,
-    /// The text of a range as it is, with a mark in the place of each object.
-    Content(RangeText),
-    /// The text of a range. If it has objects, that of the whole selection, object by object.
-    Selected {
-        asked: RangeText,
-        whole: RangeText,
-    },
-    /// The text of a selection, object by object.
-    Objects(RangeText),
-}
-
-impl QuerySelectionText {
-    fn method(self) -> Result<MethodIndividual<'static>, SelectionStartError> {
-        let (member, call_arguments) = match self {
-            Self::DocumentText => {
-                return Ok(MethodIndividual {
-                    interface: INTERFACE_ORG_A11Y_ATSPI_DOCUMENT,
-                    member: METHOD_ORG_A11Y_ATSPI_DOCUMENT_GET_TEXT_SELECTIONS,
-                    call_arguments: ArgumentsBatch::NothingSelected,
-                });
-            }
-            Self::Quantity => (
-                METHOD_ORG_A11Y_ATSPI_TEXT_GET_NSELECTIONS,
-                ArgumentsBatch::NothingSelected,
-            ),
-            Self::FirstRange => (
-                METHOD_ORG_A11Y_ATSPI_TEXT_GET_SELECTION,
-                ArgumentsBatch::Integer(0),
-            ),
-            Self::Content(range_extent)
-            | Self::Objects(range_extent)
-            | Self::Selected {
-                asked: range_extent,
-                ..
-            } => {
-                let startup_state = i32::try_from(range_extent.startup_state())
-                    .map_err(|_| SelectionStartError::RangeOutsideOfAtspi)?;
-                let end_point = i32::try_from(range_extent.end_point())
-                    .map_err(|_| SelectionStartError::RangeOutsideOfAtspi)?;
-                (
-                    METHOD_ORG_A11Y_ATSPI_TEXT_GET_TEXT,
-                    ArgumentsBatch::RangeText(startup_state, end_point),
-                )
-            }
-        };
-        Ok(MethodIndividual {
-            interface: INTERFACE_ORG_A11Y_ATSPI_TEXT,
-            member,
-            call_arguments,
-        })
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum SelectionStartError {
-    #[error("el rango de texto no entra en un desplazamiento de AT-SPI")]
-    RangeOutsideOfAtspi,
-    #[error(transparent)]
-    Service(#[from] ErrorService),
-}
-
-impl SelectionStartError {
-    /// Whether the question was not sent only because too many others wait for their answer.
-    #[must_use]
-    pub const fn lacks_room(&self) -> bool {
-        matches!(self, Self::Service(error) if error.lacks_room())
-    }
-}
-
-pub enum StateSelectionText {
-    InProgress,
-    DocumentText(SelectionDocument),
-    Quantity(u32),
-    ValueRange(RangeText),
-    Content,
-    Unsuccessful,
-}
 
 pub struct RequestSelectionText {
     individual: RequestIndividual,
@@ -126,6 +45,49 @@ impl Default for RequestSelectionText {
     }
 }
 
+// Forms the call of each question.
+pub(super) fn method_of(
+    search: QuerySelectionText,
+) -> Result<MethodIndividual<'static>, QueryRefusal> {
+    let (member, call_arguments) = match search {
+        QuerySelectionText::DocumentText => {
+            return Ok(MethodIndividual {
+                interface: INTERFACE_ORG_A11Y_ATSPI_DOCUMENT,
+                member: METHOD_ORG_A11Y_ATSPI_DOCUMENT_GET_TEXT_SELECTIONS,
+                call_arguments: ArgumentsBatch::NothingSelected,
+            });
+        }
+        QuerySelectionText::Quantity => (
+            METHOD_ORG_A11Y_ATSPI_TEXT_GET_NSELECTIONS,
+            ArgumentsBatch::NothingSelected,
+        ),
+        QuerySelectionText::FirstRange => (
+            METHOD_ORG_A11Y_ATSPI_TEXT_GET_SELECTION,
+            ArgumentsBatch::Integer(0),
+        ),
+        QuerySelectionText::Content(range_extent)
+        | QuerySelectionText::Objects(range_extent)
+        | QuerySelectionText::Selected {
+            asked: range_extent,
+            ..
+        } => {
+            let startup_state = i32::try_from(range_extent.startup_state())
+                .map_err(|_| QueryRefusal::Impossible)?;
+            let end_point =
+                i32::try_from(range_extent.end_point()).map_err(|_| QueryRefusal::Impossible)?;
+            (
+                METHOD_ORG_A11Y_ATSPI_TEXT_GET_TEXT,
+                ArgumentsBatch::RangeText(startup_state, end_point),
+            )
+        }
+    };
+    Ok(MethodIndividual {
+        interface: INTERFACE_ORG_A11Y_ATSPI_TEXT,
+        member,
+        call_arguments,
+    })
+}
+
 impl RequestSelectionText {
     #[must_use]
     pub fn new() -> Self {
@@ -138,66 +100,53 @@ impl RequestSelectionText {
             is_short: false,
         }
     }
+}
 
-    /// Whether the last text is only a part of what was asked.
-    #[must_use]
-    pub const fn is_short(&self) -> bool {
+impl AskedSelection for RequestSelectionText {
+    fn is_short(&self) -> bool {
         self.is_short || self.objects.is_finished && self.objects.walk.is_partial
     }
 
-    /// What changed since the remembered selection, if the last answer read objects.
-    #[must_use]
-    pub fn difference(&self) -> Option<SelectionDifference> {
+    fn difference(&self) -> Option<SelectionDifference> {
         self.objects
             .is_finished
             .then(|| self.objects.walk.difference())
     }
 
-    /// When the reading of the objects of a selection ends, if it is going on.
-    #[must_use]
-    pub fn deadline(&self) -> Option<Instant> {
+    fn deadline(&self) -> Option<Instant> {
         self.objects.is_active().then_some(self.objects.deadline)
     }
 
-    /// Compares the next selection with the one that was just read.
-    pub fn remember(&mut self) {
+    fn remember(&mut self) {
         self.objects.walk.remember();
     }
 
-    /// Compares the next selection with this range of the focus, which has no objects.
-    pub fn compare_with(&mut self, range: Option<RangeText>) {
+    fn compare_with(&mut self, range: Option<RangeText>) {
         self.objects.walk.plain = range;
     }
 
-    /// Whether the remembered selection goes into objects.
-    #[must_use]
-    pub fn is_inside(&self) -> bool {
+    fn is_inside(&self) -> bool {
         self.objects.walk.is_inside
     }
 
-    /// Characters of the remembered selection, if all of it could be read.
-    #[must_use]
-    pub fn known_total(&self) -> Option<usize> {
+    fn known_total(&self) -> Option<usize> {
         self.objects.walk.known_total()
     }
 
-    /// Forgets the remembered selection.
-    pub fn forget(&mut self) {
+    fn forget(&mut self) {
         self.objects.walk.forget();
     }
 }
 
-impl ServiceMirror {
-    /// Starts the query without blocking.
-    ///
-    /// # Errors
-    /// The range does not fit in AT-SPI or the query could not be sent.
-    pub fn start_selection_text(
+impl SelectionQueries for ServiceMirror {
+    type Question = RequestSelectionText;
+
+    fn start_selection_text(
         &mut self,
         request: &mut RequestSelectionText,
         accessible_object: ReferenceObject<'_>,
         search_query: QuerySelectionText,
-    ) -> Result<(), SelectionStartError> {
+    ) -> Result<(), QueryRefusal> {
         self.cancel_selection_text(request);
         request.search_query = search_query;
         request.is_short = false;
@@ -212,20 +161,16 @@ impl ServiceMirror {
         self.send_individual(
             &mut request.individual,
             accessible_object,
-            search_query.method()?,
+            method_of(search_query)?,
         )?;
         Ok(())
     }
 
-    /// Collects the reply. Writes the content into a caller buffer.
-    ///
-    /// # Errors
-    /// The D-Bus loop was closed.
-    pub fn advance_selection_text<const N: usize>(
+    fn advance_selection_text<const N: usize>(
         &mut self,
         request: &mut RequestSelectionText,
         spoken_text: &mut TextFixed<N>,
-    ) -> Result<StateSelectionText, ErrorService> {
+    ) -> Result<StateSelectionText, QueryRefusal> {
         if request.objects.is_active() {
             return self.advance_objects(request, spoken_text);
         }
@@ -241,12 +186,23 @@ impl ServiceMirror {
         Ok(state)
     }
 
+    fn cancel_selection_text(&mut self, request: &mut RequestSelectionText) {
+        self.cancel_objects(&mut request.objects);
+        self.cancel_individual(&mut request.individual);
+    }
+
+    fn has_text_of_objects(&self, bus: &str, file_path: &str) -> bool {
+        self.has_text_of_objects(bus, file_path)
+    }
+}
+
+impl ServiceMirror {
     // Read the answer about the object that was asked.
     fn collect_selection<const N: usize>(
         &mut self,
         request: &mut RequestSelectionText,
         spoken_text: &mut TextFixed<N>,
-    ) -> Result<StateSelectionText, ErrorService> {
+    ) -> Result<StateSelectionText, QueryRefusal> {
         let search_query = request.search_query;
         let bus = request.bus.as_str();
         let is_short = &mut request.is_short;
@@ -264,12 +220,6 @@ impl ServiceMirror {
                 StateSelectionText::Unsuccessful
             }
         })
-    }
-
-    /// Discards the reply of a previous focus or selection.
-    pub fn cancel_selection_text(&mut self, request: &mut RequestSelectionText) {
-        self.cancel_objects(&mut request.objects);
-        self.cancel_individual(&mut request.individual);
     }
 }
 

@@ -1,9 +1,10 @@
 use std::time::Instant;
 
-use crate::input_event::ReferenceObject;
 use crate::service::ServiceMirror;
+use domain::ReferenceObject;
 
-use super::{RequestReview, StateReview, Step, TIMEOUT};
+use super::{RequestReview, Step, TIMEOUT};
+use application_layer::queries::StateReview;
 
 impl RequestReview {
     #[must_use]

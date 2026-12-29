@@ -1,6 +1,7 @@
 //! The line of one focus batch, also of the one that failed.
 
-use infrastructure_atspi::service::{AtspiServiceConfig, ResultBatch, ServiceMirror};
+use application_layer::queries::ResultBatch;
+use infrastructure_atspi::service::{AtspiServiceConfig, ServiceMirror};
 
 use super::linux::micros;
 use super::samples::{BatchFigures, is_sample};

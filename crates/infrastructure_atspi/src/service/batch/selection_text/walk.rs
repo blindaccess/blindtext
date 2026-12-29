@@ -3,31 +3,20 @@
 //! The text of an object has a mark in the place of each object inside it, and each of them knows
 //! which part of its own text is selected. Nothing here talks to the application.
 
+use application_layer::queries::{IndexLink, SelectionDifference};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use accessible_mirror::Question;
 use domain::{RangeText, SelectedParts, TextFixed};
 
 use super::super::{CAPACITY_REFERENCE, OBJECT_REPLACEMENT};
-use crate::batch::IndexLink;
-use crate::mirror::Question;
 
 /// What stands for an object whose text cannot be read.
 const UNREADABLE: &str = "\u{fffc}";
 const MAXIMUM_LEVELS: usize = 8;
 /// Characters of one object that are asked at once.
 const PIECE: usize = 1024;
-
-/// How a selection that goes into objects differs from the one that was remembered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SelectionDifference {
-    Characters {
-        added: usize,
-        withdrawn: usize,
-    },
-    /// It has more than what can be followed.
-    TooLong,
-}
 
 /// The selected part of an object that stands in the place of a mark.
 pub(super) struct Selected<'a> {

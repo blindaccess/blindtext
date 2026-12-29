@@ -9,14 +9,14 @@
 use std::cmp::Reverse;
 use std::time::Instant;
 
+use application_layer::queries::EVENTS_PER_BATCH;
+use domain::{AccessibleEvent, ReferenceObject};
 use infrastructure_dbus::MessageText;
 
 use crate::event_channel::{EventRaw, InputChannel, LossEvents, ReceiverEvents};
 use crate::event_discard::{KeyEvent, Pending, Priority, discard_cancelled, precedence};
-use crate::input_event::{AtspiEvent, ReferenceObject, decode_event};
-
-/// Events at most in one batch. What does not fit stays in the channel for the next one.
-pub const SLOTS_BATCH: usize = 64;
+use crate::input_event::{AtspiEvent, decode_event};
+use crate::translated_event::translate;
 
 /// Empty key for the slots not yet in use.
 const KEY_EMPTIES: KeyEvent<'static> = KeyEvent {
@@ -60,15 +60,6 @@ pub struct BatchEvents {
     rescued_focus: Option<usize>,
 }
 
-/// Report whether a batch lost events that the given application may have sent.
-#[must_use]
-pub fn lost_events_of(batch: &BatchEvents, bus: &str) -> bool {
-    batch.events.iter().any(|entry| match entry {
-        InputChannel::Loss(loss) => loss.emitter().is_none_or(|emitter| emitter == bus),
-        InputChannel::EventValue(_) => false,
-    })
-}
-
 impl Default for BatchEvents {
     fn default() -> Self {
         Self::new()
@@ -76,17 +67,25 @@ impl Default for BatchEvents {
 }
 
 impl BatchEvents {
+    // Report whether the batch lost events that the given application may have sent.
+    pub(crate) fn lost_events_of(&self, bus: &str) -> bool {
+        self.events.iter().any(|entry| match entry {
+            InputChannel::Loss(loss) => loss.emitter().is_none_or(|emitter| emitter == bus),
+            InputChannel::EventValue(_) => false,
+        })
+    }
+
     /// Reserves the slots at once.
     #[must_use]
     pub fn new() -> Self {
         Self {
-            events: Vec::with_capacity(SLOTS_BATCH),
-            order: Vec::with_capacity(SLOTS_BATCH),
+            events: Vec::with_capacity(EVENTS_PER_BATCH),
+            order: Vec::with_capacity(EVENTS_PER_BATCH),
             rescued_focus: None,
         }
     }
 
-    /// Empties the batch and fills it with what is in the channel, up to `SLOTS_BATCH`. Returns
+    /// Empties the batch and fills it with what is in the channel, up to `EVENTS_PER_BATCH`. Returns
     /// how many it took.
     pub fn populate(&mut self, receiver: &mut ReceiverEvents) -> usize {
         self.fill_with_rescue(receiver, None)
@@ -101,7 +100,7 @@ impl BatchEvents {
         if let Some(input_event) = rescued {
             self.events.push(InputChannel::EventValue(input_event));
         }
-        while self.events.len() < SLOTS_BATCH {
+        while self.events.len() < EVENTS_PER_BATCH {
             let Some(input_event) = receiver.following() else {
                 break;
             };
@@ -113,11 +112,11 @@ impl BatchEvents {
     /// Adds an event by hand; if the batch is full, it returns it.
     ///
     /// # Errors
-    /// The batch already has `SLOTS_BATCH` events.
+    /// The batch already has `EVENTS_PER_BATCH` events.
     // The error returns the whole slot on purpose: this way no memory is allocated on failure
     #[allow(clippy::result_large_err)]
     pub fn add_to_end(&mut self, input_event: EventRaw) -> Result<(), EventRaw> {
-        if self.events.len() >= SLOTS_BATCH {
+        if self.events.len() >= EVENTS_PER_BATCH {
             return Err(input_event);
         }
         self.events.push(InputChannel::EventValue(input_event));
@@ -146,8 +145,8 @@ impl BatchEvents {
         let mut pending_items = [Pending {
             keycode: KEY_EMPTIES,
             current_state: false,
-        }; SLOTS_BATCH];
-        let mut positions = [0_usize; SLOTS_BATCH];
+        }; EVENTS_PER_BATCH];
+        let mut positions = [0_usize; EVENTS_PER_BATCH];
         let mut how_many = 0_usize;
         for (item_position, input_entry) in self.events.iter().enumerate() {
             let Some(input_event) = apply_input(input_entry, &mut apply, &mut summary) else {
@@ -161,7 +160,7 @@ impl BatchEvents {
                 self.rescued_focus = None;
             }
             let keycode = KeyEvent::from(&input_event);
-            // The batch never has more than `SLOTS_BATCH` events, so there is always room.
+            // The batch never has more than `EVENTS_PER_BATCH` events, so there is always room.
             let (Some(preceding), Some(place)) = (
                 pending_items.get_mut(..how_many),
                 positions.get_mut(how_many),
@@ -201,7 +200,7 @@ impl BatchEvents {
 
     /// Last focus diverted to the reserve that still needs the provider's confirmation.
     #[must_use]
-    pub fn rescued_focus(&self) -> Option<(ReferenceObject<'_>, Instant)> {
+    pub(crate) fn rescued_focus(&self) -> Option<(ReferenceObject<'_>, Instant)> {
         let raw_bytes = self.events.get(self.rescued_focus?)?.input_event()?;
         let correspondence = raw_bytes.correspondence().ok()?;
         let input_event = decode_event(&correspondence).ok()?;
@@ -210,7 +209,7 @@ impl BatchEvents {
 
     /// Whether the batch replaced the recovered focus or removed that object from focus.
     #[must_use]
-    pub fn handoff_focus_after(
+    pub(crate) fn handoff_focus_after(
         &self,
         accessible_object: ReferenceObject<'_>,
         hour: Instant,
@@ -230,7 +229,8 @@ impl BatchEvents {
     }
 
     /// The events to present from the last call to [`Self::sort_items`], in their order.
-    pub fn displayable(&self) -> impl Iterator<Item = (AtspiEvent<'_>, Priority)> {
+    #[cfg(test)]
+    pub(crate) fn displayable(&self) -> impl Iterator<Item = (AtspiEvent<'_>, Priority)> {
         self.order
             .iter()
             .filter_map(|&(precedence, item_position)| {
@@ -244,8 +244,8 @@ impl BatchEvents {
     /// The time when the bus loop received the last event of a full batch. When that is delayed,
     /// the time of what is being handled is that one, not the clock's.
     #[must_use]
-    pub fn backlog_clock(&self) -> Option<Instant> {
-        if self.events.len() < SLOTS_BATCH {
+    pub(crate) fn backlog_clock(&self) -> Option<Instant> {
+        if self.events.len() < EVENTS_PER_BATCH {
             return None;
         }
         self.events
@@ -255,8 +255,14 @@ impl BatchEvents {
             .map(EventRaw::delivered_value)
     }
 
+    /// What the events of the batch tell, in the order in which it matters, and when each one came.
+    pub(crate) fn told(&self) -> impl Iterator<Item = (AccessibleEvent<'_>, Instant)> {
+        self.displayable_with_time()
+            .map(|(event, _, received)| (translate(&event), received))
+    }
+
     /// The events to present with the time the bus loop received them, in order.
-    pub fn displayable_with_time(
+    pub(crate) fn displayable_with_time(
         &self,
     ) -> impl Iterator<Item = (AtspiEvent<'_>, Priority, Instant)> {
         self.order
@@ -471,7 +477,7 @@ mod test_suite {
     #[test]
     fn full_batch_returns_event() {
         let mut verification_batch = BatchEvents::new();
-        for _ in 0..SLOTS_BATCH {
+        for _ in 0..EVENTS_PER_BATCH {
             verification_batch
                 .add_to_end(spoken_text(OBJECT))
                 .ok()
@@ -480,7 +486,7 @@ mod test_suite {
         assert!(verification_batch.add_to_end(spoken_text(OBJECT)).is_err());
         assert_eq!(
             verification_batch.sort_items(|_| true).displayable,
-            SLOTS_BATCH
+            EVENTS_PER_BATCH
         );
     }
 

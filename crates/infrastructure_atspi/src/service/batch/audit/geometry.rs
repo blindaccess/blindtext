@@ -1,17 +1,17 @@
 use super::super::extents::{component_extents_method, read_extents};
 use super::{
-    EndIndividual, MethodIndividual, RequestReview, ReviewScope, StateReview, Step,
+    EndIndividual, MethodIndividual, RequestReview, ReviewScope, Step,
     protocol::{Container, box_validated, sequence_length},
     skips_bounded_ranges,
 };
 use crate::batch::{ArgumentsBatch, INTERFACE_PROPERTIES, METHOD_PROPERTIES_GET};
 use crate::generated::constants::{
-    INTERFACE_ORG_A11Y_ATSPI_COMPONENT, INTERFACE_ORG_A11Y_ATSPI_TEXT,
-    PROPERTY_ORG_A11Y_ATSPI_TEXT_CHARACTER_COUNT,
+    INTERFACE_ORG_A11Y_ATSPI_TEXT, PROPERTY_ORG_A11Y_ATSPI_TEXT_CHARACTER_COUNT,
 };
-use crate::input_event::ReferenceObject;
-use crate::mirror::{Extents, ExtentsRevision, table::option_flags};
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
+use accessible_mirror::{Extents, ExtentsRevision, interfaces::Interface, option_flags};
+use application_layer::queries::{QueryRefusal, StateReview};
+use domain::ReferenceObject;
 
 impl RequestReview {
     // Reads the complete lines and uses the geometry only to group them.
@@ -30,7 +30,7 @@ impl ServiceMirror {
     pub(super) fn start_review_bounds(
         &mut self,
         request: &mut RequestReview,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         let reference = ReferenceObject {
             sender: &request.accessible_object.sender,
             file_path: &request.accessible_object.file_path,
@@ -42,7 +42,7 @@ impl ServiceMirror {
                 .and_then(|id| self.mirror.accessible_object(id))
                 .is_some_and(|view| {
                     !view.obsolete(option_flags::OBSOLETE_INTERFACES)
-                        && !view.interfaces.has(INTERFACE_ORG_A11Y_ATSPI_COMPONENT)
+                        && !view.interfaces.has(Interface::Component)
                 })
         {
             request.read_without_geometry();
@@ -74,7 +74,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestReview,
         source: Option<ExtentsRevision>,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         match self.advance_individual(&mut request.search_query, read_extents)? {
             EndIndividual::InProgress => {}
             EndIndividual::Response(Some(extents))
@@ -100,7 +100,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestReview,
         view: Container,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         let method = MethodIndividual {
             interface: INTERFACE_PROPERTIES,
             member: METHOD_PROPERTIES_GET,

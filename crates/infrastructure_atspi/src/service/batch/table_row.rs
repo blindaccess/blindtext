@@ -1,6 +1,10 @@
 //! Names of all the cells of a row, requested one after another.
 
-use domain::{Role, TextFixed, is_cell_coordinate};
+use accessible_mirror::Question;
+use application_layer::queries::{
+    AskedTableRow, ChildQueries, Search, TableRowQueries, TextQueries,
+};
+use domain::{ReferenceObject, Role, TextFixed, hides_cell_content};
 
 use crate::batch::{ArgumentsBatch, INTERFACE_PROPERTIES, METHOD_PROPERTIES_GET, Query};
 use crate::generated::constants::{
@@ -8,14 +12,12 @@ use crate::generated::constants::{
     PROPERTY_ORG_A11Y_ATSPI_TABLE_NCOLUMNS,
 };
 use crate::generated::properties::read_property_org_a11y_atspi_table_ncolumns;
-use crate::input_event::ReferenceObject;
-use crate::mirror::Question;
 use crate::service::ServiceMirror;
 
 use super::CAPACITY_REFERENCE;
 use super::hyperlink::read_path;
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, role_of};
-use super::object_child::{ObjectChildReply, RequestObjectChild};
+use super::object_child::RequestObjectChild;
 use super::related_name::copy_name;
 use super::spoken_text::RequestText;
 
@@ -109,23 +111,26 @@ impl RequestTableRow {
             stage: Stage::End,
         }
     }
+}
 
-    /// Named cells of the row, separated by commas.
-    #[must_use]
-    pub fn text(&self) -> &str {
+impl AskedTableRow for RequestTableRow {
+    fn text(&self) -> &str {
         self.text.as_str()
     }
 
-    /// Whether the row has more than what its text says.
-    #[must_use]
-    pub const fn is_cut(&self) -> bool {
+    fn is_cut(&self) -> bool {
         self.more_columns || self.cut_cell || self.text.trimmed()
+    }
+
+    fn answers(&self) -> u32 {
+        self.answers()
     }
 }
 
-impl ServiceMirror {
-    /// Requests the number of columns before walking the row.
-    pub fn start_table_row(
+impl TableRowQueries for ServiceMirror {
+    type Question = RequestTableRow;
+
+    fn start_table_row(
         &mut self,
         request: &mut RequestTableRow,
         table: ReferenceObject<'_>,
@@ -161,8 +166,7 @@ impl ServiceMirror {
         };
     }
 
-    /// Returns whether the row has finished being read.
-    pub fn advance_table_row(&mut self, request: &mut RequestTableRow) -> bool {
+    fn advance_table_row(&mut self, request: &mut RequestTableRow) -> bool {
         let before = request.place();
         request.stage = match request.stage {
             Stage::Columns => self.advance_row_columns(request),
@@ -183,14 +187,22 @@ impl ServiceMirror {
         is_finished
     }
 
-    /// Leaves in the text of a row that was read only the cells that are still public.
-    pub fn join_public_cells(&self, request: &mut RequestTableRow) {
+    fn join_public_cells(&self, request: &mut RequestTableRow) {
         let bus = request.bus;
         request.join_cells(|question, path| {
             self.mirror.took_private_role(question, bus.as_str(), path)
         });
     }
 
+    fn cancel_table_row(&mut self, request: &mut RequestTableRow) {
+        self.cancel_individual(&mut request.request);
+        self.cancel_object_child(&mut request.child);
+        self.cancel_text(&mut request.content);
+        request.stage = Stage::End;
+    }
+}
+
+impl ServiceMirror {
     // Bounds the row and requests the first cell.
     fn advance_row_columns(&mut self, request: &mut RequestTableRow) -> Stage {
         let reply = self.advance_individual(&mut request.request, |message| {
@@ -317,7 +329,7 @@ impl ServiceMirror {
             file_path: request.cell_path.as_str(),
         };
         // Writer keeps the contents of a cell in its first paragraph.
-        if name.is_empty() || is_cell_coordinate(name) {
+        if hides_cell_content(name) {
             request.part = 0;
             if self.start_object_child(&mut request.child, cell, 0).is_ok() {
                 return Stage::Child;
@@ -333,9 +345,9 @@ impl ServiceMirror {
         let mut path = TextFixed::<CAPACITY_REFERENCE>::new();
         let bus = request.bus;
         match self.advance_object_child(&mut request.child, bus.as_str(), &mut path) {
-            Ok(ObjectChildReply::Pending) => return Stage::Child,
-            Ok(ObjectChildReply::Nothing) => {}
-            Ok(ObjectChildReply::Found) => {
+            Ok(Search::Pending) => return Stage::Child,
+            Ok(Search::Nothing) => {}
+            Ok(Search::Found) => {
                 let paragraph = ReferenceObject {
                     sender: bus.as_str(),
                     file_path: path.as_str(),
@@ -349,7 +361,7 @@ impl ServiceMirror {
                 }
                 request.is_missing = true;
             }
-            Ok(ObjectChildReply::Unavailable) | Err(_) => request.is_missing = true,
+            Ok(Search::Unavailable) | Err(_) => request.is_missing = true,
         }
         request.add_cell();
         self.next_row_cell(request)
@@ -359,14 +371,6 @@ impl ServiceMirror {
     fn next_row_cell(&mut self, request: &mut RequestTableRow) -> Stage {
         request.column += 1;
         self.request_row_cell(request)
-    }
-
-    /// Withdraws the row read that another shortcut made stale.
-    pub fn cancel_table_row(&mut self, request: &mut RequestTableRow) {
-        self.cancel_individual(&mut request.request);
-        self.cancel_object_child(&mut request.child);
-        self.cancel_text(&mut request.content);
-        request.stage = Stage::End;
     }
 }
 

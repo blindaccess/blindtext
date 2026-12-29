@@ -109,6 +109,19 @@ pub fn connect_bus_accessibility<F>(
 where
     F: FnMut(&MessageText<'_>) + Send + 'static,
 {
+    connect_for_consumer(environment, deadline, signals, std::thread::current())
+}
+
+/// Opens the accessibility bus for another thread, the one that its results and signals wake.
+pub(crate) fn connect_for_consumer<F>(
+    environment: &BusEnvironment,
+    deadline: Duration,
+    signals: F,
+    consumer: std::thread::Thread,
+) -> Result<AccessibilityConnection, ErrorSession>
+where
+    F: FnMut(&MessageText<'_>) + Send + 'static,
+{
     let opened = environment
         .session
         .as_deref()
@@ -131,7 +144,7 @@ where
             let origin_state = SourceDirection::BusSession;
             (direction_value, origin_state, Some(session), None)
         };
-    let accessibility = SessionBus::open_resource(&direction_value, deadline, signals)?;
+    let accessibility = SessionBus::open_bus_for(&direction_value, deadline, signals, consumer)?;
     Ok(AccessibilityConnection {
         accessibility,
         session,

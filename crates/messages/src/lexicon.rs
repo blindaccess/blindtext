@@ -4,9 +4,9 @@
 //! this module.
 
 use crate::language::SessionLanguage;
-use domain::{KeyClipCharacter, PunctuationLevel};
 use std::fmt::{self, Write};
 
+use domain::{KeyClipCharacter, PunctuationLevel};
 /// Expands a Spanish abbreviation included in the catalog.
 #[must_use]
 pub fn text_abbreviation(abbreviation: &str) -> Option<&'static str> {
@@ -377,9 +377,9 @@ mod test_suite {
 
     use super::{name_symbol, text_abbreviation, write_mail, write_path, write_url};
     use crate::{language::SessionLanguage, write_character, write_character_in};
-    use domain::PunctuationLevel;
     use std::fmt::{self, Write};
 
+    use domain::PunctuationLevel;
     #[test]
     fn expands_documented_abbreviations_and_leaves_unknowns_unchanged() {
         for (abbreviation, spoken_text) in [

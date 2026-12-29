@@ -734,6 +734,17 @@ mod test_suite {
             assert!(name.len() > 150 && name.chars().all(|other| other == letter));
             assert!(said.len() <= CAPACITY_PHRASE_FOCUS);
         }
+        // the number crosses the limit of both languages, and is left out whole
+        let start = "abcd ".repeat(35);
+        let long = format!("{start}1234567890123456 cancelar ahora");
+        for (language, end) in [
+            (SessionLanguage::Spanish, ", hay más texto, botón"),
+            (SessionLanguage::English, ", there is more text, button"),
+        ] {
+            let mut said = String::new();
+            write_focus(&mut said, Some(&long), role, language).unwrap();
+            assert_eq!(said, format!("{}{end}", start.trim_end()));
+        }
     }
 
     #[test]

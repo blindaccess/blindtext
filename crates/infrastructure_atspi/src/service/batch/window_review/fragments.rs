@@ -1,16 +1,16 @@
 //! Keeps the offsets while joining the text and its embedded objects.
 
+use accessible_mirror::navigation_target::HEIGHT_MAXIMUM;
 use domain::{ObjectId, ReviewFragment, ReviewPoint, RunMeasure};
 
 use super::super::OBJECT_REPLACEMENT;
 use super::embedded::EmbeddedTarget;
 use super::{RequestWindowReview, WindowReviewSource, source_fragments};
-use crate::navigation_target::HEIGHT_MAXIMUM;
 
 impl RequestWindowReview {
     // Expands web lines and avoids presenting an embedded object twice.
     #[must_use]
-    pub fn document_fragments(&self) -> Vec<ReviewFragment<'_>> {
+    pub(in crate::service) fn document_fragments(&self) -> Vec<ReviewFragment<'_>> {
         let targets = self.links.as_ref().map_or(&[][..], |links| &links.targets);
         let mut fragments = DocumentFragments {
             sources: &self.sources,

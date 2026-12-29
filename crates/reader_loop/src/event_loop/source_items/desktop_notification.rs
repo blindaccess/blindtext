@@ -1,0 +1,307 @@
+//! Listens to notices that appear and queues them behind the current voice.
+
+use crate::LoopError;
+use std::fmt::Write as _;
+
+use crate::applications::RequestNotification;
+use crate::applications::Service;
+use accessible_mirror::option_flags;
+use application_layer::{
+    desktop_notices::{NotificationHistory, WaitingNotices},
+    queries::{
+        AccessibleNotice, Applications, AskedNotice, EventBatch, LabelApplication, NoticeQueries,
+    },
+    waiting_speech::Scope,
+};
+use domain::{
+    AccessibleEvent, ClassAnnouncement, Happening, ObjectAddress, ReferenceObject, Role, State,
+    TextFixed, WindowChange, is_gnome_shell, say_if_cut,
+};
+use messages::language::SessionLanguage;
+use messages::screen_reader::sentence_cut;
+use messages::speak_focus::CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS;
+
+use super::super::{ReaderLoop, overview::name_application};
+
+mod history;
+
+const MAXIMUM_REQUESTS: usize = 4;
+
+#[derive(Default)]
+pub(in super::super) struct Notifications {
+    slots: [NotificationSlot; MAXIMUM_REQUESTS],
+    waiting: WaitingNotices<AccessibleNotice>,
+    history: NotificationHistory,
+}
+
+struct NotificationSlot {
+    request: RequestNotification,
+    text: TextFixed<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>,
+    notice: AccessibleNotice,
+    turn: u64,
+}
+
+impl NotificationSlot {
+    // Tell whether the notice is of the desktop, and not of the application in front.
+    const fn is_global(&self) -> bool {
+        matches!(
+            self.notice,
+            AccessibleNotice::DesktopNotification | AccessibleNotice::LegacyNotification
+        )
+    }
+
+    // Say what is missing: that there is a notice, if none of its words came, or that it has more of them.
+    fn tell_missing_words(&mut self, language: SessionLanguage, is_cut: bool) {
+        if self.text.is_empty() {
+            if is_cut && self.is_global() {
+                let _ = self.text.write_str(messages::notification_unread(language));
+            }
+            return;
+        }
+        if is_cut {
+            self.text.note_missing();
+        }
+        say_if_cut(&mut self.text, sentence_cut(language));
+    }
+}
+
+impl Default for NotificationSlot {
+    // Reserves the buffers before receiving events.
+    fn default() -> Self {
+        Self {
+            request: RequestNotification::default(),
+            text: TextFixed::new(),
+            notice: AccessibleNotice::default(),
+            turn: 0,
+        }
+    }
+}
+
+impl ReaderLoop {
+    /// Read new desktop notifications and notices in the focused app.
+    pub(super) fn start_notifications(&mut self) {
+        let notifications = &mut self.announcement.notifications;
+        let service = self.live.service();
+        for (event, _) in self.verification_batch.told() {
+            let Some(notice) = notice_kind(&event, service, self.bus.as_str()) else {
+                continue;
+            };
+            let source = event.source;
+            let is_sure = has_known_role(service, source);
+            let is_known = notifications
+                .slots
+                .iter()
+                .any(|slot| slot.request.matches(source))
+                || notifications.waiting.has(source);
+            if is_known {
+                continue;
+            }
+            if let Some(source) = ObjectAddress::from_reference(source) {
+                let is_kept = notifications.waiting.keep(source, notice, is_sure);
+                self.counters.rejections_queue += u32::from(!is_kept);
+            }
+        }
+        self.request_waiting_notices();
+    }
+
+    // Ask the text of the notices that wait, while there is a place for another request. A desktop
+    // that opens something shows many objects at once, and what the user does goes before them.
+    fn request_waiting_notices(&mut self) {
+        let Notifications { slots, waiting, .. } = &mut self.announcement.notifications;
+        for slot in slots.iter_mut().filter(|slot| !slot.request.active_state()) {
+            let service = self.live.service();
+            let Some(next) = waiting.take(|bus| service.has_room_for_notices(bus)) else {
+                return;
+            };
+            let (source, notice) = (next.source, next.kind);
+            slot.text.clear();
+            slot.notice = notice;
+            slot.turn = next.turn;
+            let _ = self.live.service().start_notification(
+                &mut slot.request,
+                source.as_reference(),
+                notice,
+            );
+        }
+    }
+
+    /// Queues notifications whose text has already arrived.
+    pub(super) fn advance_notifications(&mut self) -> Result<(), LoopError> {
+        for index in 0..MAXIMUM_REQUESTS {
+            let slot = &mut self.announcement.notifications.slots[index];
+            if !slot.request.active_state() {
+                continue;
+            }
+            let service = self.live.service();
+            match service.advance_notification(&mut slot.request, &mut slot.text) {
+                Ok(false) => continue,
+                Err(_) => service.cancel_notification(&mut slot.request),
+                Ok(true) => {}
+            }
+            let turn = slot.turn;
+            let is_cut = slot.request.is_cut();
+            slot.tell_missing_words(self.language, is_cut);
+            let text = slot.text;
+            let is_global = slot.is_global();
+            // What an application shows is not for the one where the user is now.
+            if text.is_empty() || !is_global && !slot.request.is_from(self.bus.as_str()) {
+                continue;
+            }
+            self.tell_notice(is_global.then_some(turn), &text)?;
+        }
+        self.request_waiting_notices();
+        Ok(())
+    }
+
+    // Say a notice of the desktop anywhere. The bar of an application is not said in another one, not
+    // even if it had to wait.
+    fn tell_notice(
+        &mut self,
+        global_turn: Option<u64>,
+        text: &TextFixed<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>,
+    ) -> Result<(), LoopError> {
+        let (scope, class) = if let Some(turn) = global_turn {
+            let history = &mut self.announcement.notifications.history;
+            history.remember(text, turn);
+            (Scope::Anywhere, ClassAnnouncement::Notification)
+        } else {
+            let scope = Scope::of_application(self.bus.as_str());
+            (scope, ClassAnnouncement::AnnouncementPolite)
+        };
+        self.speak_in(scope, text.as_str(), class)?;
+        Ok(())
+    }
+
+    /// Discards requests from the previous connection.
+    pub(super) fn discard_notifications(&mut self) {
+        self.announcement.notifications.waiting.clear();
+        let service = self.live.service();
+        for slot in &mut self.announcement.notifications.slots {
+            service.cancel_notification(&mut slot.request);
+        }
+    }
+}
+
+/// Choose a notice from the desktop or the focused GTK application.
+fn notice_kind(
+    event: &AccessibleEvent<'_>,
+    service: &Service,
+    focused_bus: &str,
+) -> Option<AccessibleNotice> {
+    let source = event.source;
+    let mirror = service.mirror();
+    if matches!(event.what, Happening::Window(WindowChange::Created, _)) {
+        return (name_application(mirror, source.sender) == Some("notification-daemon"))
+            .then_some(AccessibleNotice::LegacyNotification);
+    }
+    if !event.turns(State::VisibleInScreen, true) {
+        return None;
+    }
+    notice_of_object(source, service, focused_bus)
+}
+
+// Choose a notice by what the mirror knows of the object that appeared.
+fn notice_of_object(
+    source: ReferenceObject<'_>,
+    service: &Service,
+    focused_bus: &str,
+) -> Option<AccessibleNotice> {
+    let mirror = service.mirror();
+    let shell = is_gnome_shell(name_application(mirror, source.sender))
+        .then_some(AccessibleNotice::DesktopNotification);
+    let object = mirror
+        .id_of(source.sender, source.file_path)
+        .and_then(|id| mirror.accessible_object(id));
+    match object {
+        Some(view) if view.defunct() => None,
+        // the role from before says nothing, and this one is asked
+        Some(view) if shell.is_some() && view.obsolete(option_flags::OBSOLETE_ROLE) => shell,
+        Some(view) if !has_notice_parent(service, view) => None,
+        Some(view) if view.role != Role::Unknown => {
+            notice_of_role(view.role, service, source.sender, focused_bus)
+        }
+        _ => shell,
+    }
+}
+
+// Tell whether the mirror knows what an object is now.
+fn has_known_role(service: &Service, source: ReferenceObject<'_>) -> bool {
+    let mirror = service.mirror();
+    mirror
+        .id_of(source.sender, source.file_path)
+        .and_then(|id| mirror.accessible_object(id))
+        .is_some_and(|view| !view.obsolete(option_flags::OBSOLETE_ROLE) && !view.role.is_private())
+}
+
+/// Leave top-level alerts and panels to the normal focus path.
+fn has_notice_parent(service: &Service, view: accessible_mirror::ViewObject<'_>) -> bool {
+    !matches!(view.role, Role::Alert | Role::Panel)
+        || view
+            .parent_node
+            .and_then(|parent| service.mirror().accessible_object(parent))
+            .is_some_and(|parent| parent.role != Role::ApplicationInstance)
+}
+
+/// Select the supported notice role from the desktop or focused GTK provider.
+fn notice_of_role(
+    role: Role,
+    service: &Service,
+    sender: &str,
+    focused_bus: &str,
+) -> Option<AccessibleNotice> {
+    let notice = match role {
+        Role::Notification => return Some(AccessibleNotice::DesktopNotification),
+        Role::BarOfInformation => AccessibleNotice::InformationBar,
+        Role::Alert => AccessibleNotice::Alert,
+        Role::Panel => AccessibleNotice::Popup,
+        _ => return None,
+    };
+    (sender == focused_bus
+        && service
+            .label_of(sender)
+            .as_ref()
+            .is_some_and(LabelApplication::is_gtk))
+    .then_some(notice)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Both kinds of notice of the desktop are told although their words did not come.
+    #[test]
+    fn a_notice_without_words_is_told_if_it_is_of_the_desktop() {
+        for (notice, is_told) in [
+            (AccessibleNotice::DesktopNotification, true),
+            (AccessibleNotice::LegacyNotification, true),
+            (AccessibleNotice::Popup, false),
+        ] {
+            for is_cut in [true, false] {
+                let mut slot = NotificationSlot {
+                    notice,
+                    ..NotificationSlot::default()
+                };
+                slot.tell_missing_words(SessionLanguage::Spanish, is_cut);
+                assert_eq!(!slot.text.is_empty(), is_told && is_cut, "{notice:?}");
+            }
+        }
+    }
+
+    // A notice that does not fit says that there is more, and never the first digits of a number.
+    #[test]
+    fn a_long_notice_tells_that_it_was_cut() {
+        for (length, is_cut) in [(20, false), (20, true), (1020, true)] {
+            let mut slot = NotificationSlot::default();
+            let words = "saldo ".repeat(length / 6);
+            write!(slot.text, "{words}123456").unwrap();
+            let whole = slot.text;
+            slot.tell_missing_words(SessionLanguage::Spanish, is_cut);
+            assert_eq!(slot.text == whole, !is_cut);
+            let said = slot.text.as_str();
+            assert_eq!(said.ends_with(". Hay más texto."), is_cut);
+            let fits = length < 1000;
+            assert!(!fits || said.contains("123456"), "{said}");
+            assert!(fits || said.ends_with("saldo. Hay más texto."), "{said}");
+        }
+    }
+}

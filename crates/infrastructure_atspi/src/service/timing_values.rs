@@ -6,7 +6,7 @@ use super::ServiceMirror;
 
 /// Operation that handles a signal in the service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HandlerService {
+pub enum HandledSignal {
     Addition,
     Removal,
     Record,
@@ -18,7 +18,7 @@ pub enum HandlerService {
     Recovery,
 }
 
-impl HandlerService {
+impl HandledSignal {
     const ALL_MASCULINE: [Self; 9] = [
         Self::Addition,
         Self::Removal,
@@ -48,10 +48,10 @@ pub struct TimeHandler {
 
 /// Signal application counters, without dynamic memory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TimesHandlers([TimeHandler; HandlerService::ALL_MASCULINE.len()]);
+pub struct TimesHandlers([TimeHandler; HandledSignal::ALL_MASCULINE.len()]);
 
 impl TimesHandlers {
-    pub(super) fn register_entry(&mut self, handler: HandlerService, duration: Duration) {
+    pub(super) fn register_entry(&mut self, handler: HandledSignal, duration: Duration) {
         let Some(time_elapsed) = self.0.get_mut(handler as usize) else {
             return;
         };
@@ -64,15 +64,15 @@ impl TimesHandlers {
 
     /// Each handler with its own independent counter, including those that have not yet handled
     /// signals.
-    pub fn iter(&self) -> impl Iterator<Item = (HandlerService, TimeHandler)> + '_ {
-        HandlerService::ALL_MASCULINE.into_iter().zip(self.0)
+    pub fn iter(&self) -> impl Iterator<Item = (HandledSignal, TimeHandler)> + '_ {
+        HandledSignal::ALL_MASCULINE.into_iter().zip(self.0)
     }
 }
 
 impl ServiceMirror {
     pub(super) fn measure_maintenance(
         &mut self,
-        handler: HandlerService,
+        handler: HandledSignal,
         move_ahead: impl FnOnce(&mut Self),
     ) {
         let startup_state = Instant::now();
@@ -85,12 +85,12 @@ impl ServiceMirror {
 
 #[cfg(test)]
 mod test_suite {
-    use super::{Duration, HandlerService, TimeHandler, TimesHandlers};
+    use super::{Duration, HandledSignal, TimeHandler, TimesHandlers};
 
     #[test]
     fn overflow_is_counted_by_its_originating_handler() {
         let mut timing_values = TimesHandlers::default();
-        let cache = HandlerService::CacheList;
+        let cache = HandledSignal::CacheList;
         let surpassed = cache.limit() + Duration::from_nanos(1);
         timing_values.register_entry(cache, cache.limit());
         timing_values.register_entry(cache, surpassed);

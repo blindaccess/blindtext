@@ -158,17 +158,38 @@ verify_normalization() {
   return "$source_code"
 }
 
+# Speed against the reader of the previous version, whose program is in BLINDTEXT_PREVIOUS_READER. Both have
+# the profile of a version. A loss is repeated once with other seeds, and a real one fails both times.
+verify_against_previous() {
+  local binary source_code
+  if [ -z "${BLINDTEXT_PREVIOUS_READER:-}" ]; then
+    echo "aviso: falta BLINDTEXT_PREVIOUS_READER, el programa de la versión anterior"
+    return 2
+  fi
+  binary=$(build_program blindtext --release --locked -p startup_layer --bin blindtext) || return 1
+  python3 -B scripts/compare-with-previous.py "$BLINDTEXT_PREVIOUS_READER" "$binary"
+  source_code=$?
+  if [ "$source_code" -eq 1 ]; then
+    echo "el lector salió más lento que el anterior; se repite una vez con otras semillas"
+    python3 -B scripts/compare-with-previous.py "$BLINDTEXT_PREVIOUS_READER" "$binary" --first-seed 21
+    source_code=$?
+  fi
+  return "$source_code"
+}
+
+# Every measurement runs, and the worst answer is the one of the step.
 verify_latency() {
-  local synthetic normalization
-  verify_latency_synthetic
-  synthetic=$?
-  verify_normalization
-  normalization=$?
-  case "$synthetic:$normalization" in
-    0:0) return 0 ;;
-    0:2 | 2:0 | 2:2) return 2 ;;
-    *) return 1 ;;
-  esac
+  local measurement status=0 answer
+  for measurement in verify_latency_synthetic verify_normalization verify_against_previous; do
+    "$measurement"
+    answer=$?
+    case "$answer" in
+      0) ;;
+      2) [ "$status" -ne 0 ] || status=2 ;;
+      *) status=1 ;;
+    esac
+  done
+  return "$status"
 }
 
 verify_architecture() {
@@ -187,6 +208,7 @@ verify_architecture() {
   python3 -B scripts/latency-reinjection-tests.py || return 1
   python3 -B scripts/vscode-accessibility-tests.py || return 1
   python3 -B scripts/latency-gate-tests.py || return 1
+  python3 -B scripts/compare-with-previous-tests.py || return 1
   python3 -B scripts/normalization-gate-tests.py || return 1
   python3 -B docs/pruebas/deletreo/pruebas_traza.py || return 1
   python3 -B scripts/login-reader-tests.py || return 1

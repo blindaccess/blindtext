@@ -19,16 +19,20 @@ const POINTER_BUTTONS: std::ops::Range<u16> = 0x110..0x160;
 /// Result of trying one keyboard.
 pub(super) enum Attempt {
     Captured(OwnInput, FirstKeys),
+    /// It was let go, and the applications still have to receive these keys.
+    GivenBack(FirstKeys),
     InUse,
     Unsuitable,
 }
 
 /// What only this process received while it was taking the keyboard.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct FirstKeys {
     pub(super) events: Vec<EventInputRaw>,
     /// The keys whose press went to the applications and whose release did not.
     pub(super) owed: Vec<u16>,
+    /// When the applications received their last key.
+    pub(super) time: Duration,
 }
 
 /// A captured keyboard, without the events that the applications also received.
@@ -63,6 +67,35 @@ impl OwnInput {
             }
         }
     }
+
+    /// Lets the keyboard go and adds what only this process received until then. The witness has
+    /// what the applications receive from then on.
+    pub(super) fn close(mut self, witness: Option<DeviceInput>, events: &mut Vec<EventInputRaw>) {
+        let Some(mut witness) = witness else {
+            return self.read_the_rest(events);
+        };
+        let is_free = self.input.let_go().is_ok();
+        let mut last = Vec::new();
+        self.read_the_rest(&mut last);
+        if is_free {
+            let mut batch = [EventInputRaw::default(); MAX_EVENTS_INPUT];
+            let length = witness.read_from(&mut batch).unwrap_or(0);
+            drop_shared(&mut last, batch[..length].first().copied());
+        }
+        events.append(&mut last);
+    }
+}
+
+/// Another opening of a keyboard, which receives the same as the applications.
+pub(super) fn witness_of(index: u32) -> Option<DeviceInput> {
+    let witness = DeviceInput::open_resource(index).ok()?;
+    witness.set_clock_monotonic().ok()?;
+    Some(witness)
+}
+
+/// Leaves out the events from the first one that the applications received.
+fn drop_shared(events: &mut Vec<EventInputRaw>, first: Option<EventInputRaw>) {
+    events.retain(|event| first.is_none_or(|first| time(*event) < time(first)));
 }
 
 impl AsFd for OwnInput {
@@ -93,13 +126,10 @@ pub(super) fn capture(index: u32, own_name: &str) -> Attempt {
         |state: Result<StateKeysInput, Errno>| state.is_ok_and(|keys| !keys.there_is_pressed());
     // Another opening receives the same as the applications, so it tells what they already have. It
     // is emptied first, and a question to the captured one would take the keys that wait in it.
-    let Ok(mut witness) = DeviceInput::open_resource(index) else {
+    let Some(mut witness) = witness_of(index) else {
         return Attempt::InUse;
     };
-    if witness.set_clock_monotonic().is_err()
-        || witness.synchronize_state_keys().is_err()
-        || !idle(device.synchronize_state_keys())
-    {
+    if witness.synchronize_state_keys().is_err() || !idle(device.synchronize_state_keys()) {
         return Attempt::InUse;
     }
     let Ok(input) = device.capture_record() else {
@@ -112,19 +142,26 @@ pub(super) fn capture(index: u32, own_name: &str) -> Attempt {
     if down.is_empty() {
         return Attempt::Captured(input, FirstKeys::default());
     }
+    let first_keys = |events, owed| FirstKeys {
+        events,
+        owed,
+        time: shared,
+    };
     let mut events = Vec::new();
     input.read_the_rest(&mut events);
-    if are_released(&down, &events) {
-        return Attempt::Captured(input, FirstKeys { events, owed: down });
+    // one that stays down would never be released for its application
+    if owed(&down, &events) == down {
+        return Attempt::Captured(input, first_keys(events, down));
     }
-    Attempt::InUse
+    input.close(Some(witness), &mut events);
+    let owed = owed(&down, &events);
+    Attempt::GivenBack(first_keys(events, owed))
 }
 
-/// Whether each of these keys goes up in the events. One that stays down would never be released for
-/// its application.
-fn are_released(down: &[u16], events: &[EventInputRaw]) -> bool {
-    down.iter()
-        .all(|code| events.iter().any(|event| is_release(*event, *code)))
+/// The keys that the applications saw down and that go up in the events of this process.
+fn owed(down: &[u16], events: &[EventInputRaw]) -> Vec<u16> {
+    let goes_up = |code: &u16| events.iter().any(|event| is_release(*event, *code));
+    down.iter().copied().filter(goes_up).collect()
 }
 
 /// Reads what the applications received until the capture, and tells the time of the last event and
@@ -235,14 +272,27 @@ mod tests {
             (end, down.as_slice()),
             (Duration::from_micros(1_000_010), &[30][..])
         );
-        assert!(!are_released(&down, &[]) && !are_released(&down, &[key(20, 31, 0)]));
+        assert!(owed(&down, &[]).is_empty() && owed(&down, &[key(20, 31, 0)]).is_empty());
         // the release came only to this process, which has to pay it
-        assert!(are_released(&down, &[key(20, 31, 1), key(30, 30, 0)]));
+        assert_eq!(owed(&down, &[key(20, 31, 1), key(30, 30, 0)]), down);
         let mut lost = [key(10, 3, 0), key(20, 0, 0)];
         for event in &mut lost {
             event.value_type = 0;
         }
         assert_eq!(shared(&lost), None);
         assert_eq!(shared(&lost[..1]), None);
+    }
+
+    // Control went up only for this process, and Shift goes up after the keyboard was let go.
+    #[test]
+    fn a_keyboard_that_is_let_go_still_owes_what_went_up() {
+        let (control, shift) = (29, 42);
+        let (_, down) = shared(&[key(10, control, 1), key(20, shift, 1)]).unwrap();
+        let mut events = vec![key(30, control, 0), key(40, shift, 0)];
+        drop_shared(&mut events, Some(key(40, shift, 0)));
+        assert_eq!(events, [key(30, control, 0)]);
+        assert_eq!(owed(&down, &events), [control]);
+        drop_shared(&mut events, None);
+        assert_eq!(events.len(), 1);
     }
 }

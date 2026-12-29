@@ -10,6 +10,7 @@ use ffi_linux::{is_normal_policy, limit_real_time, request_portion_of};
 use infrastructure_wayland::thread_priority::{PriorityBroker, ThreadRequest, raise_threads};
 use messages::language::SessionLanguage;
 use messages::speak_focus::notice_priority_unavailable;
+use reader_loop::surroundings::WorkerPriority;
 
 /// Workers that produce speech or feed ALSA.
 const SPEECH_THREADS: [&str; 3] = ["hilo_voz", "hilo_piper", "blindtext-alsa"];
@@ -17,7 +18,7 @@ const SPEECH_THREADS: [&str; 3] = ["hilo_voz", "hilo_piper", "blindtext-alsa"];
 const AUDIO_THREAD: &str = "data-loop.0";
 /// Longest uninterrupted real-time run that `RealtimeKit` accepts by default.
 const REAL_TIME_BUDGET: Duration = Duration::from_millis(200);
-const WAKING_THREADS: [&str; 3] = ["hilo_bus", "hilo_entrada", super::own_keyboard::THREAD];
+const WAKING_THREADS: [&str; 3] = ["hilo_bus", "hilo_entrada", super::keyboard::OWN_THREAD];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Task {
@@ -69,7 +70,7 @@ fn audio_threads_without_real_time() -> Vec<(u32, ThreadRequest)> {
 }
 
 /// What a request needs to be repeated later, and its result for the audio.
-pub(crate) struct ThreadPriority {
+pub(super) struct ThreadPriority {
     slice_us: u64,
     language: SessionLanguage,
     audio_denied: Arc<AtomicBool>,
@@ -77,6 +78,7 @@ pub(crate) struct ThreadPriority {
 
 impl ThreadPriority {
     /// Raises the threads that exist now and keeps what later requests need.
+    #[must_use]
     pub(super) fn start(slice_us: u64, language: SessionLanguage) -> Self {
         let priority = Self {
             slice_us,
@@ -110,16 +112,18 @@ impl ThreadPriority {
             });
         drop(spawned);
     }
+}
 
-    /// Tells once that the audio callback stayed without real time after the request.
-    pub(super) fn take_audio_denied(&self) -> bool {
+impl WorkerPriority for ThreadPriority {
+    // Tells once that the audio callback stayed without real time after the request.
+    fn take_audio_denied(&self) -> bool {
         self.audio_denied.load(Ordering::Acquire) && self.audio_denied.swap(false, Ordering::AcqRel)
     }
 
-    /// Restores the short CPU slice of the workers opened after the core was raised.
-    ///
-    /// The kernel resets it in every thread that a raised one creates.
-    pub(super) fn restore_slices(&self) {
+    // Restores the short CPU slice of the workers opened after the core was raised.
+    //
+    // The kernel resets it in every thread that a raised one creates.
+    fn restore_slices(&self) {
         if self.slice_us == 0 {
             return;
         }

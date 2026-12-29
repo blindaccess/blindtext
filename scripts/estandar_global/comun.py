@@ -14,7 +14,7 @@ LISTA = Path('docs/estandar/congelado.json')
 REGLAS = {
     'lineas_archivo': 400, 'lineas_funcion': 50, 'metodos_publicos': 10,
     'dependencias_constructor': 7, 'parametros': 5, 'complejidad': 10,
-    'guia_cierre': 0, 'duplicacion': 1, 'glosario': 0,
+    'duplicacion': 1, 'glosario': 0,
 }
 EXCLUIR = ('crates/infraestructura_atspi/src/generado/',)
 GLOSARIO = ('Manager', 'Helper', 'Service', 'Controller', 'Utils')
@@ -228,7 +228,7 @@ def comparar(actuales, contenido, modo='todos', migration_aliases=None):
 
     def included(entry):
         rule = entry['regla']
-        return rule != 'guia_cierre' and (modo == 'todos' or (rule == 'duplicacion') == (modo == 'duplicacion'))
+        return modo == 'todos' or (rule == 'duplicacion') == (modo == 'duplicacion')
 
     matched = pair_with_frozen(actuales, congeladas, migration_aliases)
     problemas = []

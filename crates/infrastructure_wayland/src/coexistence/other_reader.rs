@@ -5,21 +5,13 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+use application_layer::session_bus::OrcaNow;
 use infrastructure_dbus::ChangeOwner;
 
 use super::{NAME_MONITOR, NAME_ORCA, NAME_ORCA_1};
 
 /// The names that a running Orca may have. Each one has its bit in the state.
 pub(super) const NAMES: [&str; 2] = [NAME_ORCA_1, NAME_ORCA];
-
-/// What is known now of Orca.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OrcaNow {
-    /// At least one of its names has an owner.
-    pub is_present: bool,
-    /// The keyboard monitor was released since the last look.
-    pub released_keyboard: bool,
-}
 
 /// The bits of the names that have an owner.
 const OWNED: u8 = (1 << NAMES.len()) - 1;

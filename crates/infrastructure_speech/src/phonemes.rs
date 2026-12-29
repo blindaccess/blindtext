@@ -63,6 +63,13 @@ pub enum ErrorPhonemes {
 #[derive(Debug)]
 pub struct FailurePhonemes(std::sync::Arc<ErrorEspeak>);
 
+impl FailurePhonemes {
+    /// Whether the phonemes had no room, and a shorter text may have it.
+    pub(crate) fn is_too_long(&self) -> bool {
+        matches!(*self.0, ErrorEspeak::DestinationPhonemesInsufficient)
+    }
+}
+
 impl std::fmt::Display for FailurePhonemes {
     fn fmt(&self, output_result: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         output_result.write_str("voz.fonemizacion")

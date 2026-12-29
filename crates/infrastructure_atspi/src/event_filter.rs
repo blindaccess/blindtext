@@ -3,10 +3,10 @@
 //! Looks only at the header: interface and sender. An inactive application is one the mirror has
 //! not registered; its events are not decoded.
 
+use accessible_mirror::Mirror;
 use infrastructure_dbus::MessageText;
 
 use crate::input_event::{PREFIX_INTERFACE_EVENT, REGISTRY_KEYBOARD};
-use crate::mirror::Mirror;
 
 /// Says whether it is worth decoding the body. What is not an event passes; an event from an
 /// application the mirror does not know, or with no sender, does not.
@@ -39,8 +39,8 @@ pub(crate) fn registry_input(interface: &str) -> bool {
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use crate::mirror::LimitsMirror;
     use crate::tests_common::{input_event, owner_changed};
+    use accessible_mirror::LimitsMirror;
 
     fn mirror_with(bus: &str) -> Mirror {
         let mut mirror = Mirror::new(LimitsMirror {

@@ -5,12 +5,12 @@
 
 use std::fmt::Write as _;
 
+use accessible_mirror::attributes::{add_attribute, add_relation};
+use accessible_mirror::{EditorObject, Property};
 use domain::TextFixed;
 use infrastructure_dbus::{Alternative, Amount, Dictionary, List};
 
 use crate::batch::{ErrorBatch, Query, reference};
-use crate::mirror::EditorObject;
-use crate::mirror::attributes::{add_attribute, add_relation};
 
 /// Stores the record that `Properties.GetAll` returns.
 pub(crate) fn apply_token(
@@ -228,13 +228,14 @@ pub(crate) fn apply_property(
     let Amount::Alternative(variant) = input_value else {
         return Ok(false);
     };
-    match search_query {
-        Query::TokenName => editor.object_name(text_of_the_variant(*variant)?),
-        Query::TokenDescription => editor.details(text_of_the_variant(*variant)?),
-        Query::TokenParent => editor.parent_node(reference(variant.input_value()?)),
-        Query::TokenChildren => editor.children(integer_of_the_variant(*variant)?),
+    let property = match search_query {
+        Query::TokenName => Property::Name(text_of_the_variant(*variant)?),
+        Query::TokenDescription => Property::Description(text_of_the_variant(*variant)?),
+        Query::TokenParent => Property::Parent(reference(variant.input_value()?)),
+        Query::TokenChildren => Property::Children(integer_of_the_variant(*variant)?),
         _ => return Ok(false),
-    }
+    };
+    editor.property(property);
     Ok(true)
 }
 
@@ -256,13 +257,13 @@ pub(crate) fn integer_of_the_variant(variant: Alternative<'_>) -> Result<i32, Er
 
 #[cfg(test)]
 mod tests {
+    use accessible_mirror::attributes::Attributes;
     use infrastructure_dbus::{
         DataFields, Flags, MessageText, MethodSignature, OrderBytes, TypeMessage, TypeUnique,
         WriterMessage,
     };
 
     use super::*;
-    use crate::mirror::attributes::Attributes;
 
     // Build an answer with these attributes and give what the mirror would keep.
     fn packed(pairs: &[(&str, &str)]) -> Vec<u8> {

@@ -1,10 +1,10 @@
 //! The cells of a row that were read, until the whole row can be told.
 
+use accessible_mirror::Question;
 use domain::TextFixed;
 
 use super::super::CAPACITY_REFERENCE;
 use super::{CELL_BYTES, RequestTableRow};
-use crate::mirror::Question;
 
 /// What was read of a cell, and the places that gave it.
 pub(super) struct ReadCell {
@@ -47,6 +47,7 @@ impl RequestTableRow {
 
 #[cfg(test)]
 mod test_suite {
+    use application_layer::queries::AskedTableRow;
     use std::fmt::Write as _;
 
     use super::*;

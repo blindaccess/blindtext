@@ -1,5 +1,6 @@
 //! Diagnostic queries with coordinates relative to the window.
 
+use domain::ReferenceObject;
 use infrastructure_dbus::Alignment;
 
 use crate::batch::reference;
@@ -7,7 +8,6 @@ use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_COMPONENT, METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_ACCESSIBLE_AT_POINT,
     METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_EXTENTS, METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_LAYER,
 };
-use crate::input_event::ReferenceObject;
 use crate::session::{ErrorSession, SessionBus};
 
 const COORDINATES_OF_WINDOW: u32 = 1;

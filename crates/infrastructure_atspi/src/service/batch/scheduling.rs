@@ -6,11 +6,10 @@
 
 use std::fmt::Write as _;
 
+use accessible_mirror::{Mirror, ViewObject, option_flags};
 use domain::{Role, TextFixed};
 
 use crate::batch::ModeToken;
-use crate::mirror::table::option_flags;
-use crate::mirror::{Mirror, ViewObject};
 
 use super::super::OBJECTS_PER_ROUND;
 use super::processing_round::BatchFocus;
@@ -150,11 +149,10 @@ const fn is_role_of_window(role: Role) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use accessible_mirror::{LimitsMirror, interfaces::Interfaces};
     use domain::StateSet;
 
     use super::*;
-    use crate::mirror::LimitsMirror;
-    use crate::mirror::interfaces::Interfaces;
 
     const BUS: &str = ":1.7";
 

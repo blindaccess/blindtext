@@ -31,6 +31,8 @@ mod linux {
     const STORM_LEAST: u64 = 4 * STORM_BURST as u64;
     // What a storm may add to the slowest replies of the full series.
     const TOLERANCE: Duration = Duration::from_millis(5);
+    // Events taken between two looks at the result and at the clock.
+    const DRAIN_BATCH: usize = 256;
     const TIMEOUT: Duration = Duration::from_secs(5);
     const CONFIGURATION: ConfigurationLoop = ConfigurationLoop {
         requests: 8,
@@ -91,21 +93,57 @@ mod linux {
         assert_eq!(call_serial(&mut first.chain(second)), 7);
     }
 
+    // Drains in bounded batches until the reply is there. `false` once the time is over, however
+    // many events keep coming.
+    fn drain_until_reply(
+        upper_bound: Instant,
+        mut take_event: impl FnMut() -> bool,
+        mut gather: impl FnMut() -> bool,
+        mut wait: impl FnMut() -> bool,
+    ) -> bool {
+        loop {
+            let is_drained = (0..DRAIN_BATCH).any(|_| !take_event());
+            if gather() {
+                return true;
+            }
+            if Instant::now() >= upper_bound || is_drained && !wait() {
+                return false;
+            }
+        }
+    }
+
     // Waits for the request's result while the core drains the published events. A request that
     // ended without its reply is not a fast one.
     fn wait_reply(client: &mut ClientLoop, receiver: &mut ReceiverEvents, context: u64) {
         let upper_bound = Instant::now() + TIMEOUT;
-        loop {
-            while receiver.receive().is_some() {}
-            let pickup = client.gather(|request| {
-                assert_eq!(request.context(), context);
-                assert_eq!(request.end_point(), EndRequest::Response);
-            });
-            if pickup.completed_jobs > 0 {
-                return;
-            }
-            assert!(client.wait_results(upper_bound).unwrap(), "no reply");
-        }
+        let client = std::cell::RefCell::new(client);
+        let is_there = drain_until_reply(
+            upper_bound,
+            || receiver.receive().is_some(),
+            || {
+                let pickup = client.borrow_mut().gather(|request| {
+                    assert_eq!(request.context(), context);
+                    assert_eq!(request.end_point(), EndRequest::Response);
+                });
+                pickup.completed_jobs > 0
+            },
+            || client.borrow().wait_results(upper_bound).unwrap(),
+        );
+        assert!(is_there, "no reply");
+    }
+
+    // A receiver that always has another event does not hide a reply, nor the lack of one.
+    #[test]
+    fn endless_events_do_not_hold_the_reply() {
+        let soon = || Instant::now() + Duration::from_millis(50);
+        let mut taken = 0;
+        let more = || {
+            taken += 1;
+            true
+        };
+        assert!(drain_until_reply(soon(), more, || true, || true));
+        assert_eq!(taken, DRAIN_BATCH);
+        assert!(!drain_until_reply(soon(), || true, || false, || true));
     }
 
     /// The end of the test, for the storm and for the answers. The lock alone would not give its turn
@@ -159,6 +197,15 @@ mod linux {
         }
     }
 
+    // Tells the storm to stop, also when the test fails.
+    struct StopStorm(Arc<AtomicBool>);
+
+    impl Drop for StopStorm {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
     // Waits until the storm has sent this many signals.
     fn wait_signals(sent: &AtomicU64, count: u64) {
         let upper_bound = Instant::now() + TIMEOUT;
@@ -204,6 +251,7 @@ mod linux {
             })
             .unwrap();
         let stop = Arc::new(AtomicBool::new(false));
+        let stopper = StopStorm(Arc::clone(&stop));
         let sent = Arc::new(AtomicU64::new(0));
         let flood = storm_rate.map(|rate| {
             let (line, stop, sent) = (Arc::clone(&line), Arc::clone(&stop), Arc::clone(&sent));
@@ -226,7 +274,7 @@ mod linux {
         }
         let elapsed = started.elapsed();
         let signals = sent.load(Ordering::Relaxed) - before;
-        stop.store(true, Ordering::Relaxed);
+        drop(stopper);
         if let Some(flood) = flood {
             flood.join().unwrap();
         }
@@ -239,6 +287,40 @@ mod linux {
     fn is_delayed(quiet: (u64, u64), loaded: (u64, u64)) -> bool {
         let allowed = u64::try_from(TOLERANCE.as_nanos()).unwrap();
         loaded.0 > quiet.0 + allowed || loaded.1 > quiet.1 + allowed
+    }
+
+    // What a series of the full measurement says.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Verdict {
+        Kept,
+        Delayed,
+        // the storm did not reach nine tenths of its pace, so the series proves nothing
+        Insufficient,
+    }
+
+    fn verdict(
+        rate: u64,
+        (signals, elapsed): (u64, Duration),
+        quiet: (u64, u64),
+        loaded: (u64, u64),
+    ) -> Verdict {
+        let asked = u128::from(rate) * elapsed.as_nanos() / 1_000_000_000;
+        if u128::from(signals) * 10 < asked * 9 {
+            Verdict::Insufficient
+        } else if is_delayed(quiet, loaded) {
+            Verdict::Delayed
+        } else {
+            Verdict::Kept
+        }
+    }
+
+    // A few signals at the end of a second are not a storm of two hundred thousand.
+    #[test]
+    fn a_storm_that_did_not_keep_its_pace_certifies_nothing() {
+        let second = Duration::from_secs(1);
+        let judge = |signals| verdict(200_000, (signals, second), (100, 200), (100, 200));
+        assert_eq!(judge(STORM_LEAST), Verdict::Insufficient);
+        assert_eq!(judge(200_000), Verdict::Kept);
     }
 
     // The 50th and 99th percentiles of the delays.
@@ -293,7 +375,10 @@ mod linux {
             let quiet = *quiet.get_or_insert((p50, p99));
             // without a pace the answer waits behind all that the socket holds
             let is_judged = samples() == FULL_SAMPLES && storm_rate != Some(0);
-            assert!(!is_judged || !is_delayed(quiet, (p50, p99)));
+            if let Some(rate) = storm_rate.filter(|_| is_judged) {
+                let judged = verdict(rate, (signals, elapsed), quiet, (p50, p99));
+                assert_eq!(judged, Verdict::Kept, "{rate}");
+            }
         }
     }
 

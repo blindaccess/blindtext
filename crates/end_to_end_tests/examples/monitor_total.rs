@@ -184,7 +184,11 @@ fn wait_overflow(
     runtime: &std::path::Path,
     upper_bound: std::time::Instant,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    keyboard_common::wait_marker(runtime, "permitir-lectura")?;
+    // renewed until the overflow, after which there is nothing left to renew
+    keyboard_common::wait_marker_with(runtime, "permitir-lectura", || {
+        let _ = monitor.renew_capture_total();
+        Ok(())
+    })?;
     while std::time::Instant::now() < upper_bound {
         match keyboard_common::next_event_measured(monitor) {
             Err(infrastructure_wayland::ErrorMonitorKeyboard::Reception(

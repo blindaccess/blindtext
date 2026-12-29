@@ -103,6 +103,18 @@ impl HeldKeys {
         Meaning::Change(change)
     }
 
+    /// Notes a key that went down before anyone followed this keyboard, and gives its press.
+    pub(super) fn hold(&mut self, code: u16, time: Duration) -> KeyChange {
+        if !self.has(code) {
+            self.codes.push(code);
+        }
+        KeyChange {
+            pressed: true,
+            time,
+            ..release_of(code)
+        }
+    }
+
     /// Whether this keyboard holds a key.
     pub(super) fn has(&self, code: u16) -> bool {
         self.codes.contains(&code)
@@ -222,6 +234,18 @@ mod test_suite {
         assert!(repeated.pressed && repeated.repeated);
         assert_eq!(held.apply(event(KEY, 30, 0)), change(30, false));
         assert_eq!(held.apply(event(KEY, 30, 0)), Meaning::Nothing);
+    }
+
+    // Ctrl went down for the applications too, and it is still down for the letter.
+    #[test]
+    fn a_key_of_before_goes_up_in_its_place() {
+        let mut held = HeldKeys::new();
+        let press = held.hold(29, Duration::from_millis(1));
+        assert!(press.pressed && !press.repeated && held.has(29));
+        let events = [event(KEY, 46, 1), event(KEY, 46, 0), event(KEY, 29, 0)];
+        let changes = events.map(|event| held.apply(event));
+        let expected = [change(46, true), change(46, false), change(29, false)];
+        assert_eq!(changes, expected);
     }
 
     // Ctrl+C is still Ctrl+C for the terminal that is visible now.

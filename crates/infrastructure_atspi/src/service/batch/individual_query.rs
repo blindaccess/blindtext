@@ -2,14 +2,14 @@
 
 use std::time::{Duration, Instant};
 
-use domain::Role;
+use accessible_mirror::Question;
+use domain::{ReferenceObject, Role};
 use infrastructure_dbus::{Amount, EndRequest, ErrorCable, MessageText};
 
 use crate::batch::{ArgumentsBatch, Query};
-use crate::input_event::ReferenceObject;
-use crate::mirror::Question;
-use crate::service::{ErrorService, ServiceMirror, connections::DirectConnectionId};
+use crate::service::{ServiceMirror, connections::DirectConnectionId};
 use crate::session::{BatchInFlight, ErrorSession, RequestBatch};
+use application_layer::queries::QueryRefusal;
 
 use super::requests::session_for;
 
@@ -129,17 +129,6 @@ pub(super) fn method_of(search_query: Query) -> MethodIndividual<'static> {
     }
 }
 
-impl ErrorService {
-    /// Whether a question was not sent only because too many others wait for their answer.
-    #[must_use]
-    pub const fn lacks_room(&self) -> bool {
-        matches!(
-            self,
-            Self::Session(ErrorSession::WithoutResponse(EndRequest::Denied))
-        )
-    }
-}
-
 impl ServiceMirror {
     // Ask for something that the mirror will keep, so the events that come meanwhile are noted.
     pub(super) fn start_kept_individual(
@@ -147,7 +136,7 @@ impl ServiceMirror {
         request: &mut RequestIndividual,
         source: ReferenceObject<'_>,
         search_query: Query,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         self.expect_individual(request, source);
         self.start_individual(request, source.sender, source.file_path, search_query)
     }
@@ -158,7 +147,7 @@ impl ServiceMirror {
         request: &mut RequestIndividual,
         source: ReferenceObject<'_>,
         search_query: Query,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         self.expect_individual(request, source);
         let method = method_of(search_query);
         self.send_individual_with_timeout(request, source, method, super::PATIENT_TIMEOUT)
@@ -169,7 +158,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestIndividual,
         source: ReferenceObject<'_>,
-    ) -> Result<NameStep, ErrorService> {
+    ) -> Result<NameStep, QueryRefusal> {
         match self.mirror.current_role(source.sender, source.file_path) {
             Some(role) if role.is_private() => {
                 self.cancel_individual(request);
@@ -191,7 +180,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestIndividual,
         source: ReferenceObject<'_>,
-    ) -> Result<EndIndividual<NameStep>, ErrorService> {
+    ) -> Result<EndIndividual<NameStep>, QueryRefusal> {
         // a role that cannot be read does not say that the object is private
         let role = match self.advance_individual(request, read_role)?.readable() {
             EndIndividual::InProgress => return Ok(EndIndividual::InProgress),
@@ -243,7 +232,7 @@ impl ServiceMirror {
         bus: &str,
         file_path: &str,
         search_query: Query,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         self.send_individual(
             request,
             ReferenceObject {
@@ -260,7 +249,7 @@ impl ServiceMirror {
         request: &mut RequestIndividual,
         accessible_object: ReferenceObject<'_>,
         method: MethodIndividual<'_>,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         let deadline = self.configuration.timeout_batch;
         self.send_individual_with_timeout(request, accessible_object, method, deadline)
     }
@@ -272,11 +261,11 @@ impl ServiceMirror {
         accessible_object: ReferenceObject<'_>,
         method: MethodIndividual<'_>,
         deadline: Duration,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         self.cancel_individual(request);
         let bus = accessible_object.sender;
         if self.mirror.application_layer(bus).is_none() {
-            return Err(crate::mirror::ErrorMirror::ApplicationUnknown.into());
+            return Err(accessible_mirror::ErrorMirror::ApplicationUnknown.into());
         }
         let straight = self.id_direct(bus).filter(|_| !request.wide_reply);
         let session = session_for(&mut self.bus, &mut self.direct_routes, straight)
@@ -303,7 +292,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestIndividual,
         mut read_from: impl FnMut(&MessageText<'_>) -> T,
-    ) -> Result<EndIndividual<T>, ErrorService> {
+    ) -> Result<EndIndividual<T>, QueryRefusal> {
         if !request.active_state {
             return Ok(EndIndividual::Unsuccessful);
         }

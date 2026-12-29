@@ -46,6 +46,12 @@ pub enum WebContainer {
 }
 
 impl WebContainer {
+    /// Tells whether only the web semantics of an object say if it is a container, and which one.
+    #[must_use]
+    pub const fn depends_on_attributes(role: Role) -> bool {
+        matches!(role, Role::PointOfReference | Role::Section | Role::Panel)
+    }
+
     /// Looks up a container from its accessible role and its web semantics.
     #[must_use]
     pub fn from_role(role: Role, xml_roles: Option<&str>) -> Option<Self> {

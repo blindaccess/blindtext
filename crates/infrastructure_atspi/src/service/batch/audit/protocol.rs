@@ -4,11 +4,12 @@ use domain::{RangeText, TextFixed};
 use infrastructure_dbus::{Amount, List, MessageText};
 
 use super::super::selection_text::walk::counts_in_utf16;
-use super::{FragmentReview, MAXIMUM_FRAGMENTS, StateReview, StripReview};
+use super::{FragmentReview, MAXIMUM_FRAGMENTS, StripReview};
 use crate::generated::responses::{
     read_response_org_a11y_atspi_text_get_offset_at_point,
     read_response_org_a11y_atspi_text_get_range_extents,
 };
+use application_layer::queries::StateReview;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Container {

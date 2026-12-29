@@ -15,7 +15,7 @@ python3 scripts/estandar_global/verificar.py --modo duplicacion
 ```
 
 Devuelve 0 cuando aprueba, 1 cuando falla y 2 cuando falta el detector o la lista.
-Una ausencia no equivale a una aprobación. `topes` incluye guías y glosario; `todos` es
+Una ausencia no equivale a una aprobación. `topes` incluye el glosario; `todos` es
 el modo predeterminado. No instala herramientas, no compila y no modifica la lista.
 La salida contiene causas, archivos y símbolos; nunca imprime cuerpos ni literales.
 
@@ -119,17 +119,6 @@ necesarios; esta herramienta no demuestra contratos tipados ni todas las fronter
 El formato y el ancho de línea corresponden a `rustfmt`.
 
 ## Guías y glosario
-
-Tipos, funciones, módulos en línea y controles `if`, `else`, `for`, `while`, `loop`,
-`match`, `async` y closures con cuerpo de más de diez líneas requieren en su llave final
-un comentario `// fin de nombre`. El nombre de función/tipo/módulo es su identificador;
-los controles usan su palabra clave y un closure usa `closure`. En los `impl` se usa
-el identificador del tipo, sin genéricos. Un comentario de otro cierre o un literal
-con aspecto de guía no acredita la regla. Cuando la línea de la llave sigue con más
-código (`} else {`, `}) {`), la guía vale adentro del bloque: sola en el renglón anterior
-o al final de la última sentencia, que es lo que `rustfmt` conserva sin agregar líneas.
-Bloques anónimos y macros no se interpretan como controles; la revisión completa las
-guías que el AST no identifica.
 
 La lista configurable central `GLOSARIO` de `scripts/estandar_global/comun.py`
 contiene `Manager`, `Helper`, `Service`, `Controller`, `Utils`. Se rechazan esos

@@ -3,7 +3,7 @@
 mod complejidad;
 mod duplicacion;
 mod glosario;
-mod guias;
+mod lineas;
 mod modelo;
 mod recorrido;
 

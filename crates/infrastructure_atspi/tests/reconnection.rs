@@ -24,12 +24,13 @@ mod linux {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
+    use accessible_mirror::LimitsMirror;
+    use application_layer::queries::NoticeBus;
     use infrastructure_atspi::access_path::BusEnvironment;
     use infrastructure_atspi::batch_events::BatchEvents;
-    use infrastructure_atspi::mirror::LimitsMirror;
     use infrastructure_atspi::service::AtspiServiceConfig;
     use infrastructure_atspi::service_reconnectable::{
-        BusState, NoticeBus, OptionsReconnectable, PolicyReconnection, ServiceReconnectable,
+        BusState, OptionsReconnectable, PolicyReconnection, ServiceReconnectable,
     };
     use infrastructure_atspi::session::SessionBus;
     use infrastructure_dbus::MessageText;
@@ -179,6 +180,28 @@ mod linux {
         );
         cause_event(&second_bus);
         assert!(until_event(&mut live));
+    }
+
+    // The bus is there again but says nothing, and meanwhile the user goes on using the keys.
+    #[test]
+    fn a_bus_that_does_not_answer_holds_nobody() {
+        let mut first_bus = BusPrivate::new();
+        let address: Direction = Arc::new(Mutex::new(first_bus.direction_value.clone()));
+        let mut live = open_resource(&address);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("mute.sock");
+        let _mute = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        *address.lock().unwrap() = format!("unix:path={}", path.display());
+        first_bus.terminate_process();
+        assert_eq!(until_notice(&mut live, &mut 0), Some(NoticeBus::Lost));
+        let limit = Instant::now() + Duration::from_secs(10);
+        while live.service_ref().summary_statistics().reconnections_failed == 0 {
+            let turn = Instant::now();
+            assert!(turn < limit, "it does not try again");
+            assert_eq!(live.manage(turn), None);
+            assert!(turn.elapsed() < Duration::from_millis(200));
+            live.wait_until_ready(turn + Duration::from_millis(20));
+        }
     }
 
     #[test]

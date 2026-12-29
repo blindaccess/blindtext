@@ -204,6 +204,15 @@ The last readings added these:
 - A long output of a terminal keeps its end without a notice. Only a word that was cut has one, or each command
   would end with it.
 - A long name says that there is more in the same place where it is said.
+- Nothing that waits for an application or for the bus holds the thread of the keys, at the start or after a loss.
+- An object that says two opposite things of itself tells neither of them.
+- Two texts that did not fit are not the same text, although their beginnings are.
+- A key that the applications saw go down goes up for them where it really did.
+- Only what the registry says of another application counts. From anyone else, it is their own signal that was lost.
+- What was learned of a focus goes behind its name when the voice has no room yet.
+- An order of the user leaves the places where an earlier jump was still trying to go.
+- More than 4096 calls that wait at once for an answer of the reader get none. To stop reading the bus until they fit
+  would also stop the answers that the reader waits for.
 
 ## Why
 

@@ -1,23 +1,14 @@
 //! Asynchronous query of a reading flow link.
 
-use domain::{DirectionStream, TextFixed};
+use application_layer::queries::{FlowQueries, QueryRefusal, Search};
+use domain::{DirectionStream, ReferenceObject, TextFixed};
 use infrastructure_dbus::{Amount, List, MessageText};
 
 use crate::batch::{Query, reference};
-use crate::input_event::ReferenceObject;
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
 
 use super::individual_query::{EndIndividual, RequestIndividual, only_value};
 use super::logical_parent::group_relation;
-
-/// State of a flow link query.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StateStream {
-    InProgress,
-    WithoutStream,
-    Found,
-    Unsuccessful,
-}
 
 /// Reusable storage for a flow query.
 pub struct RequestStream {
@@ -42,17 +33,15 @@ impl RequestStream {
     }
 }
 
-impl ServiceMirror {
-    /// Requests the relations without waiting for the reply, cancelling the previous request.
-    ///
-    /// # Errors
-    /// The application is not registered or the request could not be sent.
-    pub fn start_stream(
+impl FlowQueries for ServiceMirror {
+    type Question = RequestStream;
+
+    fn start_stream(
         &mut self,
         request: &mut RequestStream,
         accessible_object: ReferenceObject<'_>,
         bearing: DirectionStream,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         request.bearing = bearing;
         self.start_individual(
             &mut request.individual,
@@ -62,79 +51,67 @@ impl ServiceMirror {
         )
     }
 
-    /// Collects without blocking the first valid reference in reply order. Rejects a reference that
-    /// does not fit completely in the buffers.
-    ///
-    /// # Errors
-    /// The connection loop was closed.
-    pub fn advance_stream<const B: usize, const R: usize>(
+    fn advance_stream<const B: usize, const R: usize>(
         &mut self,
         request: &mut RequestStream,
         bus: &mut TextFixed<B>,
         file_path: &mut TextFixed<R>,
-    ) -> Result<StateStream, ErrorService> {
+    ) -> Result<Search, QueryRefusal> {
         let bearing = request.bearing;
         self.advance_stream_with(request, |correspondence| {
             copy_stream(correspondence, bearing, bus, file_path)
         })
     }
 
-    /// Confirms that the queried object declares the origin among its `StreamFrom` references.
-    ///
-    /// # Errors
-    /// The connection loop was closed.
-    pub fn confirm_stream_from(
+    fn confirm_stream_from(
         &mut self,
         request: &mut RequestStream,
         origin_state: ReferenceObject<'_>,
-    ) -> Result<StateStream, ErrorService> {
+    ) -> Result<Search, QueryRefusal> {
         self.advance_stream_with(request, |correspondence| {
             match read_stream_with(correspondence, DirectionStream::Back, |destination| {
                 destination == origin_state
             }) {
-                Some(DestinationOfStream::Link(_)) => StateStream::Found,
-                Some(DestinationOfStream::WithoutLink) => StateStream::WithoutStream,
-                None => StateStream::Unsuccessful,
+                Some(DestinationOfStream::Link(_)) => Search::Found,
+                Some(DestinationOfStream::WithoutLink) => Search::Nothing,
+                None => Search::Unavailable,
             }
         })
     }
 
-    /// Confirms that the queried object declares `LabelOf` toward the target.
-    ///
-    /// # Errors
-    /// The connection loop was closed.
-    pub fn confirm_label_of(
+    fn confirm_label_of(
         &mut self,
         request: &mut RequestStream,
         destination: ReferenceObject<'_>,
-    ) -> Result<StateStream, ErrorService> {
+    ) -> Result<Search, QueryRefusal> {
         self.advance_stream_with(request, |correspondence| {
             match read_relation_with(correspondence, domain::Relation::LabelOf, |r| {
                 r == destination
             }) {
-                Some(DestinationOfStream::Link(_)) => StateStream::Found,
-                Some(DestinationOfStream::WithoutLink) => StateStream::WithoutStream,
-                None => StateStream::Unsuccessful,
+                Some(DestinationOfStream::Link(_)) => Search::Found,
+                Some(DestinationOfStream::WithoutLink) => Search::Nothing,
+                None => Search::Unavailable,
             }
         })
     }
 
+    fn cancel_stream(&mut self, request: &mut RequestStream) {
+        self.cancel_individual(&mut request.individual);
+    }
+}
+
+impl ServiceMirror {
     fn advance_stream_with(
         &mut self,
         request: &mut RequestStream,
-        read_from: impl FnMut(&MessageText<'_>) -> StateStream,
-    ) -> Result<StateStream, ErrorService> {
+        read_from: impl FnMut(&MessageText<'_>) -> Search,
+    ) -> Result<Search, QueryRefusal> {
         let end_point = self.advance_individual(&mut request.individual, read_from)?;
         Ok(match end_point {
-            EndIndividual::InProgress => StateStream::InProgress,
+            EndIndividual::InProgress => Search::Pending,
             EndIndividual::Response(current_status) => current_status,
-            EndIndividual::Unsuccessful => StateStream::Unsuccessful,
+            EndIndividual::Unsuccessful => Search::Unavailable,
         })
-    }
-
-    /// Cancels the request and discards later replies.
-    pub fn cancel_stream(&mut self, request: &mut RequestStream) {
-        self.cancel_individual(&mut request.individual);
     }
 }
 
@@ -149,22 +126,22 @@ fn copy_stream<const B: usize, const R: usize>(
     bearing: DirectionStream,
     bus: &mut TextFixed<B>,
     file_path: &mut TextFixed<R>,
-) -> StateStream {
+) -> Search {
     match read_stream(correspondence, bearing) {
-        None => StateStream::Unsuccessful,
-        Some(DestinationOfStream::WithoutLink) => StateStream::WithoutStream,
+        None => Search::Unavailable,
+        Some(DestinationOfStream::WithoutLink) => Search::Nothing,
         Some(DestinationOfStream::Link(ReferenceObject {
             sender: object_name,
             file_path: pathway,
         })) => {
             if object_name.len() > B || pathway.len() > R {
-                return StateStream::Unsuccessful;
+                return Search::Unavailable;
             }
             bus.clear();
             file_path.clear();
             let _ = std::fmt::Write::write_str(bus, object_name);
             let _ = std::fmt::Write::write_str(file_path, pathway);
-            StateStream::Found
+            Search::Found
         }
     }
 }
@@ -237,6 +214,8 @@ fn first_destination<'a>(
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
+    use std::fmt::Write as _;
+
     use super::super::individual_query::test_suite::response_relations;
     use super::*;
 
@@ -307,22 +286,30 @@ mod test_suite {
         );
     }
 
+    // Copies the destination over outputs that already hold something.
+    fn copy_over<const B: usize, const R: usize>(path: &str) -> (Search, String, String) {
+        let bytes = response_relations(&[(10, &[(":1.123", path)])]);
+        let correspondence = MessageText::decode_message(&bytes).unwrap();
+        let mut bus = TextFixed::<B>::new();
+        let mut file_path = TextFixed::<R>::new();
+        bus.write_str("b").unwrap();
+        file_path.write_str("p").unwrap();
+        let bearing = DirectionStream::Forward;
+        let found = copy_stream(&correspondence, bearing, &mut bus, &mut file_path);
+        (
+            found,
+            bus.as_str().to_owned(),
+            file_path.as_str().to_owned(),
+        )
+    }
+
     #[test]
     fn does_not_truncate_or_modify_output_when_too_small() {
-        let bytes = response_relations(&[(10, &[(":1.123", "/a")])]);
-        let correspondence = MessageText::decode_message(&bytes).unwrap();
-        let mut bus = TextFixed::<3>::new();
-        let mut file_path = TextFixed::<64>::new();
-        assert_eq!(
-            copy_stream(
-                &correspondence,
-                DirectionStream::Forward,
-                &mut bus,
-                &mut file_path
-            ),
-            StateStream::Unsuccessful
-        );
-        assert!(bus.is_empty());
-        assert!(file_path.is_empty());
+        let kept = (Search::Unavailable, "b".to_owned(), "p".to_owned());
+        // only the bus is too long, then only the path
+        assert_eq!(copy_over::<3, 64>("/a"), kept);
+        assert_eq!(copy_over::<16, 3>("/abc"), kept);
+        let copied = (Search::Found, ":1.123".to_owned(), "/abc".to_owned());
+        assert_eq!(copy_over::<6, 4>("/abc"), copied);
     }
 }

@@ -3,23 +3,26 @@
 //! The real reader prints nothing: it uses [`HookReader`], which only says "Lector activo". The
 //! diagnostic uses its own hook to print the lines and the report on closing.
 
+use application_layer::voice_port::VoiceOutput;
 use std::borrow::Cow;
 use std::time::Instant;
 
 use concurrency::ReaderMarks;
 use ffi_pipewire::{ErrorStream, TimeOutput};
 use infrastructure_atspi::access_path::SummaryDeregistration;
-use infrastructure_atspi::service::ErrorService;
+use infrastructure_atspi::service::ErrorAtspi;
 use infrastructure_audio::CutsAudio;
-use messages::screen_reader::{MissingVoice, ReaderAnnouncement};
+use messages::{
+    language::SessionLanguage,
+    screen_reader::{MissingVoice, ReaderAnnouncement},
+};
 
 use super::Outcome;
 use super::affinity::SchedulingApplied;
-use super::audio_counters::SnapshotAudio;
-use super::event_loop::{Counters, SamplesWake};
-use super::journal::Log;
 use super::policy::PolicyCallback;
-use super::speech_output::SpeechOutput;
+use infrastructure_voice_output::SnapshotAudio;
+use reader_loop::event_loop::{Counters, SamplesWake};
+use reader_loop::journal::Log;
 
 /// Everything the hook receives on closing: what was said, the marks, the counts, the audio, and
 /// what the bus replied on deregistering.
@@ -29,7 +32,7 @@ pub struct ShutdownData<'a, 'b, 'l> {
     pub counters: Counters,
     pub readers: &'b mut [&'l mut ReaderMarks],
     pub audio: ShutdownAudio,
-    pub unregistration: Result<SummaryDeregistration, ErrorService>,
+    pub unregistration: Result<SummaryDeregistration, ErrorAtspi>,
 }
 
 /// The audio counts on closing and their time, queried before closing the flow.
@@ -49,13 +52,14 @@ pub(super) struct StartupGreeting {
     /// What is said when somebody else has the keyboard.
     pub keyboard_foreign: Option<ReaderAnnouncement>,
     pub notice_speech: Option<MissingVoice>,
+    pub language: SessionLanguage,
 }
 
 impl StartupGreeting {
     // Deliver the ordinary startup greeting.
-    pub(super) fn greet(&self, hook: &mut dyn Hook, voice: &mut SpeechOutput) -> Outcome {
+    pub(super) fn greet(&self, hook: &mut dyn Hook, voice: &mut dyn VoiceOutput) -> Outcome {
         hook.begin_state(
-            voice,
+            (voice, self.language),
             self.scheduling,
             self.policy,
             self.keyboard_foreign,
@@ -78,7 +82,7 @@ pub trait Hook {
     /// Fails the writing of whoever prints, or the voice speaking.
     fn begin_state(
         &mut self,
-        voice: &mut SpeechOutput,
+        voice: (&mut dyn VoiceOutput, SessionLanguage),
         scheduling: SchedulingApplied,
         policy: Option<PolicyCallback>,
         keyboard_foreign: Option<ReaderAnnouncement>,
@@ -109,7 +113,7 @@ impl Hook for HookReader {
 
     fn begin_state(
         &mut self,
-        voice: &mut SpeechOutput,
+        (voice, language): (&mut dyn VoiceOutput, SessionLanguage),
         _scheduling: SchedulingApplied,
         _policy: Option<PolicyCallback>,
         keyboard_foreign: Option<ReaderAnnouncement>,
@@ -117,7 +121,6 @@ impl Hook for HookReader {
     ) -> Outcome {
         // f08.002: if another reader has the keyboard monitor, instead of the greeting it announces
         // how to recover it; the rest of the message (silence, restart) is said by the same phrase.
-        let language = voice.language();
         let usual = |announcement: ReaderAnnouncement| Cow::from(announcement.text(language));
         let phrase = match (keyboard_foreign, notice_speech, self.greeting_state) {
             (Some(holder), _, _) => usual(holder),

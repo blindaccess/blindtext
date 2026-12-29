@@ -1,17 +1,18 @@
 //! Finds the focused object of an application that never announced it.
 
+use application_layer::queries::{FocusSearchQueries, QueryRefusal, Search};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use domain::{State, StateSet, TextFixed, object_current};
+use accessible_mirror::can_request_children;
+use domain::{ReferenceObject, State, StateSet, TextFixed, object_current};
 
 use super::CAPACITY_REFERENCE;
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, method_of};
 use super::object_child::{children_method, copy_children};
 use crate::batch::Query;
-use crate::input_event::ReferenceObject;
-use crate::service::{ErrorService, ServiceMirror};
-use crate::states::{can_request_children, set_from_response};
+use crate::service::ServiceMirror;
+use crate::states::set_from_response;
 
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
 const MAXIMUM_NODES: usize = 256;
@@ -85,16 +86,6 @@ impl Node {
     }
 }
 
-/// Progress of a focus search.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FocusSearchReply {
-    Pending,
-    Found,
-    Exhausted,
-    /// The active window has not answered, so nobody knows where the focus is.
-    Unanswered,
-}
-
 /// Reusable storage for one bounded search with a single request in flight.
 pub struct RequestFocusSearch {
     request: RequestIndividual,
@@ -155,12 +146,12 @@ impl RequestFocusSearch {
 
     // What it means that the search ends here. The focus may be where nobody answered, or in a part of
     // the active window that was left without being asked.
-    fn exhausted(&self) -> FocusSearchReply {
+    fn exhausted(&self) -> Search {
         let is_left = |node: &Node| node.is_inside(Step::States);
         if self.is_incomplete || self.pending.iter().any(is_left) {
-            FocusSearchReply::Unanswered
+            Search::Unavailable
         } else {
-            FocusSearchReply::Exhausted
+            Search::Nothing
         }
     }
 
@@ -185,16 +176,14 @@ impl RequestFocusSearch {
     }
 }
 
-impl ServiceMirror {
-    /// Starts at the application root and replaces any earlier search.
-    ///
-    /// # Errors
-    /// The application left.
-    pub fn start_focus_search(
+impl FocusSearchQueries for ServiceMirror {
+    type Question = RequestFocusSearch;
+
+    fn start_focus_search(
         &mut self,
         search: &mut RequestFocusSearch,
         bus: &str,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         self.cancel_focus_search(search);
         let mut path = Path::new();
         let _ = path.write_str(ROOT);
@@ -214,15 +203,11 @@ impl ServiceMirror {
         )
     }
 
-    /// Advances without waiting and copies the reference once it is found.
-    ///
-    /// # Errors
-    /// The connection closed during the search.
-    pub fn advance_focus_search(
+    fn advance_focus_search(
         &mut self,
         search: &mut RequestFocusSearch,
         found: &mut TextFixed<CAPACITY_REFERENCE>,
-    ) -> Result<FocusSearchReply, ErrorService> {
+    ) -> Result<Search, QueryRefusal> {
         while let Some(node) = search.current.take() {
             if Instant::now() > search.deadline {
                 search.is_incomplete |= node.is_inside(search.step);
@@ -237,29 +222,30 @@ impl ServiceMirror {
         Ok(search.exhausted())
     }
 
+    fn cancel_focus_search(&mut self, search: &mut RequestFocusSearch) {
+        self.cancel_individual(&mut search.request);
+        search.current = None;
+        search.is_unsent = false;
+        search.pending.clear();
+    }
+}
+
+impl ServiceMirror {
     // Take the answer about a node, or ask again if the question had no room.
     fn follow_search_step(
         &mut self,
         search: &mut RequestFocusSearch,
         node: Node,
         found: &mut Path,
-    ) -> Result<Option<FocusSearchReply>, ErrorService> {
+    ) -> Result<Option<Search>, QueryRefusal> {
         if search.is_unsent {
             self.send_search_step(search, node)?;
-            return Ok(search.is_unsent.then_some(FocusSearchReply::Pending));
+            return Ok(search.is_unsent.then_some(Search::Pending));
         }
         match search.step {
             Step::States => self.collect_states(search, node, found),
             Step::Children => self.collect_children(search, node),
         }
-    }
-
-    /// Cancels the request in flight and forgets the pending nodes.
-    pub fn cancel_focus_search(&mut self, search: &mut RequestFocusSearch) {
-        self.cancel_individual(&mut search.request);
-        search.current = None;
-        search.is_unsent = false;
-        search.pending.clear();
     }
 
     // Decide from fresh states whether to stop, enter or leave a branch.
@@ -268,11 +254,11 @@ impl ServiceMirror {
         search: &mut RequestFocusSearch,
         node: Node,
         found: &mut Path,
-    ) -> Result<Option<FocusSearchReply>, ErrorService> {
+    ) -> Result<Option<Search>, QueryRefusal> {
         let states = match self.advance_individual(&mut search.request, set_from_response)? {
             EndIndividual::InProgress => {
                 search.current = Some(node);
-                return Ok(Some(FocusSearchReply::Pending));
+                return Ok(Some(Search::Pending));
             }
             EndIndividual::Response(states) => states,
             EndIndividual::Unsuccessful => None,
@@ -286,7 +272,7 @@ impl ServiceMirror {
             Verdict::Focused => {
                 *found = node.path;
                 search.pending.clear();
-                return Ok(Some(FocusSearchReply::Found));
+                return Ok(Some(Search::Found));
             }
             Verdict::Descend => self.request_children(search, node)?,
             Verdict::Skip => self.request_next(search)?,
@@ -299,7 +285,7 @@ impl ServiceMirror {
         &mut self,
         search: &mut RequestFocusSearch,
         node: Node,
-    ) -> Result<Option<FocusSearchReply>, ErrorService> {
+    ) -> Result<Option<Search>, QueryRefusal> {
         search.children.clear();
         // only the ones that can still be asked, which may be all of them
         search.children.resize(search.remaining, Path::new());
@@ -314,7 +300,7 @@ impl ServiceMirror {
         })?;
         if matches!(reply, EndIndividual::InProgress) {
             search.current = Some(node);
-            return Ok(Some(FocusSearchReply::Pending));
+            return Ok(Some(Search::Pending));
         }
         if let EndIndividual::Response(Some(copied)) = reply {
             search.is_incomplete |= copied.lacks_place && node.is_inside(search.step);
@@ -327,7 +313,7 @@ impl ServiceMirror {
     }
 
     // Read the states of the next queued node.
-    fn request_next(&mut self, search: &mut RequestFocusSearch) -> Result<(), ErrorService> {
+    fn request_next(&mut self, search: &mut RequestFocusSearch) -> Result<(), QueryRefusal> {
         let Some(node) = search.take_next() else {
             return Ok(());
         };
@@ -340,7 +326,7 @@ impl ServiceMirror {
         &mut self,
         search: &mut RequestFocusSearch,
         mut node: Node,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         // only the active window is asked for its children, and it may have to be asked again
         node.is_active = true;
         search.step = Step::Children;
@@ -352,7 +338,7 @@ impl ServiceMirror {
         &mut self,
         search: &mut RequestFocusSearch,
         node: Node,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         let source = ReferenceObject {
             sender: search.bus.as_str(),
             file_path: node.path.as_str(),
@@ -364,7 +350,7 @@ impl ServiceMirror {
         // the time is the one of the search, which an application that starts may need
         let timeout = super::PATIENT_TIMEOUT;
         let sent = self.send_individual_with_timeout(&mut search.request, source, method, timeout);
-        search.is_unsent = matches!(sent, Err(ErrorService::Session(_)));
+        search.is_unsent = matches!(sent, Err(QueryRefusal::NoRoom | QueryRefusal::Failed(_)));
         if !search.is_unsent {
             sent?;
             search.deadline = search.limit.min(Instant::now() + PATIENCE);
@@ -375,12 +361,22 @@ impl ServiceMirror {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod test_suite {
     use std::fmt::Write as _;
 
     use domain::{State, StateSet};
 
-    use super::{FocusSearchReply, Level, Node, Path, RequestFocusSearch, Step, Verdict};
+    use super::{Level, Node, Path, RequestFocusSearch, Step, Verdict};
+    use application_layer::queries::Search;
+    #[cfg(target_os = "linux")]
+    use {
+        crate::service::{AtspiServiceConfig, ServiceMirror},
+        crate::session::{OptionsSession, SessionBus},
+        crate::tests_common::private_bus::BusPrivate,
+        accessible_mirror::LimitsMirror,
+        std::time::Duration,
+    };
 
     fn states(list: &[State]) -> StateSet {
         StateSet::from_bits(list.iter().fold(0, |bits, state| bits | 1 << *state as u64))
@@ -439,30 +435,57 @@ mod test_suite {
         search.step = Step::States;
         search.note_gap(node(Level::Content));
         // without room to ask it again nobody knows either
-        assert_eq!(search.exhausted(), FocusSearchReply::Unanswered);
+        assert_eq!(search.exhausted(), Search::Unavailable);
         let again = search.pending.pop().unwrap();
-        assert_eq!(search.exhausted(), FocusSearchReply::Exhausted);
+        assert_eq!(search.exhausted(), Search::Nothing);
         search.note_gap(again);
         assert!(search.pending.is_empty());
-        assert_eq!(search.exhausted(), FocusSearchReply::Unanswered);
+        assert_eq!(search.exhausted(), Search::Unavailable);
     }
 
     // The active window told that it is, and it does not answer again. Nobody knows what it has.
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_active_window_that_fails_twice_leaves_the_focus_unknown() {
+        let (_bus, mut service) = service_with_application();
         for has_place in [true, false] {
             let mut search = RequestFocusSearch::new();
+            search.bus.write_str(APPLICATION).unwrap();
             let mut window = node(Level::Window);
-            window.is_active = true;
-            search.step = Step::Children;
+            window.path.write_str("/window").unwrap();
+            // its states said that it is active, so its children are asked
+            service.request_children(&mut search, window).unwrap();
+            let window = search.current.take().unwrap();
             search.note_gap(window);
             search.step = Step::States;
             if has_place {
                 let again = search.pending.pop().unwrap();
                 search.note_gap(again);
             }
-            assert_eq!(search.exhausted(), FocusSearchReply::Unanswered);
+            assert_eq!(search.exhausted(), Search::Unavailable, "{has_place}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    const APPLICATION: &str = ":1.9999";
+
+    // A service on a private bus that knows one application.
+    #[cfg(target_os = "linux")]
+    fn service_with_application() -> (BusPrivate, ServiceMirror) {
+        let bus = BusPrivate::new();
+        let timeout = Duration::from_secs(5);
+        let session =
+            SessionBus::open_with(&bus.direction_value, timeout, OptionsSession::bus(), |_| {})
+                .unwrap();
+        let mut service = ServiceMirror::new(
+            session,
+            bus.direction_value.clone(),
+            LimitsMirror::default(),
+            AtspiServiceConfig::with_environment(Some("1")),
+        )
+        .unwrap();
+        service.mirror.register_application(APPLICATION).unwrap();
+        (bus, service)
     }
 
     // Another window that does not answer says nothing of the active one, before it or after it.
@@ -474,7 +497,7 @@ mod test_suite {
             search.note_gap(node(Level::Window));
         }
         search.pending.push(node(Level::Window));
-        assert_eq!(search.exhausted(), FocusSearchReply::Exhausted);
+        assert_eq!(search.exhausted(), Search::Nothing);
         // but the active one is asked for its children
         search.step = Step::Children;
         search.note_gap(node(Level::Window));

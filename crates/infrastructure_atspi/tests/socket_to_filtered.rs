@@ -96,11 +96,26 @@ mod linux {
         format!("{}.{}", nanos / 1_000, nanos % 1_000 / 100)
     }
 
-    // Measures E1 on each recorded provider event and reports it against the budget.
+    // The budget is kept when the 99th percentile of the series is inside it.
+    fn keeps_budget(delays: Vec<u64>) -> bool {
+        u128::from(percentiles(delays).1) <= BUDGET.as_nanos()
+    }
+
+    #[test]
+    fn a_series_over_the_budget_is_not_accepted() {
+        assert!(!keeps_budget(vec![2_000_000; FULL_SAMPLES]));
+        assert!(keeps_budget(vec![100_000; FULL_SAMPLES]));
+        let mut tail = vec![100_000; FULL_SAMPLES];
+        tail[FULL_SAMPLES * 98 / 100..].fill(2_000_000);
+        assert!(!keeps_budget(tail));
+    }
+
+    // Delivers each recorded provider event; the full series is judged against the budget.
     #[test]
     fn readable_socket_to_filtered_event() {
         for (provider, event) in RECORDED {
-            let (p50, p99) = percentiles(e1_delays(event));
+            let delays = e1_delays(event);
+            let (p50, p99) = percentiles(delays.clone());
             eprintln!(
                 "e1 provider={provider} samples={} p50={} µs p99={} µs budget={} µs",
                 samples(),
@@ -108,7 +123,11 @@ mod linux {
                 micros(p99),
                 BUDGET.as_micros()
             );
-            assert!(p50 <= p99);
+            // a few events on a machine that is doing the whole gate say nothing about the budget
+            assert!(
+                samples() != FULL_SAMPLES || keeps_budget(delays),
+                "{provider}"
+            );
         }
     }
 }

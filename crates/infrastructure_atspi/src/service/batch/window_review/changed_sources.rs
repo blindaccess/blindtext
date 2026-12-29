@@ -1,25 +1,25 @@
 //! What an event leaves old in a view: only the text of the objects that have changed.
 
-use domain::ObjectId;
+use accessible_mirror::{Mirror, page_order::is_inside};
+use domain::{AccessibleEvent, ObjectId};
 
 use super::targets;
 use super::{RequestWindowReview, ReviewScope};
-use crate::input_event::AtspiEvent;
-use crate::mirror::Mirror;
 
 /// Texts that a whole page reads again because they changed. After them it takes what it has.
 const MAXIMUM_REREADS: u8 = 64;
 
 impl RequestWindowReview {
     // Keeps the healthy results and expires only the objects that changed.
-    pub fn note_event(&mut self, mirror: &Mirror, event: &AtspiEvent<'_>) -> bool {
-        if event.accessible_object.sender != self.origin.sender {
+    pub(in crate::service) fn note_event(
+        &mut self,
+        mirror: &Mirror,
+        event: &AccessibleEvent<'_>,
+    ) -> bool {
+        if event.source.sender != self.origin.sender {
             return false;
         }
-        let id = mirror.id_of(
-            event.accessible_object.sender,
-            event.accessible_object.file_path,
-        );
+        let id = mirror.id_of(event.source.sender, event.source.file_path);
         // In document review the paragraph owns its static child's text.
         let id = id.map(|object| self.source_object(mirror, object));
         let changes_targets = targets::changes_review_targets(event)
@@ -77,7 +77,7 @@ impl RequestWindowReview {
     fn contains_review_target(&self, mirror: &Mirror, id: ObjectId) -> bool {
         match self.scope {
             ReviewScope::Window => targets::review_root(mirror, id, self.scope) == Some(self.root),
-            ReviewScope::Document => targets::inside_review_document(mirror, id, self.root),
+            ReviewScope::Document => is_inside(mirror, id, self.root),
         }
     }
 }
@@ -85,9 +85,10 @@ impl RequestWindowReview {
 #[cfg(test)]
 mod tests {
     use super::super::incremental::test_suite::{review, source};
-    use super::super::{ActiveReview, RequestReview, StateReview};
+    use super::super::{ActiveReview, RequestReview};
     use super::*;
-    use crate::input_event::ReferenceObject;
+    use application_layer::queries::StateReview;
+    use domain::ReferenceObject;
 
     // A page of three paragraphs that is reading the last one.
     fn page() -> RequestWindowReview {

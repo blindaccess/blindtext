@@ -1,0 +1,152 @@
+//! Looks for a known label and confirms its link to the focus.
+
+use crate::applications::RequestStream;
+use crate::applications::Service;
+use accessible_mirror::{Mirror, option_flags, sibling_previous};
+use application_layer::queries::{FlowQueries, Search};
+use domain::{
+    AccessibleObject, DirectionStream, ObjectAddress, ObjectId, ReferenceObject, Role,
+    sources_spoken_iter,
+};
+use messages::language::SessionLanguage;
+
+use super::relations::RelationsSpoken;
+
+pub(super) struct LabelInverse {
+    request: RequestStream,
+    candidate_option: Option<ObjectAddress>,
+    /// The object whose label before it is of another one.
+    denied: Option<ObjectId>,
+}
+
+impl LabelInverse {
+    pub(super) fn new() -> Self {
+        Self {
+            request: RequestStream::default(),
+            candidate_option: None,
+            denied: None,
+        }
+    }
+
+    pub(super) fn launch(
+        &mut self,
+        service: &mut Service,
+        candidate_option: Option<&ObjectAddress>,
+    ) {
+        let Some(candidate_option) = candidate_option else {
+            return;
+        };
+        if service
+            .start_stream(
+                &mut self.request,
+                candidate_option.as_reference(),
+                DirectionStream::Forward,
+            )
+            .is_ok()
+        {
+            self.candidate_option = Some(*candidate_option);
+        }
+    }
+
+    pub(super) fn move_ahead(
+        &mut self,
+        service: &mut Service,
+        origin_state: Option<ObjectId>,
+    ) -> Option<ObjectAddress> {
+        self.candidate_option.as_ref()?;
+        let source_copied = origin_state
+            .and_then(|origin_state| reference(service.mirror(), origin_state))
+            .and_then(ObjectAddress::from_reference);
+        let response = source_copied.as_ref().map(|origin_state| {
+            service.confirm_label_of(&mut self.request, origin_state.as_reference())
+        });
+        match response {
+            Some(Ok(Search::Pending)) => None,
+            Some(Ok(Search::Found)) => {
+                let candidate_option = self.candidate_option.take()?;
+                let current_item = origin_state.and_then(|id| label_previous(service.mirror(), id));
+                (current_item.as_ref() == Some(&candidate_option)).then_some(candidate_option)
+            }
+            Some(Ok(Search::Nothing)) => {
+                self.denied = origin_state;
+                self.cancel(service);
+                None
+            }
+            _ => {
+                self.cancel(service);
+                None
+            }
+        }
+    }
+
+    pub(super) fn cancel(&mut self, service: &mut Service) {
+        if self.candidate_option.take().is_some() {
+            service.cancel_stream(&mut self.request);
+        }
+    }
+
+    // Tell whether the label before this object said that it is of another one.
+    pub(super) fn denies(&self, id: ObjectId) -> bool {
+        self.denied == Some(id)
+    }
+
+    pub(super) const fn pending(&self) -> bool {
+        self.candidate_option.is_some()
+    }
+}
+
+fn reference(mirror: &Mirror, id: ObjectId) -> Option<ReferenceObject<'_>> {
+    let (sender, file_path) = mirror.reference(id)?;
+    Some(ReferenceObject { sender, file_path })
+}
+
+pub(super) fn label_previous(mirror: &Mirror, id: ObjectId) -> Option<ObjectAddress> {
+    let accessible_label = sibling_previous(mirror, id)?;
+    let view = mirror.accessible_object(accessible_label)?;
+    if view.role != Role::Caption || view.obsolete(option_flags::OBSOLETE_ROLE) {
+        return None;
+    }
+    ObjectAddress::from_reference(reference(mirror, accessible_label)?)
+}
+
+/// the name that «where am I» says: the object's, or, if it has none, its labels'.
+pub(super) fn spoken_name<'a>(
+    (mirror, relations): (&'a Mirror, &'a RelationsSpoken),
+    panel: Option<ObjectId>,
+    accessible_object: &AccessibleObject<'a>,
+    language: SessionLanguage,
+) -> Option<&'a str> {
+    super::overview::name_of_focus(panel, accessible_object, language)
+        .or_else(|| relations.name_of(accessible_object.id))
+        .or_else(|| {
+            let is_foreign = relations.denies_label(accessible_object.id);
+            label_in_mirror(mirror, accessible_object.id, is_foreign)
+        })
+}
+
+/// the name the object's labels give it, if the mirror knows them: the `LabelledBy` relation or, if
+/// there is none, the label that precedes it, unless it is of another object.
+fn label_in_mirror(mirror: &Mirror, id: ObjectId, is_foreign: bool) -> Option<&str> {
+    let named = |bus: &str, file_path: &str| {
+        mirror
+            .id_of(bus, file_path)
+            .and_then(|label| mirror.accessible_object(label))
+            .and_then(|view| view.lent_name())
+            .filter(|name| !name.trim().is_empty())
+    };
+    let has_old_relations = mirror
+        .accessible_object(id)
+        .is_some_and(|view| view.obsolete(option_flags::OBSOLETE_RELATIONS));
+    let relations = mirror.relations(id).filter(|_| !has_old_relations);
+    let related = relations.and_then(|relations| {
+        sources_spoken_iter(
+            relations.filter_map(|relation| relation.type_known().map(|kind| (kind, relation))),
+        )
+        .object_name
+    });
+    if let Some(relation) = related {
+        return named(relation.bus, relation.file_path);
+    }
+    let previous = (!is_foreign).then(|| label_previous(mirror, id)).flatten();
+    previous.and_then(|label| named(label.as_reference().sender, label.as_reference().file_path))
+}

@@ -8,12 +8,13 @@
 #[path = "../../infrastructure_atspi/tests/common/mirror_messages.rs"]
 mod armed;
 
+use accessible_mirror::{Effect, LimitsMirror, Mirror};
+use infrastructure_atspi::mirror_feed::MirrorFeed;
 use std::hint::black_box;
 
 use armed::{BUS, EntryRecord, EventTest, ROOT, ValueEvent};
 use ffi_linux::{AllocatorCounter, count_reservations};
 use infrastructure_atspi::cache::ItemsCache;
-use infrastructure_atspi::mirror::{Effect, LimitsMirror, Mirror};
 use infrastructure_dbus::MessageText;
 
 #[global_allocator]

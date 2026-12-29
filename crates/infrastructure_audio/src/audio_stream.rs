@@ -109,6 +109,12 @@ impl ControlAudio {
             && self.generation_current() == Some(mark.generation)
     }
 
+    /// whether nothing was cut since this generation.
+    #[must_use]
+    pub fn is_generation_current(&self, generation: MarkGeneration) -> bool {
+        self.generation_current() == Some(generation)
+    }
+
     /// invalidates the previous job; exhaustion turns the stream off permanently. each explicit
     /// call represents a new cut event.
     ///

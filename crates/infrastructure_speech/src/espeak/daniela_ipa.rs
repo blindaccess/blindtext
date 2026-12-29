@@ -33,13 +33,12 @@ pub(super) fn phonemize(
         engine.phonemize_clauses(spoken_text, &mut area, keep_going, |clause| match converter
             .add_to_end(clause.ipa, clause.terminator)
         {
-            Ok(true) => ControlFlow::Continue(()),
-            Ok(false) => ControlFlow::Break(Ok(())),
-            Err(error) => ControlFlow::Break(Err(error)),
+            Ok(()) => ControlFlow::Continue(()),
+            Err(error) => ControlFlow::Break(error),
         })?;
     match outcome {
-        ControlFlow::Break(Err(error)) => Err(error),
-        _ => Ok(converter.sequence_length),
+        ControlFlow::Break(error) => Err(error),
+        ControlFlow::Continue(()) => Ok(converter.sequence_length),
     }
 }
 
@@ -58,17 +57,17 @@ impl<'a> Adapter<'a> {
             prepared_item: String::new(),
         }
     }
-    // `false` when the clause does not fit. A text that lasts longer is spoken up to there.
-    fn add_to_end(&mut self, ipa: &str, terminator: i32) -> Result<bool, ErrorEspeak> {
+    // A clause that does not fit is an error, because what comes after it would not be said either.
+    fn add_to_end(&mut self, ipa: &str, terminator: i32) -> Result<(), ErrorEspeak> {
         adapt_in(ipa, terminator, &mut self.clean, &mut self.prepared_item)
             .map_err(|_| ErrorEspeak::PhonemesInvalid)?;
         let end_point = self.sequence_length + self.prepared_item.len();
         let Some(room) = self.destination.get_mut(self.sequence_length..end_point) else {
-            return Ok(false);
+            return Err(ErrorEspeak::DestinationPhonemesInsufficient);
         };
         room.copy_from_slice(self.prepared_item.as_bytes());
         self.sequence_length = end_point;
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -79,8 +78,8 @@ mod test_suite {
     fn preserves_clauses_and_normalizes_without_overflow() {
         let mut bytes = [0; 32];
         let mut adapter = Adapter::new(&mut bytes);
-        assert!(adapter.add_to_end("á", 0x0004_1014).unwrap());
-        assert!(adapter.add_to_end("si", 0x0008_2028).unwrap());
+        adapter.add_to_end("á", 0x0004_1014).unwrap();
+        adapter.add_to_end("si", 0x0008_2028).unwrap();
         let sequence_length = adapter.sequence_length;
         assert_eq!(
             std::str::from_utf8(&bytes[..sequence_length]).unwrap(),
@@ -88,7 +87,10 @@ mod test_suite {
         );
         let mut compact_object = [0; 1];
         let mut adapter = Adapter::new(&mut compact_object);
-        assert!(!adapter.add_to_end("si", 0x0008_0028).unwrap());
+        assert!(matches!(
+            adapter.add_to_end("si", 0x0008_0028),
+            Err(ErrorEspeak::DestinationPhonemesInsufficient)
+        ));
         assert_eq!(adapter.sequence_length, 0);
         assert!(matches!(
             adapter.add_to_end("(x", 0x0008_0028),

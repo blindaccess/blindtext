@@ -5,14 +5,18 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use application_layer::LearningAnnouncement;
+use application_layer::{
+    LearningAnnouncement,
+    reader_keys::{
+        AssociationShortcut, ProcessorShortcuts, ProfileKeyboard, TableShortcuts,
+        prepare_modifiers_reader,
+    },
+};
 use domain::{OperatingMode, PolicyCutoffKeyboard, ReaderCommand};
 use ffi_linux::count_reservations;
-use infrastructure_wayland::modifiers::{ProfileKeyboard, prepare_modifiers_reader};
-use infrastructure_wayland::shortcut_table::{AssociationShortcut, TableShortcuts};
 use infrastructure_wayland::{
     CauseLearning, ConfigurationMonitor, DecisionLearning, ErrorMonitorKeyboard, LearningKeyboard,
-    MonitorKeyboard, ProcessorShortcuts, StateLearning,
+    MonitorKeyboard, StateLearning,
 };
 
 use crate::keyboard_common;
@@ -151,11 +155,7 @@ impl Probe {
         Ok(delivered_value)
     }
 
-    fn validate_value(
-        &mut self,
-        step: &Step,
-        input_event: infrastructure_wayland::keyboard::EventKeyboard,
-    ) -> Outcome<()> {
+    fn validate_value(&mut self, step: &Step, input_event: domain::KeyEvent) -> Outcome<()> {
         require(
             input_event.symbol == step.symbol
                 && input_event.released_resource == step.released_resource,

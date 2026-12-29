@@ -1,8 +1,9 @@
 //! Helpers for manual keyboard probes.
 
+use domain::KeyEvent;
 use ffi_linux::count_reservations;
 use infrastructure_wayland::ErrorMonitorKeyboard;
-use infrastructure_wayland::{MonitorKeyboard, keyboard::EventKeyboard};
+use infrastructure_wayland::MonitorKeyboard;
 use std::error::Error;
 use std::hint::black_box;
 use std::path::PathBuf;
@@ -42,14 +43,14 @@ pub fn control_positive() {
 #[allow(clippy::result_large_err)] // keeps the variant inline, without translating it or reserving.
 pub fn next_event_measured(
     monitor: &mut MonitorKeyboard,
-) -> Result<Option<EventKeyboard>, ErrorMonitorKeyboard> {
+) -> Result<Option<KeyEvent>, ErrorMonitorKeyboard> {
     let (outcome, reservations) = count_reservations(|| monitor.next_event());
     assert_eq!(reservations, 0, "siguiente_evento reservó memoria");
     outcome
 }
 
 pub fn validate_event(
-    input_event: EventKeyboard,
+    input_event: KeyEvent,
     item_index: u8,
     symbol: u32,
     source_code: &mut u16,

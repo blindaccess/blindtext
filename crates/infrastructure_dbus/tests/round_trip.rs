@@ -3,8 +3,8 @@
 mod common;
 
 use common::generators::{
-    Data, Kind, author, coincides, data_deep, data_record, depth, signature_of, type_deep,
-    value_type,
+    Data, Kind, author, coincides, data_deep, data_record, depth, fits_signature, signature_of,
+    type_deep, value_type,
 };
 use common::{response_get_items, signal_state_changed};
 use infrastructure_dbus::{
@@ -114,6 +114,24 @@ fn body_deep() -> impl Strategy<Value = (String, Data)> {
         .prop_filter("dentro del tope de profundidad", |(_, data_record)| {
             depth(data_record) <= 64
         })
+}
+
+// Four levels of structures of four bytes each: the depth is allowed and the signature is not.
+#[test]
+fn a_type_that_does_not_fit_in_a_signature_is_not_a_variant_content() {
+    let mut tree = Kind::Byte;
+    for _ in 0..4 {
+        tree = Kind::Structure(vec![tree; 4]);
+    }
+    assert_eq!(tree.signature_text().len(), 256 + 170);
+    assert!(!fits_signature(&tree));
+    // 253 bytes and their two parentheses
+    let longest = Kind::Structure(vec![Kind::Byte; 253]);
+    assert_eq!(longest.signature_text().len(), 255);
+    assert!(fits_signature(&longest));
+    let value = Data::Structure(vec![Data::Byte(1); 253]);
+    let variant = Data::Alternative(longest, Box::new(value));
+    inspect_state("v", core::slice::from_ref(&variant)).unwrap();
 }
 
 proptest! {

@@ -211,10 +211,16 @@ fn what_waits_goes_away_with_its_owner() {
 fn an_echo_waits_only_while_its_field_is_public() {
     let field = ObjectId::new(1).unwrap();
     let polite = ClassAnnouncement::AnnouncementPolite;
-    for (public_focus, expected) in [(Some(field), 2), (None, 1)] {
+    for (public_focus, expected) in [
+        (Some(field), &["letter", "notice"][..]),
+        (None, &["notice"]),
+    ] {
         let mut unsaid = WaitingSpeech::default();
-        for scope in [Scope::Echo(field), Scope::Object(field)] {
-            assert!(unsaid.keep("a", polite, (None, scope), Instant::now()));
+        for (text, scope) in [
+            ("letter", Scope::Echo(field)),
+            ("notice", Scope::Object(field)),
+        ] {
+            assert!(unsaid.keep(text, polite, (None, scope), Instant::now()));
         }
         let here = UserPlace {
             web: WebPlace::Outside,
@@ -223,7 +229,9 @@ fn an_echo_waits_only_while_its_field_is_public() {
             public_focus,
         };
         unsaid.stay_in(&here, Instant::now(), |_| true);
-        assert_eq!(unsaid.waiting.len(), expected);
+        // the letter is the one that goes away, and not just one of the two
+        let left: Vec<_> = unsaid.waiting.iter().map(|it| it.text.as_str()).collect();
+        assert_eq!(left, expected);
     }
 }
 

@@ -101,7 +101,7 @@ fn prior_cutoff_and_completion_do_not_hide_new_command() {
 // The phrase that was about to sound stays when a notice comes, although a failure is before it.
 #[test]
 fn a_failure_does_not_take_the_place_of_the_next_phrase() {
-    for failures in [1, 9] {
+    for failures in [1, 9, 65] {
         let (mut engine, mut receiver, mut output_writer) = engine();
         for id in 1..=failures {
             engine.launch("uno", Priority::Enqueue).unwrap();
@@ -110,6 +110,7 @@ fn a_failure_does_not_take_the_place_of_the_next_phrase() {
                 source_object: Box::new(ErrorPiperEngine::WithoutPcm),
             };
             let mark = receive(&mut receiver).mark;
+            engine.processed_item.store(id, Ordering::Release);
             let failure = pcm::MessagePcm::Failure { mark, error };
             assert!(output_writer.send_failure(failure).is_ok());
         }
@@ -120,6 +121,8 @@ fn a_failure_does_not_take_the_place_of_the_next_phrase() {
             startup_state: Some(failures + 1),
         };
         output_writer.transmit_message(&block_segment).unwrap();
+        // the worker has finished the phrase, and nobody has heard it yet
+        engine.processed_item.store(failures + 1, Ordering::Release);
         engine.launch("aviso", Priority::Replace).unwrap();
         let mut pcm = [0.0; crate::piper::SAMPLES_PER_FRAME];
         for expected in 1..=failures {

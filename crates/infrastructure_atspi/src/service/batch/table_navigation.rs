@@ -1,6 +1,9 @@
 //! Point position and target queries for table navigation.
 
-use domain::{TableCellSpan, TablePosition, TextFixed};
+use application_layer::queries::{
+    CellQueries, QueryRefusal, TableNavigationQuery, TableNavigationReply,
+};
+use domain::{ReferenceObject, TableCellSpan, TablePosition, TextFixed};
 use infrastructure_dbus::{MessageText, Reader};
 
 use crate::batch::ArgumentsBatch;
@@ -10,27 +13,11 @@ use crate::generated::constants::{
     METHOD_ORG_A11Y_ATSPI_TABLE_GET_ACCESSIBLE_AT,
 };
 use crate::generated::responses::read_response_org_a11y_atspi_table_cell_get_row_column_span;
-use crate::input_event::ReferenceObject;
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
 
 use super::CAPACITY_REFERENCE;
 use super::hyperlink::read_path;
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
-
-#[derive(Clone, Copy)]
-pub enum TableNavigationQuery {
-    ReadCellPosition,
-    CellAt(TablePosition),
-}
-
-pub enum TableNavigationReply {
-    Pending,
-    Position(TableCellSpan),
-    CellFound,
-    /// The table has no cell there.
-    Missing,
-    Unavailable,
-}
 
 pub struct RequestTableNavigation {
     inner: RequestIndividual,
@@ -50,27 +37,6 @@ impl RequestTableNavigation {
         Self {
             inner: RequestIndividual::new(),
             query: TableNavigationQuery::ReadCellPosition,
-        }
-    }
-}
-
-impl TableNavigationQuery {
-    // Forms the request for the cell or for the table that contains it.
-    fn method(self) -> MethodIndividual<'static> {
-        match self {
-            Self::ReadCellPosition => MethodIndividual {
-                interface: INTERFACE_ORG_A11Y_ATSPI_TABLE_CELL,
-                member: METHOD_ORG_A11Y_ATSPI_TABLE_CELL_GET_ROW_COLUMN_SPAN,
-                call_arguments: ArgumentsBatch::NothingSelected,
-            },
-            Self::CellAt(position) => {
-                let (row, column) = position.coordinates();
-                MethodIndividual {
-                    interface: INTERFACE_ORG_A11Y_ATSPI_TABLE,
-                    member: METHOD_ORG_A11Y_ATSPI_TABLE_GET_ACCESSIBLE_AT,
-                    call_arguments: ArgumentsBatch::RangeText(row, column),
-                }
-            }
         }
     }
 }
@@ -103,30 +69,45 @@ fn read_span_without_flag(body: &mut Reader<'_>) -> Option<(bool, i32, i32, i32,
     ))
 }
 
-impl ServiceMirror {
-    /// Starts an individual query to a cell or to its table.
-    /// # Errors
-    /// The send failed or the application stopped being available.
-    pub fn start_table_navigation(
+// Forms the request for the cell or for the table that contains it.
+fn method_of(search: TableNavigationQuery) -> MethodIndividual<'static> {
+    match search {
+        TableNavigationQuery::ReadCellPosition => MethodIndividual {
+            interface: INTERFACE_ORG_A11Y_ATSPI_TABLE_CELL,
+            member: METHOD_ORG_A11Y_ATSPI_TABLE_CELL_GET_ROW_COLUMN_SPAN,
+            call_arguments: ArgumentsBatch::NothingSelected,
+        },
+        TableNavigationQuery::CellAt(position) => {
+            let (row, column) = position.coordinates();
+            MethodIndividual {
+                interface: INTERFACE_ORG_A11Y_ATSPI_TABLE,
+                member: METHOD_ORG_A11Y_ATSPI_TABLE_GET_ACCESSIBLE_AT,
+                call_arguments: ArgumentsBatch::RangeText(row, column),
+            }
+        }
+    }
+}
+
+impl CellQueries for ServiceMirror {
+    type Question = RequestTableNavigation;
+
+    fn start_table_navigation(
         &mut self,
         request: &mut RequestTableNavigation,
         target: ReferenceObject<'_>,
         query: TableNavigationQuery,
-    ) -> Result<(), ErrorService> {
-        self.send_individual(&mut request.inner, target, query.method())?;
+    ) -> Result<(), QueryRefusal> {
+        self.send_individual(&mut request.inner, target, method_of(query))?;
         request.query = query;
         Ok(())
     }
 
-    /// Collects the requested position or reference.
-    /// # Errors
-    /// The provider disconnected while its reply was awaited.
-    pub fn advance_table_navigation(
+    fn advance_table_navigation(
         &mut self,
         request: &mut RequestTableNavigation,
         bus: &str,
         path: &mut TextFixed<CAPACITY_REFERENCE>,
-    ) -> Result<TableNavigationReply, ErrorService> {
+    ) -> Result<TableNavigationReply, QueryRefusal> {
         let query = request.query;
         let outcome = self.advance_individual(&mut request.inner, |message| match query {
             TableNavigationQuery::ReadCellPosition => cell_span(message).map_or(
@@ -152,8 +133,7 @@ impl ServiceMirror {
         })
     }
 
-    /// Discards a table query replaced by a new shortcut.
-    pub fn cancel_table_navigation(&mut self, request: &mut RequestTableNavigation) {
+    fn cancel_table_navigation(&mut self, request: &mut RequestTableNavigation) {
         self.cancel_individual(&mut request.inner);
     }
 }

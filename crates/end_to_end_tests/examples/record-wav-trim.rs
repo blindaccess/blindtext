@@ -62,7 +62,7 @@ mod recording {
         samples: Vec<i16>,
         silence_initial: usize,
         silence_final: usize,
-        /// from `launch` to the first sample published by the engine.
+        /// from the request, `launch` included, to the first PCM received.
         startup_ms: u64,
     }
 
@@ -257,9 +257,13 @@ mod recording {
     }
 
     /// requests the phrase and gathers all the pcm until the end of synthesis.
-    fn receive_phrase(engine: &mut Espeak, spoken_text: &str) -> Result<Phrase, Box<dyn Error>> {
-        engine.launch(spoken_text, Priority::Removal)?;
+    fn receive_phrase<E>(engine: &mut E, spoken_text: &str) -> Result<Phrase, Box<dyn Error>>
+    where
+        E: SpeechEngine,
+        E::Error: Error + 'static,
+    {
         let startup_state = Instant::now();
+        engine.launch(spoken_text, Priority::Removal)?;
         let mut destination = [0.0_f32; SAMPLES_PER_CHUNK];
         let mut samples = Vec::new();
         let mut startup_layer = None;
@@ -332,6 +336,46 @@ mod recording {
         }
         file_item.flush()?;
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod test_suite {
+        use std::convert::Infallible;
+        use std::thread;
+
+        use application_layer::ChunkSpeech;
+
+        use super::*;
+
+        /// An engine whose first sound is ready by the time `launch` returns, after a delay.
+        struct SlowLaunch;
+
+        impl SpeechEngine for SlowLaunch {
+            type Error = Infallible;
+
+            fn launch(&mut self, _: &str, _: Priority) -> Result<(), Infallible> {
+                thread::sleep(Duration::from_millis(50));
+                Ok(())
+            }
+
+            fn synthesize(&mut self, destination: &mut [f32]) -> Result<ChunkSpeech, Infallible> {
+                destination[0] = 0.5;
+                Ok(ChunkSpeech {
+                    samples: 1,
+                    completed_record: true,
+                })
+            }
+
+            fn cancel(&mut self) -> Result<(), Infallible> {
+                Ok(())
+            }
+        }
+
+        #[test]
+        fn the_startup_time_includes_the_request() -> Result<(), Box<dyn Error>> {
+            assert!(receive_phrase(&mut SlowLaunch, "texto")?.startup_ms >= 50);
+            Ok(())
+        }
     }
 }
 

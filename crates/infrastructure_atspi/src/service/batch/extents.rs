@@ -1,5 +1,8 @@
 //! Asynchronous query of an object's rectangle, in its window's coordinates.
 
+use accessible_mirror::Extents;
+use application_layer::queries::{ExtentsQueries, QueryRefusal, Reply};
+use domain::ReferenceObject;
 use infrastructure_dbus::{Alignment, MessageText};
 
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
@@ -8,17 +11,7 @@ use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_COMPONENT, METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_EXTENTS,
 };
 use crate::generated::responses::read_response_org_a11y_atspi_text_get_range_extents;
-use crate::input_event::ReferenceObject;
-use crate::mirror::Extents;
-use crate::service::{ErrorService, ServiceMirror};
-
-/// State of a rectangle request.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StateExtents {
-    InProgress,
-    Completed(Extents),
-    Unsuccessful,
-}
+use crate::service::ServiceMirror;
 
 /// Reusable storage for a rectangle request.
 pub struct RequestExtents(RequestIndividual);
@@ -34,48 +27,6 @@ impl RequestExtents {
     #[must_use]
     pub fn new() -> Self {
         Self(RequestIndividual::new())
-    }
-}
-
-impl ServiceMirror {
-    /// Requests `Component.GetExtents` in window coordinates, without waiting for the reply.
-    ///
-    /// # Errors
-    /// The application is not registered or the request could not be sent.
-    pub fn start_extents(
-        &mut self,
-        request: &mut RequestExtents,
-        accessible_object: ReferenceObject<'_>,
-    ) -> Result<(), ErrorService> {
-        self.send_individual(
-            &mut request.0,
-            accessible_object,
-            component_extents_method(),
-        )
-    }
-
-    /// Collects the rectangle without blocking.
-    ///
-    /// # Errors
-    /// The connection loop was closed.
-    pub fn advance_extents(
-        &mut self,
-        request: &mut RequestExtents,
-    ) -> Result<StateExtents, ErrorService> {
-        Ok(
-            match self.advance_individual(&mut request.0, read_extents)? {
-                EndIndividual::InProgress => StateExtents::InProgress,
-                EndIndividual::Response(Some(extents)) => StateExtents::Completed(extents),
-                EndIndividual::Response(None) | EndIndividual::Unsuccessful => {
-                    StateExtents::Unsuccessful
-                }
-            },
-        )
-    }
-
-    /// Cancels the question and leaves out its later answers.
-    pub fn cancel_extents(&mut self, request: &mut RequestExtents) {
-        self.cancel_individual(&mut request.0);
     }
 }
 
@@ -109,4 +60,36 @@ pub(super) fn read_extents(correspondence: &MessageText<'_>) -> Option<Extents> 
         width,
         height,
     })
+}
+impl ExtentsQueries for ServiceMirror {
+    type Question = RequestExtents;
+
+    fn start_extents(
+        &mut self,
+        request: &mut RequestExtents,
+        accessible_object: ReferenceObject<'_>,
+    ) -> Result<(), QueryRefusal> {
+        self.send_individual(
+            &mut request.0,
+            accessible_object,
+            component_extents_method(),
+        )
+    }
+
+    fn advance_extents(
+        &mut self,
+        request: &mut RequestExtents,
+    ) -> Result<Reply<Extents>, QueryRefusal> {
+        Ok(
+            match self.advance_individual(&mut request.0, read_extents)? {
+                EndIndividual::InProgress => Reply::Pending,
+                EndIndividual::Response(Some(extents)) => Reply::Ready(extents),
+                EndIndividual::Response(None) | EndIndividual::Unsuccessful => Reply::Unavailable,
+            },
+        )
+    }
+
+    fn cancel_extents(&mut self, request: &mut RequestExtents) {
+        self.cancel_individual(&mut request.0);
+    }
 }

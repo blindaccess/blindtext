@@ -202,7 +202,7 @@ fn check_effect_immediate(
 
 #[cfg(target_os = "linux")]
 fn validate_event_raw(
-    input_event: infrastructure_wayland::keyboard::EventKeyboard,
+    input_event: domain::KeyEvent,
     symbol: u32,
     unichar: u32,
     released_resource: bool,

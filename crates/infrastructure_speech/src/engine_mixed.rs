@@ -4,21 +4,23 @@
 
 mod control;
 mod orders;
+mod portions;
 mod reading;
 
 pub use control::ControlMixed;
 
 use std::thread::{self, Thread};
 
-use application_layer::{ChunkSpeech, SpeechEngine};
+use application_layer::{ChunkSpeech, SpeechEngine, voice_port::HoursSpeech};
 use concurrency::MarkGeneration;
 use domain::Priority;
 
 use crate::espeak::{blocks_of_speech, hours_speech, take_start_order};
-use crate::{ErrorEngineSpeech, ErrorPiperEngine, Espeak, HoursSpeech, IdPhonemes, Piper};
+use crate::{ErrorEngineSpeech, ErrorPiperEngine, Espeak, IdPhonemes, Piper};
 
 use super::engine_reader::ErrorConsumerOfSpeech;
 use orders::{OrderMixed, QueueMixed, TypeOrder};
+use portions::Portions;
 use reading::Phonemizer;
 
 const WITHOUT_PCM: ChunkSpeech = ChunkSpeech {
@@ -53,6 +55,7 @@ pub struct EngineMixed {
     mark: MarkGeneration,
     pending_queue: QueueMixed,
     phonemizer: Phonemizer,
+    portions: Portions,
     active: Option<Active>,
     startup_state: Option<u64>,
     ids_fast: [(u64, u64); REMEMBERED_FAST_COMMANDS],
@@ -74,6 +77,7 @@ impl EngineMixed {
             mark,
             pending_queue: QueueMixed::new(),
             phonemizer: Phonemizer::new(),
+            portions: Portions::new(),
             active: None,
             startup_state: None,
             ids_fast: [(0, 0); REMEMBERED_FAST_COMMANDS],
@@ -220,10 +224,10 @@ impl EngineMixed {
                 self.ids_fast[index_fast(local)] = (local, id);
                 Synthesis::QuickPath(local)
             }
-            target => Synthesis::Phonemes(
-                Phonemizer::launch(&mut self.espeak, id, order.spoken_text())?,
-                target,
-            ),
+            target => {
+                self.portions.begin(order.spoken_text());
+                self.read_portion(id, target)?
+            }
         };
         Ok(Active { id, synthesis })
     }
@@ -236,18 +240,20 @@ impl EngineMixed {
         match active.synthesis {
             Synthesis::QuickPath(local) => self.remove_fast(active.id, local, destination),
             Synthesis::Phonemes(submission, target) => {
-                let Some(ipa) = self
-                    .phonemizer
-                    .collect(&mut self.espeak, active.id, submission)?
-                else {
+                self.hand_over(active, submission, target)?;
+                if matches!(active.synthesis, Synthesis::Phonemes(..)) {
                     return Ok(WITHOUT_PCM);
-                };
-                let voice = neural_voice(&mut self.piper, &mut self.navigation, target);
-                reading::speak(voice, active.id, ipa)?;
-                active.synthesis = Synthesis::Neural(target);
+                }
                 self.remove_neural(active.id, target, destination)
             }
-            Synthesis::Neural(target) => self.remove_neural(active.id, target, destination),
+            Synthesis::Neural(target) => {
+                let mut chunk = self.remove_neural(active.id, target, destination)?;
+                if chunk.completed_record && self.portions.advance() {
+                    chunk.completed_record = false;
+                    active.synthesis = self.read_portion(active.id, target)?;
+                }
+                Ok(chunk)
+            }
         }
     }
 
@@ -298,7 +304,8 @@ impl EngineMixed {
                 }
                 _ => ErrorEngineSpeech::Disconnected,
             })?;
-        self.startup_state = voice.take_start_order().map(|_| id);
+        let start = voice.take_start_order();
+        self.startup_state = start.filter(|_| self.portions.is_first()).map(|_| id);
         Ok(audio_chunk)
     }
 }

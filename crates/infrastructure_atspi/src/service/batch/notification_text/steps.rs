@@ -1,6 +1,7 @@
 //! Which question about a notice comes after each answer.
 
-use super::{AccessibleNotice, RequestNotification, Step};
+use super::{RequestNotification, Step};
+use application_layer::queries::AccessibleNotice;
 
 /// Advances through the nodes in the order the provider exposes.
 pub(super) fn next_step(

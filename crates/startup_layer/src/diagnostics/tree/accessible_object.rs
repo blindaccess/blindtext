@@ -1,6 +1,5 @@
-use infrastructure_atspi::mirror::{ViewObject, table::option_flags};
-
 use crate::diagnostics::text_line::Data;
+use accessible_mirror::{ViewObject, option_flags};
 
 pub(super) fn fields_object<'a>(
     view: &'a ViewObject<'_>,

@@ -56,26 +56,25 @@ fn change_in(rule: &str, year: i64) -> Option<i64> {
         weekday_in(date, year)?
     } else if let Some(number) = day.strip_prefix('J') {
         // the last day of February has no number of its own
-        let number = number
-            .parse::<i64>()
-            .ok()
-            .filter(|day| (1..=365).contains(day))?;
+        let number = unsigned(number).filter(|day| (1..=365).contains(day))?;
         days_before(year) + number - 1 + i64::from(is_leap(year) && number >= 60)
     } else {
-        days_before(year)
-            + day
-                .parse::<i64>()
-                .ok()
-                .filter(|day| (0..=365).contains(day))?
+        days_before(year) + unsigned(day).filter(|day| (0..=365).contains(day))?
     };
     Some(day * DAY + i64::from(time))
 }
 
+// A part of a date is made of digits only, without a sign.
+fn unsigned(part: &str) -> Option<i64> {
+    let digits = part.bytes().all(|byte| byte.is_ascii_digit());
+    part.parse().ok().filter(|_| digits)
+}
+
 // The day of a rule `month.week.weekday`, where the fifth week is the last one.
 fn weekday_in(date: &str, year: i64) -> Option<i64> {
-    let mut numbers = date.split('.').map(str::parse::<i64>);
+    let mut numbers = date.split('.').map(unsigned);
     let mut next = |least, most| {
-        let number = numbers.next()?.ok()?;
+        let number = numbers.next()??;
         (least..=most).contains(&number).then_some(number)
     };
     let (month, week, weekday) = (next(1, 12)?, next(1, 5)?, next(0, 6)?);

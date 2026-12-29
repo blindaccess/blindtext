@@ -2,14 +2,13 @@
 //! as an icon and its text.
 
 use crate::batch::Query;
-use crate::input_event::ReferenceObject;
 use crate::service::ServiceMirror;
 
 use super::super::individual_query::{EndIndividual, role_of};
 use super::super::related_name::copy_name;
-use super::super::spoken_text::StateText;
 use super::{CELL_BYTES, RequestTableRow, Stage};
-use domain::{Role, TextFixed};
+use application_layer::queries::{ChildQueries, Reply, TextQueries};
+use domain::{ReferenceObject, Role, TextFixed};
 
 /// Children of a cell that are asked until one has a name.
 const MAXIMUM_PARTS: i32 = 8;
@@ -22,7 +21,7 @@ impl RequestTableRow {
 
     /// How many answers have come, which tells whether the application goes on answering.
     #[must_use]
-    pub const fn answers(&self) -> u32 {
+    pub(in crate::service) const fn answers(&self) -> u32 {
         self.answers
     }
 }
@@ -70,8 +69,8 @@ impl ServiceMirror {
     pub(super) fn advance_cell_content(&mut self, request: &mut RequestTableRow) -> Stage {
         let mut text = TextFixed::<CELL_BYTES>::new();
         match self.advance_text(&mut request.content, &mut text) {
-            Ok(StateText::InProgress) => return Stage::Content,
-            Ok(StateText::Completed) if !self.may_be_protected_paragraph(request) => {
+            Ok(Reply::Pending) => return Stage::Content,
+            Ok(Reply::Ready(())) if !self.may_be_protected_paragraph(request) => {
                 (request.cell, request.is_missing) = (text, false);
                 request.paragraph_role = Some(request.request.question);
             }

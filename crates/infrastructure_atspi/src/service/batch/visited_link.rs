@@ -1,5 +1,6 @@
 //! Reads the current visited state of a link without blocking.
 
+use application_layer::queries::VisitedLinkQueries;
 use std::task::Poll;
 
 use domain::{ObjectId, State};
@@ -19,10 +20,10 @@ impl Default for RequestVisitedLink {
     }
 }
 
-impl ServiceMirror {
-    /// Refresh a Chromium link whose history state can lag in the mirror.
-    #[must_use]
-    pub fn start_visited_link(&mut self, request: &mut RequestVisitedLink, link: ObjectId) -> bool {
+impl VisitedLinkQueries for ServiceMirror {
+    type Question = RequestVisitedLink;
+
+    fn start_visited_link(&mut self, request: &mut RequestVisitedLink, link: ObjectId) -> bool {
         let Some((sender, path)) = self.mirror().reference(link) else {
             return false;
         };
@@ -38,8 +39,7 @@ impl ServiceMirror {
             .is_ok()
     }
 
-    /// Return the visited bit or defer to the mirror if it is unavailable.
-    pub fn advance_visited_link(&mut self, request: &mut RequestVisitedLink) -> Poll<Option<bool>> {
+    fn advance_visited_link(&mut self, request: &mut RequestVisitedLink) -> Poll<Option<bool>> {
         match self.advance_individual(&mut request.0, set_from_response) {
             Ok(EndIndividual::InProgress) => Poll::Pending,
             Ok(EndIndividual::Response(states)) => {
@@ -49,8 +49,7 @@ impl ServiceMirror {
         }
     }
 
-    /// Drop the query when navigation leaves the link.
-    pub fn cancel_visited_link(&mut self, request: &mut RequestVisitedLink) {
+    fn cancel_visited_link(&mut self, request: &mut RequestVisitedLink) {
         self.cancel_individual(&mut request.0);
     }
 }

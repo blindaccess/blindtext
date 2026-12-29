@@ -1,6 +1,8 @@
 //! Generated proxies, connection and local mirror of the accessibility tree.
 
 #![forbid(unsafe_code)]
+// Outside Linux there is no service, so nobody uses what it reads.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 pub mod application_latency;
 pub mod applications;
@@ -16,9 +18,8 @@ pub mod event_filter;
 pub mod event_list;
 pub mod health;
 pub mod input_event;
-pub mod live_region;
-pub mod mirror;
-pub mod navigation_target;
+pub mod interface_names;
+pub mod mirror_feed;
 pub mod property_table;
 pub mod registration_events;
 mod responses;
@@ -28,7 +29,7 @@ pub mod states;
 pub mod straight;
 #[cfg(test)]
 mod tests_common;
-mod toolkit;
+mod translated_event;
 pub mod traversal_live;
 pub mod variants;
 
@@ -36,6 +37,8 @@ pub mod variants;
 pub mod access_path;
 #[cfg(target_os = "linux")]
 pub mod component_parts;
+#[cfg(target_os = "linux")]
+mod ports;
 #[cfg(target_os = "linux")]
 pub mod service;
 #[cfg(target_os = "linux")]

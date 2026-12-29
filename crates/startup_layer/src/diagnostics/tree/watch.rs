@@ -1,9 +1,10 @@
 //! Keeps the mirror up to date with the events for some seconds, and asks for the batches wanted.
 
+use application_layer::queries::EventBatch;
 use std::time::{Duration, Instant};
 
+use domain::{AccessibleEvent, State};
 use infrastructure_atspi::batch_events::BatchEvents;
-use infrastructure_atspi::input_event::AtspiEvent;
 use infrastructure_atspi::service::sort_batch;
 
 use super::Outcome;
@@ -43,7 +44,7 @@ impl Watch {
                 });
                 effects.voided += summary.voided;
                 effects.filtered_items += summary.filtered_items;
-                for (input_event, _) in verification_batch.displayable() {
+                for (input_event, _) in verification_batch.told() {
                     self.ask_batch(output_result, live, batches_of_unknowns, &input_event)?;
                 }
             }
@@ -68,15 +69,10 @@ impl Watch {
         output_result: &mut Output<'_>,
         live: &mut Live,
         batches_of_unknowns: &mut usize,
-        input_event: &AtspiEvent<'_>,
+        input_event: &AccessibleEvent<'_>,
     ) -> Outcome {
-        let won_focus = (
-            input_event.class_kind,
-            input_event.value_type,
-            input_event.detail,
-        ) == ("Object", "StateChanged", "focused")
-            && input_event.data1 != 0;
-        let object = input_event.accessible_object;
+        let won_focus = input_event.turns(State::Focused, true);
+        let object = input_event.source;
         let service = live.service();
         if !(self.focus && won_focus) {
             let mirror = service.mirror();

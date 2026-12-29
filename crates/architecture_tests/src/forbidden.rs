@@ -5,8 +5,9 @@ use crate::model::{GraphCrates, Reached};
 use crate::violations::{ReasonProhibition, Violation};
 
 /// inner layers: they cannot depend, not even transitively, on the forbidden list.
-pub const LAYERS_INTERNAL: [Layer; 4] = [
+pub const LAYERS_INTERNAL: [Layer; 5] = [
     Layer::Domain,
+    Layer::Mirror,
     Layer::ApplicationInstance,
     Layer::Messages,
     Layer::Concurrency,

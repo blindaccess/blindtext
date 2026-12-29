@@ -1,3 +1,4 @@
+mod asked;
 mod changed_sources;
 pub(super) mod discovery;
 mod embedded;
@@ -7,22 +8,25 @@ mod origin;
 mod summary;
 pub(super) mod targets;
 
+use accessible_mirror::Mirror;
+use application_layer::queries::{ReviewQueries, StateReview};
+use std::ops::Range;
 pub use summary::RequestPageSummary;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use domain::{ObjectId, ReviewCoordinates, ReviewFragment, ReviewPoint, RunMeasure};
+use domain::{
+    ObjectId, ReferenceObject, ReviewCoordinates, ReviewFragment, ReviewPoint, RunMeasure,
+};
 
 use self::discovery::{DiscoveryScope, DocumentDiscovery};
 use self::embedded::DocumentLinks;
 use self::incremental::DocumentExtent;
 use self::origin::AnchorCheck;
+use super::RequestReview;
 use super::audit::{Awakening, ReviewScope};
-use super::{RequestReview, StateReview};
 use crate::access_path::AccessibleObject;
-use crate::input_event::ReferenceObject;
-use crate::mirror::Mirror;
 use crate::review_content::{WindowReviewContent, WindowReviewSource};
 use crate::service::ServiceMirror;
 
@@ -85,26 +89,6 @@ impl RequestWindowReview {
         DocumentDiscovery::new(file_path, DiscoveryScope::DocumentWithFrames).map(Box::new)
     }
 
-    // Identifies the object that had focus when the review was opened.
-    #[must_use]
-    pub fn anchor(&self) -> ObjectId {
-        self.anchor
-    }
-
-    // Identifies the original reference to confirm it is still available.
-    #[must_use]
-    pub fn origin(&self) -> ReferenceObject<'_> {
-        ReferenceObject {
-            sender: &self.origin.sender,
-            file_path: &self.origin.file_path,
-        }
-    }
-
-    // Exposes the fragments with the object each offset belongs to.
-    pub fn fragments(&self) -> impl Iterator<Item = ReviewFragment<'_>> {
-        self.sources.iter().flat_map(source_fragments)
-    }
-
     const fn is_expanded(&self) -> bool {
         matches!(self.extent, DocumentExtent::Expanded { .. })
     }
@@ -155,25 +139,94 @@ fn source_fragments(source: &WindowReviewSource) -> impl Iterator<Item = ReviewF
     })
 }
 
-impl ServiceMirror {
-    // Takes the known text objects of the window without querying the tree over the bus.
-    #[must_use]
-    pub fn request_window_review(
-        &self,
-        origin: ReferenceObject<'_>,
-    ) -> Option<RequestWindowReview> {
+impl ReviewQueries for ServiceMirror {
+    type Question = RequestWindowReview;
+
+    fn request_window_review(&self, origin: ReferenceObject<'_>) -> Option<RequestWindowReview> {
         self.request_review_scope(origin, ReviewScope::Window, DocumentExtent::Standard)
     }
 
-    // Opens the review in the web document that contains the focus.
-    #[must_use]
-    pub fn request_document_review(
-        &self,
-        origin: ReferenceObject<'_>,
-    ) -> Option<RequestWindowReview> {
+    fn request_document_review(&self, origin: ReferenceObject<'_>) -> Option<RequestWindowReview> {
         self.request_review_scope(origin, ReviewScope::Document, DocumentExtent::Standard)
     }
 
+    fn cancel_window_review(&mut self, request: &mut RequestWindowReview) {
+        if let Some(mut discovery) = request.discovery.take() {
+            discovery.cancel(self);
+        }
+        if let Some(links) = request.links.as_mut() {
+            links.cancel(self);
+        }
+        self.cancel_anchor_check(request);
+        self.cancel_active_review(request);
+    }
+
+    fn refresh_window_review(&mut self, request: &mut RequestWindowReview) {
+        if let Some(mut links) = request.links.take() {
+            links.cancel(self);
+        }
+        (request.anchor, request.origin) = request.live_origin(&self.mirror);
+        if !request.in_progress {
+            request.deadline = Instant::now() + REVIEW_WINDOW_TIMEOUT;
+            request.in_progress = true;
+        }
+        if request.targets_changed && request.scope == ReviewScope::Document {
+            if let Some(mut discovery) = request.discovery.take() {
+                discovery.cancel(self);
+            }
+            request.discovery = request.new_document_discovery(&self.mirror);
+        }
+        targets::refresh_review_targets(&self.mirror, request);
+        request.next_source = 0;
+        request.anchor_check.start_again();
+        if request.active.as_ref().is_some_and(|active| {
+            active.stale || !request.sources.iter().any(|source| source.id == active.id)
+        }) {
+            self.cancel_active_review(request);
+        }
+    }
+
+    fn advance_window_review(&mut self, request: &mut RequestWindowReview) -> StateReview {
+        if !self.confirm_anchor(request) || !self.advance_document_discovery(request) {
+            return StateReview::InProgress;
+        }
+        while Instant::now() < request.deadline {
+            if request.active.is_none() && !self.start_next_review(request) {
+                break;
+            }
+            if self.advance_review_source(request) == StateReview::InProgress {
+                return StateReview::InProgress;
+            }
+        }
+        if request.scope == ReviewScope::Document && !self.advance_document_links(request) {
+            return StateReview::InProgress;
+        }
+        self.cancel_window_review(request);
+        request.in_progress = false;
+        request.status()
+    }
+
+    fn request_interactive_document_review(
+        &self,
+        origin: ReferenceObject<'_>,
+    ) -> Option<RequestWindowReview> {
+        self.request_interactive_document_review(origin)
+    }
+
+    fn request_expanded_document_review(
+        &self,
+        previous: &RequestWindowReview,
+        children: Option<Range<u32>>,
+    ) -> Option<RequestWindowReview> {
+        self.request_expanded_document_review(previous, children)
+    }
+
+    fn advance_expanded_review(&mut self, request: &mut RequestWindowReview) -> StateReview {
+        self.advance_expanded_review(request)
+    }
+}
+
+impl ServiceMirror {
     // Prepare the requested extent directly and retain the original anchor.
     fn request_review_scope(
         &self,
@@ -224,70 +277,11 @@ impl ServiceMirror {
         Some(request)
     }
 
-    // Releases the query in progress that belongs to a discarded view.
-    pub fn cancel_window_review(&mut self, request: &mut RequestWindowReview) {
-        if let Some(mut discovery) = request.discovery.take() {
-            discovery.cancel(self);
-        }
-        if let Some(links) = request.links.as_mut() {
-            links.cancel(self);
-        }
-        self.cancel_anchor_check(request);
-        self.cancel_active_review(request);
-    }
-
     // Releases the pending text without discarding the document traversal.
     fn cancel_active_review(&mut self, request: &mut RequestWindowReview) {
         if let Some(mut active) = request.active.take() {
             self.cancel_review(&mut active.request);
         }
-    }
-
-    // Refresh the review sources and rediscover a changed web tree.
-    pub fn refresh_window_review(&mut self, request: &mut RequestWindowReview) {
-        if let Some(mut links) = request.links.take() {
-            links.cancel(self);
-        }
-        (request.anchor, request.origin) = request.live_origin(&self.mirror);
-        if !request.in_progress {
-            request.deadline = Instant::now() + REVIEW_WINDOW_TIMEOUT;
-            request.in_progress = true;
-        }
-        if request.targets_changed && request.scope == ReviewScope::Document {
-            if let Some(mut discovery) = request.discovery.take() {
-                discovery.cancel(self);
-            }
-            request.discovery = request.new_document_discovery(&self.mirror);
-        }
-        targets::refresh_review_targets(&self.mirror, request);
-        request.next_source = 0;
-        request.anchor_check.start_again();
-        if request.active.as_ref().is_some_and(|active| {
-            active.stale || !request.sources.iter().any(|source| source.id == active.id)
-        }) {
-            self.cancel_active_review(request);
-        }
-    }
-
-    // Collects the pending ranges without blocking the reader loop.
-    pub fn advance_window_review(&mut self, request: &mut RequestWindowReview) -> StateReview {
-        if !self.confirm_anchor(request) || !self.advance_document_discovery(request) {
-            return StateReview::InProgress;
-        }
-        while Instant::now() < request.deadline {
-            if request.active.is_none() && !self.start_next_review(request) {
-                break;
-            }
-            if self.advance_review_source(request) == StateReview::InProgress {
-                return StateReview::InProgress;
-            }
-        }
-        if request.scope == ReviewScope::Document && !self.advance_document_links(request) {
-            return StateReview::InProgress;
-        }
-        self.cancel_window_review(request);
-        request.in_progress = false;
-        request.status()
     }
 
     // Resolves the embedded objects once the lines are obtained.

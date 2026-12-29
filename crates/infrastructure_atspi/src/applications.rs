@@ -11,7 +11,7 @@
 use infrastructure_dbus::{Amount, MessageText, TypeMessage};
 
 use crate::input_event::decode_event;
-use crate::mirror::events::reference_in_value;
+use crate::mirror_feed::reference_in_value;
 
 /// Desktop path, the root object of the registry.
 pub const PATH_DESKTOP: &str = "/org/a11y/atspi/accessible/root";

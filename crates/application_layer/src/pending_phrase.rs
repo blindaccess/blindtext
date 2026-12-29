@@ -91,6 +91,12 @@ impl PendingPhrase {
         self.pending.is_some()
     }
 
+    /// Adds what was learned of the same focus after its first part, which nobody has heard yet.
+    pub fn add_continuation(&mut self, phrase: &str) {
+        self.guarded_from.get_or_insert(self.phrase.len());
+        let _ = write!(self.phrase, ", {phrase}");
+    }
+
     /// The pending text, if there is one, is the content of the field.
     pub const fn guard(&mut self) {
         self.guarded_from = Some(0);
@@ -147,6 +153,17 @@ mod test_suite {
         retry.reject("Search.", 1, (false, false));
         assert!(retry.add_guarded("Selected."));
         assert_eq!(retry.phrase(), "Search. Selected.");
+    }
+
+    // The answer of the application came before the voice had room for the name.
+    #[test]
+    fn a_continuation_goes_behind_its_first_part() {
+        let mut retry = PendingPhrase::default();
+        retry.reject("Mail, entry", 1, (false, false));
+        retry.add_continuation("invalid, write it again");
+        assert_eq!(retry.phrase(), "Mail, entry, invalid, write it again");
+        retry.drop_guarded();
+        assert_eq!(retry.phrase(), "Mail, entry");
     }
 
     // The field turns out to be a password while its name and its selection wait.

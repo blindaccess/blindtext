@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import os
+import shutil
 import stat
 import sys
 import zipfile
@@ -91,14 +92,19 @@ def main(call_arguments: Sequence[str] | None = None) -> int:
         prepare_wheel(args.wheel, destination, WHEELS, FILES)
         # the uninstaller of Daniela only takes away what is noted
         installed = [destination / Path(name).name for name in FILES]
-        record_files(Path.home() / RECORD, {path: path for path in installed})
+        try:
+            record_files(Path.home() / RECORD, {path: path for path in installed})
+        except BaseException:
+            # without its record nobody could remove the plugin, nor install it again
+            shutil.rmtree(destination)
+            raise
     except FileExistsError as error:
         print(f"Error: ya existe el destino {error.filename}.", file=sys.stderr)
         return 1
     except zipfile.BadZipFile:
         print(f"Error: la rueda no es un ZIP íntegro: {args.wheel}.", file=sys.stderr)
         return 1
-    except (ErrorPair, ErrorWheel, ErrorFileVerified, OSError) as error:
+    except (ErrorPair, ErrorWheel, ErrorFileVerified, OSError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     print(f"OpenVINO {VERSION} instalado en {destination}.")

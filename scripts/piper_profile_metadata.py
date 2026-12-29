@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import stat
+import tempfile
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import BinaryIO
@@ -47,15 +48,32 @@ def file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+# Read the lines of a record, which may not be there. Nothing else than a file is read.
+def read_record(record: Path) -> list[str]:
+    try:
+        with open_regular(record) as stream:
+            return stream.read().decode("utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    except ValueError as error:
+        message = f"No pude leer el registro {record}: no es un archivo de texto."
+        raise ValueError(message) from error
+
+
 # Note the sum of each file for the uninstaller, with the path where it is going to be. What was
 # noted before stays, because a file that this version no longer has may still be there.
 def record_files(record: Path, contents: Mapping[Path, Path]) -> None:
     record.parent.mkdir(parents=True, exist_ok=True)
-    lines = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
+    lines = read_record(record)
     lines += [f"{file_digest(source)}  {path}" for path, source in contents.items()]
-    copy = record.with_name(f"{record.name}.new")
-    copy.write_text("".join(f"{line}\n" for line in dict.fromkeys(lines)), encoding="utf-8")
-    copy.replace(record)
+    descriptor, name = tempfile.mkstemp(prefix=f"{record.name}.", dir=record.parent)
+    copy = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write("".join(f"{line}\n" for line in dict.fromkeys(lines)))
+        copy.replace(record)
+    finally:
+        copy.unlink(missing_ok=True)
 
 
 # Record processor capabilities while ignoring serial, hostname and user data.

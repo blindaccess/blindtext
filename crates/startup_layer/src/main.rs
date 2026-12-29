@@ -8,7 +8,7 @@ mod config;
 mod diagnostics;
 mod order;
 mod screen_reader;
-mod voices;
+mod voice_places;
 
 /// with `count-reservations`, the binary counts the memory reservations of the thread that serves
 /// focus events.
@@ -65,7 +65,7 @@ fn main() -> ExitCode {
 // The chosen voice says its name, or eSpeak tells that it speaks in its place.
 fn greeting_of_choice(configuration: &ReaderConfig) -> screen_reader::Greeting {
     let chosen = configuration.voice;
-    let heard = voices::as_heard(chosen, &voices::shelf());
+    let heard = application_layer::voice_choice::as_heard(chosen, &crate::voice_places::shelf());
     if configuration.speech_effective() == chosen {
         screen_reader::Greeting::VoiceChosen(heard)
     } else {

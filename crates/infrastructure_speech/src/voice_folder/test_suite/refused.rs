@@ -38,3 +38,26 @@ fn a_zip_with_a_short_list_is_damaged() {
         assert_eq!(shelf.voices()[0].source.as_ref().err(), expected);
     }
 }
+
+// Two parts speak with only one voice, so several people are taken from the whole model, or told apart.
+#[test]
+fn several_speakers_are_taken_from_the_whole_model() {
+    let folder = tempfile::tempdir().unwrap();
+    let name = "es_ES-duo-medium";
+    write(
+        folder.path(),
+        &format!("{name}.onnx.json"),
+        card(&["Ana", "Luis"]),
+    );
+    for part in ["encoder", "decoder"] {
+        write(
+            folder.path(),
+            &format!("transmision/{name}.{part}.onnx"),
+            "x",
+        );
+    }
+    let look = || look_for_voices(&[folder.path().to_owned()], None);
+    assert_eq!(told(&look()), [("duo", Some(&Lack::Unsupported))]);
+    write(folder.path(), &format!("{name}.onnx"), "x");
+    assert_eq!(told(&look()), [("duo Ana", None), ("duo Luis", None)]);
+}

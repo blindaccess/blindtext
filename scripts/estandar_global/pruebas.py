@@ -62,11 +62,6 @@ class Trinquete(unittest.TestCase):
         issues = comun.comparar(current, contenido([original]), migration_aliases=aliases)
         self.assertEqual([kind for kind, _ in issues], ['nuevo'])
 
-    def test_closing_comments_are_optional(self):
-        issue = dict(infraccion(), regla='guia_cierre', medida=1, tope=0)
-        self.assertEqual(comun.comparar({comun.clave(issue): issue}, contenido([])), [])
-        self.assertEqual(comun.comparar({}, contenido([issue])), [])
-
     def test_achicar_no_agrega_ni_aumenta_y_conserva_motivo(self):
         item = dict(infraccion(), excepcion=True, motivo='Contrato externo estable', decision='docs/decisiones/x.md')
         original = contenido([item])
@@ -186,14 +181,13 @@ class ArbolTrampa(unittest.TestCase):
         codigo = '#[cfg(test)]\nmod pruebas {\n' + '\n' * 450 + '}\n'
         reglas = self.reglas(codigo)
         self.assertNotIn('lineas_archivo', reglas)
-        self.assertIn('guia_cierre', reglas)
 
     def test_atributo_interno_test_solo_excluye_tamano_del_archivo(self):
         cuerpo = '\n'.join('let dato = 1;' for _ in range(52))
         codigo = '#![cfg(test)]\nfn ejemploManager() {\n' + cuerpo + '\n}\n' + '\n' * 401
         reglas = self.reglas(codigo)
         self.assertNotIn('lineas_archivo', reglas)
-        self.assertTrue({'lineas_funcion', 'guia_cierre', 'glosario'} <= reglas)
+        self.assertTrue({'lineas_funcion', 'glosario'} <= reglas)
 
     def test_atributo_interno_test_no_se_deduce_de_comentarios_o_literales(self):
         variantes = ['// #![cfg(test)]\n', '#![cfg(not(test))]\n',
@@ -214,12 +208,6 @@ class ArbolTrampa(unittest.TestCase):
                   'impl Service for Tipo { fn Service() {} }\n'
                   'fn breve() { let dato = "if match while fn Manager"; /* if */ }')
         self.assertEqual(self.reglas(codigo), set())
-
-    def test_cierre_exacto_por_funcion_y_control(self):
-        cuerpo = '\n'.join('let dato = 1;' for _ in range(11))
-        codigo = f'fn ejemplo() {{\nif true {{\n{cuerpo}\n}} // fin de if\n}} // fin de ejemplo\n'
-        self.assertNotIn('guia_cierre', self.reglas(codigo))
-        self.assertIn('guia_cierre', self.reglas(codigo.replace('fin de ejemplo', 'fin de otro')))
 
     def test_funciones_de_trait_y_closures_no_escapan(self):
         parametros = ', '.join(f'p{i}: usize' for i in range(6))
@@ -244,34 +232,6 @@ class ArbolTrampa(unittest.TestCase):
                 self.assertEqual(proceso.returncode, 1)
                 self.assertEqual(proceso.stdout, '')
                 self.assertIn('error:', proceso.stderr)
-
-    def test_guia_closure_admite_punto_y_coma_y_control_else(self):
-        cuerpo = '\n'.join('let dato = 1;' for _ in range(11))
-        codigo = (f'fn ejemplo() {{\nlet cierre = || {{\n{cuerpo}\n'
-                  f'}}; // fin de closure\n}} // fin de ejemplo')
-        self.assertNotIn('guia_cierre', self.reglas(codigo))
-        codigo = (f'fn ejemplo() {{\nif true {{}} else {{\n{cuerpo}\n'
-                  f'}} // fin de else\n}} // fin de ejemplo')
-        self.assertNotIn('guia_cierre', self.reglas(codigo))
-
-    def test_guia_admite_la_linea_anterior_solo_en_una_rama_con_else(self):
-        cuerpo = '\n'.join('let dato = 1;' for _ in range(11))
-        con_guia = (f'fn ejemplo() {{\nif true {{\n{cuerpo}\n// fin de if\n'
-                    '} else {\n}\n} // fin de ejemplo')
-        self.assertNotIn('guia_cierre', self.reglas(con_guia))
-        # sin la guía, el bloque largo sigue fallando
-        self.assertIn('guia_cierre', self.reglas(con_guia.replace('// fin de if\n', '')))
-        # el nombre tiene que ser el de esa rama
-        self.assertIn('guia_cierre', self.reglas(con_guia.replace('// fin de if', '// fin de while')))
-        # fuera de una rama con `else`, la línea anterior no cuenta
-        suelta = (f'fn ejemplo() {{\nif true {{\n{cuerpo}\n// fin de if\n'
-                  '}\n} // fin de ejemplo')
-        self.assertIn('guia_cierre', self.reglas(suelta))
-        # un cierre que sigue con código tampoco admite la guía detrás
-        closure = (f'fn ejemplo() {{\nmatch esperar(|limite| {{\n{cuerpo}\n// fin de closure\n'
-                  '}) {\n_ => {}\n} // fin de match\n} // fin de ejemplo')
-        self.assertNotIn('guia_cierre', self.reglas(closure))
-        self.assertIn('guia_cierre', self.reglas(closure.replace('// fin de closure\n', '')))
 
     def test_async_y_firma_trait_sin_cuerpo_no_escapan(self):
         decisiones = '\n'.join('if true {}' for _ in range(11))

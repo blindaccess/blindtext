@@ -54,10 +54,16 @@ impl ServiceMirror {
             .map(|connection| connection.id)
     }
 
+    /// `true` if the application has a direct connection that it has not closed.
+    #[must_use]
+    pub fn has_direct(&self, bus: &str) -> bool {
+        self.id_direct(bus).is_some()
+    }
+
     /// Whether a notice can ask an application something and still leave room for what the user
     /// does. A connection with all its requests in flight refuses any other.
     #[must_use]
-    pub fn has_room_for_notices(&mut self, bus: &str) -> bool {
+    pub(crate) fn has_room_for_notices(&mut self, bus: &str) -> bool {
         self.direct_routes
             .iter_mut()
             .find(|connection| connection.serves(bus))
@@ -72,10 +78,10 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::mirror::LimitsMirror;
     use crate::service::AtspiServiceConfig;
     use crate::session::OptionsSession;
     use crate::tests_common::private_bus::BusPrivate;
+    use accessible_mirror::LimitsMirror;
 
     const APPLICATION: &str = ":1.42";
 
@@ -116,6 +122,8 @@ mod tests {
             assert!(Instant::now() < deadline, "the closed route is still open");
             std::thread::sleep(Duration::from_millis(5));
         }
+        // neither the diagnostics nor their measurements take the closed one
+        assert!(!service.has_direct(APPLICATION));
         let peer = BusPrivate::new();
         service.keep_direct(APPLICATION, direct(&peer));
         assert!(

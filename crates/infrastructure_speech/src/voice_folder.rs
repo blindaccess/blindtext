@@ -7,14 +7,11 @@
 
 mod archive;
 mod rhvoice_info;
-mod shelf;
-
-pub use shelf::{Lack, RhvoiceSource, ShelfVoice, Speaker, VoiceShelf, VoiceSource};
 
 use std::path::{Path, PathBuf};
 
+use application_layer::voice_choice::{Candidate, Lack, VoiceShelf, VoiceSource, is_reserved};
 use rhvoice_info::InfoRhvoice;
-use shelf::{Candidate, is_reserved};
 
 use crate::piper::{ConfigurationPiper, MAX_BYTES_JSON};
 
@@ -240,8 +237,13 @@ fn piper_source(
     let split = base.with_file_name(SPLIT_FOLDER);
     let [encoder, decoder] =
         ["encoder", "decoder"].map(|part| split.join(format!("{full_name}.{part}.onnx")));
-    if encoder.is_file() && decoder.is_file() {
-        speakers_of(&json)?;
+    let is_split = encoder.is_file() && decoder.is_file();
+    if !files.model && !is_split {
+        return Err(Lack::File(format!("{full_name}.onnx")));
+    }
+    let speakers = speakers_of(&json)?;
+    // the two parts speak with only one voice, and the whole model lets choose among several
+    if is_split && speakers.len() < 2 {
         let source = VoiceSource::PiperSplit {
             json,
             encoder,
@@ -250,9 +252,8 @@ fn piper_source(
         return Ok((source, Vec::new()));
     }
     if !files.model {
-        return Err(Lack::File(format!("{full_name}.onnx")));
+        return Err(Lack::Unsupported);
     }
-    let speakers = speakers_of(&json)?;
     let (model, speaker) = (with(".onnx"), None);
     Ok((
         VoiceSource::Piper {

@@ -17,7 +17,8 @@ use crate::generated::responses::read_response_org_a11y_atspi_application_get_ap
 use crate::session::{ErrorSession, RequestBatch, RequestLoose, SessionBus};
 use crate::straight::decide_direct;
 
-use super::{PATH_ROOT, ServiceMirror};
+use super::ServiceMirror;
+use accessible_mirror::PATH_ROOT;
 
 pub(super) struct AdditionDeferred {
     pending_items: VecDeque<String>,
@@ -36,7 +37,7 @@ struct AdditionInProgress {
 }
 
 #[derive(Clone, Copy)]
-enum StepAddition {
+pub(super) enum StepAddition {
     Toolkit,
     Direction,
 }
@@ -132,7 +133,7 @@ impl AdditionDeferred {
 }
 
 impl StepAddition {
-    fn request(self, bus: &str) -> RequestBatch<'_> {
+    pub(super) fn request(self, bus: &str) -> RequestBatch<'_> {
         let (interface, member, call_arguments) = match self {
             Self::Toolkit => (
                 "org.freedesktop.DBus.Properties",
@@ -150,7 +151,7 @@ impl StepAddition {
         };
         RequestBatch {
             destination: Some(bus),
-            file_path: PATH_ROOT,
+            file_path: PATH_ROOT.as_bytes(),
             interface,
             member,
             call_arguments,
@@ -176,8 +177,14 @@ impl StepAddition {
 }
 
 impl ServiceMirror {
+    /// Whether an application is still being taken in, and will be told as an arrival.
+    #[must_use]
+    pub fn is_incorporating(&self, bus: &str) -> bool {
+        self.deferred_registration.incorporating(bus)
+    }
+
     /// Takes an application incorporated since the previous call.
-    pub fn take_arrival(&mut self) -> Option<String> {
+    pub(crate) fn take_arrival(&mut self) -> Option<String> {
         self.deferred_registration.arrivals.pop_front()
     }
 
@@ -187,7 +194,7 @@ impl ServiceMirror {
             || !self.deferred_registration.pending_items.is_empty()
         {
             self.measure_maintenance(
-                super::HandlerService::Incorporation,
+                super::HandledSignal::Incorporation,
                 Self::advance_incorporation,
             );
         }

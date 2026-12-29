@@ -2,9 +2,9 @@
 
 use std::io::{StdoutLock, Write as _};
 
+use application_layer::queries::NoticeBus;
 use domain::{State, StateSet};
 use infrastructure_atspi::access_path::SummaryDeregistration;
-use infrastructure_atspi::service_reconnectable::NoticeBus;
 use messages::diagnostics::{name_state, state_unknown};
 
 use crate::diagnostics::text_line::{Data, Format, assemble};

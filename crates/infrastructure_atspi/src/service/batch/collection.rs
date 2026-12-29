@@ -1,43 +1,28 @@
 //! Looks for structural elements in the provider and in the mirror.
 
+use accessible_mirror::{
+    Mirror,
+    navigation_target::web_document,
+    page_order::{CollectionOrigin, RESULT_LIMIT, matches_role, page_order},
+};
+use application_layer::queries::{
+    CardQueries, CollectionQueries, QueryRefusal, Reply, StateBatchFocus,
+};
 use std::time::{Duration, Instant};
 
-use domain::{NavigationDirection, ObjectId, Role, TextFixed, object_current};
+use domain::{NavigationDirection, ObjectId, ReferenceObject, Role, TextFixed};
 use infrastructure_dbus::DirectoryPath;
 
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
 use super::object_child::copy_children;
-use super::window_review::targets::document_order;
-use super::{BatchFocus, CAPACITY_REFERENCE, StateBatchFocus};
+use super::{BatchFocus, CAPACITY_REFERENCE};
 use crate::batch::{ArgumentsBatch, ArgumentsCollection, CollectionSearch};
 use crate::generated::constants::INTERFACE_ORG_A11Y_ATSPI_COLLECTION;
-use crate::input_event::ReferenceObject;
-use crate::mirror::{Mirror, ViewObject, table::option_flags};
-use crate::navigation_target::web_document;
-use crate::service::{ErrorService, ServiceMirror};
+use crate::service::ServiceMirror;
 
-/// Elements that one list can hold. A list of this size may have been cut.
-pub const RESULT_LIMIT: usize = 512;
 const TARGET_TIMEOUT: Duration = Duration::from_secs(3);
 // Browsers walk the whole page, which takes seconds with thousands of paragraphs.
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Scope of the search in a known document.
-#[derive(Clone, Copy)]
-pub enum CollectionOrigin {
-    Root,
-    Relative {
-        object: ObjectId,
-        direction: NavigationDirection,
-    },
-}
-
-/// Result of the query at the provider.
-pub enum CollectionReply {
-    Pending,
-    Found(Vec<ObjectId>),
-    Unavailable,
-}
 
 /// Keeps the query and the paths received until their membership is verified.
 pub struct RequestCollection {
@@ -65,18 +50,16 @@ impl RequestCollection {
     }
 }
 
-impl ServiceMirror {
-    /// Asks the document for the list or its match nearest to the anchor.
-    ///
-    /// # Errors
-    /// The bus rejected the request or the reference stopped being available.
-    pub fn start_collection(
+impl CollectionQueries for ServiceMirror {
+    type Question = RequestCollection;
+
+    fn start_collection(
         &mut self,
         request: &mut RequestCollection,
         document: ObjectId,
         roles: &'static [Role],
         origin: CollectionOrigin,
-    ) -> Result<bool, ErrorService> {
+    ) -> Result<bool, QueryRefusal> {
         let Some((sender, file_path)) = self.mirror().reference(document) else {
             return Ok(false);
         };
@@ -112,19 +95,15 @@ impl ServiceMirror {
         Ok(true)
     }
 
-    /// Collects only current objects of the queried document.
-    ///
-    /// # Errors
-    /// The connection failed while the matches were being collected.
-    pub fn advance_collection(
+    fn advance_collection(
         &mut self,
         request: &mut RequestCollection,
         document: ObjectId,
         roles: &'static [Role],
-    ) -> Result<CollectionReply, ErrorService> {
+    ) -> Result<Reply<Vec<ObjectId>>, QueryRefusal> {
         let Some(sender) = self.collection_sender(request, document) else {
             self.cancel_collection(request);
-            return Ok(CollectionReply::Unavailable);
+            return Ok(Reply::Unavailable);
         };
         if request.target.is_some() {
             return self.advance_target(request, &sender, document, roles);
@@ -134,27 +113,52 @@ impl ServiceMirror {
             copy_children(message, &sender, &mut request.paths)
         })?;
         let is_whole = match result {
-            EndIndividual::InProgress => return Ok(CollectionReply::Pending),
+            EndIndividual::InProgress => return Ok(Reply::Pending),
             EndIndividual::Response(Some(copied)) => copied.is_whole(),
             _ => false,
         };
         if !is_whole {
-            return Ok(CollectionReply::Unavailable);
+            return Ok(Reply::Unavailable);
         }
         if self.load_target(request, &sender, document) {
-            return Ok(CollectionReply::Pending);
+            return Ok(Reply::Pending);
         }
         let found = self.collection_matches(&request.paths, &sender, document, roles);
         if request.full_query
-            && let CollectionReply::Found(objects) = &found
-            && !self.lacks_known_object(request.newest, objects, document, roles)
+            && let Reply::Ready(objects) = &found
         {
+            // the mirror has more than the application told, and its own list says if it is whole
+            if self.lacks_known_object(request.newest, objects, document, roles) {
+                return Ok(Reply::Unavailable);
+            }
             self.mirror
                 .remember_collection(document, roles, objects.clone());
         }
         Ok(found)
     }
 
+    fn cached_collection(&self, document: ObjectId, roles: &[Role]) -> Option<Vec<ObjectId>> {
+        let mirror = self.mirror();
+        let objects = mirror.cached_collection(document, roles)?;
+        objects
+            .iter()
+            .copied()
+            .all(|id| {
+                mirror
+                    .accessible_object(id)
+                    .is_some_and(|view| matches_role(&view, roles))
+                    && selected_path(mirror, document, id).is_some()
+            })
+            .then(|| objects.to_vec())
+    }
+
+    fn cancel_collection(&mut self, request: &mut RequestCollection) {
+        self.cancel_target(request);
+        self.cancel_individual(&mut request.request);
+    }
+}
+
+impl ServiceMirror {
     // Tell whether the mirror knows an object of the list that is not there, because its card came
     // during the search. A full list lacks others anyway, so only the newest ones count.
     fn lacks_known_object(
@@ -215,14 +219,14 @@ impl ServiceMirror {
         sender: &str,
         document: ObjectId,
         roles: &'static [Role],
-    ) -> Result<CollectionReply, ErrorService> {
+    ) -> Result<Reply<Vec<ObjectId>>, QueryRefusal> {
         let (Some((target, deadline)), Some(path)) =
             (request.target.as_mut(), request.paths.first())
         else {
-            return Ok(CollectionReply::Unavailable);
+            return Ok(Reply::Unavailable);
         };
         let StateBatchFocus::Completed(outcome) = self.advance_batch_focus(target)? else {
-            return Ok(CollectionReply::Pending);
+            return Ok(Reply::Pending);
         };
         // Without a name, a complete answer is enough: asking again would only bring silence.
         let ready = self.target_known(sender, path.as_str(), document)
@@ -231,7 +235,7 @@ impl ServiceMirror {
             if !self.omitted_item(sender) {
                 self.restart_batch_focus(target, sender, path.as_str())?;
             }
-            return Ok(CollectionReply::Pending);
+            return Ok(Reply::Pending);
         }
         request.target = None;
         Ok(self.collection_matches(&request.paths, sender, document, roles))
@@ -264,23 +268,6 @@ impl ServiceMirror {
         }
     }
 
-    /// Recovers a previous list if its objects keep the role and the document.
-    #[must_use]
-    pub fn cached_collection(&self, document: ObjectId, roles: &[Role]) -> Option<Vec<ObjectId>> {
-        let mirror = self.mirror();
-        let objects = mirror.cached_collection(document, roles)?;
-        objects
-            .iter()
-            .copied()
-            .all(|id| {
-                mirror
-                    .accessible_object(id)
-                    .is_some_and(|view| matches_role(&view, roles))
-                    && selected_path(mirror, document, id).is_some()
-            })
-            .then(|| objects.to_vec())
-    }
-
     // Discards the whole reply if it contains a reference out of scope.
     fn collection_matches(
         &self,
@@ -288,31 +275,25 @@ impl ServiceMirror {
         sender: &str,
         document: ObjectId,
         roles: &[Role],
-    ) -> CollectionReply {
+    ) -> Reply<Vec<ObjectId>> {
         let mirror = self.mirror();
         let mut matches = Vec::new();
         for path in paths.iter().take_while(|path| !path.is_empty()) {
             let Some(id) = mirror.id_of(sender, path.as_str()) else {
-                return CollectionReply::Unavailable;
+                return Reply::Unavailable;
             };
             if !mirror
                 .accessible_object(id)
                 .is_some_and(|view| matches_role(&view, roles))
                 || selected_path(mirror, document, id).is_none()
             {
-                return CollectionReply::Unavailable;
+                return Reply::Unavailable;
             }
             if !matches.contains(&id) {
                 matches.push(id);
             }
         }
-        CollectionReply::Found(matches)
-    }
-
-    /// Releases the turn when changing document or requesting another jump.
-    pub fn cancel_collection(&mut self, request: &mut RequestCollection) {
-        self.cancel_target(request);
-        self.cancel_individual(&mut request.request);
+        Reply::Ready(matches)
     }
 }
 
@@ -322,62 +303,12 @@ impl Default for RequestCollection {
     }
 }
 
-// Resolves the same traversal over the current order of the mirror.
-#[must_use]
-pub fn mirror_collection(
-    mirror: &Mirror,
-    document: ObjectId,
-    roles: &[Role],
-    origin: CollectionOrigin,
-) -> Vec<ObjectId> {
-    let Some(root) = mirror.accessible_object(document) else {
-        return Vec::new();
-    };
-    let containing_document = web_document(mirror, document);
-    let matches = mirror
-        .objects_of(root.application_layer)
-        .filter(|view| matches_role(view, roles))
-        .filter(|view| {
-            containing_document.is_some() && web_document(mirror, view.id) == containing_document
-        })
-        .filter_map(|view| document_order(mirror, view.id, document).map(|order| (order, view.id)));
-    match origin {
-        CollectionOrigin::Root => {
-            let mut ordered: Vec<_> = matches.collect();
-            ordered.sort_unstable();
-            ordered
-                .into_iter()
-                .take(RESULT_LIMIT)
-                .map(|(_, id)| id)
-                .collect()
-        }
-        CollectionOrigin::Relative { object, direction } => {
-            let Some(anchor) = document_order(mirror, object, document) else {
-                return Vec::new();
-            };
-            let nearest = match direction {
-                NavigationDirection::Next => matches.filter(|(order, _)| *order > anchor).min(),
-                NavigationDirection::Previous => matches.filter(|(order, _)| *order < anchor).max(),
-            };
-            nearest.into_iter().map(|(_, id)| id).collect()
-        }
-    }
-}
-
-// Accepts only known and current roles that the user can traverse.
-pub(super) fn matches_role(view: &ViewObject<'_>, roles: &[Role]) -> bool {
-    !view.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES)
-        && object_current(view.states)
-        && view.role != Role::FieldOfPassword
-        && roles.contains(&view.role)
-}
-
 // Restricts the references to the document and to ancestors with current metadata.
 fn selected_path(mirror: &Mirror, document: ObjectId, object: ObjectId) -> Option<&str> {
     if web_document(mirror, object) != Some(web_document(mirror, document)?) {
         return None;
     }
-    document_order(mirror, object, document)?;
+    page_order(mirror, object, document)?;
     mirror.reference(object).map(|(_, path)| path)
 }
 

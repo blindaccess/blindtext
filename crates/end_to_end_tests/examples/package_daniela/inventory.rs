@@ -84,7 +84,7 @@ fn states(rows: &mut Vec<Input>) {
         if matches!(role, Role::NoRecognized(_)) {
             continue;
         }
-        for current_status in [State::Marked, State::Sensitive] {
+        for current_status in (0..=43).filter_map(State::from_value) {
             if let Some(spoken_text) = text_state_absent_for_role(current_status, role) {
                 add_to_end(
                     rows,
@@ -105,4 +105,19 @@ pub fn inventory() -> Result<Vec<Input>, std::fmt::Error> {
     roles(&mut rows);
     states(&mut rows);
     Ok(rows)
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::inventory;
+
+    // Every absence that the catalog can say has its key, also those of a tab and a toggle button.
+    #[test]
+    fn every_announced_absence_has_a_key() -> Result<(), std::fmt::Error> {
+        let rows = inventory()?;
+        for keycode in ["estado/ausente/23/rol/037", "estado/ausente/20/rol/062"] {
+            assert!(rows.iter().any(|row| row.keycode == keycode), "{keycode}");
+        }
+        Ok(())
+    }
 }

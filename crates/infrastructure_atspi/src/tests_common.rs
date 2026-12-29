@@ -4,6 +4,10 @@
 #[path = "../tests/common/private_bus.rs"]
 pub(crate) mod private_bus;
 
+#[cfg(target_os = "linux")]
+#[path = "../tests/common/fake_peer.rs"]
+pub(crate) mod fake_peer;
+
 use infrastructure_dbus::{
     DataFields, DirectoryPath, MethodSignature, OrderBytes, StringValue, TypeUnique, WriterMessage,
 };

@@ -5,13 +5,13 @@
 #![allow(clippy::unwrap_used)] // the errors of the test have to fail with their cause.
 
 use application_layer::{AudioOutput, SpeechEngine};
-use domain::PolicyCutoffKeyboard;
 use domain::Priority;
+use domain::{KeyEvent, PolicyCutoffKeyboard};
 use ffi_espeak::PreparationEspeak;
 use ffi_linux::{AllocatorCounter, count_reservations};
 use infrastructure_audio::{ErrorStreamAudio, create_stream_audio};
 use infrastructure_speech::{ConfigurationEspeak, ErrorEngineSpeech, Espeak, SettingEspeak};
-use infrastructure_wayland::{input_cutoff::cut_per_event, keyboard::EventKeyboard};
+use infrastructure_wayland::input_cutoff::cut_per_event;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -105,7 +105,7 @@ fn check_cutoff_shared(voice: &mut Espeak, destination: &mut [f32]) {
     voice
         .launch("anterior al corte de teclado", Priority::Enqueue)
         .unwrap();
-    let input_event = EventKeyboard {
+    let input_event = KeyEvent {
         released_resource: false,
         symbol: 0xFFE3,
         current_status: 0,

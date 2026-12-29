@@ -1,20 +1,13 @@
 //! Cancellable asynchronous query of Value.CurrentValue.
 
+use application_layer::queries::{QueryRefusal, Reply, ValueQueries};
+use domain::ReferenceObject;
 use infrastructure_dbus::MessageText;
 
 use super::individual_query::{EndIndividual, RequestIndividual};
 use crate::batch::Query;
 use crate::generated::properties::read_property_org_a11y_atspi_value_current_value;
-use crate::input_event::ReferenceObject;
-use crate::service::{ErrorService, ServiceMirror};
-
-/// Result of the current-value query.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum StateValueCurrent {
-    InProgress,
-    Amount(f64),
-    Unsuccessful,
-}
+use crate::service::ServiceMirror;
 
 /// Reusable storage for a current-value query.
 pub struct RequestValueCurrent(RequestIndividual);
@@ -33,51 +26,6 @@ impl RequestValueCurrent {
     }
 }
 
-impl ServiceMirror {
-    /// Starts the query without waiting; cancels any previous request in this storage.
-    ///
-    /// # Errors
-    /// The application is not registered or the request could not be sent.
-    pub fn start_value_current(
-        &mut self,
-        request: &mut RequestValueCurrent,
-        accessible_object: ReferenceObject<'_>,
-    ) -> Result<(), ErrorService> {
-        self.start_individual(
-            &mut request.0,
-            accessible_object.sender,
-            accessible_object.file_path,
-            Query::ValueCurrent,
-        )
-    }
-
-    /// Collects the reply without blocking and rejects non-finite values.
-    ///
-    /// # Errors
-    /// The connection loop was closed.
-    pub fn advance_value_current(
-        &mut self,
-        request: &mut RequestValueCurrent,
-    ) -> Result<StateValueCurrent, ErrorService> {
-        Ok(
-            match self.advance_individual(&mut request.0, fetch_value)? {
-                EndIndividual::InProgress => StateValueCurrent::InProgress,
-                EndIndividual::Response(Some(input_value)) => {
-                    StateValueCurrent::Amount(input_value)
-                }
-                EndIndividual::Response(None) | EndIndividual::Unsuccessful => {
-                    StateValueCurrent::Unsuccessful
-                }
-            },
-        )
-    }
-
-    /// Cancels the request and discards its later replies.
-    pub fn cancel_value_current(&mut self, request: &mut RequestValueCurrent) {
-        self.cancel_individual(&mut request.0);
-    }
-}
-
 pub(super) fn fetch_value(correspondence: &MessageText<'_>) -> Option<f64> {
     if correspondence
         .masthead()
@@ -88,15 +36,49 @@ pub(super) fn fetch_value(correspondence: &MessageText<'_>) -> Option<f64> {
     {
         return None;
     }
-    let input_value =
-        read_property_org_a11y_atspi_value_current_value(&mut correspondence.message_body())
-            .ok()??;
-    input_value.is_finite().then_some(input_value)
+    let mut body = correspondence.message_body();
+    let input_value = read_property_org_a11y_atspi_value_current_value(&mut body).ok()??;
+    (body.remaining() == 0 && input_value.is_finite()).then_some(input_value)
+}
+
+impl ValueQueries for ServiceMirror {
+    type Question = RequestValueCurrent;
+
+    fn start_value_current(
+        &mut self,
+        request: &mut RequestValueCurrent,
+        accessible_object: ReferenceObject<'_>,
+    ) -> Result<(), QueryRefusal> {
+        self.start_individual(
+            &mut request.0,
+            accessible_object.sender,
+            accessible_object.file_path,
+            Query::ValueCurrent,
+        )
+    }
+
+    fn advance_value_current(
+        &mut self,
+        request: &mut RequestValueCurrent,
+    ) -> Result<Reply<f64>, QueryRefusal> {
+        Ok(
+            match self.advance_individual(&mut request.0, fetch_value)? {
+                EndIndividual::InProgress => Reply::Pending,
+                EndIndividual::Response(Some(input_value)) => Reply::Ready(input_value),
+                EndIndividual::Response(None) | EndIndividual::Unsuccessful => Reply::Unavailable,
+            },
+        )
+    }
+
+    fn cancel_value_current(&mut self, request: &mut RequestValueCurrent) {
+        self.cancel_individual(&mut request.0);
+    }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
+    use super::super::individual_query::test_suite::answer;
     use super::*;
     use infrastructure_dbus::{
         DataFields, Flags, MethodSignature, OrderBytes, TypeMessage, TypeUnique, WriterMessage,
@@ -139,6 +121,17 @@ mod test_suite {
                 input_value.is_finite().then_some(input_value)
             );
         }
+        // a number with something after it is not the answer to this question
+        let bytes = answer("vi", None, |body| {
+            body.open_variant(TypeUnique::new(b"d").unwrap()).unwrap();
+            body.write_double(0.5).unwrap();
+            body.close_variant();
+            body.write_i32(1).unwrap();
+        });
+        assert_eq!(
+            fetch_value(&MessageText::decode_message(&bytes).unwrap()),
+            None
+        );
         let bytes = response(b"i", |e| e.write_i32(0).unwrap());
         assert_eq!(
             fetch_value(&MessageText::decode_message(&bytes).unwrap()),

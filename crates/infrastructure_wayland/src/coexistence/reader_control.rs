@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::thread::Thread;
 
+use application_layer::session_bus::{ORDERED_TEXT, SessionOrder};
 use concurrency::Producer;
 use domain::TextFixed;
 use infrastructure_dbus::{
@@ -14,9 +15,7 @@ use infrastructure_dbus::{
 use super::reader_control_api::{ControlMethod, ControlObject};
 use super::reader_ownership::READER_NAME;
 
-// Bound spoken messages and the number of accepted commands.
 const RELEASE_VERSION: &str = include_str!("../../../../VERSION");
-const MESSAGE_LIMIT: usize = 512;
 pub(super) const CONTROL_CAPACITY: usize = 8;
 const INVALID_ARGUMENTS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 
@@ -41,29 +40,11 @@ impl ControlReply {
     }
 }
 
-// Carry bounded commands into the reader loop without allocating per message.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "session message storage stays inline"
-)]
-pub enum ReaderControlAction {
-    Present(TextFixed<MESSAGE_LIMIT>),
-    Quit,
-    ReloadPreferences,
-}
-
-impl ReaderControlAction {
-    // Tell whether nothing that comes later will be done.
-    const fn ends_the_reader(&self) -> bool {
-        matches!(self, Self::Quit | Self::ReloadPreferences)
-    }
-}
-
 // Hold each command until the caller's acknowledgement has left the socket queue.
 pub(super) struct ReaderControl {
-    commands: Producer<ReaderControlAction>,
+    commands: Producer<SessionOrder>,
     /// Each command with how many acknowledgements have to go out before it, its own included.
-    waiting: VecDeque<(usize, ReaderControlAction)>,
+    waiting: VecDeque<(usize, SessionOrder)>,
     /// Acknowledgements in the socket queue.
     queued: usize,
     /// The reader has been told to end, so it will do nothing else.
@@ -73,7 +54,7 @@ pub(super) struct ReaderControl {
 
 impl ReaderControl {
     // Share a fixed command budget with the reader thread.
-    pub(super) fn new(commands: Producer<ReaderControlAction>, reader_thread: Thread) -> Self {
+    pub(super) fn new(commands: Producer<SessionOrder>, reader_thread: Thread) -> Self {
         Self {
             commands,
             waiting: VecDeque::with_capacity(CONTROL_CAPACITY),
@@ -125,9 +106,7 @@ impl MethodResponder for ReaderControl {
             response => response,
         };
         let length = write_reply(output, serial, header.fixed.serial, sender, reply)?;
-        self.ending |= action
-            .as_ref()
-            .is_some_and(ReaderControlAction::ends_the_reader);
+        self.ending |= action.as_ref().is_some_and(SessionOrder::ends_the_reader);
         // A caller that wants no answer gets none, so its command only waits for the others.
         let is_silent = header.fixed.option_flags.includes(Flags::WITHOUT_RESPONSE);
         self.queued += usize::from(!is_silent);
@@ -148,7 +127,7 @@ impl MethodResponder for ReaderControl {
 }
 
 // Validate the object, method and complete argument list before replying.
-fn select_reply(call: &MessageText<'_>) -> (ControlReply, Option<ReaderControlAction>) {
+fn select_reply(call: &MessageText<'_>) -> (ControlReply, Option<SessionOrder>) {
     let header = call.masthead();
     let fields = &header.data_fields;
     let Some(object) = fields
@@ -190,36 +169,33 @@ fn select_reply(call: &MessageText<'_>) -> (ControlReply, Option<ReaderControlAc
 fn reply_without_arguments(
     method: ControlMethod,
     object: ControlObject,
-) -> (ControlReply, Option<ReaderControlAction>) {
+) -> (ControlReply, Option<SessionOrder>) {
     match method {
         ControlMethod::Ping => (ControlReply::Empty, None),
         ControlMethod::Introspect => (ControlReply::Introspection(object), None),
         ControlMethod::GetVersion => (ControlReply::Text(RELEASE_VERSION.trim()), None),
-        ControlMethod::Quit => (
-            ControlReply::Accepted(true),
-            Some(ReaderControlAction::Quit),
-        ),
+        ControlMethod::Quit => (ControlReply::Accepted(true), Some(SessionOrder::Quit)),
         ControlMethod::ReloadPreferences => (
             ControlReply::Accepted(true),
-            Some(ReaderControlAction::ReloadPreferences),
+            Some(SessionOrder::ReloadPreferences),
         ),
         ControlMethod::PresentMessage => (ControlReply::Error(INVALID_ARGUMENTS), None),
     }
 }
 
 // Decode one nonempty UTF-8 string within the spoken message budget.
-fn present_message(call: &MessageText<'_>) -> Option<ReaderControlAction> {
+fn present_message(call: &MessageText<'_>) -> Option<SessionOrder> {
     if call.masthead().data_fields.signature_body().bytes() != b"s" {
         return None;
     }
     let mut body = call.message_body();
     let text = body.read_string().and_then(StringValue::spoken_text).ok()?;
-    if body.remaining() != 0 || text.trim().is_empty() || text.len() > MESSAGE_LIMIT {
+    if body.remaining() != 0 || text.trim().is_empty() || text.len() > ORDERED_TEXT {
         return None;
     }
     let mut message = TextFixed::new();
     message.write_str(text).ok()?;
-    Some(ReaderControlAction::Present(message))
+    Some(SessionOrder::Present(message))
 }
 
 // Send the result to the bus-authenticated sender of the original call.

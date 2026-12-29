@@ -1,10 +1,9 @@
 use std::io;
 
+use accessible_mirror::{Mirror, ViewObject, interfaces::Interface, option_flags};
 use domain::ObjectId;
 use infrastructure_atspi::access_path::AccessibleObject;
 use infrastructure_atspi::component_parts::{read_center, read_layer, read_path_in_point};
-use infrastructure_atspi::generated::constants::INTERFACE_ORG_A11Y_ATSPI_COMPONENT;
-use infrastructure_atspi::mirror::{Mirror, ViewObject, table::option_flags};
 use infrastructure_atspi::service::ServiceMirror;
 use messages::diagnostics::TYPE_FOCUS_CENTER_COVERED;
 
@@ -99,5 +98,5 @@ fn candidate_option(
 fn is_component(view: ViewObject<'_>) -> bool {
     !view.defunct()
         && !view.obsolete(option_flags::OBSOLETE_INTERFACES)
-        && view.interfaces.has(INTERFACE_ORG_A11Y_ATSPI_COMPONENT)
+        && view.interfaces.has(Interface::Component)
 }

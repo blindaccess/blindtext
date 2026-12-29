@@ -8,25 +8,26 @@ mod validity;
 
 use std::time::{Duration, Instant};
 
-use domain::{RangeText, TextFixed, TextGranularity};
+use accessible_mirror::ExtentsRevision;
+use domain::{RangeText, ReferenceObject, TextFixed, TextGranularity};
 
 pub(super) use self::awakening::Awakening;
 use self::clipping::LineClipping;
 use self::protocol::{Container, bounded, displacement, range_extent, range_line};
+use super::RequestText;
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
-use super::{RequestText, StateText};
 use crate::access_path::AccessibleObject;
 use crate::batch::{ArgumentsBatch, ArgumentsGeometry};
 use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_TEXT, METHOD_ORG_A11Y_ATSPI_TEXT_GET_BOUNDED_RANGES,
     METHOD_ORG_A11Y_ATSPI_TEXT_GET_OFFSET_AT_POINT,
 };
-use crate::input_event::ReferenceObject;
-use crate::mirror::ExtentsRevision;
 use crate::review_content::BYTES_FRAGMENT;
-pub use crate::review_content::{FragmentReview, StateReview, StripReview};
-use crate::service::{ErrorService, ServiceMirror};
-use crate::toolkit::ToolkitAdapter;
+pub use crate::review_content::{FragmentReview, StripReview};
+use crate::service::ServiceMirror;
+use application_layer::queries::{
+    AskedText, QueryRefusal, Reply, StateReview, TextQueries, Toolkit,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(1);
 const MAXIMUM_FRAGMENTS: usize = 96;
@@ -183,12 +184,14 @@ impl RequestReview {
         } else {
             MAXIMUM_FRAGMENTS
         };
-        if !complete_item || self.fragments.len() >= limit {
-            self.incomplete();
-        } else if let Some(following) = self.next_offset(end_point).filter(|_| !covers_background) {
-            self.step = Step::Line(view, following);
-        } else {
-            self.complete(StateReview::CompleteState);
+        let following = self.next_offset(end_point).filter(|_| !covers_background);
+        // a full review is only cut if there is something else to read
+        match following.filter(|_| complete_item) {
+            Some(following) if self.fragments.len() < limit => {
+                self.step = Step::Line(view, following);
+            }
+            None if complete_item => self.complete(StateReview::CompleteState),
+            _ => self.incomplete(),
         }
     }
 
@@ -211,7 +214,7 @@ impl ServiceMirror {
     pub fn advance_review(
         &mut self,
         request: &mut RequestReview,
-    ) -> Result<StateReview, ErrorService> {
+    ) -> Result<StateReview, QueryRefusal> {
         while request.in_progress() {
             if Instant::now() >= request.upper_bound {
                 self.cancel_review(request);
@@ -238,7 +241,7 @@ impl ServiceMirror {
     }
 
     // Dispatches the current stage of the review clipping.
-    fn advance_step_review(&mut self, request: &mut RequestReview) -> Result<(), ErrorService> {
+    fn advance_step_review(&mut self, request: &mut RequestReview) -> Result<(), QueryRefusal> {
         match request.step {
             Step::Container => self.start_review_bounds(request),
             Step::PendingBounds(source) => self.advance_box_review(request, source),
@@ -259,7 +262,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestReview,
         view: Container,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         let method = method_text(
             METHOD_ORG_A11Y_ATSPI_TEXT_GET_BOUNDED_RANGES,
             ArgumentsGeometry::LimitsText {
@@ -280,7 +283,7 @@ impl ServiceMirror {
                 let toolkit = self
                     .label_of(&request.accessible_object.sender)
                     .and_then(|label| label.toolkit());
-                if ToolkitAdapter::from_toolkit_name(toolkit) == ToolkitAdapter::Qt {
+                if Toolkit::of_name(toolkit) == Toolkit::Qt {
                     request.read_without_geometry();
                 } else {
                     request.step = Step::Length(view);
@@ -295,7 +298,7 @@ impl ServiceMirror {
         request: &mut RequestReview,
         view: Container,
         attempt: usize,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         let Some((x, y)) = view.point(attempt) else {
             request.incomplete();
             return Ok(());
@@ -319,7 +322,7 @@ impl ServiceMirror {
         request: &mut RequestReview,
         method: MethodIndividual<'_>,
         read_from: impl FnMut(&infrastructure_dbus::MessageText<'_>) -> T,
-    ) -> Result<EndIndividual<T>, ErrorService> {
+    ) -> Result<EndIndividual<T>, QueryRefusal> {
         if !request.search_query.active_state() {
             let accessible_object = ReferenceObject {
                 sender: &request.accessible_object.sender,
@@ -335,7 +338,7 @@ impl ServiceMirror {
         request: &mut RequestReview,
         view: Container,
         from: i32,
-    ) -> Result<(), ErrorService> {
+    ) -> Result<(), QueryRefusal> {
         if !request.text_line.active_state() {
             self.start_text(
                 &mut request.text_line,
@@ -347,9 +350,9 @@ impl ServiceMirror {
         }
         let mut spoken_text = TextFixed::new();
         match self.advance_text(&mut request.text_line, &mut spoken_text)? {
-            StateText::InProgress => {}
-            StateText::Unsuccessful => request.incomplete(),
-            StateText::Completed => {
+            Reply::Pending => {}
+            Reply::Unavailable => request.incomplete(),
+            Reply::Ready(()) => {
                 let (startup_state, end_point) = request.text_line.range_extent();
                 let same = range_extent(startup_state, end_point, request.sequence_length);
                 if request.skips_line_break(view, from, same) {

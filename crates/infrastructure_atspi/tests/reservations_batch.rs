@@ -21,15 +21,14 @@ mod bus;
 
 #[cfg(target_os = "linux")]
 mod linux {
+    use application_layer::queries::{CardQueries, StateBatchFocus};
     use std::hint::black_box;
     use std::time::Duration;
 
+    use accessible_mirror::LimitsMirror;
     use ffi_linux::{AllocatorCounter, count_reservations};
     use infrastructure_atspi::access_path::AccessibleObject;
-    use infrastructure_atspi::mirror::LimitsMirror;
-    use infrastructure_atspi::service::{
-        AtspiServiceConfig, ErrorService, ServiceMirror, StateBatchFocus,
-    };
+    use infrastructure_atspi::service::{AtspiServiceConfig, ServiceMirror};
     use infrastructure_atspi::session::SessionBus;
 
     use super::bus::BusPrivate;
@@ -100,7 +99,7 @@ mod linux {
             let (outcome, reservations) = count_reservations(|| {
                 service.restart_batch_focus(&mut batch, BUS, FILE_PATH)?;
                 run_batch(&mut service, &mut batch);
-                Ok::<(), ErrorService>(())
+                Ok::<(), application_layer::queries::QueryRefusal>(())
             });
             outcome.unwrap();
             assert_eq!(

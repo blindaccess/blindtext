@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 
-use domain::{ObjectId, Role, object_current};
+use accessible_mirror::{
+    Mirror, ViewObject,
+    navigation_target::{HEIGHT_MAXIMUM, Privacy, enclosing_window, privacy_of, web_document},
+    option_flags,
+    page_order::{is_inside, page_order, page_order_in},
+};
+use domain::{AccessibleEvent, Happening, ObjectId, ObjectProperty, Role, State, object_current};
 
 use super::{DocumentExtent, RequestWindowReview, ReviewScope, WindowReviewSource};
-use crate::input_event::AtspiEvent;
-use crate::mirror::{Mirror, ViewObject, table::option_flags};
-use crate::navigation_target::{
-    HEIGHT_MAXIMUM, Privacy, enclosing_window, find_document, privacy_of, web_document,
-};
 use crate::review_content::{reviewable_document_text, reviewable_text};
 
 pub(super) const MAXIMUM_REVIEW_SOURCES: usize = 64;
@@ -71,7 +72,7 @@ fn refresh_window_targets(
 
 // Tell whether all that is around an object is known and is not private.
 fn is_public_inside(mirror: &Mirror, id: ObjectId, root: ObjectId) -> bool {
-    document_order_in(mirror, id, root, &mut [(0, 0); HEIGHT_MAXIMUM]).is_some()
+    page_order_in(mirror, id, root, &mut [(0, 0); HEIGHT_MAXIMUM]).is_some()
 }
 
 // Sorts the known text of the document by its position in the tree.
@@ -89,8 +90,8 @@ fn refresh_document_targets(
         .filter(|view| object_current(view.states))
         .filter(|view| !repeats_parent_text(mirror, view, expanded))
         .filter(|view| view.role != Role::DocumentWeb)
-        .filter(|view| inside_review_document(mirror, view.id, root))
-        .filter_map(|view| document_order(mirror, view.id, root).map(|order| (order, view.id)))
+        .filter(|view| is_inside(mirror, view.id, root))
+        .filter_map(|view| page_order(mirror, view.id, root).map(|order| (order, view.id)))
         .filter(|(order, _)| request.extent.includes(order))
         .take(limit + 1)
         .collect();
@@ -130,12 +131,7 @@ fn has_text_out_of_view(mirror: &Mirror, anchor: ViewObject<'_>, root: ObjectId)
             reviewable_document_text(view, true) && !reviewable_document_text(view, false)
         })
         .filter(|view| object_current(view.states) && view.role != Role::DocumentWeb)
-        .any(|view| inside_review_document(mirror, view.id, root))
-}
-
-// Check membership without allocating a path for unrelated browser objects.
-pub(super) fn inside_review_document(mirror: &Mirror, id: ObjectId, root: ObjectId) -> bool {
-    find_document(mirror, id, |view| view.id == root).is_some()
+        .any(|view| is_inside(mirror, view.id, root))
 }
 
 // Skip a static child, because the text of its parent already has it whatever the parent is. The
@@ -153,43 +149,6 @@ pub(super) fn repeats_parent_text(mirror: &Mirror, view: &ViewObject<'_>, expand
             })
 }
 
-// Composes the ordinal path from the root, without using expired indexes.
-pub(in super::super) fn document_order(
-    mirror: &Mirror,
-    id: ObjectId,
-    root: ObjectId,
-) -> Option<Vec<(u32, u32)>> {
-    let mut steps = [(0, 0); HEIGHT_MAXIMUM];
-    Some(document_order_in(mirror, id, root, &mut steps)?.to_vec())
-}
-
-// Write ordinal steps into a stack buffer for indexed jumps.
-pub(in super::super) fn document_order_in<'a>(
-    mirror: &Mirror,
-    id: ObjectId,
-    root: ObjectId,
-    steps: &'a mut [(u32, u32); HEIGHT_MAXIMUM],
-) -> Option<&'a [(u32, u32)]> {
-    let mut current = id;
-    for cursor in (1..=HEIGHT_MAXIMUM).rev() {
-        if current == root {
-            return Some(&steps[cursor..]);
-        }
-        let view = mirror.accessible_object(current)?;
-        if view.role.is_private() || view.defunct() || view.obsolete(option_flags::OBSOLETE_ROLE) {
-            return None;
-        }
-        let index = view
-            .index_in_parent
-            .filter(|_| !view.obsolete(option_flags::OBSOLETE_INDEX));
-        steps[cursor - 1] = (index.unwrap_or(u32::MAX), current.input_value());
-        current = view
-            .parent_node
-            .filter(|_| !view.obsolete(option_flags::OBSOLETE_PARENT))?;
-    }
-    None
-}
-
 // Reuses the ranges by identifier and prepares those of each addition.
 fn retain_source(previous: &mut Vec<WindowReviewSource>, id: ObjectId) -> WindowReviewSource {
     if let Some(index) = previous.iter().position(|source| source.id == id) {
@@ -199,41 +158,40 @@ fn retain_source(previous: &mut Vec<WindowReviewSource>, id: ObjectId) -> Window
 }
 
 // Identifies events that change the selection of visible objects.
-pub(super) fn changes_review_targets(event: &AtspiEvent<'_>) -> bool {
-    matches!(
-        (event.class_kind, event.value_type, event.detail),
-        ("Object", "ChildrenChanged", _)
-            | ("Object", "StateChanged", "defunct" | "showing" | "visible")
-            | (
-                "Object",
-                "PropertyChange",
-                "accessible-role" | "accessible-parent"
+pub(super) fn changes_review_targets(event: &AccessibleEvent<'_>) -> bool {
+    match event.what {
+        Happening::Child(..)
+        | Happening::Property(ObjectProperty::Role | ObjectProperty::Parent, _) => true,
+        Happening::State { state, .. } => {
+            matches!(
+                state,
+                State::Obsolete | State::VisibleInScreen | State::Visible
             )
-    )
+        }
+        _ => false,
+    }
 }
 
 // Finds the changes whose text has to be cut again.
-pub(super) fn changes_review_content(event: &AtspiEvent<'_>) -> bool {
+pub(super) fn changes_review_content(event: &AccessibleEvent<'_>) -> bool {
     matches!(
-        (event.class_kind, event.value_type),
-        (
-            "Object",
-            "BoundsChanged" | "TextBoundsChanged" | "VisibleDataChanged" | "TextChanged"
-        )
-    ) || (event.class_kind, event.value_type, event.detail)
-        == ("Object", "PropertyChange", "accessible-name")
-        || event.changes_terminal_view()
+        event.what,
+        Happening::View | Happening::Text { .. } | Happening::Property(ObjectProperty::Name, _)
+    )
 }
 
 #[cfg(test)]
 mod test_suite {
-    use domain::{State, StateSet};
+    use crate::mirror_feed::MirrorFeed;
+    use accessible_mirror::{
+        LimitsMirror,
+        interfaces::{Interface, Interfaces},
+    };
+    use domain::StateSet;
     use infrastructure_dbus::MessageText;
 
     use super::*;
-    use crate::generated::constants::INTERFACE_ORG_A11Y_ATSPI_TEXT;
     use crate::input_event::decode_event;
-    use crate::mirror::{LimitsMirror, interfaces::Interfaces};
     use crate::tests_common::input_event;
 
     // The clear text that hangs from a password is not part of its window.
@@ -289,7 +247,7 @@ mod test_suite {
             ] {
                 let mut object = mirror.edit(":1.1", path).unwrap();
                 let mut interfaces = Interfaces::default();
-                interfaces.add_to_end(INTERFACE_ORG_A11Y_ATSPI_TEXT);
+                interfaces.add(Interface::Text);
                 let mut states = StateSet::default();
                 states.insert_item(State::VisibleInScreen);
                 object.index_card("uno dos", "", 0, above.or(Some((":1.1", "/null"))));

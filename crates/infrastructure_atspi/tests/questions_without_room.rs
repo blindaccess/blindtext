@@ -17,11 +17,12 @@ mod bus;
 
 #[cfg(target_os = "linux")]
 mod linux {
+    use application_layer::queries::{ChosenChildQueries, NameQueries};
     use std::time::Duration;
 
+    use accessible_mirror::LimitsMirror;
+    use domain::ReferenceObject;
     use infrastructure_atspi::access_path::AccessibleObject;
-    use infrastructure_atspi::input_event::ReferenceObject;
-    use infrastructure_atspi::mirror::LimitsMirror;
     use infrastructure_atspi::service::{
         AtspiServiceConfig, RequestNameRelated, RequestSelectedChild, ServiceMirror,
     };
@@ -47,6 +48,29 @@ mod linux {
         service
     }
 
+    // Ask until as many questions as before are in flight, each one kept.
+    fn ask_again(service: &mut ServiceMirror, sender: &str, capacity: usize) {
+        let owner = ReferenceObject {
+            sender,
+            file_path: TABS,
+        };
+        let upper_bound = std::time::Instant::now() + TIMEOUT;
+        let mut again = Vec::new();
+        while again.len() < capacity {
+            let mut request = RequestSelectedChild::new();
+            if service.start_selected_child(&mut request, owner, 0).is_ok() {
+                again.push(request);
+                continue;
+            }
+            assert!(
+                std::time::Instant::now() < upper_bound,
+                "only {} of {capacity} came back",
+                again.len()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     // Fill the connection with questions that a silent application leaves without an answer.
     #[test]
     fn a_question_without_room_can_be_asked_again() {
@@ -68,7 +92,10 @@ mod linux {
                 Err(error) => break error,
             }
         };
-        assert!(!requests.is_empty() && refusal.lacks_room());
+        assert!(refusal.lacks_room());
+        // at most one slot is taken by something else
+        let capacity = requests.len();
+        assert!(capacity >= REQUESTS_SESSION - 1, "only {capacity} fit");
         let mut name = RequestNameRelated::new();
         let refusal = service.start_name_related(&mut name, sender, "/tab");
         assert!(refusal.unwrap_err().lacks_room());
@@ -81,14 +108,7 @@ mod linux {
         for request in &mut requests {
             service.cancel_selected_child(request);
         }
-        let upper_bound = std::time::Instant::now() + TIMEOUT;
-        while service
-            .start_name_related(&mut name, sender, "/tab")
-            .is_err()
-        {
-            assert!(std::time::Instant::now() < upper_bound, "there is no room");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        ask_again(&mut service, sender, capacity);
         service.shut().unwrap();
         silent.shut().unwrap();
     }

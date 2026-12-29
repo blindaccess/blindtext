@@ -4,9 +4,9 @@ use crate::language::{SessionLanguage, of_value};
 use crate::roles::role_text;
 use crate::states::{absent_state_text, state_text};
 use crate::{text_state_absent_for_role, text_state_for_role};
-use domain::{GroupPosition, Language, PresentationData, Profile, Role, State};
 use std::fmt;
 
+use domain::{GroupPosition, Language, PresentationData, Profile, Role, State};
 /// Borrowed text or numeric template that is written into the caller's storage.
 #[derive(Debug, Clone, Copy)]
 pub enum PresentationText<'a> {

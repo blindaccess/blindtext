@@ -11,27 +11,33 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use application_layer::{
+    ReaderHost,
+    keyboard_port::KeyReader,
+    marks::{Causes, Key, MarkFrame, Marker, NoticeCutoff, NoticeFrame, RecordInRing},
+    voice_port::VoiceOrders,
+};
 use concurrency::{Consumer, PolicyWait, ReaderMarks, create_marks, create_ring};
 use infrastructure_atspi::access_path::TIMEOUT_DEREGISTRATION;
 
 use super::Outcome;
-use super::audio_run::AudioRun;
 use super::configuration::ReaderConfig;
-use super::frame_state::{MarkFrame, NoticeFrame};
-use super::input_entry::{self, NoticeCutoff};
+use infrastructure_voice_output::AudioRun;
 use messages::language::SessionLanguage;
 use messages::screen_reader::MissingVoice;
 
 use super::assembly::{AssemblyRequest, ReaderAssembly, TimingWriters, mount};
-use super::event_loop::{ReaderLoop, ShutdownEvent};
 use super::hook_callback::{Hook, ShutdownAudio, ShutdownData, StartupGreeting};
-use super::origin_state::{Causes, Key};
+use super::host::ThisComputer;
+use super::keyboard::ThreadOfInput;
 use super::policy::wait_policy;
-use super::reader_start::{ReaderLaunch, start_coexistence, with_coexistence};
-use super::registration::RecordInRing;
-use super::session::{ReaderSession, SessionEnd};
-use super::stages::Marker;
+use super::reader_start::{start_coexistence, with_coexistence};
+use super::session::ReaderSession;
 use super::thread_priority::ThreadPriority;
+use reader_loop::LoopError;
+use reader_loop::event_loop::{ReaderLoop, ShutdownEvent};
+use reader_loop::surroundings::ReaderLaunch;
+use reader_loop::surroundings::SessionEnd;
 
 /// Marks that fit in the ring: four per focus change, about four thousand changes.
 const SLOTS_MARKS: usize = 16_384;
@@ -43,6 +49,8 @@ const SLOTS_INPUT: usize = 4_096;
 const SLOTS_CUTOFF_FRAME: usize = 1_024;
 /// Keys that the input thread may have recorded without the loop having drained them.
 const SLOTS_KEYS: usize = 256;
+/// what the start waits for the applications that are already open. A hung one comes in later.
+const STARTUP_PATIENCE: Duration = Duration::from_millis(500);
 
 /// What is created before mounting: the zero hour, the mark rings and the first-frame notices. The
 /// callback's and the input thread's marks go in separate rings because each has its own producer;
@@ -147,42 +155,63 @@ pub(super) fn run_session(
     launch: ReaderLaunch,
 ) -> Result<SessionEnd, Box<dyn Error>> {
     let watch = start_coexistence(launch, locale)?;
-    let (mut assembly, mut marks) = prepare_reader(config, locale, session, watch.orca)?;
-    let startup = start_discovery(&mut assembly, hook, session)?;
+    let (mut assembly, marks) = prepare_reader(config, locale, session, watch.orca)?;
+    let startup = start_discovery(&mut assembly, hook, session, locale)?;
     let ReaderAssembly {
         mut voice,
         live,
-        audio_stream,
-        control,
-        counters,
-        requested_entry,
+        audio,
         input_entry,
-        input_failed,
-        keyboard_foreign,
         keyboard,
         ..
     } = assembly;
-    let mut audio = AudioRun::new(audio_stream, control, counters, requested_entry)
-        .with_route_probe(launch != ReaderLaunch::Diagnostic)
-        .with_awake(config.output_awake);
-    let (thread_input, client_input) = separate_input(input_entry);
+    let mut audio = tuned_audio(audio, config, launch);
+    let without_keyboard = input_entry.foreign.is_some() || input_entry.has_failed;
+    // The thread stays here, to join it at the end, and its client goes to the loop.
+    let (thread_input, client_input) = input_entry.opened.unzip();
+    let client_input = client_input.map(|client| Box::new(client) as Box<dyn KeyReader>);
     voice.watch_first_sound(Arc::clone(&marks.notice));
-    let event_loop = ReaderLoop::new(live, voice, marks.indicator, Arc::clone(&marks.notice))
-        .with_journal(super::Log::for_launch(launch, is_captured()))
-        .with_input(client_input, input_failed)
+    let first_sound = Arc::clone(&marks.notice);
+    let bus = (live, &ThisComputer as &dyn ReaderHost);
+    let event_loop = ReaderLoop::new(bus, (Box::new(voice), locale), marks.indicator, first_sound)
+        .with_journal(reader_loop::journal::Log::for_launch(launch, is_captured()))
+        .with_input(client_input, input_entry.has_failed)
         .with_source(marks.origin_state.0, marks.origin_state.1);
     let notices = (&marks.notice_echo, &marks.notice_text);
     let event_loop = apply_preferences(event_loop, config, notices, startup.notice_speech);
     // Every reader thread exists once the mount returns.
     let priority = ThreadPriority::start(config.portion_us, locale);
-    let without_keyboard = keyboard_foreign.is_some() || input_failed;
     let mut event_loop = with_coexistence(event_loop, keyboard, without_keyboard, watch, priority);
     recover_startup_focus(&mut event_loop, &startup, launch, hook)?;
     let outcome = event_loop.run_command(config.events, session, &mut audio);
+    close_run(
+        event_loop,
+        outcome,
+        session,
+        (hook, audio),
+        (thread_input, marks.rings),
+    )
+}
+
+// Only the reader of the user looks at where the audio goes, and lets the output rest.
+fn tuned_audio(audio: AudioRun, config: &ReaderConfig, launch: ReaderLaunch) -> AudioRun {
+    audio
+        .with_route_probe(launch != ReaderLaunch::Diagnostic)
+        .with_awake(config.output_awake)
+}
+
+// Tell the service manager why the run ends, and close every part of it whatever has failed.
+fn close_run(
+    event_loop: ReaderLoop,
+    outcome: Result<SessionEnd, LoopError>,
+    session: &mut ReaderSession,
+    (hook, audio): (&mut dyn Hook, AudioRun),
+    (thread_input, mut rings): (Option<ThreadOfInput>, Rings),
+) -> Result<SessionEnd, Box<dyn Error>> {
     let notification = outcome.as_ref().ok().map(|end| session.finish(*end));
     let close_out = event_loop.shut();
     let shutdown_input = join_input(thread_input);
-    let mut readers = marks.rings.readers();
+    let mut readers = rings.readers();
     let closed_item = shutdown_input.and(shut(hook, close_out, audio, &mut readers));
     let end = outcome?;
     notification.transpose()?;
@@ -209,7 +238,7 @@ fn apply_preferences(
 ) -> ReaderLoop {
     event_loop
         .with_stop_core(config.stop_core_ms)
-        .with_preferences_of_text(config, Arc::clone(echo))
+        .with_preferences_of_text(&config.of_texts(), Arc::clone(echo))
         .with_key_reader(config.key_reader)
         .with_notice_text(Arc::clone(text))
         .with_prewarmed(!config.without_prewarmed)
@@ -226,12 +255,12 @@ fn recover_startup_focus(
 ) -> Outcome {
     if startup.recover_first {
         if !event_loop.announce_startup_focus()? {
-            startup.greet(hook, &mut event_loop.voice)?;
+            startup.greet(hook, event_loop.voice.as_mut())?;
         }
     } else if launch != ReaderLaunch::Diagnostic {
         event_loop.recover_startup_focus();
     }
-    event_loop.announce_startup_notices(launch)
+    Ok(event_loop.announce_startup_notices(launch)?)
 }
 
 // Assemble the reader and its timing rings before announcing startup. An Orca that was already there
@@ -257,22 +286,24 @@ fn start_discovery(
     assembly: &mut ReaderAssembly,
     hook: &mut dyn Hook,
     session: &ReaderSession,
+    language: SessionLanguage,
 ) -> Result<StartupGreeting, Box<dyn Error>> {
     let startup = StartupGreeting {
         recover_first: session.take_failure_marker()
-            && assembly.keyboard_foreign.is_none()
+            && assembly.input_entry.foreign.is_none()
             && assembly.notice_speech.is_none()
             && hook.allows_focus_recovery(),
         scheduling: assembly.scheduling,
-        policy: wait_policy(&assembly.control),
-        keyboard_foreign: assembly.keyboard_foreign,
+        policy: wait_policy(&assembly.audio.control),
+        keyboard_foreign: assembly.input_entry.foreign,
         notice_speech: assembly.notice_speech,
+        language,
     };
     if !startup.recover_first {
         startup.greet(hook, &mut assembly.voice)?;
     }
     panic_of_test();
-    assembly.live.service().discover()?;
+    assembly.live.service().discover_within(STARTUP_PATIENCE)?;
     Ok(startup)
 }
 
@@ -324,7 +355,7 @@ fn shut(
     hook_callback.shut(project_data)?;
     shutdown_audio?;
     // Keep the session-bus name until the keyboard and audio are closed.
-    drop(close_out.session_watch);
+    drop(close_out.session);
     Ok(())
 }
 
@@ -336,23 +367,9 @@ fn policy_wait(config: &ReaderConfig) -> PolicyWait {
     }
 }
 
-/// Separates the input thread's handle (which stays in control) from its client (which goes to the
-/// loop).
-fn separate_input(
-    input_entry: Option<input_entry::Input>,
-) -> (
-    Option<input_entry::ThreadOfInput>,
-    Option<input_entry::ClientOfInput>,
-) {
-    match input_entry {
-        Some(input_entry::Input { threadlet, client }) => (Some(threadlet), Some(client)),
-        None => (None, None),
-    }
-}
-
 /// The input client went with the loop: the input thread ends and is joined here, off the fast path
 /// and before reading the cut marks.
-fn join_input(threadlet: Option<input_entry::ThreadOfInput>) -> Outcome {
+fn join_input(threadlet: Option<ThreadOfInput>) -> Outcome {
     let Some(threadlet) = threadlet else {
         return Ok(());
     };

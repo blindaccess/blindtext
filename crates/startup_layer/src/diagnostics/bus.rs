@@ -2,17 +2,15 @@
 
 use std::time::Duration;
 
+use accessible_mirror::LimitsMirror;
 use infrastructure_atspi::access_path::BusEnvironment;
-use infrastructure_atspi::mirror::LimitsMirror;
-use infrastructure_atspi::service::{AtspiServiceConfig, ErrorService};
+use infrastructure_atspi::service::{AtspiServiceConfig, ErrorAtspi};
 use infrastructure_atspi::service_reconnectable::{
     OptionsReconnectable, PolicyReconnection, ServiceReconnectable,
 };
 use infrastructure_atspi::straight::VARIABLE_DISABLE_DIRECT;
 
-/// the service with its channel and its reconnection, with the process environment as the source of
-/// the bus.
-pub type Live = ServiceReconnectable<fn() -> BusEnvironment>;
+pub use reader_loop::Live;
 
 /// deadline of each preparation request.
 const TIMEOUT_REQUEST: Duration = Duration::from_secs(5);
@@ -30,7 +28,7 @@ const BYTES_ARENA: usize = 8_388_608;
 ///
 /// # Errors
 /// could not connect, register the events or set up the service.
-pub fn open_live() -> Result<Live, ErrorService> {
+pub fn open_live() -> Result<Live, ErrorAtspi> {
     let disable = std::env::var(VARIABLE_DISABLE_DIRECT).ok();
     ServiceReconnectable::open_resource(
         BusEnvironment::of_process as fn() -> BusEnvironment,

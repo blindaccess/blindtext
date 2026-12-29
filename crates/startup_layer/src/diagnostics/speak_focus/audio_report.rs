@@ -18,8 +18,8 @@ use messages::speak_focus::{
 
 use crate::diagnostics::output_result::Output;
 use crate::diagnostics::text_line::Data;
-use crate::screen_reader::audio_counters::SnapshotAudio;
 use crate::screen_reader::policy::name_policy;
+use infrastructure_voice_output::SnapshotAudio;
 
 /// the run's audio, to print.
 pub struct ReportAudio {
