@@ -127,8 +127,7 @@ fn label_in_mirror(mirror: &Mirror, id: ObjectId, is_foreign: bool) -> Option<&s
         mirror
             .id_de(bus, file_path)
             .and_then(|label| mirror.accessible_object(label))
-            .filter(|view| !view.defunct())
-            .and_then(|view| view.as_domain().object_name)
+            .and_then(|view| view.lent_name())
             .filter(|name| !name.trim().is_empty())
     };
     let has_old_relations = mirror

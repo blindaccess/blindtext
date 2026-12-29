@@ -149,6 +149,7 @@ impl ReaderLoop {
         self.discard_object_activation();
         self.cancel_table_navigation();
         self.forget_table_cell();
+        self.forget_fixed_headers();
         self.commands.navigation.cursor = None;
     }
 

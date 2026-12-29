@@ -162,6 +162,8 @@ pub(super) struct SayAll {
     pub asked_rest: Option<i32>,
     /// The rest of a sentence failed once and was asked again.
     pub asked_again: bool,
+    /// The voice could not say the last part, and it was given again.
+    pub said_again: bool,
     /// The end of the last sentence that was said by parts, to go back inside it.
     pub sentence_end: Option<i32>,
 }
@@ -239,6 +241,7 @@ impl ReaderLoop {
             rest: None,
             asked_rest: None,
             asked_again: false,
+            said_again: false,
             sentence_end: None,
         });
         self.commands.first_part = FirstPart::Awaited;
@@ -271,8 +274,9 @@ impl ReaderLoop {
     /// anything from the bus.
     fn assemble_where_i_am(&mut self) -> bool {
         self.phrase.clear();
-        let language = self.voice.language();
-        let service = self.live.service_ref();
+        let (service, language) = (self.live.service_ref(), self.voice.language());
+        // a label may be of a password since its name was asked
+        self.announcement.relations.leave_private(service, language);
         let mirror = service.mirror();
         let Some(id) = mirror.id_de(self.bus.as_str(), self.file_path.as_str()) else {
             return false;
@@ -301,7 +305,6 @@ impl ReaderLoop {
         else {
             return false;
         };
-        // the fixed buffer never returns an error
         let names = (mirror, &self.announcement.relations);
         let _ = write_focus(
             &mut self.phrase,

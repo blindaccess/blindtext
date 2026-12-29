@@ -101,32 +101,35 @@ fn prior_cutoff_and_completion_do_not_hide_new_command() {
 // The phrase that was about to sound stays when a notice comes, although a failure is before it.
 #[test]
 fn a_failure_does_not_take_the_place_of_the_next_phrase() {
-    let (mut engine, mut receiver, mut output_writer) = engine();
-    engine.launch("uno", Priority::Enqueue).unwrap();
-    engine.launch("dos", Priority::Enqueue).unwrap();
-    let mark = receive(&mut receiver).mark;
-    let failed = ErrorPiperEngine::AnnouncementFailed {
-        id: 1,
-        source_object: Box::new(ErrorPiperEngine::WithoutPcm),
-    };
-    let failure = pcm::MessagePcm::Failure {
-        mark,
-        error: failed,
-    };
-    assert!(output_writer.send_failure(failure).is_ok());
-    let block_segment = pcm::BlockPcm {
-        samples: [1.0; crate::piper::SAMPLES_PER_FRAME],
-        mark: receive(&mut receiver).mark,
-        startup_state: Some(2),
-    };
-    output_writer.transmit_message(&block_segment).unwrap();
-    engine.launch("aviso", Priority::Replace).unwrap();
-    let mut pcm = [0.0; crate::piper::SAMPLES_PER_FRAME];
-    assert!(matches!(
-        engine.synthesize(&mut pcm),
-        Err(ErrorPiperEngine::AnnouncementFailed { id: 1, .. })
-    ));
-    assert_eq!(engine.synthesize(&mut pcm).unwrap().samples, pcm.len());
+    for failures in [1, 9] {
+        let (mut engine, mut receiver, mut output_writer) = engine();
+        for id in 1..=failures {
+            engine.launch("uno", Priority::Enqueue).unwrap();
+            let error = ErrorPiperEngine::AnnouncementFailed {
+                id,
+                source_object: Box::new(ErrorPiperEngine::WithoutPcm),
+            };
+            let mark = receive(&mut receiver).mark;
+            let failure = pcm::MessagePcm::Failure { mark, error };
+            assert!(output_writer.send_failure(failure).is_ok());
+        }
+        engine.launch("dos", Priority::Enqueue).unwrap();
+        let block_segment = pcm::BlockPcm {
+            samples: [1.0; crate::piper::SAMPLES_PER_FRAME],
+            mark: receive(&mut receiver).mark,
+            startup_state: Some(failures + 1),
+        };
+        output_writer.transmit_message(&block_segment).unwrap();
+        engine.launch("aviso", Priority::Replace).unwrap();
+        let mut pcm = [0.0; crate::piper::SAMPLES_PER_FRAME];
+        for expected in 1..=failures {
+            assert!(matches!(
+                engine.synthesize(&mut pcm),
+                Err(ErrorPiperEngine::AnnouncementFailed { id, .. }) if id == expected
+            ));
+        }
+        assert_eq!(engine.synthesize(&mut pcm).unwrap().samples, pcm.len());
+    }
 }
 
 #[test]

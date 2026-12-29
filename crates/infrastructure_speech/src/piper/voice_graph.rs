@@ -248,7 +248,8 @@ impl<'file> Graph<'file> {
         let used = self
             .tensors
             .iter()
-            .filter(|(name, _)| part.values.contains(*name));
+            // the speaker has only one value, which is the one that was chosen
+            .filter(|(name, _)| **name != SPEAKER && part.values.contains(*name));
         let mut pieces: Vec<&[u8]> = vec![&name];
         pieces.extend(used.map(|(_, tensor)| tensor.whole));
         pieces.extend(before);

@@ -156,7 +156,8 @@ def back_up(path, backup, text):
     if path.exists():
         write(backup, text, permissions(path))
     else:
-        Path(str(backup) + ABSENT).touch()
+        # where a link of the user leads now, because it may lead to another file later
+        Path(str(backup) + ABSENT).write_text(str(path.resolve()), encoding="utf-8")
 
 
 # Writes the key in one editor file, after saving how it was.
@@ -170,6 +171,12 @@ def enable_file(path, backup, key, value):
     return True
 
 
+# Tells whether a file is the one that was created. Older notes do not say where a link led.
+def is_created_file(path: Path, absent: Path) -> bool:
+    created = read(absent)
+    return str(path.resolve()) == created if created else not path.is_symlink()
+
+
 # Takes back what `enable` did in one file and tells what happened, or nothing to tell.
 def restore_file(path, backup, key, value):
     absent = Path(str(backup) + ABSENT)
@@ -178,6 +185,8 @@ def restore_file(path, backup, key, value):
     original = "" if absent.exists() else read(backup)
     text = read(path)
     if text == set_key(original, key, value):
+        if absent.exists() and not is_created_file(path, absent):
+            return "lleva ahora a otro archivo y no lo toqué"
         # a link of the user stays, and what it leads to is missing again
         path.resolve().unlink() if absent.exists() else write(path, original)
         return "quedó como antes de instalar"

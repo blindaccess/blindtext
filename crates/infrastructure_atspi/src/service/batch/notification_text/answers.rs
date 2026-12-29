@@ -66,14 +66,14 @@ pub(super) fn keep_names<'a, const N: usize>(
     }
 }
 
-/// Adds each non-empty name to the text.
+/// Adds each non-empty name to the text. Tells whether the answer could be read.
 pub(in super::super) fn append_name<const N: usize>(
     message: &MessageText<'_>,
     text: &mut TextFixed<N>,
-) {
+) -> bool {
     let mut name = TextFixed::<N>::new_item();
     if !copy_name(message, &mut name) {
-        return;
+        return false;
     }
     // half a number would look like another one
     name.drop_cut_word();
@@ -86,7 +86,9 @@ pub(in super::super) fn append_name<const N: usize>(
             text.note_missing();
         }
     }
+    true
 }
+
 impl ServiceMirror {
     // Leave out the names of the parts that became private while the others were asked, and of all
     // that they have inside.

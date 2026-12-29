@@ -2,7 +2,8 @@
 
 use std::error::Error;
 
-use domain::State;
+use domain::{Role, State};
+use infrastructure_atspi::mirror::ViewObject;
 use infrastructure_atspi::mirror::table::option_flags;
 use messages::command_notice::CommandNotice;
 use messages::speak_focus::write_focus;
@@ -11,6 +12,12 @@ use messages::window_title::write_no_default_button;
 use super::super::ReaderLoop;
 use super::status_bar::inside;
 use super::window_title::window_in_mirror;
+
+// Tell whether an object is the default button, or a button of which nobody knows it now.
+fn may_be_default(view: &ViewObject<'_>) -> bool {
+    view.states.includes(State::Defaulted)
+        || view.role == Role::ControlButton && view.obsolete(option_flags::OBSOLETE_STATES)
+}
 
 impl ReaderLoop {
     /// says the button that is activated with Enter in the focus window (f20.004).
@@ -23,11 +30,11 @@ impl ReaderLoop {
         };
         let candidates = mirror
             .objects_of(window.application_layer)
-            .filter(|view| view.states.includes(State::Defaulted) && !view.defunct())
+            .filter(|view| may_be_default(view) && !view.defunct())
             .filter(|view| inside(mirror, view, window.id));
         let mut is_unsure = false;
         let button = { candidates }.find(|view| {
-            let is_old = view.obsolete(option_flags::OBSOLETE_STATES);
+            let is_old = view.obsolete(option_flags::OBSOLETE_STATES | option_flags::OBSOLETE_ROLE);
             is_unsure |= is_old;
             !is_old
         });

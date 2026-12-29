@@ -192,6 +192,18 @@ The last readings added these:
 - A library that two packages use is noted by both, and it goes away with the last one.
 - A question that failed is not the answer «there is nothing».
 - A tag names the commit that was checked, and not the last one of the branch.
+- A removal that left something of the user keeps an empty record, so that the next one knows that it is over.
+- What an installation from before left is known by the sums that were published, and not by its name.
+- A file that a failed run put in its place goes away, and what it replaced comes back as the same kind of file.
+- A setting that already said the same is not of the installer.
+- From a console nobody knows which desktop hears a reader, unless there is only one.
+- A name is lent to another object only while its own is known and public. The same holds for a value and an echo.
+- An answer whose type is not the one of the question is asked again, and never told as if it were empty.
+- A phrase that the voice cannot say is given once more. Then the reading goes on, and says that a part is missing.
+- The end of a reading that the browser cut is told, because it sounds like the end of the page.
+- A long output of a terminal keeps its end without a notice. Only a word that was cut has one, or each command
+  would end with it.
+- A long name says that there is more in the same place where it is said.
 
 ## Why
 

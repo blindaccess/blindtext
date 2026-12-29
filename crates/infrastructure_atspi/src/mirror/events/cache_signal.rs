@@ -39,6 +39,10 @@ impl Mirror {
                         .note_new_object(application, id, role);
                     // what is inside a container that moves changes its place too
                     let has_moved = place.is_some() && place != self.known_place(bus, path);
+                    if has_moved {
+                        // and a list of the document may lack it, also if it was empty
+                        self.document_collection.invalidate(application);
+                    }
                     if has_moved || crate::service::is_indexed(role) {
                         self.document_collection.note_addition(application);
                     }

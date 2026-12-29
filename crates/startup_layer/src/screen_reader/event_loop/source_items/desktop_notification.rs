@@ -4,14 +4,14 @@ use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt::Write as _;
 
-use domain::{ClassAnnouncement, Role, TextFixed, is_gnome_shell, whole_words};
+use domain::{ClassAnnouncement, Role, TextFixed, is_gnome_shell, say_if_cut};
 use infrastructure_atspi::input_event::{AtspiEvent, ReferenceObject};
 use infrastructure_atspi::mirror::table::option_flags;
 use infrastructure_atspi::service::{
     AccessibleNotice, LabelApplication, RequestNotification, ServiceMirror,
 };
 use messages::language::SessionLanguage;
-use messages::screen_reader::text_cut;
+use messages::screen_reader::sentence_cut;
 use messages::speak_focus::CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS;
 
 use super::super::{ReaderLoop, overview::name_application, relations::Destination};
@@ -82,33 +82,18 @@ struct NotificationSlot {
 }
 
 impl NotificationSlot {
-    // Say at least that there is a notice, if its words did not come.
-    fn tell_missing_words(&mut self, language: SessionLanguage) {
-        if self.text.is_empty()
-            && self.request.is_cut()
-            && self.notice == AccessibleNotice::DesktopNotification
-        {
-            let _ = self.text.write_str(messages::notification_unread(language));
-        }
-    }
-
-    // Say that there is more after a text that did not fit.
-    fn mark_cut(&mut self, language: SessionLanguage) {
-        if !self.text.trimmed() {
+    // Say what is missing: that there is a notice, if none of its words came, or that it has more of them.
+    fn tell_missing_words(&mut self, language: SessionLanguage, is_cut: bool) {
+        if self.text.is_empty() {
+            if is_cut && self.notice == AccessibleNotice::DesktopNotification {
+                let _ = self.text.write_str(messages::notification_unread(language));
+            }
             return;
         }
-        let notice = text_cut(language);
-        let mut whole = self.text.as_str();
-        while whole.len() + notice.len() + 2 > CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS {
-            let shorter = whole_words(whole);
-            if shorter.len() == whole.len() {
-                return;
-            }
-            whole = shorter;
+        if is_cut {
+            self.text.note_missing();
         }
-        let mut marked = TextFixed::new_item();
-        let _ = write!(marked, "{whole}. {notice}");
-        self.text = marked;
+        say_if_cut(&mut self.text, sentence_cut(language));
     }
 }
 
@@ -192,8 +177,8 @@ impl ReaderLoop {
                 Ok(true) => {}
             }
             let turn = slot.turn;
-            slot.tell_missing_words(self.voice.language());
-            slot.mark_cut(self.voice.language());
+            let is_cut = slot.request.is_cut();
+            slot.tell_missing_words(self.voice.language(), is_cut);
             let text = slot.text;
             let is_global = matches!(
                 slot.notice,
@@ -372,11 +357,8 @@ mod tests {
             let mut slot = NotificationSlot::default();
             let words = "saldo ".repeat(length / 6);
             write!(slot.text, "{words}123456").unwrap();
-            if is_cut {
-                slot.text.note_missing();
-            }
             let whole = slot.text;
-            slot.mark_cut(SessionLanguage::Spanish);
+            slot.tell_missing_words(SessionLanguage::Spanish, is_cut);
             assert_eq!(slot.text == whole, !is_cut);
             let said = slot.text.as_str();
             assert_eq!(said.ends_with(". Hay más texto."), is_cut);

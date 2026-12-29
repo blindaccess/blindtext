@@ -107,6 +107,13 @@ impl RequestText {
         text.chars().map(|it| width(it, self.is_wide)).sum()
     }
 
+    /// Whether the application counts some characters of the received text as two places. The text that was kept
+    /// may be only its beginning.
+    #[must_use]
+    pub const fn is_wide(&self) -> bool {
+        self.is_wide
+    }
+
     /// `true` if the request is still in flight.
     #[must_use]
     pub const fn active_state(&self) -> bool {
@@ -150,6 +157,20 @@ struct ReceivedText {
     failed: bool,
     /// Its time was over in the connection.
     expired: bool,
+}
+
+impl ReceivedText {
+    // What the only answer of a question means. One that cannot be read is not an answer, and the
+    // application may give a better one.
+    const fn end(&self, request: &mut RequestText) -> StateText {
+        request.active_state = false;
+        request.unanswered = self.range_extent.is_none() && !self.failed;
+        if self.range_extent.is_some() {
+            StateText::Completed
+        } else {
+            StateText::Unsuccessful
+        }
+    }
 }
 
 impl ServiceMirror {
@@ -329,9 +350,7 @@ impl ServiceMirror {
             return Ok(StateText::Unsuccessful);
         }
         if request.batch.completed_record(1) {
-            request.active_state = false;
-            let states = [StateText::Unsuccessful, StateText::Completed];
-            return Ok(states[usize::from(received.range_extent.is_some())]);
+            return Ok(received.end(request));
         }
         if Instant::now() > request.upper_bound {
             self.cancel_text(request);

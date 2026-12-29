@@ -72,9 +72,9 @@ fn name_destination<'a>(
 ) -> Option<&'a str> {
     let destination = mirror.id_de(relation.bus, relation.file_path)?;
     let view = mirror.accessible_object(destination)?;
-    if destination == origin_state || view.defunct() {
+    if destination == origin_state {
         return None;
     }
-    let object_name = view.as_domain().object_name?.trim();
+    let object_name = view.lent_name()?.trim();
     (!object_name.is_empty()).then_some(object_name)
 }

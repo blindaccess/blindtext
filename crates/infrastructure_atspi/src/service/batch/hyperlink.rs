@@ -246,16 +246,19 @@ impl ServiceMirror {
         request: &mut RequestLink,
     ) -> Result<StateLink, ErrorService> {
         let end_point = self.advance_individual(&mut request.individual, |correspondence| {
-            copy_path(correspondence, request.bus.as_str(), &mut request.file_path)
+            read_path(correspondence, request.bus.as_str(), &mut request.file_path)
         })?;
         match end_point {
             EndIndividual::InProgress => return Ok(StateLink::InProgress),
-            EndIndividual::Response(true) => {}
-            EndIndividual::Response(false) => {
+            EndIndividual::Response(Some(true)) => {}
+            EndIndividual::Response(Some(false)) => {
                 request.is_final = true;
                 return Ok(StateLink::Unsuccessful);
             }
-            EndIndividual::Unsuccessful => return Ok(StateLink::Unsuccessful),
+            // an answer that cannot be read does not say that there is no link
+            EndIndividual::Response(None) | EndIndividual::Unsuccessful => {
+                return Ok(StateLink::Unsuccessful);
+            }
         }
         if request.only_object && request.step == Step::Anchor {
             return Ok(StateLink::Completed);

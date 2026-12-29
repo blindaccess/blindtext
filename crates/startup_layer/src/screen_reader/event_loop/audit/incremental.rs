@@ -133,6 +133,7 @@ impl ReviewFlat {
     pub(super) fn place_cursor(&mut self, mirror: &Mirror, object: ObjectId) {
         let placed = locate_or_enclosing(&mut self.cursor, &self.rows, mirror, object);
         self.unplaced = (!placed).then_some(object);
+        self.misplaced = false;
         if !placed {
             self.queue_expansion();
         }
@@ -141,6 +142,7 @@ impl ReviewFlat {
     // Read around an object that has no lines yet, and go there when they come.
     pub(super) fn wait_for(&mut self, object: ObjectId) {
         self.unplaced = Some(object);
+        self.misplaced = false;
         self.queue_expansion();
     }
 
@@ -164,7 +166,8 @@ impl ReviewFlat {
     // Keep the published review until the new rows can restore its cursor.
     fn publish_expansion(&mut self, service: &mut ServiceMirror, request: RequestWindowReview) {
         let rows = ReviewRows::from_document_fragments(request.document_fragments());
-        let target = self.unplaced.take().and_then(|object| {
+        let wanted = self.unplaced.take();
+        let target = wanted.and_then(|object| {
             let mut cursor = ReviewCursor::default();
             locate_or_enclosing(&mut cursor, &rows, service.mirror(), object).then_some(cursor)
         });
@@ -175,6 +178,7 @@ impl ReviewFlat {
         if saved.is_some() {
             self.returning = None;
         }
+        self.misplaced = wanted.is_some() && saved.is_none() && target.is_none();
         let Some(cursor) = saved
             .or(target)
             .or_else(|| expansion_cursor(&self.cursor, &self.rows, &rows))

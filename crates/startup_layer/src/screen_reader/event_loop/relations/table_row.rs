@@ -71,8 +71,7 @@ impl TableRowName {
             Stage::Row => {}
         }
         if matches!(self.stage, Stage::Row) && service.advance_table_row(&mut self.row) {
-            name.clear();
-            let _ = name.write_str(self.row.text());
+            self.copy_row(name);
             self.stage = Stage::Idle;
         }
         matches!(self.stage, Stage::Idle)
@@ -101,8 +100,16 @@ impl TableRowName {
     // Give the text again without the cells that may be private by now.
     pub(super) fn leave_private(&mut self, service: &ServiceMirror, name: &mut TextContent) {
         service.join_public_cells(&mut self.row);
+        self.copy_row(name);
+    }
+
+    // Take the text of the row, and whether it has more than that.
+    fn copy_row(&self, name: &mut TextContent) {
         name.clear();
         let _ = name.write_str(self.row.text());
+        if self.row.is_cut() {
+            name.note_missing();
+        }
     }
 
     pub(super) const fn is_reading(&self) -> bool {

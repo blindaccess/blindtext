@@ -1,11 +1,13 @@
 use std::error::Error;
 use std::time::{Duration, Instant};
 
-use domain::{EchoMode, ObjectId, TextFixed};
+use domain::{ClassAnnouncement, EchoMode, ObjectId, TextFixed};
 use infrastructure_atspi::service::{RequestText, StateText, TextGranularity};
+use messages::command_notice::CommandNotice;
 use messages::write_reader_text;
 
 use super::{Destination, EchoVerified};
+use crate::screen_reader::event_loop::source_items::unsaid::Scope;
 use crate::screen_reader::event_loop::{
     CAPACITY_TEXT, ReaderLoop, batch::object_of_mirror, reverberation::allows_echo,
 };
@@ -72,6 +74,8 @@ pub(in crate::screen_reader::event_loop) struct EchoOfFragment {
     search_query: Option<Query>,
     request: RequestText,
     spoken_text: TextFixed<CAPACITY_TEXT>,
+    /// The last question ended without an answer, and the user has not been told.
+    has_failed: bool,
 }
 
 impl EchoOfFragment {
@@ -80,6 +84,7 @@ impl EchoOfFragment {
             search_query: None,
             request: RequestText::new_item(),
             spoken_text: TextFixed::new_item(),
+            has_failed: false,
         }
     }
 }
@@ -143,8 +148,23 @@ impl ReaderLoop {
             Err(error)
                 if error.lacks_room()
                     && query.unsent.is_some_and(|until| Instant::now() < until) => {}
-            Err(_) => piece.search_query = None,
+            Err(_) => {
+                piece.search_query = None;
+                piece.has_failed = true;
+            }
         }
+    }
+
+    // Say that what was typed could not be read, so that nobody waits for its echo.
+    fn tell_unread_echo(&mut self) -> Result<(), Box<dyn Error>> {
+        if std::mem::take(&mut self.confirmed_echo.piece.has_failed)
+            && let Some(focus) = self.focus_current()
+        {
+            let notice = CommandNotice::UnreadEcho.text(self.voice.language());
+            let class = ClassAnnouncement::AnnouncementPolite;
+            self.speak_in(Scope::Echo(focus), notice, class)?;
+        }
+        Ok(())
     }
 
     pub(in crate::screen_reader::event_loop) fn advance_echo_of_fragment(
@@ -160,7 +180,7 @@ impl ReaderLoop {
         }
         if search_query.unsent.is_some() {
             self.send_echo_of_fragment();
-            return Ok(());
+            return self.tell_unread_echo();
         }
         let piece = &mut self.confirmed_echo.piece;
         let current_status = self
@@ -172,14 +192,15 @@ impl ReaderLoop {
             Ok(StateText::Completed) => piece.search_query = None,
             Ok(StateText::Unsuccessful) | Err(_) => {
                 self.cancel_echo_of_fragment();
-                return Ok(());
+                self.confirmed_echo.piece.has_failed = true;
+                return self.tell_unread_echo();
             }
         }
         let Some(spoken_text) = read_fragment(
             piece.spoken_text.as_str(),
             piece.request.range_extent(),
             search_query.displacement,
-            search_query.unit,
+            (search_query.unit, |part| piece.request.places_of(part)),
         ) else {
             return Ok(());
         };
@@ -214,13 +235,19 @@ fn read_fragment(
     spoken_text: &str,
     (startup_state, end_point): (i32, i32),
     displacement: i32,
-    unit: Unit,
+    (unit, places_of): (Unit, impl Fn(&str) -> usize),
 ) -> Option<&str> {
     if startup_state < 0 || !(startup_state..end_point).contains(&displacement) {
         return None;
     }
     let comparative_relation = usize::try_from(displacement - startup_state).ok()?;
-    let (byte, character) = spoken_text.char_indices().nth(comparative_relation)?;
+    // an application may count some characters as two places
+    let mut place = 0;
+    let (byte, character) = spoken_text.char_indices().find(|(byte, character)| {
+        let is_there = place == comparative_relation;
+        place += places_of(&spoken_text[*byte..byte + character.len_utf8()]);
+        is_there
+    })?;
     if !unit.ends_in(character) {
         return None;
     }
@@ -235,13 +262,34 @@ fn read_fragment(
 mod test_suite {
     use super::*;
 
+    // An application that counts characters.
+    fn one_place(text: &str) -> usize {
+        text.chars().count()
+    }
+
+    // A character that takes two places does not move the end of the sentence.
+    #[test]
+    fn a_sentence_with_an_emoji_is_read_whole() {
+        for (range, place, places_of) in [
+            (
+                (0, 8),
+                6,
+                (|text| text.encode_utf16().count()) as fn(&str) -> usize,
+            ),
+            ((0, 7), 5, one_place),
+        ] {
+            let read = read_fragment("Hola😀. ", range, place, (Unit::Sentence, places_of));
+            assert_eq!(read, Some("Hola😀."));
+        }
+    }
+
     #[test]
     fn short_word_is_measured_in_offsets_not_bytes() {
         assert_eq!(
-            read_fragment("niño siguiente", (10, 24), 13, Unit::Word),
+            read_fragment("niño siguiente", (10, 24), 13, (Unit::Word, one_place)),
             Some("niño")
         );
-        assert!(read_fragment("niño ", (10, 15), 14, Unit::Word).is_none());
+        assert!(read_fragment("niño ", (10, 15), 14, (Unit::Word, one_place)).is_none());
     }
 
     // The comma of "hola, " asks for the word, and its space must not leave it without an answer.
@@ -266,9 +314,9 @@ mod test_suite {
     #[test]
     fn sentence_requires_punctuation_before_space() {
         assert_eq!(
-            read_fragment("¿Sí? Después.", (0, 13), 3, Unit::Sentence),
+            read_fragment("¿Sí? Después.", (0, 13), 3, (Unit::Sentence, one_place)),
             Some("¿Sí?")
         );
-        assert!(read_fragment("¿Sí? Después.", (0, 13), 7, Unit::Sentence).is_none());
+        assert!(read_fragment("¿Sí? Después.", (0, 13), 7, (Unit::Sentence, one_place)).is_none());
     }
 }

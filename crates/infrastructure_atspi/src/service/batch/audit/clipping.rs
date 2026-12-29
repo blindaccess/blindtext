@@ -95,6 +95,7 @@ impl LineClipping {
             range_extent,
             spoken_text,
             strip_off: self.text_line.strip_off,
+            is_wide: self.text_line.is_wide,
         }
     }
 }

@@ -151,6 +151,14 @@ impl ReaderLoop {
         self.say_selection_read(pending)
     }
 
+    // Ask for the only range. No other answer would come after a refusal.
+    pub(super) fn request_first_range(&mut self, pending: Pending) -> Result<(), Box<dyn Error>> {
+        if self.request_selection(QuerySelectionText::FirstRange, pending.of_range()) {
+            return Ok(());
+        }
+        self.failure_selection(pending)
+    }
+
     // Ask again when it is time, if the focus is still the same.
     pub(super) fn repeat_selection_question(&mut self, now: Instant) {
         let due = self

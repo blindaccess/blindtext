@@ -145,30 +145,28 @@ reader_process() {
   administrator show -p MainPID --value blindtext.service 2>/dev/null
 }
 
+# Tell whether something has a name, also a link that leads nowhere.
+is_there() {
+  [ -e "$1" ] || [ -L "$1" ]
+}
+
 # Keep the version that works until the new one speaks.
 was_active=$(administrator is-active blindtext.service 2>/dev/null)
 previous_process=$(reader_process)
 saved=$(mktemp -d) || exit 1
 trap 'undo_access; rm -rf -- "$saved"' EXIT
 for installed in "$destination_binary" "$destination_unit" "$destination_autostart"; do
-  [ ! -f "$installed" ] || cp -p -- "$installed" "$saved/" || exit 1
+  ! is_there "$installed" || cp -P -p -- "$installed" "$saved/" || exit 1
 done
 
-# The installations from before left no record, and what is there is then of the package. In a first one there
-# is nothing of the package yet.
+# In a first installation there is nothing of the package yet.
 start_record() {
   [ ! -e "$record_program" ] || return 0
-  : >"$record_program.new" || return 1
-  [ ! -f "$state_orca" ] || write_record || return 1
-  mv -f -- "$record_program.new" "$record_program"
-}
-
-# Write the three files as they are now in the new record.
-write_record() {
-  for installed in "$destination_binary" "$destination_unit" "$destination_autostart"; do
-    [ -f "$installed" ] && [ ! -L "$installed" ] || continue
-    record_line "$installed" "$installed" >>"$record_program.new" || return 1
-  done
+  if [ -f "$state_orca" ]; then
+    adopt_program "$record_program" "$destination_binary" "$destination_unit" "$destination_autostart"
+  else
+    : >"$record_program"
+  fi
 }
 
 say "Guardando cómo estaba Orca."
@@ -268,6 +266,7 @@ start_service() {
 place_file() { # MODE SOURCE DESTINATION
   keep_changed "$record_program" "$3" || return 1
   [ -z "$recorded_aside" ] || printf '%s\n' "$recorded_aside" >>"$saved/copies" || return 1
+  printf '%s\n' "$3" >>"$saved/placed" || return 1
   record_line "$2" "$3" >>"$record_program" && install -m "$1" "$2" "$3"
 }
 
@@ -285,7 +284,11 @@ end_copies() { # said | removed
 
 # Leave in the record only the files as they are now.
 note_program() {
-  : >"$record_program.new" && write_record && mv -f -- "$record_program.new" "$record_program"
+  : >"$record_program.new" || return 1
+  for installed in "$destination_binary" "$destination_unit" "$destination_autostart"; do
+    record_line "$installed" "$installed" >>"$record_program.new" || return 1
+  done
+  mv -f -- "$record_program.new" "$record_program"
 }
 
 # Hand future activations to GNOME after confirming that speech can start.
@@ -301,17 +304,39 @@ copy_program() {
     place_file 644 "$unit" "$destination_unit"
 }
 
-# Put back the files that were there. The program may be running, so it is not written over.
+# Put back the files that this run replaced, and take away the ones that were not there. The program may be
+# running, so it is not written over.
 restore_files() {
-  [ -f "$saved/${destination_binary##*/}" ] || return 1
-  for installed in "$destination_binary" "$destination_unit" "$destination_autostart"; do
-    [ -f "$saved/${installed##*/}" ] || continue
-    returning=$(mktemp "$installed.XXXXXX") || return 1
-    if ! cp -p -- "$saved/${installed##*/}" "$returning" || ! mv -fT -- "$returning" "$installed"; then
-      rm -f -- "$returning"
-      return 1
-    fi
-  done
+  [ -f "$saved/placed" ] || return 0
+  while read -r installed; do
+    put_back "$installed" "$saved/${installed##*/}" || return 1
+  done <"$saved/placed"
+}
+
+put_back() { # FILE COPY
+  if ! is_there "$2"; then
+    rm -f -- "$1"
+    return
+  fi
+  returning=$(mktemp "$1.XXXXXX") || return 1
+  if ! cp -P -p --remove-destination -- "$2" "$returning" || ! mv -fT -- "$returning" "$1"; then
+    rm -f -- "$returning"
+    return 1
+  fi
+}
+
+# Leave the account as it was, in a first installation that failed. Another reader speaks by now.
+undo_first_installation() {
+  administrator disable --now blindtext.service >/dev/null 2>&1
+  if restore_files; then
+    end_copies removed
+    say "No quedó instalado nada. Tus archivos están como antes."
+  else
+    end_copies said
+    say "El servicio quedó apagado, pero no pude quitar todos los archivos. Corré ./desinstalar.sh."
+  fi
+  remove_plasma_switch || true
+  administrator daemon-reload >/dev/null 2>&1 || true
 }
 
 # Tell whether the version that was working speaks. It may never have stopped.
@@ -331,15 +356,15 @@ install_version() {
 
 if ! install_version; then
   restored=0
-  if restore_files; then
+  if ! is_there "$saved/${destination_binary##*/}"; then
+    : # without a version before, the new one stays until another reader speaks
+  elif restore_files; then
     restored=1
     end_copies removed
-  elif [ -f "$saved/${destination_binary##*/}" ]; then
+  else
     # What could not go back is the only copy of the version before.
     trap undo_access EXIT
     say "No pude volver a poner la versión anterior. Quedó guardada en $saved."
-  else
-    end_copies said
   fi
   if [ "$restored" -eq 1 ] && previous_speaks; then
     say "Volví a la versión que tenías, y está funcionando."
@@ -362,16 +387,13 @@ if ! install_version; then
     # Nobody else speaks, so what is left of the reader stays, whatever its files are.
     hide_autostart_orca || true
     say "Orca no arrancó. Dejo encendido el blindtext que tenías."
+    end_copies said
     exit 1
   else
     say "Orca no arrancó. Apretá Alt+F2, escribí orca --replace y apretá Enter."
   fi
-  administrator disable --now blindtext.service >/dev/null 2>&1
-  rm -f -- "$destination_autostart"
-  remove_plasma_switch || true
-  administrator daemon-reload >/dev/null 2>&1 || true
   say "Para ver qué falló: journalctl --user -u blindtext -n 40."
-  say "El programa quedó instalado, pero el servicio quedó apagado."
+  undo_first_installation
   exit 1
 fi
 

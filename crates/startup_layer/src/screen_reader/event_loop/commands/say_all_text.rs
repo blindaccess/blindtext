@@ -6,13 +6,15 @@
 use std::error::Error;
 use std::fmt::{self, Write as _};
 
-use domain::{TextFixed, whole_words};
+use domain::{ClassAnnouncement, TextFixed, whole_words};
 use infrastructure_atspi::service::TextGranularity;
 use infrastructure_audio::MarkAudio;
+use messages::command_notice::CommandNotice;
 use messages::language::SessionLanguage;
 use messages::write_text_profile;
 
-use super::super::super::speech_output::TurnOfReading;
+use super::super::super::speech_output::{EndOfWait, TurnOfReading};
+use super::super::source_items::unsaid::Scope;
 use super::super::{CAPACITY_TEXT, ReaderLoop};
 use super::{AT_CURSOR, FirstPart, SayAll};
 
@@ -162,6 +164,40 @@ impl ReaderLoop {
             say.advance(following.max(displacement.saturating_add(1)), None);
         }
         self.queue_reading_part()
+    }
+
+    // Tell that the voice left a part out, so that nobody takes the text for whole.
+    pub(in super::super) fn tell_unsaid_part(&mut self) -> Result<(), Box<dyn Error>> {
+        let notice = CommandNotice::UnsaidPart.text(self.voice.language());
+        let scope = Scope::of_application(self.bus.as_str());
+        self.speak_in(scope, notice, ClassAnnouncement::AnnouncementPolite)?;
+        Ok(())
+    }
+
+    // Tell whether the last part has to be given again: a notice left it out, or the voice failed once with it.
+    // One that sounded is kept, to go back from it.
+    pub(in super::super) fn repeats_part(
+        &mut self,
+        end: EndOfWait,
+    ) -> Result<bool, Box<dyn Error>> {
+        let Some(say) = self.commands.say_all.as_mut() else {
+            return Ok(false);
+        };
+        let has_failed = end == EndOfWait::Failed;
+        if end == EndOfWait::LeftOut || has_failed && !std::mem::replace(&mut say.said_again, true)
+        {
+            return Ok(true);
+        }
+        say.said_again = false;
+        if has_failed {
+            self.tell_unsaid_part()?;
+            return Ok(false);
+        }
+        let (start, _) = self.spoken_text.request.range_extent();
+        let is_part = say.asked_rest.is_some();
+        say.sounded
+            .note(say.traversal.current_item(), start, is_part);
+        Ok(false)
     }
 
     // Read again a text that a notice left out before it sounded, now after that notice.

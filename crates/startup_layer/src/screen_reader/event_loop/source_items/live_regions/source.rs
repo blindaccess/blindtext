@@ -356,9 +356,16 @@ pub(super) fn permitted_source(
     reference: ReferenceObject<'_>,
 ) -> Option<ObjectId> {
     let id = mirror.id_de(reference.sender, reference.file_path)?;
-    let view = mirror.accessible_object(id)?;
-    let is_public = allows_text(view) && privacy_of(mirror, id) == Privacy::Public;
+    let is_public = is_known_public(mirror, reference);
     (is_public && web_document(mirror, id) == Some(document)).then_some(id)
+}
+
+// Tells whether the words of an object can be kept, wherever it is.
+pub(super) fn is_known_public(mirror: &Mirror, reference: ReferenceObject<'_>) -> bool {
+    mirror
+        .id_de(reference.sender, reference.file_path)
+        .and_then(|id| mirror.accessible_object(id).map(|view| (id, view)))
+        .is_some_and(|(id, view)| allows_text(view) && privacy_of(mirror, id) == Privacy::Public)
 }
 
 // Excludes password fields, editors and objects of unknown role.

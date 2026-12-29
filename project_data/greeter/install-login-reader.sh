@@ -28,6 +28,9 @@ files="$sddm_files $lightdm_files $reader_files"
 list=$runtime/installed-files
 accounts=$runtime/accounts
 
+# The copy that is not in its place yet, with a name that nobody else has.
+temporary=
+
 # Serialize changes to the login screen.
 exec 9>"$root/run/lock/blindtext-login.lock"
 flock -x 9
@@ -49,13 +52,15 @@ installed_files() {
   fi
 }
 
-# Tell whether a file is in a list. A search that fails ends the script: it would look like a file that is not
-# in it, and its login screen would call a program that is gone.
+# Tell whether a file is in a list. No program does it, so it cannot fail and look like a no: then a login screen
+# would call a program that is gone.
 is_listed() { # FILE LIST
-  found=0
-  printf '%s\n' "$2" | grep -qxF -- "$1" || found=$?
-  [ "$found" -le 1 ] || { echo "The list of the installed files could not be searched." >&2; exit 1; }
-  return "$found"
+  case "
+$2
+" in *"
+$1
+"*) return 0 ;; esac
+  return 1
 }
 
 # Remove the files that were installed here, and their list after them. Everything is known before anything is
@@ -133,13 +138,13 @@ save_previous() {
 
 # Leave a file as it was before, in one step.
 put_back() { # FILE
-  rm -f -- "$root$1.new"
   if ! is_there "$previous$1"; then
     rm -f -- "$root$1"
     return
   fi
-  mkdir -p -- "$root$(dirname -- "$1")" && cp -P -p -- "$previous$1" "$root$1.new" &&
-    mv -fT -- "$root$1.new" "$root$1"
+  mkdir -p -- "$root$(dirname -- "$1")" && temporary=$(mktemp "$root$1.XXXXXX") &&
+    cp -P -p --remove-destination -- "$previous$1" "$temporary" && mv -fT -- "$temporary" "$root$1" &&
+    temporary=
 }
 
 # Put back everything. A login screen whose program is missing would let nobody in, so the entries go
@@ -162,6 +167,7 @@ rollback() {
   trap - EXIT
   trap '' HUP INT TERM
   set +e
+  [ -z "$temporary" ] || rm -f -- "$temporary"
   if [ "$status" -ne 0 ]; then
     # shellcheck disable=SC2086 # one line for each file
     planned_lines=$(printf '%s\n' $planned)
@@ -181,8 +187,10 @@ rollback() {
 
 # Give a file its place in one step, because a login screen may start at any moment.
 place() { # MODE SOURCE DESTINATION
-  install -m "$1" "$2" "$root$3.new"
-  mv -fT -- "$root$3.new" "$root$3"
+  temporary=$(mktemp "$root$3.XXXXXX")
+  install -m "$1" "$2" "$temporary"
+  mv -fT -- "$temporary" "$root$3"
+  temporary=
 }
 
 # Point SDDM at the accessible form.

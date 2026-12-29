@@ -12,7 +12,9 @@ from pathlib import Path
 
 from lib.pinned_wheel import ErrorWheel, IdentityWheel, prepare_wheel
 from lib.verified_copy import ErrorFileVerified
+from piper_profile_metadata import record_files
 
+RECORD = Path(".config/blindtext/openvino-files")
 VERSION = "1.9.0"
 RUNTIME_VERSION = "1.31.1"
 # SHA-256 of the ONNX Runtime library that was tested with this plugin.
@@ -86,6 +88,9 @@ def main(call_arguments: Sequence[str] | None = None) -> int:
     try:
         check_pair(args.libraries)
         prepare_wheel(args.wheel, destination, WHEELS, FILES)
+        # the uninstaller of Daniela only takes away what is noted
+        installed = [destination / Path(name).name for name in FILES]
+        record_files(Path.home() / RECORD, {path: path for path in installed})
     except FileExistsError as error:
         print(f"Error: ya existe el destino {error.filename}.", file=sys.stderr)
         return 1

@@ -111,6 +111,15 @@ impl Rewrites {
         None
     }
 
+    // Forget the words of the objects that are not surely public any more.
+    pub(super) fn keep_words_of(&mut self, is_public: impl Fn(ReferenceObject<'_>) -> bool) {
+        for followed in &mut self.0 {
+            if followed.told.is_some() && !is_public(followed.emitter.as_reference()) {
+                followed.told = None;
+            }
+        }
+    }
+
     // Note that what was new in the text of an object was said.
     pub(super) fn note_said(&mut self, emitter: ReferenceObject<'_>) {
         let known = |followed: &&mut Followed| followed.emitter.as_reference() == emitter;
@@ -388,6 +397,20 @@ mod tests {
             ..EMITTER
         };
         assert!(!rewrites.has_told(other, ("Two", now)));
+    }
+
+    // The words of an object that may be a password now are not kept.
+    #[test]
+    fn words_that_are_not_public_are_forgotten() {
+        let now = Instant::now();
+        for is_public in [true, false] {
+            let mut rewrites = Rewrites::default();
+            let long = "Una línea. ".repeat(20);
+            said(&mut rewrites, &long, &format!("{long}Dos."), now).unwrap();
+            rewrites.note_said(EMITTER);
+            rewrites.keep_words_of(|emitter| is_public && emitter == EMITTER);
+            assert_eq!(rewrites.has_told(EMITTER, ("Dos.", now)), is_public);
+        }
     }
 
     // A sign or a digit at any side of a number changes all of it.

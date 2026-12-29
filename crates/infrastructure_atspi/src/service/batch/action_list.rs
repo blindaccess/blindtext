@@ -62,6 +62,8 @@ pub struct ObjectActions {
     length: usize,
     /// Some action or some name did not come.
     incomplete: bool,
+    /// Some action has no name in any language, so it cannot be told nor chosen.
+    unnamed: bool,
 }
 
 impl ObjectActions {
@@ -76,6 +78,7 @@ impl ObjectActions {
             }; MAXIMUM_ACTIONS],
             length: 0,
             incomplete: false,
+            unnamed: false,
         }
     }
 
@@ -83,6 +86,12 @@ impl ObjectActions {
     #[must_use]
     pub const fn is_whole(&self) -> bool {
         !self.incomplete
+    }
+
+    /// Whether every action of the object can be told.
+    #[must_use]
+    pub const fn tells_all(&self) -> bool {
+        !self.incomplete && !self.unnamed
     }
 
     /// Returns the actions in the order the object published them.
@@ -94,7 +103,7 @@ impl ObjectActions {
     /// Discards the previous list.
     pub const fn clear(&mut self) {
         self.length = 0;
-        self.incomplete = false;
+        (self.incomplete, self.unnamed) = (false, false);
     }
 
     // Remove entries that still lack a label.
@@ -107,6 +116,8 @@ impl ObjectActions {
                 length += 1;
             }
         }
+        // one that nobody can name is still there
+        self.unnamed |= length < self.length;
         self.length = length;
     }
 }
@@ -279,6 +290,9 @@ fn action_state(reply: &EndIndividual<bool>) -> RelatedNameState {
 // Read localized labels while retaining every original index.
 fn copy_actions(message: &MessageText<'_>, destination: &mut ObjectActions) -> bool {
     destination.clear();
+    if message.masthead().data_fields.signature_body().bytes() != b"a(sss)" {
+        return false;
+    }
     let Some(Ok(Amount::List(actions))) = message.input_values().next() else {
         return false;
     };
@@ -340,10 +354,15 @@ mod tests {
 
     // Builds a valid reply with the tuples that GetActions returns.
     fn response(names: &[&str]) -> Vec<u8> {
+        response_of(b"a(sss)", names)
+    }
+
+    // The same with tuples of any number of texts.
+    fn response_of(signature: &'static [u8], names: &[&str]) -> Vec<u8> {
         let mut bytes = vec![0; 4096];
         let fields = DataFields {
             serial_response: Some(1),
-            signature: Some(MethodSignature::new_instance(b"a(sss)").unwrap()),
+            signature: Some(MethodSignature::new_instance(signature).unwrap()),
             ..DataFields::default()
         };
         let mut message = WriterMessage::new_item(
@@ -357,13 +376,14 @@ mod tests {
         .unwrap();
         let body = message.message_body();
         let mark = body
-            .open_list(TypeUnique::new_item(b"(sss)").unwrap())
+            .open_list(TypeUnique::new_item(&signature[1..]).unwrap())
             .unwrap();
         for name in names {
             body.open_structure().unwrap();
             body.write_string(name).unwrap();
-            body.write_string("").unwrap();
-            body.write_string("").unwrap();
+            for _ in 4..signature.len() {
+                body.write_string("").unwrap();
+            }
             body.close_structure();
         }
         body.close_list(mark).unwrap();
@@ -385,6 +405,18 @@ mod tests {
             .map(|entry| (entry.index, entry.name()))
             .collect();
         assert_eq!(names, [(1, "click"), (2, "Close")]);
+        // the one without a name is not another "click", and the user hears that it is there
+        assert!(choices.is_whole() && !choices.tells_all());
+    }
+
+    // An answer of another type is neither a list nor an object without actions.
+    #[test]
+    fn another_type_is_not_a_list_of_actions() {
+        for (kind, names) in [(b"a(s)" as &[u8], &["click"][..]), (b"ai", &[])] {
+            let bytes = response_of(kind, names);
+            let message = MessageText::decode_message(&bytes).unwrap();
+            assert!(!copy_actions(&message, &mut ObjectActions::new_item()));
+        }
     }
 
     // What does not fit may be another "click", or may change what a name says.

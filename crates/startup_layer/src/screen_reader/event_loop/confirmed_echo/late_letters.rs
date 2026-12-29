@@ -95,8 +95,11 @@ impl ReaderLoop {
         follows: bool,
     ) -> Result<(), Box<dyn Error>> {
         self.confirmed_echo.forget_refusal();
-        let focus = self.focus_current().map(Scope::Object);
-        if follows && focus.is_some_and(|focus| self.announcement.unsaid.waits_in(focus)) {
+        let waits = |focus| {
+            let unsaid = &self.announcement.unsaid;
+            unsaid.waits_in(Scope::Object(focus)) || unsaid.waits_in(Scope::Echo(focus))
+        };
+        if follows && self.focus_current().is_some_and(waits) {
             // it goes after the one that already waits for its place
             self.refuse_letter();
         } else {
@@ -110,7 +113,7 @@ impl ReaderLoop {
     pub(in super::super) fn keep_refused_echo(&mut self) {
         let is_refused = self.confirmed_echo.take_refusal();
         if let Some(focus) = self.focus_current().filter(|_| is_refused) {
-            self.keep_unsaid_notice(Scope::Object(focus), self.phrase.clone().as_str());
+            self.keep_unsaid_notice(Scope::Echo(focus), self.phrase.clone().as_str());
         }
     }
 

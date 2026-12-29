@@ -9,6 +9,7 @@ use super::{QuerySelectionText, RequestSelectionText, StateSelectionText, range_
 use crate::batch::Query;
 use crate::input_event::ReferenceObject;
 use crate::mirror::{Question, table::option_flags};
+use crate::service::IndexLink;
 use crate::service::batch::hyperlink::{RequestLink, StateLink};
 use crate::service::batch::individual_query::{EndIndividual, role_of};
 use crate::service::{ErrorService, ServiceMirror};
@@ -41,6 +42,8 @@ enum Turn {
 pub(super) struct ObjectsOfSelection {
     pub(super) walk: Walk,
     link: RequestLink,
+    /// The number that the walk had before the object of the current mark was found.
+    link_before: Option<IndexLink>,
     /// The question about the role of the object of the current mark.
     role: Question,
     step: Step,
@@ -55,6 +58,7 @@ impl ObjectsOfSelection {
         Self {
             walk: Walk::new_item(),
             link: RequestLink::new_item(),
+            link_before: None,
             role: Question::default(),
             step: Step::Rest,
             deadline: Instant::now(),
@@ -74,6 +78,12 @@ impl ObjectsOfSelection {
             _ => step,
         };
         refusal.is_none()
+    }
+
+    // There was no room for a question about the object of the mark, so it is looked for again.
+    fn ask_object_again(&mut self) {
+        self.walk.note_link(self.link_before);
+        self.step = Step::Unsent;
     }
 
     // Give what was read, whole or not.
@@ -260,7 +270,10 @@ impl ServiceMirror {
                 objects.walk.pass_unreadable(out);
                 return Ok(Turn::GoOn);
             }
-            StateLink::Completed => objects.walk.note_link(objects.link.item_index()),
+            StateLink::Completed => {
+                objects.link_before = objects.walk.link();
+                objects.walk.note_link(objects.link.item_index());
+            }
         }
         let (bus, path) = (request.bus.as_str(), objects.link.path_anchor());
         objects.role = self.mirror.new_question();
@@ -269,14 +282,12 @@ impl ServiceMirror {
             return Ok(self.ask_range(request, role, out));
         }
         objects.step = Step::Role;
-        if self
-            .start_individual(&mut request.individual, bus, path, Query::Role)
-            .is_err()
-        {
-            objects.walk.pass_unreadable(out);
-            return Ok(Turn::GoOn);
+        match self.start_individual(&mut request.individual, bus, path, Query::Role) {
+            Ok(()) => return Ok(Turn::Wait),
+            Err(refusal) if refusal.lacks_room() => objects.ask_object_again(),
+            Err(_) => objects.walk.pass_unreadable(out),
         }
-        Ok(Turn::Wait)
+        Ok(Turn::GoOn)
     }
 
     fn take_role<const N: usize>(
@@ -312,16 +323,18 @@ impl ServiceMirror {
             sender: request.bus.as_str(),
             file_path: objects.link.path_anchor(),
         };
-        let is_asked = is_public
-            && QuerySelectionText::FirstRange.method().is_ok_and(|method| {
-                self.send_individual(&mut request.individual, source, method)
-                    .is_ok()
-            });
-        if is_asked {
-            objects.step = Step::Range(is_line(role));
-            return Turn::Wait;
+        let method = QuerySelectionText::FirstRange.method().ok();
+        let sent = method
+            .filter(|_| is_public)
+            .map(|method| self.send_individual(&mut request.individual, source, method));
+        match sent {
+            Some(Ok(())) => {
+                objects.step = Step::Range(is_line(role));
+                return Turn::Wait;
+            }
+            Some(Err(refusal)) if refusal.lacks_room() => objects.ask_object_again(),
+            _ => objects.walk.pass_unreadable(out),
         }
-        objects.walk.pass_unreadable(out);
         Turn::GoOn
     }
 

@@ -25,6 +25,8 @@ pub(super) struct RefusedAnswer {
     pub(super) rest: Option<RestOfUnit>,
     mark: MarkAudio,
     focus: Option<Destination>,
+    /// Its window was active, and an answer about it is not said after it is left.
+    was_active: bool,
     /// The last thing that the voice took.
     last_order: Instant,
 }
@@ -45,6 +47,7 @@ impl ReaderLoop {
             rest: None,
             mark,
             focus: self.focus_destination(),
+            was_active: self.focus_current().is_some(),
             last_order: self.last_order,
         });
     }
@@ -63,6 +66,7 @@ impl ReaderLoop {
             && (answer.text.is_none() || self.spoken_text.in_progress.is_none())
             && self.voice.voice_uncut(&answer.mark)
             && self.focus_destination() == answer.focus
+            && (!answer.was_active || self.focus_current().is_some())
     }
 
     // Give the answer again if it is still the last thing that the user asked.

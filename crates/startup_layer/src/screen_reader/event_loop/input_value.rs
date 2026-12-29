@@ -59,15 +59,17 @@ impl ReaderLoop {
         if service
             .mirror()
             .accessible_object(accessible_object)
-            .is_some_and(|object| {
+            .is_none_or(|object| {
                 matches!(
                     object.role,
                     Role::BarOfProgress | Role::CheckboxOfVerification
                 )
             })
+            || !self.is_focus_public()
         {
             return;
         }
+        let service = self.live.service();
         self.announcement.input_value.pending = service
             .start_value_current(
                 &mut self.announcement.input_value.request,
@@ -86,7 +88,8 @@ impl ReaderLoop {
         let Some(mut pending) = self.announcement.input_value.pending else {
             return Ok(());
         };
-        if self.focus_current() != Some(pending.accessible_object) {
+        // the field may be a password since its value was asked
+        if self.focus_current() != Some(pending.accessible_object) || !self.is_focus_public() {
             self.discard_value();
             return Ok(());
         }

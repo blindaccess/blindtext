@@ -344,7 +344,8 @@ impl Walk {
     pub(super) fn remember(&mut self) {
         std::mem::swap(&mut self.known, &mut self.found);
         self.is_inside = self.has_objects;
-        if !self.known.is_complete() {
+        // of a selection that was read only in part nobody knows how many characters it has
+        if self.is_partial || !self.known.is_complete() {
             self.known.clear();
             self.known.give_up();
         }

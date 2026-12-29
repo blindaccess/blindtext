@@ -55,11 +55,21 @@ impl ReaderLoop {
             TextGranularity::Word | TextGranularity::Sentence if spoken_text.trim().is_empty() => {
                 self.write_blank().is_ok()
             }
-            TextGranularity::Word | TextGranularity::Sentence if programming => {
-                write_code_text(&mut self.phrase, spoken_text, self.voice.language()).is_ok()
-            }
             TextGranularity::Word | TextGranularity::Sentence => {
-                self.phrase.write_str(spoken_text.trim()).is_ok()
+                let language = self.voice.language();
+                write_or_notice(
+                    &mut self.phrase,
+                    (spoken_text.trim(), self.spoken_text.buffer.trimmed()),
+                    text_cut(language),
+                    |phrase, part| {
+                        if programming {
+                            write_code_text(phrase, part, language)
+                        } else {
+                            phrase.write_str(part)
+                        }
+                    },
+                )
+                .is_ok()
             }
             TextGranularity::Line => self.write_line(displacement, programming).is_ok(),
         };

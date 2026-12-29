@@ -5,7 +5,7 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use domain::{ClassAnnouncement, ObjectId, ProgressPercent, Role, State, TextFixed};
+use domain::{ClassAnnouncement, ObjectId, ProgressPercent, Role, State, TextFixed, say_if_cut};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::mirror::table::option_flags;
@@ -13,6 +13,7 @@ use infrastructure_atspi::service::{
     BatchFocus, ProgressResponse, RequestProgress, StateBatchFocus,
 };
 use messages::progress_bar::{CAPACITY_LABEL, write_progress};
+use messages::screen_reader::name_cut;
 use messages::speak_focus::CAPACITY_PHRASE_FOCUS;
 
 use super::super::{ReaderLoop, relations::Destination};
@@ -124,6 +125,18 @@ impl SpokenBars {
         }
         self.remember(update);
         true
+    }
+
+    // The phrase had no place, not even to wait. The end is told later, and any other value has another one
+    // after it.
+    fn put_off(&mut self, object: ObjectId, percent: ProgressPercent) {
+        for slot in &mut self.recent {
+            slot.take_if(|last| last.object == object);
+        }
+        if percent.value() == 100 && self.ended.len() < RECENT_BARS && !self.ended.contains(&object)
+        {
+            self.ended.push_back(object);
+        }
     }
 
     // Tell if another progress phrase was said just before.
@@ -259,8 +272,9 @@ impl ReaderLoop {
             object,
             percent,
             time: Instant::now(),
-        }) {
-            self.speak_progress(object, percent)?;
+        }) && !self.speak_progress(object, percent)?
+        {
+            self.announcement.progress.spoken.put_off(object, percent);
         }
         Ok(())
     }
@@ -270,13 +284,13 @@ impl ReaderLoop {
         &mut self,
         object: ObjectId,
         percent: ProgressPercent,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<bool, Box<dyn Error>> {
         // A long name leaves room for the number, which is what changed.
         let mut name = TextFixed::<CAPACITY_LABEL>::new_item();
         let view = self.live.service_ref().mirror().accessible_object(object);
         let known = view.and_then(|view| view.as_domain().object_name);
         let _ = name.write_str(known.unwrap_or_default());
-        name.drop_cut_word();
+        say_if_cut(&mut name, name_cut(self.voice.language()));
         let mut text = TextFixed::<CAPACITY_PHRASE_FOCUS>::new_item();
         let _ = write_progress(
             &mut text,
@@ -291,7 +305,6 @@ impl ReaderLoop {
             .reference(object)
             .map_or(Scope::Anywhere, |(sender, _)| Scope::of_application(sender));
         self.speak_in(scope, text.as_str(), ClassAnnouncement::AnnouncementPolite)
-            .map(|_| ())
     }
 
     /// Cancels the reading of the connection that was lost.

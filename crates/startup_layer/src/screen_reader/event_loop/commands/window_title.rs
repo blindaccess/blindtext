@@ -4,24 +4,27 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use domain::{ClassAnnouncement, Role, TextFixed};
+use domain::{ClassAnnouncement, Role, TextFixed, say_if_cut};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::{Mirror, ViewObject, table::option_flags};
 use infrastructure_atspi::navigation_target::HEIGHT_MAXIMUM;
 use infrastructure_atspi::service::{RelatedNameState, RequestNameRelated, ServiceMirror};
 use infrastructure_speech::ErrorEngineSpeech;
 use messages::command_notice::CommandNotice;
-use messages::speak_focus::MAXIMUM_BYTES_NAME;
+use messages::screen_reader::sentence_cut;
 use messages::window_title::write_window_title;
 
 use super::super::ReaderLoop;
 use super::super::relations::Destination;
 
+/// Bytes of a title that are read. The phrase has room for them and for the notice that there is more.
+const TITLE_BYTES: usize = 512;
+
 /// the active window's name requested from the bus when the mirror does not know it.
 pub(in super::super) struct TitleRequest {
     request: RequestNameRelated,
     asked: Option<AskedTitle>,
-    response: TextFixed<MAXIMUM_BYTES_NAME>,
+    response: TextFixed<TITLE_BYTES>,
     cause: Option<u32>,
 }
 
@@ -186,14 +189,23 @@ impl ReaderLoop {
             .live
             .service()
             .advance_name_related(&mut title.request, &mut title.response);
+        let language = self.voice.language();
         let answer = match state {
             Ok(RelatedNameState::InProgress) => return Ok(()),
-            Ok(RelatedNameState::Completed) => Some(title.response.as_str()),
+            // what was cut may have only blanks, and that is not a window without a title
+            Ok(RelatedNameState::Completed)
+                if title.response.trimmed() && title.response.as_str().trim().is_empty() =>
+            {
+                None
+            }
+            Ok(RelatedNameState::Completed) => {
+                say_if_cut(&mut title.response, sentence_cut(language));
+                Some(title.response.as_str())
+            }
             Ok(RelatedNameState::Unsuccessful) | Err(_) => None,
         };
         title.cause = None;
         self.phrase.clear();
-        let language = self.voice.language();
         // the fixed buffer never returns an error
         let _ = match answer {
             Some(answer) => write_window_title(&mut self.phrase, Some(answer), language),

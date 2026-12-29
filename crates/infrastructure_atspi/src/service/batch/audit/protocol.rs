@@ -3,6 +3,7 @@ use std::fmt::Write;
 use domain::{RangeText, TextFixed};
 use infrastructure_dbus::{Amount, List, MessageText};
 
+use super::super::selection_text::walk::counts_in_utf16;
 use super::{FragmentReview, MAXIMUM_FRAGMENTS, StateReview, StripReview};
 use crate::generated::responses::{
     read_response_org_a11y_atspi_text_get_offset_at_point,
@@ -185,11 +186,13 @@ fn read_bounded(input_value: Amount<'_>) -> Option<FragmentReview> {
     };
     let range_extent = range_extent(startup_state, end_point, end_point)?;
     let mut spoken_text = TextFixed::new_item();
-    spoken_text.write_str(string.spoken_text().ok()?).ok()?;
+    let text = string.spoken_text().ok()?;
+    spoken_text.write_str(text).ok()?;
     Some(FragmentReview {
         range_extent,
         spoken_text,
         strip_off: None,
+        is_wide: counts_in_utf16(text, range_extent.sequence_length()),
     })
 }
 

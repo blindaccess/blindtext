@@ -233,9 +233,8 @@ impl ReaderLoop {
         match service.advance_name_related(&mut table.request, &mut table.response) {
             Ok(RelatedNameState::InProgress) => None,
             Ok(RelatedNameState::Completed) => {
+                // the reference stays until the name is said: the header may be a password by then
                 table.querying = None;
-                table.pending_items[data_field.item_index()] =
-                    Some(ContentTable::TextContent(table.response));
                 Some((data_field, table.response))
             }
             Ok(RelatedNameState::Unsuccessful) | Err(_) => {

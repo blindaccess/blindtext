@@ -17,6 +17,7 @@ use domain::{
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::attributes::Relation;
 use infrastructure_atspi::service::ServiceMirror;
+use messages::language::SessionLanguage;
 use messages::speak_focus::MAXIMUM_BYTES_NAME;
 
 use super::CAPACITY_REFERENCE;
@@ -33,7 +34,8 @@ use typo::Typo;
 
 const TIMEOUT_RELATIONS: Duration = Duration::from_millis(50);
 
-type TextContent = TextFixed<MAXIMUM_BYTES_NAME>;
+/// A bit more than what is said of a name, so that whoever says it knows that it was cut.
+type TextContent = TextFixed<{ MAXIMUM_BYTES_NAME + 56 }>;
 
 pub(super) struct RelationsSpoken {
     origin_state: Option<ObjectId>,
@@ -246,9 +248,9 @@ impl RelationsSpoken {
     }
 
     // Leave what came from objects that may be private by now, right before it is said.
-    pub(super) fn leave_private(&mut self, service: &ServiceMirror) {
+    pub(super) fn leave_private(&mut self, service: &ServiceMirror, language: SessionLanguage) {
         self.object_name.leave_private(service);
-        self.row_name.leave_private(service);
+        self.row_name.leave_private(service, language);
         self.details.leave_private(service);
         self.error.leave_private(service);
         self.typo.leave_private(service);

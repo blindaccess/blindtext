@@ -90,14 +90,12 @@ done
 
 [ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
 case "$wait_reader" in '' | *[!0-9]*) echo "error: --espera-lector pide un entero" >&2; exit 2 ;; esac
+case "$attempts" in '' | *[!0-9]* | ???*) echo "error: --intentos pide un entero de hasta dos cifras" >&2; exit 2 ;; esac
 case "$seconds" in '' | *[!0-9]*) echo "error: --segundos pide un entero" >&2; exit 2 ;; esac
 [ -n "$binary" ] || binary="$directory_script/../target/debug/blindtext"
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
 
 if [ "$internal" -eq 0 ]; then
-  base=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-arbol.XXXXXXXX") || exit 2
-  chmod 700 "$base"
-  mkdir "$base/runtime" && chmod 700 "$base/runtime"
   # The folder of the session is removed at the end, so the output is not there.
   [ -n "$output_result" ] || output_result="$PWD/arbol-atspi-salida.txt"
   # without its folder the name would be one of the root
@@ -110,6 +108,9 @@ if [ "$internal" -eq 0 ]; then
       "$directory_script/lib/session-isolated.sh"
   done
   session_output_apart "$output_absolute.notas" "$output_absolute"
+  base=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-arbol.XXXXXXXX") || exit 2
+  chmod 700 "$base"
+  mkdir "$base/runtime" && chmod 700 "$base/runtime"
   # The notes are only the ones of this run.
   : >"$output_absolute.notas" || exit 2
   if [ -n "$name_prefix" ]; then

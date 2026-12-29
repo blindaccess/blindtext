@@ -64,7 +64,7 @@ impl ReaderLoop {
             return Ok(());
         };
         let state = window_minimization_text(minimized, self.voice.language());
-        let phrase = window_phrase(view.object_name.unwrap_or_default(), state);
+        let phrase = window_phrase(view.as_domain().object_name.unwrap_or_default(), state);
         self.speak_announcement(phrase.as_str(), ClassAnnouncement::AnnouncementPolite)
     }
 }

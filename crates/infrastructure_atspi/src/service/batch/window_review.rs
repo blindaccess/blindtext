@@ -19,7 +19,6 @@ use self::embedded::DocumentLinks;
 use self::incremental::DocumentExtent;
 use self::origin::AnchorCheck;
 use super::audit::{Awakening, ReviewScope};
-use super::selection_text::walk::counts_in_utf16;
 use super::{RequestReview, StateReview};
 use crate::access_path::AccessibleObject;
 use crate::input_event::ReferenceObject;
@@ -148,7 +147,7 @@ fn source_fragments(source: &WindowReviewSource) -> impl Iterator<Item = ReviewF
                 },
                 continues_line: false,
                 measure: RunMeasure {
-                    is_wide: counts_in_utf16(text, fragment.range_extent.sequence_length()),
+                    is_wide: fragment.is_wide,
                     is_cut: fragment.spoken_text.trimmed(),
                 },
             }

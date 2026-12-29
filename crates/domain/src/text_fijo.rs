@@ -80,6 +80,23 @@ impl<const N: usize> TextFixed<N> {
     }
 }
 
+/// Ends a text that lacks something with a notice that says so. The word that was cut goes away, unless it is
+/// the only one.
+pub fn say_if_cut<const N: usize>(text: &mut TextFixed<N>, notice: &str) {
+    if !text.trimmed {
+        return;
+    }
+    let kept = text.as_str().trim_end();
+    let room = N.saturating_sub(notice.len());
+    let mut length = kept.len();
+    if text.closed || length > room {
+        length = whole_words(&kept[..kept.floor_char_boundary(room)]).len();
+    }
+    text.length = length;
+    (text.closed, text.trimmed) = (false, false);
+    let _ = fmt::Write::write_str(text, notice);
+}
+
 /// The start of a text up to its last whole word, or all of it if there is only one.
 #[must_use]
 pub fn whole_words(text: &str) -> &str {
@@ -127,7 +144,28 @@ impl<const N: usize> fmt::Write for TextFixed<N> {
 mod test_suite {
     use std::fmt::Write as _;
 
-    use super::TextFixed;
+    use super::{TextFixed, say_if_cut};
+
+    // Whatever is missing, the notice is whole, and there is something before it.
+    #[test]
+    fn a_text_that_lacks_something_says_so() {
+        for (text, is_missing, expected) in [
+            ("uno dos", false, "uno dos"),
+            ("uno dos", true, "uno dos, more"),
+            ("uno dos tres", true, "uno dos, more"),
+            ("uno dos tres cuatro", false, "uno dos, more"),
+            ("1234567890123456789", false, "1234567890, more"),
+            ("ññññññññññ", false, "ñññññ, more"),
+        ] {
+            let mut phrase = TextFixed::<16>::new_item();
+            phrase.write_str(text).unwrap();
+            if is_missing {
+                phrase.note_missing();
+            }
+            say_if_cut(&mut phrase, ", more");
+            assert_eq!((phrase.as_str(), phrase.trimmed()), (expected, false));
+        }
+    }
 
     // What did not fit separated two numbers, and they do not become another one.
     #[test]

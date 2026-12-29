@@ -43,6 +43,7 @@ class InstallOpenvinoTests(unittest.TestCase):
         with (
             patch.dict(SETTINGS["WHEELS"], {self.wheel.name: identity}),
             patch.dict(SETTINGS, RUNTIME_SHA256=hashlib.sha256(RUNTIME).hexdigest()),
+            patch.dict(os.environ, HOME=str(self.root)),
             contextlib.redirect_stdout(output),
             contextlib.redirect_stderr(output),
         ):
@@ -57,6 +58,11 @@ class InstallOpenvinoTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         installed = {path.name for path in (self.libraries / "openvino").iterdir()}
         self.assertEqual(installed, {Path(name).name for name in SETTINGS["FILES"]})
+        # the uninstaller of Daniela finds each one with its sum
+        record = (self.root / ".config/blindtext/openvino-files").read_text().splitlines()
+        self.assertEqual({Path(line[66:]).name for line in record}, installed)
+        for line in record:
+            self.assertEqual(hashlib.sha256(Path(line[66:]).read_bytes()).hexdigest(), line[:64])
 
     def test_rejects_another_runtime_version(self):
         (self.libraries / "libonnxruntime.so").write_bytes(b"other")

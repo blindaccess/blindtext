@@ -49,6 +49,8 @@ pub struct FragmentReview {
     pub range_extent: RangeText,
     pub spoken_text: TextFixed<BYTES_FRAGMENT>,
     pub strip_off: Option<StripReview>,
+    /// The application counts some characters of the whole text as two places.
+    pub is_wide: bool,
 }
 
 // Represent progress and completeness independently of the provider transport.
@@ -157,6 +159,7 @@ mod test_suite {
                         range_extent: RangeText::new_item(0, 7, 7).unwrap(),
                         spoken_text,
                         strip_off: Some(StripReview { y: 12, high: 10 }),
+                        is_wide: false,
                     }],
                     x: Some(4),
                     status,

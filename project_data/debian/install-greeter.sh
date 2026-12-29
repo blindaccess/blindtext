@@ -27,6 +27,8 @@ flock -x 9
 # What this run leaves of the setting, for a failure to take it back.
 temporary_switch=
 switched=0
+# An installation that is already there is whole.
+committed=1
 
 # Make the login screen read its settings again. Without this program it does it when it starts.
 apply_settings() {
@@ -47,7 +49,12 @@ owns_switch() {
 # Turn on the reader of the login screen. A setting of the administrator in its place stays.
 turn_on_reader() {
   if [ -e "$switch" ] || [ -L "$switch" ]; then
-    owns_switch || explain "Este ajuste no es el mío y no lo toco: $switch"
+    if ! owns_switch; then
+      explain "Este ajuste no es el mío y no lo toco: $switch"
+    elif [ ! -e "$runtime/switch-created" ] && [ "$committed" -eq 0 ]; then
+      # it was there before the first installation, so it stays after the last one
+      : >"$runtime/switch-found"
+    fi
     return 0
   fi
   mkdir -p -- "$(dirname -- "$switch")"
@@ -57,11 +64,15 @@ turn_on_reader() {
   switched=1
   mv -T -- "$temporary_switch" "$switch"
   temporary_switch=
+  : >"$runtime/switch-created"
+  rm -f -- "$runtime/switch-found"
   apply_settings
 }
 
-# Leave the switch of the login screen as Debian has it. One that somebody has changed stays.
+# Leave the switch of the login screen as Debian has it. One that somebody has changed, or that was there before,
+# stays.
 turn_off_reader() {
+  [ ! -e "$runtime/switch-found" ] || return 0
   if ! owns_switch; then
     [ ! -e "$switch" ] || explain "Este ajuste cambió después de instalarlo y no lo toco: $switch"
     return 0
@@ -85,7 +96,8 @@ owns_entry() {
 
 # Remove only the runtime files belonging to this installation.
 remove_runtime() {
-  rm -f -- "$runtime/blindtext" "$runtime/greeter-start.sh" "$runtime/greeter.desktop"
+  rm -f -- "$runtime/blindtext" "$runtime/greeter-start.sh" "$runtime/greeter.desktop" \
+    "$runtime/switch-created" "$runtime/switch-found"
   rmdir -- "$runtime"
 }
 

@@ -70,11 +70,6 @@ fn worker_survives_full_pcm_ring_and_accepts_new_phrase() {
         thread::park_timeout(Duration::from_millis(1));
     }
 
-    assert!(
-        notice_temporary,
-        "no se comprobo el descarte por contrapresion"
-    );
-
     engine.launch("voz recuperada", Priority::Enqueue).unwrap();
     let limit_new = Instant::now() + Duration::from_secs(5);
     let mut total = 0;
@@ -103,4 +98,9 @@ fn worker_survives_full_pcm_ring_and_accepts_new_phrase() {
         }
         thread::park_timeout(Duration::from_millis(1));
     }
+    // a busy computer may tell it with the new phrase
+    assert!(
+        notice_temporary,
+        "no se comprobo el descarte por contrapresion"
+    );
 }

@@ -206,6 +206,14 @@ class Helper(unittest.TestCase):
             self.assertEqual(read_jsonc(real)[helper.SETTINGS_KEY], "on")
             self.assertEqual(self.run_action(home, "restore"), 0)
             self.assertEqual((settings.readlink(), real.exists()), (real, False))
+            # a link that leads to another file now does not take that one away
+            self.assertEqual(self.run_action(home, "enable"), 0)
+            other = home / "other.json"
+            other.write_bytes(real.read_bytes())
+            settings.unlink()
+            settings.symlink_to(other)
+            self.assertEqual(self.run_action(home, "restore"), 0)
+            self.assertEqual(read_jsonc(other)[helper.SETTINGS_KEY], "on")
 
     # The editor and its settings are gone, but the file that it shared stays with its old value.
     def test_an_editor_that_was_removed_gets_its_file_back(self):

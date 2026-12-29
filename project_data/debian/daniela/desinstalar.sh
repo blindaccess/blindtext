@@ -6,6 +6,7 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
 . "$here/recorded-files.sh" || exit 1
 blindtext="$HOME/.local/bin/blindtext"
 record="$HOME/.config/blindtext/daniela-files"
+plugin_record="$HOME/.config/blindtext/openvino-files"
 voice_record="$HOME/.config/blindtext/voice-files"
 # Note a step that did not end, and go on with the others.
 status=0
@@ -47,23 +48,29 @@ state_directory="$state_directory/blindtext/voices/es_AR-daniela-high"
 tools="choose-daniela-device.py hardware_profile.py install-voice-files.py measure-piper-profile.py
   openvino_devices.py piper_benchmark piper_profile_metadata.py sample_statistics.py summarize-piper-benchmark.py"
 
-# The installations from before left no record, so what is there with those names is theirs.
-adopt_files() {
-  [ ! -e "$record" ] || return 0
-  mkdir -p -- "${record%/*}" && : >"$record.new" || return 1
-  for tool in $tools; do
-    adopt_file "$library/daniela/$tool" || return 1
-  done
-  for path in "$runtime" "$unit" "$voice/es_AR-daniela-high.onnx.json" \
-    "$voice/transmision/es_AR-daniela-high.encoder.onnx" "$voice/transmision/es_AR-daniela-high.decoder.onnx"; do
-    adopt_file "$path" || return 1
-  done
-  mv -f -- "$record.new" "$record"
-}
+plugin="cache.json libhwloc.so.15 libonnxruntime_providers_openvino_plugin.so libopenvino.so.2651
+  libopenvino_auto_batch_plugin.so libopenvino_auto_plugin.so libopenvino_hetero_plugin.so
+  libopenvino_intel_cpu_plugin.so libopenvino_intel_gpu_plugin.so libopenvino_intel_npu_plugin.so
+  libopenvino_ir_frontend.so.2651 libopenvino_onnx_frontend.so.2651 libtbb.so.12 libtbbbind_2_5.so.3
+  libtbbmalloc.so.2 libtbbmalloc_proxy.so.2 third-party-programs.txt"
+# One path for each argument, without breaking the ones with spaces.
+set -- "$runtime" "$unit" "$voice/es_AR-daniela-high.onnx.json" \
+  "$voice/transmision/es_AR-daniela-high.encoder.onnx" "$voice/transmision/es_AR-daniela-high.decoder.onnx"
+for tool in $tools; do
+  set -- "$@" "$library/daniela/$tool"
+done
 
-adopt_file() { # FILE
-  [ -f "$1" ] && [ ! -L "$1" ] || return 0
-  record_line "$1" "$1" >>"$record.new"
+# The installations from before left no record, so what is there with those names is theirs.
+adopt_files() { # RECORD FILE...
+  adopting=$1
+  shift
+  [ ! -e "$adopting" ] || return 0
+  mkdir -p -- "${adopting%/*}" && : >"$adopting.new" || return 1
+  for path in "$@"; do
+    [ -f "$path" ] && [ ! -L "$path" ] || continue
+    record_line "$path" "$path" >>"$adopting.new" || return 1
+  done
+  mv -f -- "$adopting.new" "$adopting"
 }
 
 # The package of the reader notes the library when the other voices of Piper use it. Then it stays, and it is of
@@ -85,23 +92,28 @@ keep_library() {
 
 # Remove what is as it was installed. A whole model of the user also needs the file with its data.
 remove_files() {
-  adopt_files && : >"$record.kept" && keep_library || return 1
+  adopt_files "$record" "$@" && : >"$record.kept" && keep_library || return 1
   [ ! -e "$voice/es_AR-daniela-high.onnx" ] ||
     printf -- '-  %s\n' "$voice/es_AR-daniela-high.onnx.json" >>"$record.kept" || return 1
-  remove_recorded "$record" "$record.kept" && rm -f -- "$record"
+  remove_recorded "$record" "$record.kept" && end_record "$record" "$@"
+}
+
+# Remove the OpenVINO plugin, which only Daniela uses. Without its main library it was never installed, and what
+# is in its folder is of the user.
+remove_plugin() {
+  main_plugin="$library/openvino/libonnxruntime_providers_openvino_plugin.so"
+  [ -e "$plugin_record" ] || [ -e "$main_plugin" ] || return 0
+  set --
+  for name in $plugin; do
+    set -- "$@" "$library/openvino/$name"
+  done
+  adopt_files "$plugin_record" "$@" && remove_recorded "$plugin_record" && end_record "$plugin_record" "$@"
 }
 
 systemctl --user disable --quiet blindtext-voice-check.service 2>/dev/null
-remove_files || leave_pending "No pude quitar todos los archivos de Daniela."
-rm -f -- "$record.kept" "$record.new"
-# Remove the OpenVINO plugin, which only Daniela uses, file by file.
-for name in cache.json libhwloc.so.15 libonnxruntime_providers_openvino_plugin.so libopenvino.so.2651 \
-  libopenvino_auto_batch_plugin.so libopenvino_auto_plugin.so libopenvino_hetero_plugin.so \
-  libopenvino_intel_cpu_plugin.so libopenvino_intel_gpu_plugin.so libopenvino_intel_npu_plugin.so \
-  libopenvino_ir_frontend.so.2651 libopenvino_onnx_frontend.so.2651 libtbb.so.12 libtbbbind_2_5.so.3 \
-  libtbbmalloc.so.2 libtbbmalloc_proxy.so.2 third-party-programs.txt; do
-  remove "$library/openvino/$name"
-done
+remove_files "$@" || leave_pending "No pude quitar todos los archivos de Daniela."
+rm -f -- "$record.kept" "$record.new" "$plugin_record.new"
+remove_plugin || leave_pending "No pude quitar todos los archivos de OpenVINO."
 remove "$state_directory/hardware_profile.toml" "$state_directory/measured.toml"
 # A folder with something of the user stays.
 rmdir -- "$library/daniela" "$library/openvino" "$library" "$voice/transmision" "$voice" 2>/dev/null

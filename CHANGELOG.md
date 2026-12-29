@@ -1,5 +1,26 @@
 # Cambios
 
+## 1.08.19
+
+- Repetir una desinstalación ya no borra lo que la primera dejó por ser tuyo, ni en el lector ni en Daniela.
+- Si falla una instalación, cada archivo vuelve a como estaba, también un enlace o uno que no existía.
+- Instalar Daniela guarda una copia si había un archivo tuyo, y quitarla no toca los archivos de OpenVINO que cambiaste.
+- Desde una consola, el desinstalador no toma por tuyo el Orca de otro escritorio.
+- La voz de la pantalla de ingreso no cambia un ajuste que ya estaba, y si falla vuelve atrás entera.
+- El nombre de una contraseña no se dice por otro control que la nombra, y su valor o lo que se escribió en ella tampoco.
+- «Leer todo» avisa si la página o la voz no dieron una parte, y no la da por terminada.
+- Activar en una tabla usa la celda que se acaba de oír, y no la anterior.
+- Una flecha pregunta otra vez si la aplicación contestó algo que no se entiende.
+- Un nombre muy largo se dice en palabras enteras y con «hay más texto»: en el foco, una fila, una pestaña, un título, un aviso, una barra de progreso y la terminal.
+- La barra de estado dice sus partes aunque las primeras estén vacías, y distingue una vacía de una que no está.
+- Al minimizar una ventana se dice su título de ahora.
+- Un subrayado de un tipo desconocido no se anuncia como quitado.
+- Si el eco de una palabra no llega, el lector lo dice.
+- Elegir eSpeak después de una voz que falló queda guardado.
+- La revisión y la lectura miden bien una línea larga con emojis.
+- El reintento del servicio se espacia hasta un segundo si el lector falla una y otra vez.
+- Corregidos los primeros 98 hallazgos de la lectura entera de la 1.08.18.
+
 ## 1.08.18
 
 - La tecla de voces no se traba si una voz tiene un nombre muy largo o falla al cargar.

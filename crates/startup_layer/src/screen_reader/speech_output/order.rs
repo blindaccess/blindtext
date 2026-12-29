@@ -12,8 +12,10 @@ pub(in crate::screen_reader) enum EventOrderSpeech {
 /// What became of the phrase that a reading waits for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::screen_reader) enum EndOfWait {
-    /// It started, failed or had no sound, so the reading goes on.
+    /// It started or had no sound, so the reading goes on.
     Finished,
+    /// The voice could not say it.
+    Failed,
     /// A notice took its place, so it is said again.
     LeftOut,
 }
@@ -42,9 +44,10 @@ impl OrderOfReading {
             EventOrderSpeech::Start(id) | EventOrderSpeech::Silence(id) if id > self.id => {
                 Some(EndOfWait::LeftOut)
             }
-            EventOrderSpeech::Start(id)
-            | EventOrderSpeech::Silence(id)
-            | EventOrderSpeech::Failure(id) => (id == self.id).then_some(EndOfWait::Finished),
+            EventOrderSpeech::Start(id) | EventOrderSpeech::Silence(id) => {
+                (id == self.id).then_some(EndOfWait::Finished)
+            }
+            EventOrderSpeech::Failure(id) => (id == self.id).then_some(EndOfWait::Failed),
         }
     }
 }
@@ -65,7 +68,7 @@ mod test_suite {
         let left_out = Some(EndOfWait::LeftOut);
         for (id, sounded, failed) in [
             (7, None, None),
-            (8, finished, finished),
+            (8, finished, Some(EndOfWait::Failed)),
             (9, left_out, None),
         ] {
             assert_eq!(order.end_of_wait(EventOrderSpeech::Start(id)), sounded);

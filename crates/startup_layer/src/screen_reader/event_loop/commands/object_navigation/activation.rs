@@ -39,7 +39,7 @@ impl ReaderLoop {
         if self.commands.navigation.activation.is_some() {
             return self.say_action_notice(cause, ActionNotice::Busy);
         }
-        let Some(id) = self.commands.navigation.cursor else {
+        let Some(id) = self.activation_point() else {
             return self.finish_object_activation(cause, false);
         };
         let Some(destination) = self.available_activation_target(id) else {
@@ -120,7 +120,7 @@ impl ReaderLoop {
         let Some(current) = self.available_activation_target(operation.target) else {
             return self.finish_object_activation(operation.cause, false);
         };
-        if self.commands.navigation.cursor != Some(operation.target)
+        if self.activation_point() != Some(operation.target)
             || current.reference() != operation.destination.reference()
         {
             return self.finish_object_activation(operation.cause, false);

@@ -50,12 +50,14 @@ b96d596c59e16ae1c189c0168bcf06b14a3f10c828260fd8e848e4322439d05a"
 # them.
 adopt_plasma_files() {
   [ -f "$state_plasma" ] && [ ! -e "$record_plasma" ] || return 0
+  : >"$record_plasma.new" || return 1
   for file_plasma in "$plasma_launcher" "$plasma_drop_in"; do
     [ -f "$file_plasma" ] && [ ! -L "$file_plasma" ] || continue
     line_plasma=$(record_line "$file_plasma" "$file_plasma") || return 1
-    ! printf '%s\n' "$older_plasma" | grep -qxF -- "${line_plasma%% *}" ||
-      printf '%s\n' "$line_plasma" >>"$record_plasma" || return 1
+    is_line_of "${line_plasma%% *}" "$older_plasma" || continue
+    printf '%s\n' "$line_plasma" >>"$record_plasma.new" || return 1
   done
+  mv -f -- "$record_plasma.new" "$record_plasma"
 }
 
 # Give the switch back to Orca with its previous value, which is kept until everything is done.

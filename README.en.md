@@ -48,8 +48,8 @@ If something fails or goes silent, [please report it](https://github.com/blindac
 - Speaks on the screen that asks for the password: GDM, SDDM, greetd and Linux Mint.
 - Speaks Spanish and English, with Insert or Caps Lock as the reader key.
 
-**Desktops:** GNOME, Plasma and Cinnamon. The reader works in Xfce, Sway and Hyprland too, but the
-installer does not cover them yet.
+**Desktops:** GNOME, Plasma, Cinnamon and Xfce. The reader works in Sway and Hyprland too, but the installer
+does not cover them yet.
 
 **Missing:** braille, mathematics, more languages, and more hours of use with other people and computers.
 

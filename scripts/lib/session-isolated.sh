@@ -12,7 +12,9 @@ session_output_apart() { # OUTPUT FILE...
   output_apart=$1
   shift
   for file_apart in "$@"; do
-    if [ "$output_apart" -ef "$file_apart" ]; then
+    # a link may lead to a file that does not exist yet
+    if [ "$output_apart" -ef "$file_apart" ] ||
+      [ "$(readlink -f -- "$output_apart")" = "$(readlink -f -- "$file_apart")" ]; then
       session_error "--salida no puede apuntar a $file_apart"
     fi
   done

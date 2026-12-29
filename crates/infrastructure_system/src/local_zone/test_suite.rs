@@ -155,4 +155,10 @@ fn a_footer_is_taken_whole_or_not_at_all() {
         let bytes = zone(b'2', &[], &[(0, 0)], footer);
         assert_eq!(offset_of(&bytes, 0), Some(0), "{footer}");
     }
+    // a date with one more number is not a date, and the last type of the table holds in July
+    for (extra, expected) in [("", 7_200), (".9", 3_600)] {
+        let footer = format!("CET-1CEST,M3.5.0{extra},M10.5.0/3");
+        let bytes = zone(b'2', &[], &[(3_600, 0)], &footer);
+        assert_eq!(offset_of(&bytes, 2_224_713_600), Some(expected), "{extra}");
+    }
 }

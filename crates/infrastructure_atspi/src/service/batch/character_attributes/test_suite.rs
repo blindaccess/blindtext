@@ -209,8 +209,12 @@ fn discards_values_with_invalid_format() {
     assert_eq!(value_format.typography.weight, None);
     assert_eq!(value_format.typography.style, None);
     assert!(value_format.language.is_none());
-    assert_eq!(value_format.decoration.underline, None);
-    assert!(!value_format.decoration.struck_through);
+    // there is a line, although nobody knows of which kind
+    assert_eq!(
+        value_format.decoration.underline,
+        Some(UnderlineStyle::Other)
+    );
+    assert!(value_format.decoration.struck_through);
     assert!(value_format.dimensions.indentation.is_none());
     assert_eq!(value_format.composition.invisible, None);
     assert_eq!(value_format.composition.validity_state, None);

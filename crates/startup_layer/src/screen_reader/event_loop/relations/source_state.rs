@@ -1,6 +1,8 @@
 //! The name that another object gives to the focus, and the question about it.
 
-use infrastructure_atspi::service::{RelatedNameState, RequestNameRelated, ServiceMirror};
+use infrastructure_atspi::service::{
+    ErrorService, RelatedNameState, RequestNameRelated, ServiceMirror,
+};
 
 use super::{Destination, TextContent};
 
@@ -8,6 +10,9 @@ pub(super) struct SourceState {
     request: RequestNameRelated,
     pub(super) spoken_text: TextContent,
     pub(super) pending: bool,
+    /// The object of the text, while the question about it has no room.
+    waiting: Option<Destination>,
+    place: Option<Destination>,
 }
 
 impl SourceState {
@@ -16,6 +21,8 @@ impl SourceState {
             request: RequestNameRelated::new_item(),
             spoken_text: TextContent::new_item(),
             pending: false,
+            waiting: None,
+            place: None,
         }
     }
 
@@ -30,13 +37,20 @@ impl SourceState {
         if self.read_mirror(service, destination) {
             return;
         }
-        self.pending = service
-            .start_name_related(
-                &mut self.request,
-                destination.bus.as_str(),
-                destination.file_path.as_str(),
-            )
-            .is_ok();
+        self.place = Some(*destination);
+        self.ask(service, destination);
+    }
+
+    // Send the question, or leave it for when there is room.
+    fn ask(&mut self, service: &mut ServiceMirror, destination: &Destination) {
+        let sent = service.start_name_related(
+            &mut self.request,
+            destination.bus.as_str(),
+            destination.file_path.as_str(),
+        );
+        let lacks_room = sent.as_ref().is_err_and(ErrorService::lacks_room);
+        self.waiting = lacks_room.then_some(*destination);
+        self.pending = sent.is_ok() || lacks_room;
     }
 
     pub(super) fn read_mirror(
@@ -59,7 +73,13 @@ impl SourceState {
         if !self.pending {
             return;
         }
+        if let Some(destination) = self.waiting.take() {
+            self.ask(service, &destination);
+            return;
+        }
         match service.advance_name_related(&mut self.request, &mut self.spoken_text) {
+            // the role came, and there was no room to ask for the name
+            Err(refusal) if refusal.lacks_room() => self.waiting = self.place,
             Ok(RelatedNameState::InProgress) => {}
             Ok(RelatedNameState::Completed) => self.pending = false,
             Ok(RelatedNameState::Unsuccessful) | Err(_) => {
@@ -73,6 +93,7 @@ impl SourceState {
         if self.pending {
             service.cancel_name_related(&mut self.request);
             self.pending = false;
+            self.waiting = None;
         }
     }
 

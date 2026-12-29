@@ -90,12 +90,17 @@ fn refuses(end_point: EndRequest, message: &Result<MessageText<'_>, ErrorCable>)
 }
 
 // Read the answer about a role, which has to be one number and nothing else.
-pub(super) fn role_of(message: &MessageText<'_>) -> Role {
+pub(super) fn read_role(message: &MessageText<'_>) -> Option<Role> {
     let mut values = message.input_values();
     match (values.next(), values.next()) {
-        (Some(Ok(Amount::U32(role))), None) => Role::from_value(role),
-        _ => Role::Unknown,
+        (Some(Ok(Amount::U32(role))), None) => Some(Role::from_value(role)),
+        _ => None,
     }
+}
+
+// The role of an answer. One that cannot be read is of an object that nobody knows.
+pub(super) fn role_of(message: &MessageText<'_>) -> Role {
+    read_role(message).unwrap_or(Role::Unknown)
 }
 
 // The method that answers a query of the plan.

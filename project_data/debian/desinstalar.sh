@@ -122,25 +122,27 @@ leave_pending() {
   incomplete=1
 }
 
-# A file that changed since it was installed is of the user. The installations from before left no record.
-for installed in "$destination_unit" "$destination_binary" "$destination_autostart"; do
-  if [ -e "$record_program" ]; then
-    is_recorded "$record_program" "$installed"
-    case $? in
-      0) ;;
-      1)
-        [ ! -e "$installed" ] || say "Este archivo cambió después de instalarlo, y lo dejo: $installed"
-        continue
-        ;;
-      *)
-        leave_pending "No pude leer $installed."
-        continue
-        ;;
-    esac
-  fi
-  rm -f -- "$installed"
-  [ ! -e "$installed" ] || leave_pending "No pude borrar $installed."
-done
+# A file that is not as it was installed is of the user.
+remove_installed() { # FILE
+  is_recorded "$record_program" "$1"
+  case $? in
+    0) rm -f -- "$1" && return 0 ;;
+    1)
+      { [ ! -e "$1" ] && [ ! -L "$1" ]; } || say "Este archivo no es como lo dejó el instalador, y lo dejo: $1"
+      return 0
+      ;;
+  esac
+  leave_pending "No pude borrar $1."
+}
+
+if [ -e "$record_program" ] || { mkdir -p "${record_program%/*}" &&
+  adopt_program "$record_program" "$destination_binary" "$destination_unit" "$destination_autostart"; }; then
+  for installed in "$destination_unit" "$destination_binary" "$destination_autostart"; do
+    remove_installed "$installed"
+  done
+else
+  leave_pending "No pude anotar los archivos del programa, así que los dejé."
+fi
 remove_plasma_switch || leave_pending "No pude devolver el interruptor de Plasma."
 remove_session_start || leave_pending "No pude quitar el arranque en Xfce."
 restore_thunar_view || leave_pending "No pude devolver la vista de Thunar."
@@ -171,7 +173,8 @@ if [ -d "$HOME/.config/blindtext/vscode-before" ]; then
 fi
 
 if [ "$incomplete" -eq 0 ]; then
-  (cd "$HOME/.config/blindtext" && rm -f -- orca-antes cinnamon-antes program-files)
+  (cd "$HOME/.config/blindtext" && rm -f -- orca-antes cinnamon-antes)
+  end_record "$record_program" "$destination_binary" "$destination_unit" "$destination_autostart"
   say "Listo. blindtext quedó desinstalado."
 else
   say "La desinstalación quedó a medias. Volvé a correr ./desinstalar.sh para terminarla."

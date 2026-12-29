@@ -16,9 +16,14 @@ voice_record="$HOME/.config/blindtext/voice-files"
 # What Daniela installed.
 daniela_record="$HOME/.config/blindtext/daniela-files"
 
-# Tell whether Daniela is there. The installations from before left no record.
+# Tell whether Daniela is there. The installations from before left no record, and an empty one is of a voice that
+# was removed.
 has_daniela() {
-  [ -e "$daniela_record" ] || [ -e "$voice_libraries/daniela/piper_benchmark" ]
+  if [ -e "$daniela_record" ]; then
+    [ -s "$daniela_record" ]
+  else
+    [ -e "$voice_libraries/daniela/piper_benchmark" ]
+  fi
 }
 
 # Note that the voices of this package also use the library that Daniela left, so that it stays without her.
@@ -44,7 +49,8 @@ $language_files
 FILES
 }
 
-install_voice_support() { # FOLDER_OF_THE_PACKAGE
+# It runs apart, so that its second record is not the one of the next files.
+install_voice_support() ( # FOLDER_OF_THE_PACKAGE
   [ -d "$1" ] || return 0
   mkdir -p -- "$voice_libraries" "$voice_data" "$voice_folder" "${voice_record%/*}" || return 1
   recorded_new=$voice_record.new
@@ -66,7 +72,7 @@ install_voice_support() { # FOLDER_OF_THE_PACKAGE
   offer_file "$voice_record" 644 "$1/LEEME.txt" "$voice_folder/LEEME.txt" || return 1
   # what only a version before had
   remove_recorded "$voice_record" "$recorded_new" && mv -f -- "$recorded_new" "$voice_record"
-}
+)
 
 # Whatever the user added or changed stays. The library that Daniela also uses goes away with her.
 remove_voice_support() {

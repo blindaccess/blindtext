@@ -295,7 +295,9 @@ fn save_attribute(
         "weight" => value_format.typography.weight = read_weight(input_value),
         "style" => value_format.typography.style = read_style(input_value),
         "underline" => value_format.decoration.underline = read_underline(input_value),
-        "strikethrough" => value_format.decoration.struck_through = input_value == "true",
+        "strikethrough" => {
+            value_format.decoration.struck_through = !matches!(input_value, "false" | "none" | "");
+        }
         "bg-color" => value_format.colors.background = read_color(input_value, provider),
         "fg-color" => value_format.colors.first_flat = read_color(input_value, provider),
         _ => composition::store_value(value_format, keycode, input_value),
@@ -376,7 +378,9 @@ fn read_underline(input_value: &str) -> Option<UnderlineStyle> {
         "double" => Some(UnderlineStyle::Double),
         "low" => Some(UnderlineStyle::Low),
         "error" => Some(UnderlineStyle::Error),
-        _ => None,
+        "none" | "" => None,
+        // a line that nobody knows is still a line
+        _ => Some(UnderlineStyle::Other),
     }
 }
 

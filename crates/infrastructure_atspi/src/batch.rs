@@ -255,6 +255,10 @@ pub(crate) fn reference(input_value: Amount<'_>) -> Option<(&str, &str)> {
     let Some(Ok(Amount::DirectoryPath(file_path))) = data_fields.next() else {
         return None;
     };
+    // with more fields it is something else
+    if data_fields.next().is_some() {
+        return None;
+    }
     Some((bus.spoken_text().ok()?, file_path.spoken_text()))
 }
 

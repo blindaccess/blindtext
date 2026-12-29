@@ -79,6 +79,9 @@ fn weekday_in(date: &str, year: i64) -> Option<i64> {
         (least..=most).contains(&number).then_some(number)
     };
     let (month, week, weekday) = (next(1, 12)?, next(1, 5)?, next(0, 6)?);
+    if numbers.next().is_some() {
+        return None;
+    }
     let month = usize::try_from(month).ok()?;
     let leap = i64::from(is_leap(year));
     let length = MONTHS[month - 1] + if month == 2 { leap } else { 0 };

@@ -105,7 +105,7 @@ impl<'a> DocumentFragments<'a> {
         }
         if self.output.len() == previous && !target.name.is_empty() {
             self.output.push(ReviewFragment {
-                text: target.name.as_str(),
+                text: &target.name,
                 window_position: parent.window_position,
                 source: ReviewPoint {
                     object: target.object,

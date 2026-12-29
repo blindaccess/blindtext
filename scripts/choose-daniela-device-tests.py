@@ -179,13 +179,22 @@ class DeviceChoiceTests(unittest.TestCase):
         plugin = self.plugin.read_text()
         self.plugin.unlink()
         times = '{"native": 9000000, "cpu": 1000000}'
-        with ThreadPoolExecutor() as pool:
-            with measurement_turn(state):
-                waiting = pool.submit(self.choose, times)
-                time.sleep(1)
-                self.assertFalse(waiting.done() or (self.home / "runs").exists())
-                self.plugin.write_text(plugin)
-            self.assertEqual(waiting.result(), ["config set daniela-device openvino-cpu"])
+        environment = {**os.environ, "HOME": str(self.home), "TIMES": times, "TOTAL": "333333333",
+                       "LONG": "1", "RUNS": str(self.home / "runs")}
+        for name in ("XDG_STATE_HOME", "XDG_DATA_HOME"):
+            environment.pop(name, None)
+        command = [sys.executable, "-B", str(self.tools / "choose-daniela-device.py"),
+                   "--benchmark", str(self.benchmark), "--blindtext", str(self.reader)]
+        with measurement_turn(state):
+            chooser = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True)
+            self.addCleanup(chooser.wait)
+            self.addCleanup(chooser.kill)
+            # only a process that waits says it, and by now it may have looked at the installation
+            self.assertIn("Espero a que termine", chooser.stdout.readline())
+            self.plugin.write_text(plugin)
+        chooser.communicate(timeout=30)
+        saved = (self.home / "calls").read_text()
+        self.assertEqual(saved, "config set daniela-device openvino-cpu\n")
 
     # Without a device that is fast enough the preferences stay as they were.
     def test_no_device_is_fast_enough(self):

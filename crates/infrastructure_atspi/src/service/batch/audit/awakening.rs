@@ -119,6 +119,7 @@ mod tests {
             range_extent: RangeText::new_item(0, end, 3).unwrap(),
             spoken_text,
             strip_off: None,
+            is_wide: false,
         });
         let strip = StripReview { y: 0, high: 20 };
         request.store_document_strip(VIEW, &EndIndividual::Response(Some(strip)));

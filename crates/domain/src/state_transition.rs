@@ -90,6 +90,10 @@ pub fn remember_state(
     let mut recalled_state = declared_value;
     if current_item.includes(current_status) {
         recalled_state.insert_item(current_status);
+        // a branch that opens again leaves the end that was only told by the loss of the other state
+        if current_status == State::ExpandedState && !current_item.includes(State::Collapsed) {
+            recalled_state.remove_from(State::Collapsed);
+        }
     } else {
         recalled_state.remove_from(current_status);
         if current_status == State::ExpandedState && declared_value.includes(current_status) {
@@ -256,6 +260,44 @@ mod test_suite {
         }
         let expected = [State::Collapsed, State::ExpandedState].map(PresentationData::State);
         assert_eq!(phrases, expected);
+    }
+
+    // The branch opens without the end of its closed state, and it closes again in one batch.
+    #[test]
+    fn a_branch_that_closes_again_says_it() {
+        let states = |more: &[State]| {
+            let mut all = vec![State::Focused, State::Expandable];
+            all.extend(more);
+            item_set(&all)
+        };
+        let (open, between, closed) = (
+            states(&[State::ExpandedState]),
+            states(&[]),
+            states(&[State::Collapsed]),
+        );
+        let (expanded, collapsed) = (State::ExpandedState, State::Collapsed);
+        for last in [[expanded, collapsed], [collapsed, expanded]] {
+            let mut said = open;
+            let mut phrases = Vec::new();
+            for (now, changes) in [
+                (between, &[expanded][..]),
+                (open, &[expanded]),
+                (closed, &last),
+            ] {
+                let before = said;
+                for &changed in changes {
+                    phrases.extend(decide_change_state(
+                        Role::ElementOfTree,
+                        before,
+                        now,
+                        changed,
+                    ));
+                    said = remember_state(said, now, changed);
+                }
+            }
+            let expected = [collapsed, expanded, collapsed].map(PresentationData::State);
+            assert_eq!(phrases, expected);
+        }
     }
 
     #[test]

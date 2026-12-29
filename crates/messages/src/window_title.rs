@@ -43,6 +43,17 @@ pub fn write_status_bar<'a>(
     Ok(())
 }
 
+/// Says that the window has a status bar, and that nothing is written in it.
+///
+/// # Errors
+/// Propagates the buffer write error.
+pub fn write_empty_status_bar(
+    destination: &mut impl Write,
+    language: SessionLanguage,
+) -> fmt::Result {
+    destination.write_str(language.text("Barra de estado vacía", "Empty status bar"))
+}
+
 /// What the detailed «dónde estoy» adds after the focus.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DetailHeading {

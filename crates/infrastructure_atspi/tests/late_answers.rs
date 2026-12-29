@@ -153,6 +153,31 @@ fn a_password_that_goes_away_is_remembered() {
     }
 }
 
+// The name of a password, or of an object whose role is old, is not lent to another object.
+#[test]
+fn only_a_public_name_is_lent() {
+    let (mut mirror, _) = mirror_with_question(FIELD);
+    for (role, expected) in [
+        (Role::Caption, Some("Label")),
+        (Role::FieldOfPassword, None),
+        (Role::Invalid, None),
+    ] {
+        let mut entry = EntryRecord::new_instance(FIELD, ROOT);
+        entry.role = role.input_value();
+        entry.object_name = "Label";
+        apply(&mut mirror, &armed::add_to_end(&entry));
+        let id = mirror.id_de(BUS, FIELD).unwrap();
+        assert_eq!(mirror.accessible_object(id).unwrap().lent_name(), expected);
+    }
+    apply(&mut mirror, &cached(Role::Caption));
+    apply(
+        &mut mirror,
+        &change(FIELD, "Object", "PropertyChange", "accessible-role"),
+    );
+    let id = mirror.id_de(BUS, FIELD).unwrap();
+    assert_eq!(mirror.accessible_object(id).unwrap().lent_name(), None);
+}
+
 // A control that goes to another window is not told in the one before.
 #[test]
 fn a_parent_without_a_name_is_not_the_one_before() {

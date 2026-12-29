@@ -63,6 +63,8 @@ fn shows_children(states: StateSet) -> bool {
 struct Node {
     path: Path,
     level: Level,
+    /// Its states said that it is the active window.
+    is_active: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -77,7 +79,7 @@ impl Node {
         match self.level {
             Level::Application => false,
             // only the active window is asked for its children
-            Level::Window => step == Step::Children,
+            Level::Window => step == Step::Children || self.is_active,
             Level::Content => true,
         }
     }
@@ -162,7 +164,11 @@ impl RequestFocusSearch {
         self.pending.extend(
             children
                 .filter(|path| !path.as_str().is_empty())
-                .map(|path| Node { path: *path, level }),
+                .map(|path| Node {
+                    path: *path,
+                    level,
+                    is_active: false,
+                }),
         );
     }
 
@@ -197,6 +203,7 @@ impl ServiceMirror {
             Node {
                 path,
                 level: Level::Application,
+                is_active: false,
             },
         )
     }
@@ -328,8 +335,10 @@ impl ServiceMirror {
     fn request_children(
         &mut self,
         search: &mut RequestFocusSearch,
-        node: Node,
+        mut node: Node,
     ) -> Result<(), ErrorService> {
+        // only the active window is asked for its children, and it may have to be asked again
+        node.is_active = true;
         search.step = Step::Children;
         self.send_search_step(search, node)
     }
@@ -415,6 +424,7 @@ mod test_suite {
         Node {
             path: Path::new_item(),
             level,
+            is_active: false,
         }
     }
 
@@ -431,6 +441,24 @@ mod test_suite {
         search.note_gap(again);
         assert!(search.pending.is_empty());
         assert_eq!(search.exhausted(), FocusSearchReply::Unanswered);
+    }
+
+    // The active window told that it is, and it does not answer again. Nobody knows what it has.
+    #[test]
+    fn the_active_window_that_fails_twice_leaves_the_focus_unknown() {
+        for has_place in [true, false] {
+            let mut search = RequestFocusSearch::new_item();
+            let mut window = node(Level::Window);
+            window.is_active = true;
+            search.step = Step::Children;
+            search.note_gap(window);
+            search.step = Step::States;
+            if has_place {
+                let again = search.pending.pop().unwrap();
+                search.note_gap(again);
+            }
+            assert_eq!(search.exhausted(), FocusSearchReply::Unanswered);
+        }
     }
 
     // Another window that does not answer says nothing of the active one, before it or after it.

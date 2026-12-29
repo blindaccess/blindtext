@@ -11,6 +11,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
+from lib.script_tests import with_deadline
 from piper_profile_metadata import measurement_turn
 
 SCRIPT = Path(__file__).with_name("measure-piper-profile.py")
@@ -232,6 +233,7 @@ class ProfileMeasurementTests(unittest.TestCase):
                 "XDG_STATE_HOME": str(account / "state"), "PATH": f"{tools}:{os.environ['PATH']}"}
 
     # Verify the installed files across activation and measurement failures.
+    @with_deadline(120)
     def test_installer_preserves_previous_installation_on_failure(self):
         package = self.stage_package()
         environment = self.installer_environment()
@@ -270,10 +272,27 @@ class ProfileMeasurementTests(unittest.TestCase):
         with measurement_turn(installed_profile.parent):
             waiting = subprocess.Popen(
                 activation_command, env=environment, stdout=subprocess.PIPE, text=True)
+            self.addCleanup(waiting.wait)
+            self.addCleanup(waiting.kill)
             self.assertIn("Espero a que termine", waiting.stdout.readline())
             self.assertIsNone(waiting.poll())
         waiting.communicate(timeout=30)
         self.assertEqual(waiting.returncode, 0)
+        configuration.write_text(INSTALLED)
+
+        # What the user changed is kept beside the new one, also what was there before Daniela.
+        card = installed_voice / "es_AR-daniela-high.onnx.json"
+        for own in (card, installed_runtime):
+            own.write_bytes(b"mine")
+        result = subprocess.run(activation_command, env=environment, capture_output=True,
+                                text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({path: path.read_bytes() for path in installed_files}, original_files)
+        copies = [*account.rglob("*.propio.*")]
+        self.assertEqual([path.read_bytes() for path in copies], [b"mine"] * 2)
+        for path in copies:
+            self.assertIn(str(path), result.stdout)
+            path.unlink()
         configuration.write_text(INSTALLED)
 
         # An input that changed after measurement must never reach the installed paths.

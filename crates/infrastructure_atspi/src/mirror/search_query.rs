@@ -153,6 +153,12 @@ impl EditorObject<'_> {
             return;
         }
         if let Some(r) = self.table.slot_mut(self.slot_index) {
+            // a text that was asked before belongs to a moment that may have been private
+            let is_private = |role| domain::Role::from_value(role).is_private();
+            let was_private = !r.has(option_flags::MARKER) && is_private(r.role);
+            if was_private || is_private(role) {
+                r.late.note_private();
+            }
             r.role = role;
         }
         self.option_flags(option_flags::OBSOLETE_ROLE, 0);

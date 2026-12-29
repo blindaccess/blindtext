@@ -2,10 +2,11 @@
 
 use std::fmt;
 
-use domain::{AccessibleObject, PresentationData, Role, SegmentsPresentation, State};
+use domain::{AccessibleObject, PresentationData, Role, SegmentsPresentation, State, whole_words};
 
 use crate::language::SessionLanguage;
 use crate::roles::role_text;
+use crate::screen_reader::name_cut;
 use crate::text_data_for_role_in;
 
 /// Output line types.
@@ -227,11 +228,9 @@ pub fn write_focus(
     role: Role,
     language: SessionLanguage,
 ) -> fmt::Result {
-    let object_name = object_name
-        .map(trim_name)
-        .filter(|spoken_text| !spoken_text.is_empty());
+    let object_name = object_name.filter(|spoken_text| !spoken_text.is_empty());
     if let Some(spoken_text) = object_name {
-        destination.write_str(spoken_text)?;
+        write_name(destination, spoken_text, language)?;
     }
     if role == Role::Invalid {
         return Ok(());
@@ -540,13 +539,19 @@ pub fn write_relation_of_context<const N: usize>(
     )
 }
 
-/// the name cut at a letter boundary, if it exceeds [`MAXIMO_BYTES_NOMBRE`].
-fn trim_name(object_name: &str) -> &str {
-    let mut end_point = object_name.len().min(MAXIMUM_BYTES_NAME);
-    while !object_name.is_char_boundary(end_point) {
-        end_point -= 1;
+/// the name, or its first whole words and that there is more if it exceeds [`MAXIMUM_BYTES_NAME`].
+fn write_name(
+    destination: &mut impl fmt::Write,
+    object_name: &str,
+    language: SessionLanguage,
+) -> fmt::Result {
+    if object_name.len() <= MAXIMUM_BYTES_NAME {
+        return destination.write_str(object_name);
     }
-    object_name.get(..end_point).unwrap_or("")
+    let notice = name_cut(language);
+    let end = object_name.floor_char_boundary(MAXIMUM_BYTES_NAME - notice.len());
+    destination.write_str(whole_words(&object_name[..end]))?;
+    destination.write_str(notice)
 }
 
 #[cfg(test)]
@@ -716,12 +721,19 @@ mod test_suite {
     }
 
     #[test]
-    fn long_name_truncates_at_character_boundary() {
-        let length = "ñ".repeat(MAXIMUM_BYTES_NAME);
-        let declared_value = phrase(Some(&length), Role::ControlButton);
-        let object_name = declared_value.strip_suffix(", botón").unwrap();
-        assert_eq!(object_name.len(), MAXIMUM_BYTES_NAME);
-        assert!(object_name.chars().all(|letter| letter == 'ñ'));
+    fn a_long_name_says_that_there_is_more() {
+        let whole = "ñ".repeat(MAXIMUM_BYTES_NAME / 2);
+        let role = Role::ControlButton;
+        assert_eq!(phrase(Some(&whole), role), format!("{whole}, botón"));
+        for (long, letter) in [
+            ("ñ".repeat(150), 'ñ'),
+            (format!("{} cancelar", "a".repeat(197)), 'a'),
+        ] {
+            let said = phrase(Some(&long), role);
+            let name = said.strip_suffix(", hay más texto, botón").unwrap();
+            assert!(name.len() > 150 && name.chars().all(|other| other == letter));
+            assert!(said.len() <= CAPACITY_PHRASE_FOCUS);
+        }
     }
 
     #[test]

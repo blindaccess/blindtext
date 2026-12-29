@@ -71,17 +71,11 @@ impl ReaderLoop {
         }
         if let Some(end) = event.and_then(|event| order.end_of_wait(event)) {
             say.waiting_order = None;
-            if end == EndOfWait::LeftOut {
+            let granularity = say.granularity;
+            if self.repeats_part(end)? {
                 self.repeat_left_out();
                 return Ok(());
             }
-            let (start, _) = self.spoken_text.request.range_extent();
-            say.sounded.note(
-                say.traversal.current_item(),
-                start,
-                say.asked_rest.is_some(),
-            );
-            let granularity = say.granularity;
             self.restore_reading_granularity();
             self.request_after_of(granularity);
         }

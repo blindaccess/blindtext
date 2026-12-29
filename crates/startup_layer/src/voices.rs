@@ -72,10 +72,15 @@ pub fn next_voice(
         all.iter()
             .position(|(_, found)| found.is_some_and(|found| found.name == told))
     });
-    let place = by_name.or_else(|| {
-        all.iter()
-            .position(|(voice, _)| same_voice(voice, after, shelf))
-    });
+    // one that can speak goes first: the cut name of another one may look the same
+    let is_same = |voice: &ReaderVoice| same_voice(voice, after, shelf);
+    let is_ready = |found: Option<&ShelfVoice>| found.is_none_or(|found| found.source.is_ok());
+    let place = by_name
+        .or_else(|| {
+            all.iter()
+                .position(|(voice, found)| is_ready(*found) && is_same(voice))
+        })
+        .or_else(|| all.iter().position(|(voice, _)| is_same(voice)));
     let next = place.map_or(0, |place| (place + 1) % all.len());
     if place == Some(next) {
         return None;

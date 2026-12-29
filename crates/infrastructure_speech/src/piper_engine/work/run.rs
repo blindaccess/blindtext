@@ -53,18 +53,13 @@ impl Retry {
 
     // Keep a wanted order that the device failed to finish. The phrase starts again, because
     // hearing its beginning twice is better than losing its end.
-    fn keep(
-        &mut self,
-        order: &Order,
-        error: Option<&ErrorPiperEngine>,
-        generations: &CounterGeneration,
-    ) -> bool {
+    fn keep(&mut self, order: &Order, error: Option<&ErrorPiperEngine>, is_wanted: bool) -> bool {
         let failed = self.accelerated
             && matches!(
                 error,
                 Some(ErrorPiperEngine::Model | ErrorPiperEngine::WithoutPcm)
             )
-            && generations.is_current_item(order.mark);
+            && is_wanted;
         if failed {
             self.order = Some(*order);
         }
@@ -145,7 +140,9 @@ fn manage(
         current_status.serving = order.id;
         if current_status.is_wanted(order.mark) {
             let error = workspace.synthesize(session, &order, current_status, bundle);
-            if retry.keep(&order, error.as_ref(), current_status.generations) {
+            // one that was cut or replaced meanwhile has no audio, and the device is not to blame
+            let is_wanted = current_status.is_wanted(order.mark);
+            if retry.keep(&order, error.as_ref(), is_wanted) {
                 return RunEnd::DeviceFailed;
             }
             if let Some(error) = error {

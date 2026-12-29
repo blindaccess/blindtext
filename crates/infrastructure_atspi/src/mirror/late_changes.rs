@@ -132,10 +132,12 @@ impl LateChanges {
         self.states[0] = u64::MAX;
     }
 
-    // Note that some events of the object did not come.
+    // Note that some events of the object did not come. One of them may have told a private role, and the
+    // next answer about the role does not say what it was meanwhile.
     #[cfg(any(target_os = "linux", test))]
     pub(super) const fn note_loss(&mut self) {
         self.lost[0] = true;
+        self.note_private();
     }
 
     // Take the states of an answer, except those that an event has changed. The event that took the
@@ -498,6 +500,62 @@ mod tests {
             assert_eq!(mirror.doubts_states(BUS, "/field"), !holds);
             assert_eq!(mirror.plan_query(BUS, "/field", false).states, !holds);
         }
+    }
+
+    // Between two losses the object was a password, and only the answers about its role may say so. What was
+    // asked before can be of that moment, and what is asked later cannot.
+    #[test]
+    fn a_role_that_was_private_between_two_losses_is_remembered() {
+        use domain::Role;
+        for middle in [Some(Role::FieldOfPassword), None] {
+            let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+            mirror.register_application(BUS).unwrap();
+            let ask = |mirror: &mut Mirror, role: Role| {
+                let question = mirror.new_question();
+                mirror.expect_answers(question, BUS, "/label");
+                let mut label = mirror.edit(BUS, "/label").unwrap().of_question(question);
+                label.role(role.input_value());
+                question
+            };
+            ask(&mut mirror, Role::Caption);
+            let before = ask(&mut mirror, Role::Caption);
+            assert!(!mirror.took_private_role(before, BUS, "/label"));
+            for role in middle.into_iter().chain([Role::Caption]) {
+                mirror.invalidate_per_loss(Some(BUS));
+                ask(&mut mirror, role);
+            }
+            assert!(!mirror.may_be_protected(before, BUS, "/label"));
+            assert!(
+                mirror.took_private_role(before, BUS, "/label"),
+                "{middle:?}"
+            );
+            let later = ask(&mut mirror, Role::Caption);
+            assert!(
+                !mirror.took_private_role(later, BUS, "/label"),
+                "{middle:?}"
+            );
+        }
+    }
+
+    // A role that an answer gives as private is remembered too, without any loss.
+    #[test]
+    fn an_answer_with_a_private_role_is_remembered() {
+        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        mirror.register_application(BUS).unwrap();
+        let mut questions = Vec::new();
+        for role in [
+            domain::Role::Caption,
+            domain::Role::FieldOfPassword,
+            domain::Role::Caption,
+        ] {
+            let question = mirror.new_question();
+            mirror.expect_answers(question, BUS, "/label");
+            let mut label = mirror.edit(BUS, "/label").unwrap().of_question(question);
+            label.role(role.input_value());
+            label.index_card("Label", "", 0, Some((BUS, "/window")));
+            questions.push(question);
+        }
+        assert!(mirror.took_private_role(questions[0], BUS, "/label"));
     }
 
     // The event of another role may be among those that were lost.

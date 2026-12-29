@@ -47,6 +47,28 @@ impl ReaderLoop {
         self.review_web_focus(cause)
     }
 
+    // Tell once that the review is not where the last jump went. The next order starts from there.
+    pub(super) fn take_misplaced(&mut self) -> bool {
+        let audit = self.commands.audit.as_mut();
+        audit.is_some_and(|audit| std::mem::take(&mut audit.misplaced))
+    }
+
+    // Copy what was heard, also if the page changed since then, while its origin is there.
+    pub(in super::super) fn reviewed_text(&self) -> Option<&str> {
+        let audit = self.commands.audit.as_ref()?;
+        if audit.busy()
+            || audit.awaits_target()
+            || audit.misplaced
+            || !audit.origin_is_current(self.live.service_ref())
+        {
+            return None;
+        }
+        audit
+            .cursor
+            .read(&audit.rows, audit.last_unit)
+            .filter(|text| !text.trim().is_empty())
+    }
+
     // Move the review of a page to the focused object and read its line.
     fn review_web_focus(&mut self, cause: u32) -> Result<(), Box<dyn Error>> {
         self.release_structural_position();
@@ -78,7 +100,11 @@ impl ReaderLoop {
         if audit.busy() || audit.awaits_target() {
             return self.say_review_notice(ReviewNotice::InProgress, cause);
         }
-        if audit.stale_item {
+        let is_stale = audit.stale_item;
+        if self.take_misplaced() {
+            return self.say_review_notice(ReviewNotice::PlaceWithoutText, cause);
+        }
+        if is_stale {
             if let Some(audit) = self.commands.audit.as_mut() {
                 audit.response = Some(AuditResponse::FocusReviewed(cause));
             }

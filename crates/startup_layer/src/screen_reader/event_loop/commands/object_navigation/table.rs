@@ -279,6 +279,11 @@ impl ReaderLoop {
         }
     }
 
+    // Forget the headers that the user fixed, because another application may have the same names later.
+    pub(super) fn forget_fixed_headers(&mut self) {
+        self.commands.navigation.table.fixed = None;
+    }
+
     // Forget the cell of a table that is no longer there.
     pub(super) fn forget_table_cell(&mut self) {
         self.commands.navigation.table.current = None;

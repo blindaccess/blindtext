@@ -14,6 +14,7 @@ use messages::selection_text::{
     write_selection_document,
 };
 
+use super::source_items::unsaid::Scope;
 use super::{
     CAPACITY_REFERENCE, ReaderLoop, relations::Destination, reverberation::focus_allows_reading,
 };
@@ -283,10 +284,7 @@ impl ReaderLoop {
             StateSelectionText::Quantity(0) => {
                 self.resolve_selection(Disambiguation::NoSelection, pending)
             }
-            StateSelectionText::Quantity(1) => {
-                self.request_selection(QuerySelectionText::FirstRange, pending.of_range());
-                Ok(())
-            }
+            StateSelectionText::Quantity(1) => self.request_first_range(pending),
             StateSelectionText::Quantity(quantity) => {
                 self.resolve_selection(Disambiguation::Various(quantity), pending)
             }
@@ -343,8 +341,12 @@ impl ReaderLoop {
         if self.follows_last_answer(delivered_value) {
             self.write_selection(notice)?;
             // a name that waits for the voice takes the selection with it
-            if !self.retry.add(self.phrase.as_str()) {
-                self.add_to_focus()?;
+            if !self.retry.add(self.phrase.as_str())
+                && !self.add_to_focus()?
+                && let Some(focus) = self.focus_current()
+            {
+                // the name went, and this had no room; it waits while the field is not a password
+                self.keep_unsaid_notice(Scope::Echo(focus), self.phrase.clone().as_str());
             }
             return Ok(());
         }

@@ -81,10 +81,13 @@ put_back_switch() { # SCHEMA VALUE
   case $2 in true | false) gsettings set "$1" screen-reader-enabled "$2" ;; esac
 }
 
+# Where the system tells which sessions are open.
+sessions_folder=/run/systemd/sessions
+
 # Tell whether the user has at most one desktop open.
 only_desktop() {
   desktops=0
-  for session in /run/systemd/sessions/*; do
+  for session in "$sessions_folder"/*; do
     grep -qx "UID=$(id -u)" "$session" 2>/dev/null || continue
     ! grep -qxE 'TYPE=(wayland|x11|mir)' "$session" || desktops=$((desktops + 1))
   done
@@ -92,7 +95,7 @@ only_desktop() {
 }
 
 # Tell whether a process is on the screen of this session. From a console there is none to compare,
-# and the Orca of Debian erases its own variables: it then counts if there is no other desktop.
+# and the Orca of Debian erases its own variables: it only counts if there is no other desktop.
 on_this_screen() {
   for screen in WAYLAND_DISPLAY DISPLAY; do
     eval "own_screen=\${$screen:-}"
@@ -105,7 +108,7 @@ on_this_screen() {
     fi
     return
   done
-  return 0
+  only_desktop
 }
 
 # Say the process that has a name in the bus, if any.

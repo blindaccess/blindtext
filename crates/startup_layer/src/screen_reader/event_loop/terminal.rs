@@ -20,7 +20,7 @@ use super::text_cursor::MASK_CONTROL;
 
 use heard_line::HeardLine;
 use keys::TerminalKeys;
-use words::{CUT_NOTICE_ROOM, Missing, append_words, keep_end, start_of};
+use words::{CUT_NOTICE_ROOM, Missing, append_words, keep_end_or_start, start_of};
 
 const PAUSE_BETWEEN_FRAGMENTS: Duration = Duration::from_millis(45);
 const MINIMUM_PAUSE: Duration = Duration::from_millis(20);
@@ -127,7 +127,7 @@ impl Burst {
         }
         let room = CAPACITY_PHRASE_FOCUS - CUT_NOTICE_ROOM;
         if self.phrase.len() > room && adaptive {
-            keep_end(&mut self.phrase, room)?;
+            keep_end_or_start(&mut self.phrase, room)?;
         } else if self.phrase.len() > room {
             let kept = whole_words(start_of(self.phrase.as_str())).to_owned();
             self.phrase.clear();

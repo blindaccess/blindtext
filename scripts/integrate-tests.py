@@ -160,6 +160,19 @@ outcome = integrate_packages('1.1.36', '[ "$1" != metadata ] || echo 1.01.37 >VE
 assert outcome.returncode == 1 and 'no se etiquetó' in outcome.stdout, outcome
 assert git(main, 'rev-parse', 'HEAD') == base and not git(agent, 'tag', '--list', 'v1.01.36')
 git(agent, 'reset', '-q', '--hard', start)
+# The packages neither, although VERSION is right.
+manifest = agent / 'Cargo.toml'
+manifest.write_text('[workspace.package]\nversion = "1.1.35"\n')
+git(agent, 'commit', '-qam', 'versión de los paquetes')
+before = git(agent, 'rev-parse', 'HEAD')
+for said in ('1.1.37', '1.1.35'):
+    write = f'[ "$1" != metadata ] || sed -i.bak "s/1.1.3[0-9]/{said}/" Cargo.toml\n'
+    outcome = integrate_packages('1.1.36', write)
+    assert outcome.returncode == 1 and 'no se etiquetó' in outcome.stdout, outcome
+    assert git(main, 'rev-parse', 'HEAD') == base and not git(agent, 'tag', '--list', 'v1.01.36')
+    git(agent, 'reset', '-q', '--hard', before)
+    (agent / 'Cargo.toml.bak').unlink()
+git(agent, 'reset', '-q', '--hard', start)
 print('versión cambiada después de comprobarla aprobado')
 # A commit that arrives just before the tag is neither tagged nor integrated.
 real_git = shutil.which('git')

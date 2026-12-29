@@ -2,9 +2,11 @@
 
 use std::time::{Duration, Instant};
 
-use domain::{AccessibleObject, Role};
+use domain::{AccessibleObject, Role, say_if_cut};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{RequestRowLabels, ServiceMirror};
+use messages::language::SessionLanguage;
+use messages::screen_reader::name_cut;
 
 use super::table_row::{RowCell, TableRowName};
 use super::{TextContent, without_text};
@@ -74,8 +76,8 @@ impl RowName {
         Some(self.text.as_str().trim()).filter(|text| !text.is_empty())
     }
 
-    // Leave out what may be private by now, right before it is said.
-    pub(super) fn leave_private(&mut self, service: &ServiceMirror) {
+    // Leave out what may be private by now, right before it is said, and tell if something is missing.
+    pub(super) fn leave_private(&mut self, service: &ServiceMirror, language: SessionLanguage) {
         if self.text.is_empty() {
             return;
         }
@@ -84,6 +86,9 @@ impl RowName {
         } else if service.row_became_private(&self.request) {
             // the words of a label cannot be told apart from the others
             self.text.clear();
+        }
+        if !self.text.is_empty() {
+            say_if_cut(&mut self.text, name_cut(language));
         }
     }
 

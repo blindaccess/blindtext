@@ -2,7 +2,6 @@
 
 import argparse
 import fcntl
-import hashlib
 import os
 import shutil
 import stat
@@ -11,21 +10,25 @@ import sys
 import tomllib
 from contextlib import ExitStack
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import mkdtemp, mkstemp
 from typing import NamedTuple
 
 from piper_profile_metadata import (
     CPU_THREADS,
     VOICE_NAME,
+    file_digest,
     file_identity,
     machine_identity,
     measurement_turn,
+    record_files,
 )
 
 VOICE_CHECK = "blindtext-voice-check.service"
 # The sums of what was installed, which the uninstaller reads. The package of the reader reads it
 # too, because it shares a library.
 RECORD = Path(".config/blindtext/daniela-files")
+# What the package of the reader installed.
+READER_RECORD = Path(".config/blindtext/voice-files")
 # The profile changes with each measurement, so it has no sum.
 MEASURED = ("hardware_profile.toml", "measured.toml")
 
@@ -120,20 +123,31 @@ def verify_qualified_files(staged_files):
         raise ValueError("La voz o ONNX Runtime cambiaron después de medir.")
 
 
-# Note the files before they have their place, so that an installation that is cut is known. What
-# was noted before stays, because a file that this version no longer has may still be there.
-def note_files(staged_files: list[StagedFile]) -> None:
-    record = Path.home() / RECORD
-    record.parent.mkdir(parents=True, exist_ok=True)
-    lines = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
-    for staged in staged_files:
-        if staged.destination.name not in MEASURED:
-            with staged.replacement.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            lines.append(f"{digest}  {staged.destination}")
-    copy = record.with_name(f"{record.name}.new")
-    copy.write_text("".join(f"{line}\n" for line in dict.fromkeys(lines)), encoding="utf-8")
-    copy.replace(record)
+# Tell which files of before were not left by an installation, before the new ones are noted. The
+# installations of Daniela from before left no record, and what is there is then theirs.
+def foreign_files(library: Path, staged_files: list[StagedFile]) -> list[StagedFile]:
+    if not (Path.home() / RECORD).exists() and (library / "daniela/piper_benchmark").exists():
+        return []
+    noted: set[str] = set()
+    for record in (Path.home() / RECORD, Path.home() / READER_RECORD):
+        if record.exists():
+            noted.update(record.read_text(encoding="utf-8").splitlines())
+    return [
+        staged for staged in staged_files
+        if staged.backup is not None and staged.destination.name not in MEASURED
+        and f"{file_digest(staged.backup)}  {staged.destination}" not in noted
+    ]
+
+
+# Leave the file of the user beside the one that took its place.
+def keep_aside(rollback: ExitStack, staged: StagedFile) -> Path:
+    folder, prefix = staged.destination.parent, f"{staged.destination.name}.propio."
+    descriptor, name = mkstemp(prefix=prefix, dir=folder)
+    os.close(descriptor)
+    aside = Path(name)
+    rollback.callback(aside.unlink, missing_ok=True)
+    shutil.copy2(staged.backup, aside)
+    return aside
 
 
 # Serialize installers and roll back published files if activation fails. The check of the session
@@ -146,13 +160,20 @@ def activate_voice(args: argparse.Namespace) -> None:
         with turn, ExitStack() as cleanup, ExitStack() as rollback:
             staged_files = [stage_file(cleanup, kept, *files) for files in installation_files(args)]
             verify_qualified_files(staged_files)
-            note_files(staged_files)
+            foreign = foreign_files(args.library, staged_files)
+            record_files(Path.home() / RECORD, {
+                staged.destination: staged.replacement
+                for staged in staged_files if staged.destination.name not in MEASURED
+            })
             for staged in staged_files:
                 staged.replacement.replace(staged.destination)
                 rollback.callback(restore_file, staged, kept)
             subprocess.run([args.blindtext, "config", "poner", "voz", "daniela"],
                            stdout=subprocess.DEVNULL, check=True)
+            asides = [keep_aside(rollback, staged) for staged in foreign]
             rollback.pop_all()
+    for aside in asides:
+        print(f"En ese lugar había un archivo que no dejó este instalador. Lo guardé en {aside}")
 
 
 # Resolve the package and user paths passed by the non-root installer.

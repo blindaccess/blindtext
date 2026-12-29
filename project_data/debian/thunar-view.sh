@@ -35,8 +35,10 @@ restore_thunar_view() {
   [ -f "$note_thunar" ] || return 0
   # without Xfce there is nothing to change, and the note stays in case it comes back
   command -v xfconf-query >/dev/null 2>&1 || return 0
-  restore_thunar_setting /last-view "$(sed -n 1p "$note_thunar")" &&
-    restore_thunar_setting /default-view "$(sed -n 2p "$note_thunar")" || return 1
+  # a note that cannot be read is not one of views that were never chosen
+  last_thunar=$(sed -n 1p "$note_thunar") && default_thunar=$(sed -n 2p "$note_thunar") &&
+    restore_thunar_setting /last-view "$last_thunar" &&
+    restore_thunar_setting /default-view "$default_thunar" || return 1
   rm -f -- "$note_thunar"
 }
 

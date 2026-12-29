@@ -33,7 +33,7 @@ pub(super) use pending::restart_batch;
 use rewriting::{Rewrites, new_changes};
 use silence::Silences;
 pub(super) use source::Address;
-use source::Phrase;
+use source::{Phrase, is_known_public};
 use turns::{ReadyRegion, burst_end, take_ready};
 
 /// Changes that are resolved at once, such as the errors of a form.
@@ -202,6 +202,7 @@ impl LiveRegions {
         }
         self.forget_history();
         self.silences.clear();
+        self.rewrites = Rewrites::default();
         self.document = document;
     }
 
@@ -218,6 +219,7 @@ impl LiveRegions {
         }
         self.document = None;
         self.unknown_since = None;
+        self.rewrites = Rewrites::default();
         self.forget_history();
     }
 
@@ -267,6 +269,10 @@ impl ReaderLoop {
         }
         let changes: Vec<_> = region_changes(&self.verification_batch).collect();
         let parts = regions.rewrites.follow(&changes, Instant::now());
+        let mirror = service.mirror();
+        regions
+            .rewrites
+            .keep_words_of(|emitter| is_known_public(mirror, emitter));
         let changes = new_changes(&changes, &parts);
         regions.silences.doubt(service, &changes);
         regions.collect(service, (self.bus.as_str(), document), &changes);

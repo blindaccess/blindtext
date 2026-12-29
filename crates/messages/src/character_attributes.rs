@@ -261,6 +261,7 @@ fn underline_name(underline: Option<UnderlineStyle>, language: SessionLanguage) 
         Some(UnderlineStyle::Double) => language.text("doble", "double"),
         Some(UnderlineStyle::Low) => language.text("bajo", "low"),
         Some(UnderlineStyle::Error) => language.text("de error", "error"),
+        Some(UnderlineStyle::Other) => language.text("de otro tipo", "of another kind"),
         None => language.text("ninguno", "none"),
     }
 }

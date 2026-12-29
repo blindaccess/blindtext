@@ -53,7 +53,7 @@ impl MessagePcm {
 }
 
 /// Failures in a row that can wait while a notice looks for the audio behind them.
-const MAXIMUM_FAILURES: usize = 8;
+const MAXIMUM_FAILURES: usize = 64;
 
 #[derive(Default)]
 struct ConsumptionPcm {
@@ -180,7 +180,8 @@ impl ReaderPcm {
             self.failures.push(failure);
             self.search_current(current_state);
         }
-        self.current_item.is_some().then_some(self.order)
+        let is_audio = matches!(self.current_item, Some(MessagePcm::ProcessingBlock(_)));
+        is_audio.then_some(self.order)
     }
 
     // The first failure that waited, if nothing has cut it.

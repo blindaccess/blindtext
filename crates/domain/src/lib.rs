@@ -69,7 +69,7 @@ pub use spoken_text::{
     ChangeSelectionText, EditionConfirmed, ErrorPositionText, PositionCursor, RangeText, UnitText,
 };
 pub use stream_reader::{DirectionStream, TraversalStream};
-pub use text_fijo::{TextFixed, whole_words};
+pub use text_fijo::{TextFixed, say_if_cut, whole_words};
 pub use tone_daniela::DanielaPitch;
 pub use web_container::{Landmark, WebContainer};
 pub use web_metadata::{AriaCurrent, AriaInvalid, AriaPopup, WebMetadata};

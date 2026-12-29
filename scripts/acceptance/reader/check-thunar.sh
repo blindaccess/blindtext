@@ -30,7 +30,8 @@ SESSION
 timeout -k 5 60 bash "$root/scripts/audio-null.sh" -- bash "$folder/session.sh" "$folder" "$reader" \
     >"$folder/log" 2>&1
 cut -f2- "$folder/said"
-for name in alfa beta nota.txt; do
-    cut -f2- "$folder/said" | grep -q "^$name, " || { echo "Nobody said the row of $name."; exit 1; }
+# The first row may come in the same phrase as the window.
+for name in alfa beta 'nota\.txt'; do
+    cut -f2- "$folder/said" | grep -qE "(^|\. )$name, " || { echo "Nobody said the row of $name."; exit 1; }
 done
 echo "Each row was said with its name."

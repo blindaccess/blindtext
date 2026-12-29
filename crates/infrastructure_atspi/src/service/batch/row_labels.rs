@@ -47,6 +47,8 @@ pub struct RequestRowLabels {
     visited: usize,
     step: Step,
     answers: u32,
+    /// Some part of the row was not read.
+    is_cut: bool,
     /// The labels and the containers that were read, with the question that gave their role.
     read: [(Question, Path); MAXIMUM_VISITED],
 }
@@ -64,6 +66,7 @@ impl RequestRowLabels {
             visited: 0,
             step: Step::Children,
             answers: 0,
+            is_cut: false,
             read: [(Question::default(), Path::new_item()); MAXIMUM_VISITED],
         }
     }
@@ -82,6 +85,7 @@ impl RequestRowLabels {
     // Take the next node in document order.
     fn next_node(&mut self) -> bool {
         if self.visited == MAXIMUM_VISITED {
+            self.is_cut |= self.length > 0;
             return false;
         }
         let Some(last) = self.length.checked_sub(1) else {
@@ -97,6 +101,7 @@ impl RequestRowLabels {
     fn stack_children(&mut self, paths: &[Path]) {
         let count = paths.iter().take_while(|path| !path.is_empty()).count();
         let room = count.min(MAXIMUM_PENDING - self.length);
+        self.is_cut |= room < count;
         for path in paths[..room].iter().rev() {
             self.pending[self.length] = *path;
             self.length += 1;
@@ -127,6 +132,7 @@ impl ServiceMirror {
         let _ = pending.current.write_str(row.file_path);
         pending.length = 0;
         pending.visited = 0;
+        pending.is_cut = false;
         pending.read.fill((Question::default(), Path::new_item()));
         if pending.sender.trimmed() || pending.current.trimmed() || !names_object(row.file_path) {
             return Ok(false);
@@ -156,7 +162,12 @@ impl ServiceMirror {
         let step = match outcome {
             Outcome::Continue(step) => step,
             Outcome::NextNode if pending.next_node() => Step::States,
-            Outcome::NextNode => return Ok(true),
+            Outcome::NextNode => {
+                if pending.is_cut {
+                    text.note_missing();
+                }
+                return Ok(true);
+            }
         };
         self.send_row_step(pending, step)?;
         Ok(false)
@@ -216,18 +227,20 @@ impl ServiceMirror {
         let step = pending.step;
         let mut children = [Path::new_item(); MAXIMUM_PENDING];
         let sender = pending.sender.as_str();
+        let mut is_cut = false;
         let end = self.advance_individual(&mut pending.request, |message| match step {
             Step::States => after_states(message),
             Step::Role => after_role(message),
             Step::Name => {
-                append_name(message, text);
+                is_cut = !append_name(message, text);
                 Outcome::NextNode
             }
             Step::Children => {
-                let _ = copy_children(message, sender, &mut children);
+                is_cut = copy_children(message, sender, &mut children) != Some(false);
                 Outcome::NextNode
             }
         })?;
+        pending.is_cut |= is_cut || matches!(end, EndIndividual::Unsuccessful);
         pending.stack_children(&children);
         // a control that was private from the start gave no text
         if matches!(end, EndIndividual::Response(Outcome::Continue(_))) && step == Step::Role {

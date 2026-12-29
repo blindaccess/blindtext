@@ -14,7 +14,7 @@ use crate::service::ServiceMirror;
 
 use super::CAPACITY_REFERENCE;
 use super::hyperlink::read_path;
-use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, role_of};
+use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, read_role};
 use super::related_name::copy_name;
 
 /// Longest time to ask for a header that had no room.
@@ -257,9 +257,9 @@ impl ServiceMirror {
 
     // Goes on to the name once the cell is known to be public.
     fn advance_header_role(&mut self, header: &mut Header, bus: &str) -> Stage {
-        let role = match self.advance_individual(&mut header.request, role_of) {
+        let role = match self.advance_individual(&mut header.request, read_role) {
             Ok(EndIndividual::InProgress) => return Stage::Role,
-            Ok(EndIndividual::Response(role)) => role,
+            Ok(EndIndividual::Response(Some(role))) => role,
             _ => return header.miss(),
         };
         let (question, path) = (header.request.question, header.path.as_str());

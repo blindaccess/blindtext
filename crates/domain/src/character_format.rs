@@ -15,6 +15,8 @@ pub enum UnderlineStyle {
     Double,
     Low,
     Error,
+    /// A line of a kind that this list does not have.
+    Other,
 }
 
 // Visual effects reported on a run of characters.

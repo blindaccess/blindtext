@@ -137,13 +137,13 @@ impl RequestReview {
         &mut self,
         view: Container,
         range: Option<RangeText>,
-        spoken_text: &TextFixed<BYTES_FRAGMENT>,
+        (spoken_text, is_wide): (&TextFixed<BYTES_FRAGMENT>, bool),
     ) {
         match range {
             None => self.incomplete(),
             Some(range) if spoken_text.trimmed() && self.scope == ReviewScope::Document => {
                 self.divided_line = Some(range);
-                self.save_part(view, range, spoken_text.as_str());
+                self.save_part(view, range, (spoken_text.as_str(), is_wide));
             }
             Some(range_extent) => {
                 self.divided_line = None;
@@ -154,6 +154,7 @@ impl RequestReview {
                         range_extent,
                         spoken_text: *spoken_text,
                         strip_off,
+                        is_wide,
                     },
                 );
             }
@@ -363,7 +364,8 @@ impl ServiceMirror {
                     previous,
                 )
                 .filter(|_| !request.chromium || desde < end_point);
-                request.save_line(view, range_extent, &spoken_text);
+                let is_wide = request.text_line.is_wide();
+                request.save_line(view, range_extent, (&spoken_text, is_wide));
             }
         }
         Ok(())

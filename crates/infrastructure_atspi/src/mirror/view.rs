@@ -54,6 +54,16 @@ impl<'a> ViewObject<'a> {
         self.option_flags & option_flags::ALL_OBSOLETE != 0
     }
 
+    /// The name that another object may take from this one: never the one of a password, nor of an object that
+    /// is gone or whose role nobody knows now.
+    #[must_use]
+    pub fn lent_name(&self) -> Option<&'a str> {
+        let object = self.as_domain();
+        object
+            .object_name
+            .filter(|_| !self.defunct() && !object.role.is_private())
+    }
+
     /// The view the domain uses. A stale name or description comes out as unknown. Attributes do
     /// not travel here because the domain asks for borrowed pairs from a list, and the mirror
     /// stores them packed in the arena: they are read with `Espejo::atributos`.

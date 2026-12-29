@@ -17,6 +17,9 @@ pub(super) fn copy_text<const N: usize>(
     search_query: QueryText,
     destination: &mut TextFixed<N>,
 ) -> Option<((i32, i32), bool)> {
+    if !has_text_type(correspondence, search_query) {
+        return None;
+    }
     let mut reader = correspondence.message_body();
     let copied = if let QueryText::Fragment(..) = search_query {
         let (text, start, end) =
@@ -43,6 +46,16 @@ pub(super) fn copy_text<const N: usize>(
     // The fixed buffer truncates at a character boundary and marks the truncation.
     let _ = std::fmt::Write::write_str(destination, text);
     Some((range, is_wide))
+}
+
+// Tell whether an answer has what was asked, and nothing else.
+fn has_text_type(correspondence: &MessageText<'_>, search_query: QueryText) -> bool {
+    let expected: &[u8] = match search_query {
+        QueryText::Fragment(..) => b"sii",
+        _ => b"s",
+    };
+    let signature = correspondence.masthead().data_fields.signature_body();
+    signature.bytes() == expected
 }
 
 // Tell whether a text fills its range only if some characters take two places.

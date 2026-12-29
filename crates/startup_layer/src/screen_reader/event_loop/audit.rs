@@ -50,6 +50,8 @@ pub(super) struct ReviewFlat {
     web_context: web_context::WebContext,
     expansion: ReviewExpansion,
     unplaced: Option<ObjectId>,
+    /// The last jump had no lines, so the cursor is still in the place of before.
+    misplaced: bool,
     returning: Option<SavedWebPosition>,
     rest_of_unit: Option<RestOfUnit>,
 }
@@ -204,6 +206,7 @@ impl ReaderLoop {
             web_context: web_context::WebContext::default(),
             expansion,
             unplaced: None,
+            misplaced: false,
             returning: None,
             rest_of_unit: None,
         });
@@ -338,6 +341,9 @@ impl ReaderLoop {
         if audit.busy() || audit.awaits_target() {
             return self.say_review_notice(ReviewNotice::InProgress, cause);
         }
+        if self.take_misplaced() {
+            return self.say_review_notice(ReviewNotice::PlaceWithoutText, cause);
+        }
         self.release_structural_position();
         let Some(audit) = self.commands.audit.as_mut() else {
             return Ok(());
@@ -351,21 +357,6 @@ impl ReaderLoop {
             return Ok(());
         }
         self.say_review(response, None)
-    }
-
-    // Copy what was heard, also if the page changed since then, while its origin is there.
-    pub(super) fn reviewed_text(&self) -> Option<&str> {
-        let audit = self.commands.audit.as_ref()?;
-        if audit.busy()
-            || audit.awaits_target()
-            || !audit.origin_is_current(self.live.service_ref())
-        {
-            return None;
-        }
-        audit
-            .cursor
-            .read(&audit.rows, audit.last_unit)
-            .filter(|text| !text.trim().is_empty())
     }
 
     fn audit_cause(&mut self) -> u32 {

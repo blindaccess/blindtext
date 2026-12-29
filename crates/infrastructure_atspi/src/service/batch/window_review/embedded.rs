@@ -1,13 +1,12 @@
 //! Resolves the object characters of the document's hypertext.
 
-use std::fmt::Write as _;
 use std::time::Instant;
 
 use domain::{ObjectId, PositionCursor, ReviewPoint, Role, TextFixed, object_current};
 
 use super::super::OBJECT_REPLACEMENT;
 use super::super::hyperlink::{RequestLink, StateLink};
-use super::super::selection_text::walk::{counts_in_utf16, width};
+use super::super::selection_text::walk::width;
 use super::WindowReviewSource;
 use crate::generated::constants::INTERFACE_ORG_A11Y_ATSPI_HYPERTEXT;
 use crate::input_event::ReferenceObject;
@@ -17,7 +16,7 @@ use crate::service::ServiceMirror;
 /// Links that one view resolves: those of a window, or those of a whole page.
 const WINDOW_LINKS: usize = 64;
 const PAGE_LINKS: usize = 4_096;
-const EMBEDDED_NAME_BYTES: usize = 256;
+const EMBEDDED_NAME_BYTES: usize = 4096;
 
 // Keeps the marker's point and its validated offset.
 #[derive(Clone, Copy)]
@@ -33,7 +32,7 @@ pub(super) struct EmbeddedTarget {
     marker: EmbeddedPoint,
     pub(super) point: ReviewPoint,
     pub(super) object: ObjectId,
-    pub(super) name: TextFixed<EMBEDDED_NAME_BYTES>,
+    pub(super) name: Box<str>,
     pub(super) own_line: bool,
 }
 
@@ -199,7 +198,7 @@ impl DocumentLinks {
             return true;
         }
         if is_old {
-            target.name = name;
+            target.name = name.as_str().into();
         }
         self.add_target(target);
         true
@@ -237,7 +236,7 @@ fn embedded_points(source: &WindowReviewSource) -> impl Iterator<Item = Embedded
     source.content.iter().flat_map(move |content| {
         content.fragments.iter().flat_map(move |fragment| {
             let text = fragment.spoken_text.as_str();
-            let is_wide = counts_in_utf16(text, fragment.range_extent.sequence_length());
+            let is_wide = fragment.is_wide;
             text.chars()
                 .scan(0, move |place, character| {
                     let index = *place;
@@ -305,8 +304,7 @@ fn public_child(
     if view.role == Role::DocumentWeb && view.amount_children.is_some_and(|count| count > 0) {
         return Err(LeftOut::Excluded);
     }
-    let mut name = TextFixed::new_item();
-    let _ = name.write_str(view.as_domain().object_name.unwrap_or_default());
+    let name = view.as_domain().object_name.unwrap_or_default().into();
     Ok(EmbeddedTarget {
         marker,
         point,
@@ -328,6 +326,8 @@ mod tests {
     use std::sync::Arc;
 
     use domain::{RangeText, StateSet};
+
+    use std::fmt::Write as _;
 
     use super::*;
     use crate::mirror::LimitsMirror;
@@ -356,6 +356,7 @@ mod tests {
             range_extent: RangeText::new_item(0, 9, 9).unwrap(),
             spoken_text,
             strip_off: None,
+            is_wide: false,
         };
         let source = WindowReviewSource {
             id: mirror.id_de(":1.1", "/text").unwrap(),
@@ -372,7 +373,7 @@ mod tests {
     #[test]
     fn a_mark_after_an_emoji_is_in_its_place() {
         let (mut mirror, mut source) = paragraph();
-        for (length, place) in [(3, 2), (2, 1)] {
+        for (length, place, is_wide) in [(3, 2, true), (2, 1, false)] {
             let mut spoken_text = TextFixed::new_item();
             write!(spoken_text, "😀{OBJECT_REPLACEMENT}").unwrap();
             source.content = Some(Arc::new(WindowReviewContent {
@@ -380,6 +381,7 @@ mod tests {
                     range_extent: RangeText::new_item(0, length, length).unwrap(),
                     spoken_text,
                     strip_off: None,
+                    is_wide,
                 }],
                 x: None,
                 status: StateReview::CompleteState,
@@ -410,7 +412,7 @@ mod tests {
             // the same object at another marker is not taken again
             for _ in 0..2 {
                 let target = public_child(&mirror, marker, "/image").unwrap();
-                assert_eq!(target.name.as_str(), "Offline");
+                assert_eq!(&*target.name, "Offline");
                 links.add_target(target);
             }
             assert_eq!(links.targets.len(), 1);

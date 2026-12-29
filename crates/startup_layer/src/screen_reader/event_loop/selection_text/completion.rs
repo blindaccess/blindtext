@@ -147,6 +147,10 @@ impl ReaderLoop {
         };
         let selection = &mut self.announcement.selection;
         selection.settle_change();
+        if selection.request.difference().is_some() && selection.request.is_short() {
+            selection.request.remember();
+            return self.say_selection(pending.hour, Notice::DocumentText(1));
+        }
         match selection.request.difference() {
             Some(SelectionDifference::Characters { added, withdrawn }) => {
                 change_event = ChangeSelectionText {

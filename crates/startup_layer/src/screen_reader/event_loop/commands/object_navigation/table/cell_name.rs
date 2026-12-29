@@ -32,6 +32,17 @@ pub(super) struct CellNaming {
 }
 
 impl ReaderLoop {
+    // The object that a shortcut acts on: the last cell that was told, or the one of the object navigator. A
+    // cell that the mirror does not have gives none, because the navigator is still in another one.
+    pub(in super::super) fn activation_point(&self) -> Option<ObjectId> {
+        let Some(cell) = self.remembered_table_context().and_then(|table| table.cell) else {
+            return self.commands.navigation.cursor;
+        };
+        let place = cell.reference();
+        let mirror = self.live.service_ref().mirror();
+        mirror.id_de(place.sender, place.file_path)
+    }
+
     // Use the remembered cell while the focus and the object navigator stay in place.
     pub(super) fn remembered_table_context(&self) -> Option<TableContext> {
         let remembered = self.commands.navigation.table.current.as_ref()?;

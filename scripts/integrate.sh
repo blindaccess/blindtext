@@ -45,8 +45,14 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-# Tell whether a commit follows the verified one, only changes versions and says this one.
-only_the_version() { # VERIFIED COMMIT VERSION
+# Print the version of the packages in the manifest of a commit.
+packages_version() { # COMMIT
+  git show "$1:Cargo.toml" | sed -nE '/^\[workspace.package\]/,/^\[[^w]/s/^version = "([0-9.]+)"/\1/p'
+}
+
+# Tell whether a commit follows the verified one, only changes versions and says this one. Somebody may write
+# after the packages were asked, so the ones of the commit are asked again.
+only_the_version() { # VERIFIED COMMIT VERSION PACKAGES
   local changed
   [ "$(git rev-parse "$2^")" = "$1" ] || return 1
   printf '%s\n' "$3" > "$latch/version" && git show "$2:VERSION" > "$latch/version-tag" || return 1
@@ -54,8 +60,13 @@ only_the_version() { # VERIFIED COMMIT VERSION
   changed=$(git diff --name-only "$1" "$2" -- . ':!VERSION' ':!Cargo.toml' ':!Cargo.lock') || return 1
   [ -z "$changed" ] || return 1
   changed=$(git diff -U0 "$1" "$2" -- Cargo.toml Cargo.lock) || return 1
-  changed=$(sed -E '/^[+-]/!d; /^(---|\+\+\+) /d; /^[+-][[:space:]]*version = "[0-9.]+"/d' <<<"$changed")
-  [ -z "$changed" ]
+  local before
+  before=$(packages_version "$1") || return 1
+  [ "$(packages_version "$2")" = "${before:+$4}" ] || return 1
+  changed=$(sed -E '/^[+-]/!d; /^(---|\+\+\+) /d' <<<"$changed" |
+    grep -vxF -e "-version = \"$before\"" -e "+version = \"$4\"")
+  # nothing left is the good answer, and a search that failed is not one
+  [ "$?" -eq 1 ] && [ -z "$changed" ]
 }
 
 advance_main() {
@@ -147,7 +158,7 @@ print(" ".join(sorted({package["version"] for package in json.load(sys.stdin)["p
   git commit -q -m "$version: $details$message_body" -- VERSION Cargo.toml Cargo.lock || exit 1
   # Somebody may commit at any moment, so from here on the commit has its own name.
   released=$(git rev-parse HEAD) || exit 1
-  only_the_version "$verified" "$released" "$version" || {
+  only_the_version "$verified" "$released" "$version" "$expected" || {
     echo "error: el commit de versión trae otros cambios; no se etiquetó. para deshacerlo: git reset --soft $verified"
     exit 1
   }

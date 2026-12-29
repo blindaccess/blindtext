@@ -6,13 +6,14 @@
 use std::error::Error;
 use std::time::Instant;
 
-use domain::{ClassAnnouncement, Role, TextFixed};
+use domain::{ClassAnnouncement, Role, TextFixed, say_if_cut};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::navigation_target::desktop_window;
 use infrastructure_atspi::service::{RelatedNameState, ServiceMirror};
 
 use super::super::{ReaderLoop, overview::name_application};
+use messages::screen_reader::name_cut;
 
 use super::unsaid::Scope;
 
@@ -176,18 +177,30 @@ impl ReaderLoop {
                     if name.as_str().trim().is_empty() {
                         return Ok(choice.start_again());
                     }
-                    let title = selection_title(name.as_str(), *chromium);
-                    let class_kind = self.class_of_choice();
-                    // it is not said if the user leaves this focus before there is room
-                    let application = Scope::of_application(self.bus.as_str());
-                    let scope = self.focus_current().map_or(application, Scope::Choice);
-                    self.speak_in(scope, title, class_kind)?;
+                    let chromium = *chromium;
+                    self.say_choice(name, chromium)?;
                     return Ok(None);
                 }
                 _ => return Ok(None),
             }
         }
         Ok(Some(choice))
+    }
+
+    // Say the name of a choice. It is not said if the user leaves this focus before there is room.
+    fn say_choice(
+        &mut self,
+        mut name: TextFixed<NAME_BYTES>,
+        chromium: bool,
+    ) -> Result<(), Box<dyn Error>> {
+        let is_whole = !name.trimmed();
+        say_if_cut(&mut name, name_cut(self.voice.language()));
+        let title = selection_title(name.as_str(), chromium && is_whole);
+        let class_kind = self.class_of_choice();
+        let application = Scope::of_application(self.bus.as_str());
+        let scope = self.focus_current().map_or(application, Scope::Choice);
+        self.speak_in(scope, title, class_kind)?;
+        Ok(())
     }
 
     // A suggestion goes after the letter that brought it; any other choice cuts what sounds.

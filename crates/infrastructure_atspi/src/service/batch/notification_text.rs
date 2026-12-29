@@ -357,10 +357,12 @@ impl ServiceMirror {
             }
             Step::Name => {
                 let start = text.len();
+                let mut is_unread = false;
                 let reply = self.advance_individual(&mut pending.request, |message| {
-                    append_name(message, text);
+                    is_unread = !append_name(message, text);
                     true
                 });
+                pending.is_cut |= is_unread;
                 pending.parts[pending.next].name = start..text.len();
                 reply
             }
@@ -370,7 +372,7 @@ impl ServiceMirror {
                 let mut is_cut = false;
                 let result = self.advance_individual(&mut pending.request, |message| {
                     let copied = copy_children(message, sender, &mut paths);
-                    is_cut = copied == Some(true);
+                    is_cut = copied != Some(false);
                     copied.is_some()
                 })?;
                 pending.is_cut |= is_cut;

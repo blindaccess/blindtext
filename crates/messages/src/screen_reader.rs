@@ -173,6 +173,8 @@ pub enum ReviewNotice {
     WithoutText,
     InProgress,
     PartialView,
+    /// The place of a jump has no lines, and the review is still in the one of before.
+    PlaceWithoutText,
 }
 
 impl ReviewNotice {
@@ -191,6 +193,10 @@ impl ReviewNotice {
             ),
             Self::InProgress => ("Buscando texto visible.", "Looking for visible text."),
             Self::PartialView => ("Vista parcial.", "Partial view."),
+            Self::PlaceWithoutText => (
+                "No encontré el texto de ese lugar. La revisión sigue en el anterior.",
+                "The text of that place was not found. The review is still in the one before.",
+            ),
         };
         language.text(spanish, english)
     }
@@ -457,6 +463,18 @@ pub const fn table_row_cut(language: SessionLanguage) -> &'static str {
 #[must_use]
 pub const fn text_cut(language: SessionLanguage) -> &'static str {
     language.text("Hay más texto.", "There is more text.")
+}
+
+/// Follows a text that has more than what was read.
+#[must_use]
+pub const fn sentence_cut(language: SessionLanguage) -> &'static str {
+    language.text(". Hay más texto.", ". There is more text.")
+}
+
+/// Follows a name that has more than what was read.
+#[must_use]
+pub const fn name_cut(language: SessionLanguage) -> &'static str {
+    language.text(", hay más texto", ", there is more text")
 }
 
 /// Headers the user pins over a table that does not mark them.

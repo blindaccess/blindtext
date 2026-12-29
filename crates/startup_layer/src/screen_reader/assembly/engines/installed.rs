@@ -67,6 +67,8 @@ pub(super) fn models_installed(
             // the card may be another one since the voices were listed
             let speaker = match speaker {
                 Some(speaker) => Some(number_of(&voice, &speaker.name)?),
+                // now it has several, and nobody has chosen one of them
+                None if voice.speakers().len() > 1 => return None,
                 None => None,
             };
             PartsModel::Whole { model, speaker }

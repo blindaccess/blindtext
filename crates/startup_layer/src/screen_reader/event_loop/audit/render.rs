@@ -21,8 +21,8 @@ const CAPACITY_CONTEXT: usize = CAPACITY_TEXT / 2;
 
 /// The end of the reviewed unit that is still to be said.
 pub(in super::super) struct RestOfUnit {
-    unit: ReviewUnit,
-    bytes: usize,
+    /// The lines of a page may be other ones by the time that the voice has room.
+    text: Box<str>,
     cause: u32,
     /// The mark of the voice when it had no room.
     refused: Option<MarkAudio>,
@@ -97,8 +97,7 @@ impl ReaderLoop {
         self.arm_capital_tone(letter);
         self.say_after_cut(response.cause())?;
         self.say_rest_after_answer(RestOfUnit {
-            unit: action.unit,
-            bytes: left_out,
+            text: left_out,
             cause: response.cause(),
             refused: None,
         })?;
@@ -123,11 +122,11 @@ impl ReaderLoop {
         Ok(())
     }
 
-    // Add the unit under the cursor, and give its only letter and the bytes that did not fit.
+    // Add the unit under the cursor, and give its only letter and the text that did not fit.
     fn write_reviewed_unit(
         &mut self,
         unit: ReviewUnit,
-    ) -> Result<(Option<char>, usize), Box<dyn Error>> {
+    ) -> Result<(Option<char>, Box<str>), Box<dyn Error>> {
         let language = self.voice.language();
         let audit = self.commands.audit.as_ref();
         let text = audit.and_then(|audit| audit.cursor.read(&audit.rows, unit));
@@ -137,17 +136,18 @@ impl ReaderLoop {
             // the cursor waits after the last letter, and the line is not blank
             self.phrase
                 .write_str(messages::screen_reader::review_line_end(language))?;
-            return Ok((None, 0));
+            return Ok((None, Box::default()));
         }
         let before = self.phrase;
         let capitals = self.spoken_text.capitals;
         action::write_unit(&mut self.phrase, text, (unit, capitals), language);
         // The numbers of a long line may grow until it does not fit.
-        let mut left_out = 0;
+        let mut left_out = Box::default();
         if self.phrase.trimmed() {
             self.phrase = before;
             let line = text.trim();
-            left_out = line.len() - write_part(&mut self.phrase, line, (language, false))?.len();
+            let said = write_part(&mut self.phrase, line, (language, false))?.len();
+            left_out = line[said..].into();
         }
         Ok((action::single_character(text, unit), left_out))
     }
@@ -168,20 +168,11 @@ impl ReaderLoop {
     // for is offered again later.
     fn say_rest_of_unit(&mut self, mut rest: RestOfUnit) -> Result<(), Box<dyn Error>> {
         let style = (self.voice.language(), false);
-        while rest.bytes > 0 {
-            let Some(audit) = self.commands.audit.as_mut() else {
-                return Ok(());
-            };
-            let text = audit.cursor.read(&audit.rows, rest.unit);
-            let text = text.unwrap_or_default().trim();
-            let Some(end) = text.get(text.len().saturating_sub(rest.bytes)..) else {
-                return Ok(());
-            };
-            let length = end.len();
+        while !rest.text.is_empty() {
             self.phrase.clear();
-            let part = write_part(&mut self.phrase, end, style)?.len();
+            let part = write_part(&mut self.phrase, &rest.text, style)?.len();
             match self.enqueue_reading_line(rest.cause)? {
-                TurnOfReading::Taken(_) if part > 0 => rest.bytes = length - part,
+                TurnOfReading::Taken(_) if part > 0 => rest.text = rest.text[part..].into(),
                 TurnOfReading::Refused(mark) => {
                     rest.refused = Some(mark);
                     if let Some(audit) = self.commands.audit.as_mut() {

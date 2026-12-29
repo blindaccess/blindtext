@@ -1,5 +1,6 @@
 //! Splits small graphs written here, with the shape of a Piper voice.
 
+use super::new_pieces::speaker_tensor;
 use super::numbers::{
     GRAPH_INPUT, GRAPH_NODE, GRAPH_OUTPUT, GRAPH_TENSOR, MODEL_GRAPH, MODEL_IR, NODE_INPUT,
     NODE_NAME, NODE_OPERATION, NODE_OUTPUT, TENSOR_DIMENSION, TENSOR_EXTERNAL, TENSOR_NAME,
@@ -161,6 +162,20 @@ fn a_speaker_that_the_model_cannot_choose_is_refused() {
     let decoder_of = |speaker| split_voice(&whole, Some(speaker)).map(|parts| parts.decoder);
     assert_eq!(decoder_of(1).ok(), decoder_of(1).ok());
     assert_ne!(decoder_of(0).ok(), decoder_of(1).ok());
+}
+
+// A model may bring a speaker of its own for whoever chooses none, and only the chosen one stays.
+#[test]
+fn a_chosen_speaker_takes_the_place_of_the_usual_one() {
+    let mut whole = voice(&NODES, 192, 8);
+    let without = split_voice(&whole, Some(1)).unwrap();
+    // a message that comes twice is read as only one
+    put_bytes(&mut whole, MODEL_GRAPH, &speaker_tensor(0));
+    let with = split_voice(&whole, Some(1)).unwrap();
+    assert_eq!(
+        (with.encoder, with.decoder),
+        (without.encoder, without.decoder)
+    );
 }
 
 // A file cut at any byte is refused without a panic.

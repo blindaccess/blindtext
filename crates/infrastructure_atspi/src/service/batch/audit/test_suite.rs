@@ -58,6 +58,7 @@ fn a_line_of_one_letter_is_not_skipped() {
         range_extent: line(0, 5),
         spoken_text: domain::TextFixed::new_item(),
         strip_off: None,
+        is_wide: false,
     });
     assert_eq!(request.next_offset(5), Some(5));
     assert!(!request.skips_line_break(view, 5, Some(line(5, 6))));
@@ -84,6 +85,7 @@ fn a_line_is_kept_when_its_object_has_no_box() {
         range_extent: domain::RangeText::new_item(0, 5, 5).unwrap(),
         spoken_text,
         strip_off: None,
+        is_wide: false,
     };
     let view = super::protocol::box_validated(0, 0, 1, 1).unwrap();
     request.prepare_strip(view, piece);

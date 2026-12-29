@@ -83,6 +83,17 @@ pub(super) fn start_of(word: &str) -> &str {
     &word[..end]
 }
 
+// Keep the end of the phrase in whole words, or the start of its last one if none of them fits.
+pub(super) fn keep_end_or_start(phrase: &mut TerminalPhrase, space: usize) -> fmt::Result {
+    let whole = *phrase;
+    keep_end(phrase, space)?;
+    if phrase.is_empty() {
+        let last = whole.as_str().rsplit(' ').next().unwrap_or_default();
+        phrase.write_str(start_of(last))?;
+    }
+    Ok(())
+}
+
 pub(super) fn keep_end(phrase: &mut TerminalPhrase, space: usize) -> fmt::Result {
     let mut pending_queue = phrase.as_str();
     while pending_queue.len() > space {

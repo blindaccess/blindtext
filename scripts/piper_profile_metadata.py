@@ -7,7 +7,7 @@ import json
 import os
 import platform
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import BinaryIO
 
@@ -39,11 +39,23 @@ def open_regular(path: Path) -> BinaryIO:
 
 # Identify model and runtime revisions by content, independently of path names.
 def file_identity(paths):
-    digests = []
-    for path in paths:
-        with open_regular(path) as stream:
-            digests.append(hashlib.file_digest(stream, "sha256").hexdigest())
-    return hashlib.sha256("\n".join(digests).encode()).hexdigest()
+    return hashlib.sha256("\n".join(map(file_digest, paths)).encode()).hexdigest()
+
+
+def file_digest(path: Path) -> str:
+    with open_regular(path) as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+# Note the sum of each file for the uninstaller, with the path where it is going to be. What was
+# noted before stays, because a file that this version no longer has may still be there.
+def record_files(record: Path, contents: Mapping[Path, Path]) -> None:
+    record.parent.mkdir(parents=True, exist_ok=True)
+    lines = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
+    lines += [f"{file_digest(source)}  {path}" for path, source in contents.items()]
+    copy = record.with_name(f"{record.name}.new")
+    copy.write_text("".join(f"{line}\n" for line in dict.fromkeys(lines)), encoding="utf-8")
+    copy.replace(record)
 
 
 # Record processor capabilities while ignoring serial, hostname and user data.

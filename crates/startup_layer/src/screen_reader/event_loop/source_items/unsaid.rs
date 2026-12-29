@@ -36,6 +36,8 @@ pub(in super::super) enum Scope {
     Application(u64),
     /// The object that has the focus.
     Object(ObjectId),
+    /// What was typed in the object that has the focus, while it is not a password.
+    Echo(ObjectId),
     /// What was chosen last while this object has the focus, such as a page tab.
     Choice(ObjectId),
     /// A window without a focus, until something takes it.
@@ -56,6 +58,8 @@ struct Here {
     place: WebPlace,
     application: Scope,
     focus: Option<ObjectId>,
+    /// The focus, if what is typed in it can be said.
+    public_focus: Option<ObjectId>,
 }
 
 impl Scope {
@@ -136,7 +140,12 @@ impl UnsaidAnnouncements {
             if !is_urgent {
                 return false;
             }
-            self.waiting.pop_back();
+            // what the reader says only once is not left out for it
+            let is_repeated = |unsaid: &Unsaid| !unsaid.scope.outlives_a_key();
+            let Some(last) = self.waiting.iter().rposition(is_repeated) else {
+                return false;
+            };
+            self.waiting.remove(last);
         }
         let mut text = NoticeText::new_item();
         let _ = text.write_str(phrase);
@@ -170,6 +179,7 @@ impl UnsaidAnnouncements {
                 _,
             ) => true,
             (Scope::Object(object) | Scope::Choice(object), _) => here.focus == Some(object),
+            (Scope::Echo(object), _) => here.public_focus == Some(object),
             (Scope::Page(_), WebPlace::Unknown) => {
                 now.saturating_duration_since(since) < LONGEST_HOLD
             }
@@ -314,6 +324,7 @@ impl ReaderLoop {
             place,
             application: Scope::of_application(self.bus.as_str()),
             focus: self.focus_current(),
+            public_focus: self.focus_current().filter(|_| self.is_focus_public()),
         };
         // an empty queue reserves nothing, and this is done in every turn while something waits
         let mut unsaid = UnsaidAnnouncements {
@@ -432,6 +443,7 @@ mod test_suite {
             place: WebPlace::Outside,
             application: Scope::of_application(":1.7"),
             focus,
+            public_focus: focus,
         };
         let title = |unsaid: &mut UnsaidAnnouncements, text| {
             unsaid.leave_choices();
@@ -489,6 +501,7 @@ mod test_suite {
                 place,
                 application,
                 focus,
+                public_focus: focus,
             };
             unsaid.stay_in(here, Instant::now());
             let taken = std::iter::from_fn(|| unsaid.take_next(None, place));
@@ -513,6 +526,7 @@ mod test_suite {
                 place: WebPlace::Unknown,
                 application: own,
                 focus: None,
+                public_focus: None,
             };
             unsaid.stay_in(here, Instant::now() + after);
             assert_eq!(unsaid.waiting.len(), held);
@@ -536,6 +550,7 @@ mod test_suite {
             place: WebPlace::Outside,
             application: Scope::of_application(":1.7"),
             focus: Some(object(id)),
+            public_focus: Some(object(id)),
         };
         unsaid.stay_in(here(1), Instant::now());
         assert_eq!(unsaid.waiting.len(), 3);
@@ -543,6 +558,45 @@ mod test_suite {
         unsaid.leave_windows(|window| window != object(2));
         unsaid.leave(Scope::Switcher);
         assert!(!unsaid.is_waiting());
+    }
+
+    // A letter that waits is not said once its field may be a password, although it keeps the focus.
+    #[test]
+    fn an_echo_waits_only_while_its_field_is_public() {
+        let field = ObjectId::new_item(1).unwrap();
+        let polite = ClassAnnouncement::AnnouncementPolite;
+        for (public_focus, expected) in [(Some(field), 2), (None, 1)] {
+            let mut unsaid = UnsaidAnnouncements::default();
+            for scope in [Scope::Echo(field), Scope::Object(field)] {
+                assert!(unsaid.keep("a", polite, (None, scope)));
+            }
+            let here = Here {
+                place: WebPlace::Outside,
+                application: Scope::of_application(":1.7"),
+                focus: Some(field),
+                public_focus,
+            };
+            unsaid.stay_in(here, Instant::now());
+            assert_eq!(unsaid.waiting.len(), expected);
+        }
+    }
+
+    // An urgent notice takes the place of another one, and not of the only one about the keyboard.
+    #[test]
+    fn an_urgent_notice_does_not_take_the_place_of_the_keyboard() {
+        let mut unsaid = UnsaidAnnouncements::default();
+        let (polite, urgent) = (
+            ClassAnnouncement::AnnouncementPolite,
+            ClassAnnouncement::AnnouncementAssertive,
+        );
+        for _ in 1..CAPACITY {
+            assert!(unsaid.keep("Aviso.", polite, (None, Scope::Anywhere)));
+        }
+        assert!(unsaid.keep("Sin atajos.", polite, (None, Scope::Keyboard)));
+        assert!(unsaid.keep("Fuego.", urgent, (None, Scope::Anywhere)));
+        assert_eq!(unsaid.waiting.len(), CAPACITY);
+        assert_eq!(unsaid.waiting[0].phrase.as_str(), "Fuego.");
+        assert!(unsaid.waits_in(Scope::Keyboard));
     }
 
     #[test]

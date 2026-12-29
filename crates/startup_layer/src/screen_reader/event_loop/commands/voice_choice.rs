@@ -33,6 +33,8 @@ pub(in super::super) struct VoiceChoice {
     /// The voice that was chosen and did not load, so eSpeak speaks. The next key tries it again,
     /// unless this start was already that attempt.
     missing: Option<ReaderVoice>,
+    /// The preference still has a voice that is not the one that speaks.
+    is_other_kept: bool,
     work: Option<Work>,
 }
 
@@ -52,6 +54,7 @@ impl VoiceChoice {
     fn lose_chosen(&mut self, is_attempt: bool) {
         let chosen = std::mem::replace(&mut self.speaking, ReaderVoice::Espeak);
         self.missing = (!is_attempt).then_some(chosen);
+        self.is_other_kept = true;
         self.told = if is_attempt {
             chosen
         } else {
@@ -172,7 +175,8 @@ impl ReaderLoop {
             }
             Some(NextVoice::Whole(voice)) => {
                 self.commands.voice.told = voice;
-                if same_voice(&voice, &self.commands.voice.speaking, voices) {
+                let is_kept = !std::mem::take(&mut self.commands.voice.is_other_kept);
+                if is_kept && same_voice(&voice, &self.commands.voice.speaking, voices) {
                     let heard = as_heard(voice, voices);
                     return self.answer_voice(&messages::voices::chosen(&heard, language));
                 }
@@ -216,6 +220,8 @@ mod test_suite {
             choice.lose_chosen(is_attempt);
             assert_eq!(choice.speaking, ReaderVoice::Espeak);
             assert_eq!((choice.told, choice.missing), (told, missing));
+            // eSpeak speaks, but the preference has the other one, so choosing her is not nothing
+            assert!(choice.is_other_kept);
         }
     }
 

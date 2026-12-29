@@ -57,6 +57,8 @@ are_ours() {
 $destination_unit" ] || return 1
   for file_item in "$destination_binary" "$destination_unit"; do
     if [ -e "$file_item" ] || [ -L "$file_item" ]; then
+      # a link is of somebody else, and a pipe would hold whoever reads it
+      if [ -L "$file_item" ] || [ ! -f "$file_item" ]; then return 1; fi
       grep -F -- " $file_item" "$installed_files" | sha256sum --check --strict --status - 2>/dev/null || return 1
     fi
   done
@@ -68,8 +70,8 @@ if [ "$uninstall" -eq 1 ]; then
     echo "si instalaste el paquete, usá su desinstalar.sh" >&2
     exit 1
   fi
-  # A reader that goes on running needs its files.
-  if ! administrator disable --now blindtext.service 2>/dev/null; then
+  # A reader that goes on running needs its files. Without its unit it was already stopped.
+  if [ -e "$destination_unit" ] && ! administrator disable --now blindtext.service 2>/dev/null; then
     echo "error: no se pudo apagar el servicio; no se borró nada" >&2
     exit 1
   fi
@@ -78,11 +80,11 @@ if [ "$uninstall" -eq 1 ]; then
     echo "error: el servicio quedó apagado, pero no se pudieron borrar sus archivos" >&2
     exit 1
   fi
-  rm -f -- "$installed_files"
-  administrator daemon-reload 2>/dev/null || {
-    echo "error: los archivos se borraron, pero el gestor de la sesión no se recargó" >&2
+  # the record stays until the end, so that the same order can be given again
+  if ! administrator daemon-reload 2>/dev/null || ! rm -f -- "$installed_files"; then
+    echo "error: los archivos se borraron, pero falta un paso; volvé a correrlo" >&2
     exit 1
-  }
+  fi
   echo "listo: el servicio quedó desinstalado; los archivos de la cuenta se borraron"
   exit 0
 fi

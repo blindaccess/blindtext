@@ -302,7 +302,7 @@ impl ReaderLoop {
     fn say_action_list(&mut self, cause: u32) -> Result<(), Box<dyn Error>> {
         let list = &self.commands.actions.list;
         // an object whose names did not come has actions
-        if list.entries().is_empty() && !list.is_whole() {
+        if list.entries().is_empty() && !list.tells_all() {
             return self.refuse_action_list();
         }
         let mut names = TextFixed::<1024>::new_item();
@@ -316,7 +316,7 @@ impl ReaderLoop {
         let _ = write_actions(
             &mut self.phrase,
             Some(names.as_str()),
-            !list.is_whole()
+            !list.tells_all()
                 || names.trimmed()
                 || list.entries().iter().any(AvailableAction::is_cut),
             self.voice.language(),

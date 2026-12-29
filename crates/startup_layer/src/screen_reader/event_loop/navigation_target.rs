@@ -11,7 +11,7 @@ use std::error::Error;
 use std::time::Instant;
 
 use domain::{ObjectId, State, is_role_window, object_current, repeats_focus};
-use infrastructure_atspi::navigation_target::ancestors_in;
+use infrastructure_atspi::navigation_target::{Privacy, ancestors_in, privacy_of};
 use infrastructure_speech::ErrorEngineSpeech;
 
 use super::super::overload::is_overload;
@@ -94,6 +94,13 @@ impl super::ReaderLoop {
             && (accessible_object.states.includes(State::Focused) || descendant_active)
             && !window_disabled)
             .then_some(id)
+    }
+
+    /// Tells whether the focus and what it is in are known to be public now.
+    pub(super) fn is_focus_public(&self) -> bool {
+        let mirror = self.live.service_ref().mirror();
+        self.focus_current()
+            .is_some_and(|focus| privacy_of(mirror, focus) == Privacy::Public)
     }
 
     /// says whether the current focus repeats the last announcement: same object, same window, and

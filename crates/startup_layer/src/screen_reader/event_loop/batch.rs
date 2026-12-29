@@ -221,8 +221,8 @@ impl ReaderLoop {
         if !pending.only_error && !pending.declared_value.annotated {
             self.write_deferred_window(pending.window.as_ref());
         }
-        let service = self.live.service_ref();
-        self.announcement.relations.leave_private(service);
+        let (service, language) = (self.live.service_ref(), self.voice.language());
+        self.announcement.relations.leave_private(service, language);
         let bus = self.bus.as_str();
         let mut accessible_object = object_of_mirror(service, bus, self.file_path.as_str())?;
         if pending.only_error {

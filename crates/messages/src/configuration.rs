@@ -401,6 +401,10 @@ impl ConfigIssues {
             ErrorKind::ReadOnlyFilesystem => {
                 ("el disco es de solo lectura", "read-only filesystem")
             }
+            ErrorKind::FileTooLarge => (
+                "tiene más de 1 MiB y hay que acortarlo",
+                "it has more than 1 MiB and has to be shortened",
+            ),
             ErrorKind::StorageFull => ("el disco está lleno", "disk is full"),
             ErrorKind::WouldBlock => (
                 "otro programa las está guardando",

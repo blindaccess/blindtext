@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use domain::{RangeText, TextFixed, whole_words};
 
-use super::super::selection_text::walk::{counts_in_utf16, width};
+use super::super::selection_text::walk::width;
 use super::protocol::Container;
 use super::{FragmentReview, MAXIMUM_DOCUMENT_FRAGMENTS, RequestReview, StateText, Step, TIMEOUT};
 use crate::input_event::ReferenceObject;
@@ -20,9 +20,12 @@ const PART_BYTES: usize = 400;
 
 impl RequestReview {
     // Keep what came of the rest of a line, and go on after it.
-    pub(super) fn save_part(&mut self, view: Container, rest: RangeText, text: &str) {
-        let asked = rest.sequence_length().min(PART_BYTES);
-        let is_wide = counts_in_utf16(text, asked);
+    pub(super) fn save_part(
+        &mut self,
+        view: Container,
+        rest: RangeText,
+        (text, is_wide): (&str, bool),
+    ) {
         let places = |text: &str| text.chars().map(|it| width(it, is_wide)).sum::<usize>();
         let text = &text[..text.floor_char_boundary(PART_BYTES)];
         let is_whole = places(text) >= rest.sequence_length();
@@ -43,6 +46,7 @@ impl RequestReview {
                 range_extent,
                 spoken_text,
                 strip_off: None,
+                is_wide,
             });
         }
         if range_extent.is_empty_value() || self.fragments.len() >= MAXIMUM_DOCUMENT_FRAGMENTS {
@@ -77,7 +81,8 @@ impl ServiceMirror {
         match self.advance_text(&mut request.text_line, &mut text)? {
             StateText::InProgress => {}
             StateText::Completed => {
-                request.save_part(view, rest, text.as_str());
+                let is_wide = request.text_line.is_wide();
+                request.save_part(view, rest, (text.as_str(), is_wide));
                 // a long line has as long as it needs while its parts go on coming
                 request.upper_bound = Instant::now() + TIMEOUT;
             }
@@ -127,7 +132,7 @@ mod test_suite {
                 .take(BYTES_FRAGMENT)
                 .collect();
             text.write_str(&asked).unwrap();
-            request.save_part(VIEW, rest, text.as_str());
+            request.save_part(VIEW, rest, (text.as_str(), false));
             match request.step {
                 Step::Part(_, next) => rest = next,
                 _ => break,
@@ -160,7 +165,7 @@ mod test_suite {
             let mut request = request(1_000);
             // the application gives as many places as were asked
             let part = format!("🦀{}", "a".repeat(PART_BYTES - emoji));
-            request.save_part(VIEW, range(0, 1_000), &part);
+            request.save_part(VIEW, range(0, 1_000), (&part, is_wide));
             // four bytes of the emoji and 396 letters fit
             let end = 396 + emoji;
             assert!(
@@ -180,12 +185,16 @@ mod test_suite {
             text
         };
         // it does not fit, so it is read by parts
-        request.save_line(VIEW, Some(range(0, 1_200)), &text(BYTES_FRAGMENT + 1));
+        request.save_line(
+            VIEW,
+            Some(range(0, 1_200)),
+            (&text(BYTES_FRAGMENT + 1), false),
+        );
         while let Step::Part(_, rest) = request.step {
             request.save_part(
                 VIEW,
                 rest,
-                &"a".repeat(rest.sequence_length().min(PART_BYTES)),
+                (&"a".repeat(rest.sequence_length().min(PART_BYTES)), false),
             );
         }
         assert!(request.step == Step::Line(VIEW, 1_200));
@@ -199,9 +208,9 @@ mod test_suite {
     #[test]
     fn a_line_without_spaces_is_cut_anywhere_and_never_repeats() {
         let mut request = request(3_000);
-        request.save_part(VIEW, range(0, 3_000), &"a".repeat(BYTES_FRAGMENT));
+        request.save_part(VIEW, range(0, 3_000), (&"a".repeat(BYTES_FRAGMENT), false));
         assert!(request.step == Step::Part(VIEW, range(PART_BYTES, 3_000)));
-        request.save_part(VIEW, range(PART_BYTES, 3_000), "");
+        request.save_part(VIEW, range(PART_BYTES, 3_000), ("", false));
         assert_eq!(request.current_status, StateReview::Partial);
     }
 }

@@ -196,10 +196,37 @@ class OutputTests(ScriptTests):
         for script in ("atspi-event-tests.sh", "atspi-tree-tests.sh"):
             places = ("--binario", self.binary, "--salida", self.folder / "report")
             address = {"AT_SPI_BUS_ADDRESS": "unix:path=/desktop"}
+            (self.home / "address").unlink(missing_ok=True)
             with self.subTest(script=script):
                 self.run_script(script, *places, status=1, **address)
                 said = (self.home / "address").read_text().split()
                 self.assertEqual(set(said), {"none"})
+
+    # The tree is asked as many times as it was said, and no more.
+    def test_the_attempts_have_an_end(self) -> None:
+        self.copy("atspi-tree-tests.sh", "lib/session-isolated.sh")
+        self.program("dbus-run-session", 'echo x >>"$HOME/started"; exit 1')
+        self.program("timeout", 'shift; exec "$@"')
+        places = ("--binario", self.binary, "--salida", self.folder / "report")
+        for wrong in ("x", "", "-1", "100"):
+            self.run_script("atspi-tree-tests.sh", *places, "--intentos", wrong, status=2)
+        self.assertFalse((self.home / "started").exists())
+        self.run_script("atspi-tree-tests.sh", *places, "--intentos", "2", status=1)
+        self.assertEqual((self.home / "started").read_text().split(), ["x", "x"])
+
+    # Notes that lead to a report that does not exist yet would be erased by it.
+    def test_a_link_to_a_report_that_is_coming_is_refused(self) -> None:
+        self.copy("atspi-event-tests.sh", "atspi-tree-tests.sh", "lib/session-isolated.sh")
+        self.program("dbus-run-session", ': >"$HOME/started"')
+        temporary = self.folder / "temporary"
+        temporary.mkdir()
+        (self.folder / "report.notas").symlink_to(self.folder / "report")
+        for script in ("atspi-event-tests.sh", "atspi-tree-tests.sh"):
+            places = ("--binario", self.binary, "--salida", self.folder / "report")
+            output = self.run_script(script, *places, status=2, TMPDIR=str(temporary))
+            self.assertIn("no puede apuntar", output)
+            self.assertEqual(list(temporary.iterdir()), [])
+            self.assertFalse((self.home / "started").exists())
 
     # The figures of an earlier launch are not the ones of a launch that failed.
     def test_a_summary_only_has_this_launch(self) -> None:
