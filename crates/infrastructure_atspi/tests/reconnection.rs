@@ -1,7 +1,7 @@
 //! f04.024: the accessibility bus dies and the service reconnects by itself, with the new address.
 //!
 //! requires `dbus-daemon`. there is no at-spi registry on the private bus: the `RegisterEvent`s
-//! fail, and the reconnection counts them as `reregistros_fallidos` without undoing anything. the
+//! fail, and the reconnection counts them as `registrations_failed` without undoing anything. the
 //! discovery of real applications was seen on real GNOME (`docs/plan/estado.md`).
 
 #![forbid(unsafe_code)]
@@ -85,7 +85,7 @@ mod linux {
             "ChildrenChanged",
             "add",
         )
-        .con(
+        .with(
             0,
             ValueEvent::Reference(APP, "/org/a11y/atspi/accessible/root"),
         );
@@ -96,7 +96,7 @@ mod linux {
     /// serves until there is a notice or the deadline expires; gathers the events that arrive.
     fn until_notice(live: &mut Service, events: &mut usize) -> Option<NoticeBus> {
         let upper_bound = Instant::now() + Duration::from_secs(10);
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         while Instant::now() < upper_bound {
             *events += live.populate(&mut verification_batch);
             if let Some(notice) = live.manage(Instant::now()) {
@@ -118,7 +118,7 @@ mod linux {
 
     fn until_event(live: &mut Service) -> bool {
         let upper_bound = Instant::now() + Duration::from_secs(5);
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         while Instant::now() < upper_bound {
             if live.populate(&mut verification_batch) > 0 {
                 return true;
@@ -161,7 +161,7 @@ mod linux {
     // The address of the session is of one that has ended, and the accessibility bus works.
     #[test]
     fn a_dead_session_does_not_hold_the_accessibility_bus() {
-        let mut first_bus = BusPrivate::new_item();
+        let mut first_bus = BusPrivate::new();
         let address: Direction = Arc::new(Mutex::new(first_bus.direction_value.clone()));
         let gone = Some("unix:path=/nonexistent/blindtext-session");
         let mut live = open_with_session(&address, gone);
@@ -171,7 +171,7 @@ mod linux {
         first_bus.terminate_process();
         let mut events = 0;
         assert_eq!(until_notice(&mut live, &mut events), Some(NoticeBus::Lost));
-        let second_bus = BusPrivate::new_item();
+        let second_bus = BusPrivate::new();
         *address.lock().unwrap() = second_bus.direction_value.clone();
         assert_eq!(
             until_notice(&mut live, &mut events),
@@ -183,7 +183,7 @@ mod linux {
 
     #[test]
     fn service_reconnects_to_new_address_and_clears_mirror() {
-        let mut first_element = BusPrivate::new_item();
+        let mut first_element = BusPrivate::new();
         let direction_value: Direction =
             Arc::new(Mutex::new(first_element.direction_value.clone()));
         let mut live = open_resource(&direction_value);
@@ -217,7 +217,7 @@ mod linux {
         }
 
         // the bus returns with another address
-        let second_item = BusPrivate::new_item();
+        let second_item = BusPrivate::new();
         assert_ne!(second_item.direction_value, first_element.direction_value);
         *direction_value.lock().unwrap() = second_item.direction_value.clone();
         assert_eq!(

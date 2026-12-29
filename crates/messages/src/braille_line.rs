@@ -1,16 +1,16 @@
 //! Braille line of the focus: name, role and states with brief indicators. It receives the same
-//! data as speech (`ordenar_presentacion`) and writes into the caller's buffer, without reserving
+//! data as speech (`sort_presentation`) and writes into the caller's buffer, without reserving
 //! memory.
 
 use crate::{text_data, text_data_for_role, text_role_braille};
 use core::fmt::{self, Write};
 use domain::{BrailleRoleStyle, PresentationData, Role, State};
 
-/// Writes the braille line of the focus into `destino`.
+/// Writes the braille line of the focus into `destination`.
 ///
 /// # Errors
 ///
-/// Returns the error of the `destino` buffer if it cannot receive the text.
+/// Returns the error of the `destination` buffer if it cannot receive the text.
 ///
 /// Ancestors are not written, same as in speech. Checked checkbox `<x>`, unchecked `< >`, partial
 /// `<->`; radio button `(x)` or `( )` at the end of the line; pressed toggle button `=`; expanded

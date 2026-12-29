@@ -49,7 +49,7 @@ pub enum PresentationData<'a> {
     Description(&'a str),
 }
 
-/// roles that carry a mark: a checkbox without the `marcado` state is said «no marcada».
+/// roles that carry a mark: a checkbox without the `tagged` state is said «no marcada».
 const fn role_allows_marked(role: Role) -> bool {
     matches!(
         role,
@@ -82,14 +82,14 @@ const fn role_can_be_disabled(role: Role) -> bool {
             | Role::ElementOfMenuDetachable
             | Role::Link
             | Role::Switch
-            | Role::SelectorDeColor
+            | Role::ColorSelector
             | Role::SelectorOfSource
     )
 }
 
 /// says whether the absence of a state is said with its own phrase: «no marcado», «no disponible»,
 /// «no seleccionado», «no presionado». It is the only rule for absences, the same on focus and on
-/// change (`cambio_estado`). A `verificable` object carries the mark even if its role does not
+/// change (`state_transition`). A `Verifiable` object carries the mark even if its role does not
 /// promise it.
 pub(crate) const fn says_per_absence(role: Role, states: StateSet, current_status: State) -> bool {
     if states.includes(current_status) {
@@ -212,26 +212,32 @@ pub fn sort_presentation<'a>(
 /// without enlarging each focus's array.
 pub const MAXIMUM_ANCESTORS: usize = 8;
 
-/// capacity of [`SegmentosPresentacion`]: the eight ancestors plus name, role, the 64 states that
-/// [`ordenar_presentacion`] enumerates, the two absent states, position and description. This way
+/// capacity of [`SegmentsPresentation`]: the eight ancestors plus name, role, the 64 states that
+/// [`sort_presentation`] enumerates, the two absent states, position and description. This way
 /// no datum admitted by the iterator is lost, and the states are not truncated.
 pub const CAPACITY_SEGMENTS: usize = MAXIMUM_ANCESTORS + 70;
 
 /// presentation data gathered into a fixed array, without reserving memory.
 ///
-/// Filled just once from [`ordenar_presentacion`]; the data borrow the mirror's strings, they do
+/// Filled just once from [`sort_presentation`]; the data borrow the mirror's strings, they do
 /// not copy them. If the iterator produces more elements than `N`, it keeps the first ones and
-/// counts the rest in `descartados`.
+/// counts the rest in `discarded_items`.
 pub struct SegmentsPresentation<'a, const N: usize> {
     project_data: [Option<PresentationData<'a>>; N],
     length: usize,
     discarded_items: usize,
 }
 
+impl<const N: usize> Default for SegmentsPresentation<'_, N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<'a, const N: usize> SegmentsPresentation<'a, N> {
     /// empty array, no reservations.
     #[must_use]
-    pub const fn new_item() -> Self {
+    pub const fn new() -> Self {
         Self {
             project_data: [None; N],
             length: 0,
@@ -239,13 +245,13 @@ impl<'a, const N: usize> SegmentsPresentation<'a, N> {
         }
     }
 
-    /// fills the segments with what `ordenar_presentacion` produces for the object.
+    /// fills the segments with what `sort_presentation` produces for the object.
     #[must_use]
     pub fn populate(
         ancestor_nodes: &'a [ObjectId],
         accessible_object: AccessibleObject<'a>,
     ) -> Self {
-        let mut segment_collection = Self::new_item();
+        let mut segment_collection = Self::new();
         for data_record in sort_presentation(ancestor_nodes, accessible_object) {
             if segment_collection.length < N {
                 segment_collection.project_data[segment_collection.length] = Some(data_record);
@@ -266,7 +272,7 @@ impl<'a, const N: usize> SegmentsPresentation<'a, N> {
             .copied()
     }
 
-    /// datos guardados.
+    /// stored data.
     #[must_use]
     pub const fn len(&self) -> usize {
         self.length
@@ -308,7 +314,7 @@ mod test_suite {
 
     #[test]
     fn sorts_data_and_omits_missing_information_without_losing_description() {
-        let id = ObjectId::new_item(1).unwrap();
+        let id = ObjectId::new(1).unwrap();
         let mut states = StateSet::default();
         states.insert_item(State::Marked);
         let accessible_object = AccessibleObject {
@@ -338,7 +344,7 @@ mod test_suite {
         let blank = AccessibleObject {
             object_name: Some(""),
             details: None,
-            states: StateSet::desde_bits(1 << 63),
+            states: StateSet::from_bits(1 << 63),
             amount_children: None,
             size_of_group: None,
             ..accessible_object
@@ -351,7 +357,7 @@ mod test_suite {
 
     #[test]
     fn position_uses_group_size_not_own_children() {
-        let id = ObjectId::new_item(1).unwrap();
+        let id = ObjectId::new(1).unwrap();
         let accessible_object = AccessibleObject {
             id,
             role: Role::ElementOfList,
@@ -381,7 +387,7 @@ mod test_suite {
 
     #[test]
     fn omits_position_when_group_is_missing_or_index_is_out_of_range() {
-        let id = ObjectId::new_item(1).unwrap();
+        let id = ObjectId::new(1).unwrap();
         let base = AccessibleObject {
             id,
             role: Role::ElementOfList,
@@ -411,7 +417,7 @@ mod test_suite {
     #[test]
     fn unchecked_checkbox_reports_absence_but_checked_does_not() {
         let base = AccessibleObject {
-            id: ObjectId::new_item(1).unwrap(),
+            id: ObjectId::new(1).unwrap(),
             role: Role::CheckboxOfVerification,
             states: StateSet::default(),
             object_name: Some("Recordar"),
@@ -451,7 +457,7 @@ mod test_suite {
         states.insert_item(State::Expandable);
         states.insert_item(State::Sensitive);
         let button = AccessibleObject {
-            id: ObjectId::new_item(1).unwrap(),
+            id: ObjectId::new(1).unwrap(),
             role: Role::ControlButton,
             states,
             object_name: Some("Detalles"),
@@ -493,7 +499,7 @@ mod test_suite {
     #[test]
     fn disabled_button_says_unavailable_while_enabled_button_does_not() {
         let base = AccessibleObject {
-            id: ObjectId::new_item(1).unwrap(),
+            id: ObjectId::new(1).unwrap(),
             role: Role::ControlButton,
             states: StateSet::default(),
             object_name: Some("Aceptar"),
@@ -522,7 +528,7 @@ mod test_suite {
 
     #[test]
     fn segments_preserve_order_and_count_unfitted_items() {
-        let id = ObjectId::new_item(1).unwrap();
+        let id = ObjectId::new(1).unwrap();
         let mut states = StateSet::default();
         states.insert_item(State::Marked);
         states.insert_item(State::Editable);
@@ -554,12 +560,12 @@ mod test_suite {
             segment_collection.len() - 3
         );
         assert!(!small_objects.is_empty());
-        assert!(SegmentsPresentation::<CAPACITY_SEGMENTS>::new_item().is_empty());
+        assert!(SegmentsPresentation::<CAPACITY_SEGMENTS>::new().is_empty());
     }
 
     #[test]
     fn role_without_semantic_position_suppresses_announcement() {
-        let id = ObjectId::new_item(1).unwrap();
+        let id = ObjectId::new(1).unwrap();
         let accessible_object = AccessibleObject {
             id,
             role: Role::ControlButton,

@@ -16,9 +16,9 @@ static ALLOCATOR: AllocatorCounter = AllocatorCounter;
 
 #[test]
 fn admission_cutoff_and_spelling_consumption_do_not_reserve_in_caller() {
-    let preparation = PreparationEspeak::new_instance().unwrap();
+    let preparation = PreparationEspeak::new().unwrap();
     let mut voice = Espeak::make(preparation, ConfigurationEspeak::default()).unwrap();
-    let alphabet = AlphabetPhonetic::new_item(&ALPHABET_PHONETIC_OACI).unwrap();
+    let alphabet = AlphabetPhonetic::new(&ALPHABET_PHONETIC_OACI).unwrap();
     let (_, positive) = count_reservations(|| black_box(vec![0_u8; 4096]));
     assert!(positive > 0);
     for operation_mode in [SpellingMode::Ordinary, SpellingMode::Phonetic(alphabet)] {

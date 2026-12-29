@@ -2,7 +2,7 @@
 //!
 //! the session hands out one identifier per batch and stores it in the high bits of each request's
 //! context; so each result is matched with its index without a separate table. the blocking one
-//! (`llamar_lote`) uses these same pieces internally.
+//! (`call_batch`) uses these same pieces internally.
 
 use std::time::{Duration, Instant};
 
@@ -26,11 +26,11 @@ pub struct ProgressBatch {
 
 /// a batch that is sent and collected in several calls, without waiting for replies when sending.
 ///
-/// requests are sent in windows: what does not fit in flight is left for [`continuar_lote`].
-/// [`recoger_lote`] gathers what finished and does not block.
+/// requests are sent in windows: what does not fit in flight is left for [`continue_batch`].
+/// [`collect_batch`] gathers what finished and does not block.
 ///
-/// [`continuar_lote`]: SessionBus::continue_batch
-/// [`recoger_lote`]: SessionBus::collect_batch
+/// [`continue_batch`]: SessionBus::continue_batch
+/// [`collect_batch`]: SessionBus::collect_batch
 pub struct BatchInFlight {
     /// identifies the contexts of this batch.
     id: u64,
@@ -45,7 +45,7 @@ pub struct BatchInFlight {
 
 impl BatchInFlight {
     /// empty batch, for the fixed storage of the focus batch (f11.031).
-    pub(crate) const fn new_item() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             id: 0,
             delivered_items: 0,
@@ -58,7 +58,7 @@ impl BatchInFlight {
     pub(crate) fn for_a_request() -> Self {
         Self {
             identifiers: Vec::with_capacity(1),
-            ..Self::new_item()
+            ..Self::new()
         }
     }
 
@@ -110,8 +110,8 @@ impl BatchInFlight {
 
 impl SessionBus {
     /// builds a batch and immediately sends the requests that fit in flight, without waiting for
-    /// replies. those that do not fit are sent later with [`continuar_lote`](Self::continue_batch),
-    /// as [`recoger_lote`](Self::collect_batch) frees room. does not block.
+    /// replies. those that do not fit are sent later with [`continue_batch`](Self::continue_batch),
+    /// as [`collect_batch`](Self::collect_batch) frees room. does not block.
     ///
     /// # Errors
     /// the batch is too large for its context, or a send fails.
@@ -120,7 +120,7 @@ impl SessionBus {
         requests: &[RequestBatch<'_>],
         deadline: Duration,
     ) -> Result<BatchInFlight, ErrorSession> {
-        let mut batch = BatchInFlight::new_item();
+        let mut batch = BatchInFlight::new();
         self.open_batch(&mut batch, requests, deadline)?;
         Ok(batch)
     }
@@ -137,7 +137,7 @@ impl SessionBus {
         2 * (self.client.requests_in_flight() + 1) <= super::REQUESTS_SESSION
     }
 
-    /// leaves `lote` ready with a new identifier and sends the first batch. if the batch was
+    /// leaves `batch` ready with a new identifier and sends the first batch. if the batch was
     /// already used, it keeps its storage: this is what allows serving consecutive focus events
     /// without reserving memory in steady state (f11.031).
     ///
@@ -244,7 +244,7 @@ impl SessionBus {
         }
     }
 
-    /// waits up to `limite` for the loop to leave new results and consumes the notice. the pattern
+    /// waits up to `upper_bound` for the loop to leave new results and consumes the notice. the pattern
     /// is wait, collect and wait again; it collects nothing by itself.
     ///
     /// # Errors

@@ -73,7 +73,7 @@ impl Piper {
             .checked_add(1)
             .ok_or(ErrorPiperEngine::IdentifiersExhausted)?;
         self.check_turn(precedence)?;
-        // Interrupting is the cut of `decir`: what came before stops being heard immediately.
+        // Interrupting is the cut of `say`: what came before stops being heard immediately.
         if precedence == Priority::Interrupt {
             self.cut_audio();
         }

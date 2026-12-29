@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::{Duration, Instant};
 
     let _runtime = keyboard_common::validate_session_private()?;
-    let notice = Arc::new(ffi_linux::Alarm::new_item()?);
+    let notice = Arc::new(ffi_linux::Alarm::new()?);
     let fail_operation = Arc::new(AtomicBool::new(false));
     let notice_callback = Arc::clone(&notice);
     let fail_callback = Arc::clone(&fail_operation);
@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
     )?;
-    let mut wait_period = ffi_linux::WaitEpoll::new_item()?;
+    let mut wait_period = ffi_linux::WaitEpoll::new()?;
     wait_period.add_to_end(notice.as_fd(), 1, false)?;
     wait_period.add_to_end(monitor.descriptor_results_control(), 2, false)?;
     // Clear both notices before checking the channel; no initial replies remain ready.

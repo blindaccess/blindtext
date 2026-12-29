@@ -63,10 +63,40 @@ $1
   return 1
 }
 
+# Print what goes with each entry of this package, whether it is in the list or not. An older installation wrote
+# its list at the end, so one that was cut has no list or a part of it.
+# shellcheck disable=SC2086 # one line for each file
+files_of_entries() { # LIST
+  if is_listed "$lightdm_settings" "$1" || cmp -s "$directory/lightdm.conf" "$root$lightdm_settings"; then
+    printf '%s\n' $lightdm_files $reader_files
+  fi
+  if is_listed "$settings" "$1" || cmp -s "$directory/sddm.conf" "$root$settings"; then
+    printf '%s\n' $sddm_files $reader_files
+  fi
+}
+
+# Tell which entry that nobody installed here still calls the programs, if there is one.
+strange_entry() { # LIST
+  for file in $entries; do
+    is_listed "$file" "$1" && continue
+    if grep -qsF -e "$runtime" -e "${theme##*/}" "$root$file"; then
+      echo "$file"
+      return
+    fi
+  done
+}
+
 # Remove the files that were installed here, and their list after them. Everything is known before anything is
 # removed, and what calls the programs goes away before them.
 disable_reader() {
   installed=$(installed_files)
+  installed="$installed
+$(files_of_entries "$installed")"
+  strange=$(strange_entry "$installed")
+  if [ -n "$strange" ]; then
+    echo "This entry is not the one that was installed and still uses the reader, so nothing is removed: $strange" >&2
+    return 1
+  fi
   removed=
   for file in $files; do
     ! is_listed "$file" "$installed" || removed="$removed $file"
@@ -237,13 +267,15 @@ enable_reader() { # [READER_BINARY [ACCOUNT]]
   trap rollback EXIT
   trap 'exit 143' HUP INT TERM
   install -d -m 755 "$root$runtime"
+  # The whole list is there before anything uses it, so an installation that is cut can be removed.
+  # What a previous version installed is still of this installer.
+  # shellcheck disable=SC2086 # one line for each file
+  printf '%s\n' $planned $installed | sort -u >"$previous/list"
+  place 644 "$previous/list" "$list"
   place 755 "$binary" "$runtime/blindtext"
   place 755 "$directory/login-reader.sh" "$runtime/login-reader.sh"
   [ ! -d "$root/usr/share/sddm" ] || enable_sddm
   [ ! -d "$root/etc/lightdm" ] || enable_lightdm
-  # what a previous version installed is still of this installer
-  # shellcheck disable=SC2086 # one line for each file
-  printf '%s\n' $planned $installed | sort -u >"$root$list"
   printf '%s\n' "$asking" | sort -u >"$root$accounts"
   # each account looks here for its own number
   chmod 644 "$root$accounts"

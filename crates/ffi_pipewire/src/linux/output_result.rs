@@ -109,8 +109,8 @@ impl FailureOutput {
         }
     }
     fn of_code(source_code: u64) -> Option<Self> {
-        let bajo = u32::try_from(source_code & u64::from(u32::MAX)).ok()?;
-        let original = i32::from_ne_bytes(bajo.to_ne_bytes());
+        let low = u32::try_from(source_code & u64::from(u32::MAX)).ok()?;
+        let original = i32::from_ne_bytes(low.to_ne_bytes());
         match source_code >> 32 {
             1 => Some(Self::FormatDifferent),
             2 => Some(Self::BufferNotWritable),
@@ -390,7 +390,7 @@ struct UnionThread {
     outcome: AtomicI32,
 }
 impl UnionThread {
-    fn new_instance(
+    fn new(
         original: JoinThreadSpa,
         accessible_object: *mut c_void,
         threadlet: NonNull<c_void>,
@@ -412,7 +412,7 @@ impl UnionThread {
             outcome: AtomicI32::new(i32::MIN),
         });
         union.interface.returns.project_data = ptr::from_mut(&mut *union).cast();
-        Published::new_item(union)
+        Published::new(union)
     }
 
     // stop may skip join if running is already false; keeping the early handle allows joining that
@@ -488,7 +488,7 @@ unsafe fn stop_and_join(
     let Some(combine) = methods.combine else {
         return false;
     };
-    let union = UnionThread::new_instance(combine, interface.returns.project_data, threadlet);
+    let union = UnionThread::new(combine, interface.returns.project_data, threadlet);
     // SAFETY: stable wrapper; stop may access join only in this exclusive stretch.
     let stopped = unsafe {
         (api.data_utilities)(data.as_ptr(), union.0.as_ptr().cast::<UtilitiesThreadSpa>());
@@ -1079,7 +1079,7 @@ impl<P> Deref for ContextPublished<P> {
 
 struct Published<T>(NonNull<T>);
 impl<T> Published<T> {
-    fn new_item(input_value: Box<T>) -> Self {
+    fn new(input_value: Box<T>) -> Self {
         Self(NonNull::from(Box::leak(input_value)))
     }
 }
@@ -1098,7 +1098,7 @@ struct LoopInConstruction {
     exposed: bool,
 }
 impl LoopInConstruction {
-    fn new_item(event_loop: LoopThread) -> Self {
+    fn new(event_loop: LoopThread) -> Self {
         Self {
             event_loop: mem::ManuallyDrop::new(event_loop),
             exposed: false,
@@ -1189,7 +1189,7 @@ impl<P: ProcessAudio> StreamOutput<P> {
     /// # Errors
     /// Returns library, configuration, connection or native resource errors. Rejects a processor
     /// with a different channel count before creating resources.
-    pub fn new_item(
+    pub fn new(
         library: &LibraryPipewire,
         config: ConfigurationOutput,
         processor: P,
@@ -1214,11 +1214,11 @@ impl<P: ProcessAudio> StreamOutput<P> {
             Ok(api) => api,
             Err(error) => return Err(error_creation(error, processor)),
         };
-        let event_loop = match LoopThread::new_item(library, c"blindtext-salida") {
+        let event_loop = match LoopThread::new(library, c"blindtext-salida") {
             Ok(event_loop) => event_loop,
             Err(error) => return Err(error_creation(error.into(), processor)),
         };
-        let mut guard_loop = LoopInConstruction::new_item(event_loop);
+        let mut guard_loop = LoopInConstruction::new(event_loop);
         let (context, events) = prepare_callbacks(config, processor, api);
         let props = match create_properties(api, config) {
             Ok(props) => props,
@@ -1271,14 +1271,14 @@ impl<P: ProcessAudio> StreamOutput<P> {
                 recover_processor(*context),
             ));
         };
-        let hook = Published::new_item(Box::new(HookSpa {
+        let hook = Published::new(Box::new(HookSpa {
             link: [ptr::null_mut(); 2],
             funcs: ptr::null(),
             data: ptr::null_mut(),
             removed: ptr::null(),
             priv_: ptr::null_mut(),
         }));
-        let events = Published::new_item(events);
+        let events = Published::new(events);
         let context = ContextPublished::publish_value(context);
         // SAFETY: hook, events and userdata are stable until the stream is destroyed.
         unsafe {
@@ -1351,7 +1351,7 @@ impl<P: ProcessAudio> StreamOutput<P> {
         let value_format = if config.channels == 2 {
             FormatAudio::stereo(config.frequency)
         } else {
-            FormatAudio::new_item(config.frequency)
+            FormatAudio::new(config.frequency)
         };
         let pod = value_format.words().as_ptr().cast::<Pod>();
         // It connects inactive and is activated only after verifying the real loop. SAFETY: stream
@@ -1614,7 +1614,7 @@ impl<P: ProcessAudio> StreamOutput<P> {
         self.close_and_recover().map(drop)
     }
 
-    /// Closes with the same barrier as `cerrar` and returns the processor once.
+    /// Closes with the same barrier as `shut` and returns the processor once.
     /// # Errors
     /// If the barrier is not confirmed, does not return the processor and keeps quarantine. May
     /// block and does not offer a hard deadline. Does not interpret processor failures.
@@ -1726,7 +1726,7 @@ mod test_suite {
         provider.outcome
     }
     fn union_test(provider: &ProviderUnion) -> Published<UnionThread> {
-        UnionThread::new_instance(
+        UnionThread::new(
             join_test,
             ptr::from_ref(provider).cast_mut().cast(),
             NonNull::dangling(),
@@ -1866,7 +1866,7 @@ mod test_suite {
             }
         }
         let released_items = AtomicUsize::new(0);
-        let published = Published::new_item(Box::new(Tally(&released_items)));
+        let published = Published::new(Box::new(Tally(&released_items)));
         let pointer = published.0;
         let outcome = std::panic::catch_unwind(|| {
             let property = published;
@@ -1951,7 +1951,7 @@ mod test_suite {
     #[test]
     fn rejects_out_of_range_configuration() {
         assert_eq!(
-            ConfigurationOutput::new_instance(48000, 128, 8192)
+            ConfigurationOutput::new(48000, 128, 8192)
                 .expect("mono")
                 .channels(),
             1
@@ -1965,16 +1965,16 @@ mod test_suite {
         assert!(ConfigurationOutput::stereo(0, 128, 8192).is_err());
         assert!(ConfigurationOutput::stereo(48000, 0, 8192).is_err());
         assert!(ConfigurationOutput::stereo(48000, 128, 8193).is_err());
-        assert!(ConfigurationOutput::new_instance(0, 128, 8192).is_err());
-        assert!(ConfigurationOutput::new_instance(48000, 0, 8192).is_err());
-        assert!(ConfigurationOutput::new_instance(48000, 128, 8193).is_err());
+        assert!(ConfigurationOutput::new(0, 128, 8192).is_err());
+        assert!(ConfigurationOutput::new(48000, 0, 8192).is_err());
+        assert!(ConfigurationOutput::new(48000, 128, 8193).is_err());
     }
     #[test]
     fn wake_output_is_optional_and_preserves_dimensions() {
         for (channels, config) in [
             (
                 1,
-                ConfigurationOutput::new_instance(48_000, 128, 4096).expect("mono"),
+                ConfigurationOutput::new(48_000, 128, 4096).expect("mono"),
             ),
             (
                 2,
@@ -2082,8 +2082,7 @@ mod test_suite {
 
     #[test]
     fn dsp_capacity_is_checked_before_api_and_preserves_processor() {
-        let config =
-            ConfigurationOutput::new_instance(48_000, 128, 4).expect("configuración válida");
+        let config = ConfigurationOutput::new(48_000, 128, 4).expect("configuración válida");
         let Err(failure) = validate_processor(config, CapacityTest { greatest: 3 }) else {
             panic!("no se rechazó capacidad insuficiente");
         };
@@ -2155,7 +2154,7 @@ mod test_suite {
     #[test]
     fn format_callback_publishes_distinct_and_invalidates_structure() {
         let ctx = context(Tone, 2);
-        let value_format = FormatAudio::new_item(44_100);
+        let value_format = FormatAudio::new(44_100);
         let pod = value_format.words().as_ptr().cast::<Pod>();
         // SAFETY: ctx and the full pod live during the synchronous callback.
         unsafe {
@@ -2362,7 +2361,7 @@ mod test_suite {
     }
     #[test]
     fn rejects_processor_with_mismatched_dimensions() {
-        let mono = ConfigurationOutput::new_instance(48_000, 128, 128).expect("mono");
+        let mono = ConfigurationOutput::new(48_000, 128, 128).expect("mono");
         let stereo = ConfigurationOutput::stereo(48_000, 128, 128).expect("estéreo");
         assert!(check_processor(mono, &Tone).is_ok());
         assert!(check_processor(stereo, &Alternated).is_ok());

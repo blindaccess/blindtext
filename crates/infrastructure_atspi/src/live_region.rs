@@ -112,7 +112,7 @@ mod test_suite {
         for (key, value) in pairs {
             assert!(add_attribute(&mut bundle, key, value));
         }
-        LiveAttributes::from_attributes(&Attributes::new_entries(&bundle))
+        LiveAttributes::from_attributes(&Attributes::new(&bundle))
     }
 
     #[test]
@@ -156,7 +156,7 @@ mod test_suite {
     // Firefox first answers with the tag alone, and the rest comes when its page has sent it.
     #[test]
     fn the_first_answer_about_an_element_is_not_the_last() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(":1.7").unwrap();
         let mut knows = |pairs: Option<&[(&str, &str)]>| {
             let mut element = mirror.edit(":1.7", "/p").unwrap();
@@ -171,7 +171,7 @@ mod test_suite {
                 }
                 element.attributes(&bundle);
             }
-            let id = mirror.id_de(":1.7", "/p").unwrap();
+            let id = mirror.id_of(":1.7", "/p").unwrap();
             let view = mirror.accessible_object(id).unwrap();
             let is_known = knows_live_attributes(&mirror, &view);
             let is_live =

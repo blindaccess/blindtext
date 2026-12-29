@@ -1,9 +1,9 @@
-//! `blindtext diagnostico hablar-foco`: the walking skeleton (f11.028) with its measurement.
+//! `blindtext diagnostics speak-focus`: the walking skeleton (f11.028) with its measurement.
 //!
 //! the run is the reader's (`crate::lector`, f11.001): assembly, loop, voice and audio. what is
 //! specific to the diagnostic is the output: the summary with the journal of what was said and the
 //! raw marks, the counts, the audio report and the startup lines that the scripts wait for, all
-//! printed by the hook from `ejecucion`. the journal is state of the loop and lives in
+//! printed by the hook from `execution`. the journal is state of the loop and lives in
 //! `crate::lector`.
 //!
 //! the decision of what to say, the normalization and the languages belong to f11 and are still

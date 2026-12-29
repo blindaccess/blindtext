@@ -193,9 +193,9 @@ class TestsEmojis(unittest.TestCase):
                 self.assertLess(previous[1] + 1, following[0])
         self.assertIn(0x05C8, points(groups["EXTENSIONS"]))
         self.assertIn(0xE007F, points(groups["EXTENSIONS"]))
-        self.assertIn(0x0600, points(groups["PREFIXES_GRAFEMA"]))
-        self.assertTrue({0x000A, 0x000D}.issubset(points(groups["CONTROLS_GRAFEMA"])))
-        self.assertNotIn(0x200D, points(groups["CONTROLS_GRAFEMA"]))
+        self.assertIn(0x0600, points(groups["GRAPHEME_PREFIXES"]))
+        self.assertTrue({0x000A, 0x000D}.issubset(points(groups["GRAPHEME_CONTROLS"])))
+        self.assertNotIn(0x200D, points(groups["GRAPHEME_CONTROLS"]))
 
     def test_fixed_license_and_hash_of_the_source_gcb(self):
         metadata = GENERATOR.read_provenance(ROOT)

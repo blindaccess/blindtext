@@ -1,7 +1,7 @@
 //! Introspection XML reader: elements, attributes, comments, declaration and doctype.
 
 use crate::error::ErrorReader;
-use crate::model::{Accesso, Argument, Direction, Interface, Method, Property, Signal};
+use crate::model::{Access, Argument, Direction, Interface, Method, Property, Signal};
 
 /// Tag already split into name and attributes.
 struct Caption {
@@ -22,7 +22,7 @@ impl Caption {
 /// Reads all interfaces of a document.
 ///
 /// # Errors
-/// Returns `ErrorLector` if the XML is malformed or a required datum is missing.
+/// Returns `ErrorReader` if the XML is malformed or a required datum is missing.
 pub fn read_interfaces(spoken_text: &str) -> Result<Vec<Interface>, ErrorReader> {
     let mut interfaces = Vec::new();
     let mut stack_frame: Vec<String> = Vec::new();
@@ -122,12 +122,12 @@ fn assign_description(
 fn bypass<'a>(
     spoken_text: &'a str,
     end_point: &str,
-    que: &'static str,
+    expected: &'static str,
 ) -> Result<&'a str, ErrorReader> {
     spoken_text
         .split_once(end_point)
         .map(|(_, remainder)| remainder)
-        .ok_or(ErrorReader::EndUnexpected(que))
+        .ok_or(ErrorReader::EndUnexpected(expected))
 }
 
 // The doctype may carry an internal subset in brackets.
@@ -286,9 +286,9 @@ fn add_member(accessible_label: &Caption, interface: &mut Interface) -> Result<(
         }),
         _ => {
             let access_path = match required_item(accessible_label, "property", "access")? {
-                "read" => Accesso::Reading,
-                "write" => Accesso::Writing,
-                "readwrite" => Accesso::ReadingWriting,
+                "read" => Access::Reading,
+                "write" => Access::Writing,
+                "readwrite" => Access::ReadingWriting,
                 other_item => {
                     return Err(ErrorReader::ValueInvalid {
                         attribute_field: "access",

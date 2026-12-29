@@ -3,12 +3,13 @@
 use std::error::Error;
 use std::fmt::Write as _;
 
+use domain::ObjectAddress;
 use infrastructure_atspi::service::RequestTableRow;
 use messages::screen_reader::{object_navigation_unavailable, table_row_cut, table_row_reading};
 use messages::write_reader_text;
 
 use super::super::super::super::cut_text::write_or_notice;
-use super::{Destination, ReaderLoop};
+use super::ReaderLoop;
 
 pub(super) struct RowReading {
     request: RequestTableRow,
@@ -28,11 +29,11 @@ impl ReaderLoop {
     }
 
     // Requests the row's names without waiting for the table.
-    pub(super) fn start_row_reading(&mut self, table: &Destination, row: i32, cause: u32) {
-        let mut request = RequestTableRow::new_item();
+    pub(super) fn start_row_reading(&mut self, table: &ObjectAddress, row: i32, cause: u32) {
+        let mut request = RequestTableRow::new();
         self.live
             .service()
-            .start_table_row(&mut request, table.reference(), row);
+            .start_table_row(&mut request, table.as_reference(), row);
         self.commands.navigation.table.row_reading = Some(Box::new(RowReading { request, cause }));
     }
 

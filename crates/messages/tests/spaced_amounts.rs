@@ -187,7 +187,7 @@ fn dictionary_on_whole_token_or_stem_prevents_grouping() {
         ("1).", "", "(USD "),
         ("1", "", "(USD )."),
     ] {
-        let dictionary = PronunciationDictionary::new_item(&[DictionaryEntry {
+        let dictionary = PronunciationDictionary::new(&[DictionaryEntry {
             original,
             pronunciation,
         }]);
@@ -290,7 +290,7 @@ fn recognizes_final_code_and_preserves_prefix_precedence() {
 // A number with its own pronunciation takes no currency, so the one before keeps it.
 #[test]
 fn a_number_of_the_dictionary_leaves_the_currency_to_the_one_before() {
-    let dictionary = PronunciationDictionary::new_item(&[DictionaryEntry {
+    let dictionary = PronunciationDictionary::new(&[DictionaryEntry {
         original: "3",
         pronunciation: "tres especial",
     }]);

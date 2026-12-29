@@ -442,7 +442,7 @@ fn source_input_and_pointer_doubles_respect_borrowed_views() {
     };
     assert_eq!(source_object.next_event(), Ok(None));
     assert_eq!(
-        source_object.spoken_text(id(1), RangeText::new_item(1, 3, 3).unwrap()),
+        source_object.spoken_text(id(1), RangeText::new(1, 3, 3).unwrap()),
         Ok(Some("é🦀"))
     );
     assert_eq!(source_object.grid_cell(id(1), 0, 0), Ok(None));
@@ -507,7 +507,7 @@ fn math_configuration_and_measurement_doubles_expose_results() {
     assert_eq!((&spoken_text, &cells), (b"uno", &[1]));
     let user_profile = Profile {
         object_name: "personal",
-        language: Language::new_item("es-AR").unwrap(),
+        language: Language::new("es-AR").unwrap(),
         verbosity: Verbosity::Brief,
         level_score: PunctuationLevel::Several,
         style_uppercase: StyleUppercase::Nothing,
@@ -515,12 +515,12 @@ fn math_configuration_and_measurement_doubles_expose_results() {
     };
     let mut preferences = DoublePreferences {
         user_profile,
-        guardados: 0,
+        saved: 0,
     };
     preferences.store_value(user_profile).unwrap();
     assert_eq!(preferences.read_from("personal"), Ok(Some(user_profile)));
     assert_eq!(preferences.read_from("ausente"), Ok(None));
-    assert_eq!(preferences.guardados, 1);
+    assert_eq!(preferences.saved, 1);
     let clock = DoubleClock(Duration::from_millis(4));
     let mut registration = DoubleRecord::default();
     let nanos = u64::try_from(clock.currently().as_nanos()).unwrap();

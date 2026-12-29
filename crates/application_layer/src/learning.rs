@@ -51,7 +51,7 @@ impl PresentHelpKeyboard {
         let language = of_value(user_profile.language.accessible_label())
             .ok_or(KeyboardHelpError::LanguageNoAvailable)?;
         validate_name(announcement).map_err(|()| KeyboardHelpError::NameInvalid)?;
-        let mut spoken_text = BoundedText::new_item(space);
+        let mut spoken_text = BoundedText::new(space);
         write_announcement(announcement, language, &mut spoken_text)
             .map_err(|_| KeyboardHelpError::CapacityInsufficient)?;
         // Write only appends complete UTF-8 strings: it does not present truncated prefixes.

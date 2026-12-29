@@ -193,7 +193,7 @@ impl SessionOnnx<'_> {
         };
         // Run receives an input/output slot. If it filled it, the value already has an owner.
         let output_result = NonNull::new(output_result)
-            .map(|pointer| Resource::new_item(pointer, api.release_value, api));
+            .map(|pointer| Resource::new(pointer, api.release_value, api));
         api.verify_project("Run", current_status)?;
         let input_value = output_result.ok_or(ErrorOnnx::ResultNull("Run"))?;
         Ok(OutputTensorOnnx {

@@ -55,19 +55,19 @@ impl Error for ErrorReception {
 
 /// Receives data and descriptors without allocating memory.
 ///
-/// The control occupies a fixed buffer of [`MAX_DESCRIPTORES_RECIBIDOS`] descriptors on the stack.
+/// The control occupies a fixed buffer of [`MAX_DESCRIPTORS_RECEIVED`] descriptors on the stack.
 /// `MSG_CMSG_CLOEXEC` is requested so that each received descriptor has `close-on-exec`. The
-/// descriptors are added, in order, only to `None` slots of `salida`; the existing `Some` slots
+/// descriptors are added, in order, only to `None` slots of `output_result`; the existing `Some` slots
 /// remain intact.
 ///
 /// Received bytes are never lost due to a descriptor problem: if the control was truncated
-/// (`MSG_CTRUNC`), if more descriptors arrived than the fixed limit, or if `salida` lacks empty
-/// slots for all of them, all received descriptors are closed, `salida` does not change and `Ok` is
-/// returned with `descriptores_perdidos` set to `true`. Thus a sender that sends too many does not
+/// (`MSG_CTRUNC`), if more descriptors arrived than the fixed limit, or if `output_result` lacks empty
+/// slots for all of them, all received descriptors are closed, `output_result` does not change and `Ok` is
+/// returned with `descriptors_lost` set to `true`. Thus a sender that sends too many does not
 /// desynchronize the stream: the caller discards the affected message and keeps reading.
 ///
 /// # Errors
-/// Returns `Sistema` with the `errno` of `recvmsg`, including `EAGAIN`, and `DatosTruncados` if the
+/// Returns `Platform` with the `errno` of `recvmsg`, including `EAGAIN`, and `DataTruncated` if the
 /// kernel reports `MSG_TRUNC`; in that case the received descriptors are also closed.
 pub fn receive_descriptors<Fd: AsFd>(
     socket: Fd,

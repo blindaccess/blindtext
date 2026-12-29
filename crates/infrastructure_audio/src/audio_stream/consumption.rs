@@ -3,7 +3,7 @@
 //!
 //! on seeing a new generation, the processor walks the ring skipping the blocks of the cut voice
 //! (up to the ring capacity) and, in that same callback, copies the new blocks that are already
-//! there. the synthetic tail of the cut (`FundidoMono`) comes out first and without a gap: the old
+//! there. the synthetic tail of the cut (`FadeMono`) comes out first and without a gap: the old
 //! voice fades out in a few milliseconds and the new one enters in the same cycle, with no silent
 //! cycle between the two. if there are no new blocks yet, that cycle comes out silent after the
 //! tail.
@@ -41,7 +41,7 @@ pub struct ProcessorAudio<const N: usize> {
 }
 
 impl<const N: usize> ProcessorAudio<N> {
-    pub(super) fn new_item(
+    pub(super) fn new(
         control: ControlAudio,
         consumer: Consumer<ProcessingBlock<N>>,
         buffer_capacity: usize,
@@ -53,7 +53,7 @@ impl<const N: usize> ProcessorAudio<N> {
             partial: None,
             buffer_capacity,
             observed,
-            fade: FadeMono::new_item(),
+            fade: FadeMono::new(),
             wake: None,
             frequency: 0,
             previous: None,
@@ -154,7 +154,7 @@ impl<const N: usize> ProcessorAudio<N> {
         }
     }
 
-    /// checks the generation and writes into the prefix of `destino` the synthetic tail of the cut,
+    /// checks the generation and writes into the prefix of `destination` the synthetic tail of the cut,
     /// if there is one. returns how many samples it wrote.
     fn queue_of_cutoff(&mut self, destination: &mut [f32]) -> usize {
         self.observe_generation(self.control.generation_current());
@@ -184,7 +184,7 @@ impl<const N: usize> ProcessorAudio<N> {
         }
     }
 
-    /// copies the partial into `destino` if its generation is the current one; if not, discards it.
+    /// copies the partial into `destination` if its generation is the current one; if not, discards it.
     /// returns how many samples it copied.
     fn copy_partial(
         &mut self,
@@ -357,14 +357,14 @@ fn is_block_late(previous: Option<(Instant, usize)>, now: Instant, frequency: u3
     })
 }
 
-/// `true` if `intervalo` exceeds one and a half times the period of the quantum the graph has just
-/// requested: `cuadros` samples at `frecuencia`. with a zero frequency or zero frames, it cannot be
+/// `true` if `interval` exceeds one and a half times the period of the quantum the graph has just
+/// requested: `pictures` samples at `frequency`. with a zero frequency or zero frames, it cannot be
 /// judged.
 fn interval_late(interval: Duration, pictures: usize, frequency: u32) -> bool {
     threshold_late(pictures, frequency).is_some_and(|threshold| interval > threshold)
 }
 
-/// one and a half times the period of `cuadros` samples at `frecuencia`, in time.
+/// one and a half times the period of `pictures` samples at `frequency`, in time.
 fn threshold_late(pictures: usize, frequency: u32) -> Option<Duration> {
     if pictures == 0 || frequency == 0 {
         return None;
@@ -377,8 +377,8 @@ fn threshold_late(pictures: usize, frequency: u32) -> Option<Duration> {
     ))
 }
 
-/// if there is none yet, notes the position of the first non-zero sample of `copiadas`, which
-/// starts at `inicio` within the output. without reserves: it walks at most what was copied.
+/// if there is none yet, notes the position of the first non-zero sample of `copied_items`, which
+/// starts at `startup_state` within the output. without reserves: it walks at most what was copied.
 fn note_first_no_null(summary: &mut SummaryAudio, copied_items: &[f32], startup_state: usize) {
     if summary.first_no_null.is_none() {
         summary.first_no_null = copied_items
@@ -454,7 +454,7 @@ mod test_suite {
 
     #[test]
     fn interval_over_one_and_a_half_quanta_is_late() {
-        // 470 muestras a 22.050 Hz son 21,3 ms; una vez y media son 31.972.789 ns.
+        // 470 samples at 22,050 Hz are 21.3 ms; one and a half times that is 31,972,789 ns.
         let threshold = threshold_late(470, 22_050).unwrap();
         assert_eq!(threshold, Duration::from_nanos(31_972_789));
         assert!(!interval_late(threshold, 470, 22_050));

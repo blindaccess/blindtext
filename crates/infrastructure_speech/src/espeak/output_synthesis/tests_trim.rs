@@ -12,7 +12,7 @@ use crate::espeak::{ModeSynthesis, Shared};
 const TIMEOUT: Duration = Duration::from_secs(1);
 
 fn order(shared_value: &Shared, id: u64) -> OrderText {
-    OrderText::new_instance(
+    OrderText::new(
         id,
         "a",
         shared_value.epoch.current_item(),
@@ -46,7 +46,7 @@ fn all_silent_chunk_is_skipped_and_split_silence_is_carried_forward() {
     let order = order(&shared_value, 1);
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let mut output_result =
-        OutputSynthesis::new_instance(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+        OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
             .with_trim(TrimSilenceInitial::on());
     assert!(output_result.receive(&[0; SIZE_BLOCK * 2]));
     assert!(output_result.receive(&[0; 10]));
@@ -64,7 +64,7 @@ fn without_trim_publishes_initial_silence_whole() {
     let order = order(&shared_value, 1);
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let mut output_result =
-        OutputSynthesis::new_instance(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+        OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
             .with_trim(TrimSilenceInitial::inactive());
     assert!(output_result.receive(&[0, 0, 100]));
     output_result.finalize();
@@ -78,14 +78,9 @@ fn each_new_command_trims_its_own_initial_silence() {
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     for id in 1..=2 {
         let order = order(&shared_value, id);
-        let mut output_result = OutputSynthesis::new_instance(
-            &order,
-            &mut transmit_message,
-            &shared_value,
-            TIMEOUT,
-            None,
-        )
-        .with_trim(TrimSilenceInitial::on());
+        let mut output_result =
+            OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+                .with_trim(TrimSilenceInitial::on());
         assert!(output_result.receive(&[0, 0, 0, 7, 0, 0]));
         output_result.finalize();
         let (samples, end_point) = clear_out(&mut receive);
@@ -100,7 +95,7 @@ fn trims_final_silence_to_pause_threshold() {
     let order = order(&shared_value, 1);
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let mut output_result =
-        OutputSynthesis::new_instance(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+        OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
             .with_trim_final(TrimSilenceFinal::trimming(2));
     assert!(output_result.receive(&[5, 0, 0, 0, 0, 0]));
     output_result.finalize();
@@ -115,7 +110,7 @@ fn internal_pause_is_preserved_whole() {
     let order = order(&shared_value, 1);
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let mut output_result =
-        OutputSynthesis::new_instance(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+        OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
             .with_trim_final(TrimSilenceFinal::trimming(1));
     assert!(output_result.receive(&[5, 0, 0, 0, 0]));
     assert!(output_result.receive(&[0, 6, 0]));
@@ -132,7 +127,7 @@ fn retained_zeros_do_not_publish_extra_blocks() {
     let order = order(&shared_value, 1);
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let mut output_result =
-        OutputSynthesis::new_instance(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+        OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
             .with_trim_final(TrimSilenceFinal::trimming(3));
     assert!(output_result.receive(&[9; SIZE_BLOCK]));
     assert!(output_result.receive(&[0; SIZE_BLOCK]));
@@ -150,7 +145,7 @@ fn cutoff_command_does_not_publish_queued_audio() {
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let first_entry = order(&shared_value, 1);
     {
-        let mut output_result = OutputSynthesis::new_instance(
+        let mut output_result = OutputSynthesis::new(
             &first_entry,
             &mut transmit_message,
             &shared_value,
@@ -163,7 +158,7 @@ fn cutoff_command_does_not_publish_queued_audio() {
         // published
     }
     let second_entry = order(&shared_value, 2);
-    let mut output_result = OutputSynthesis::new_instance(
+    let mut output_result = OutputSynthesis::new(
         &second_entry,
         &mut transmit_message,
         &shared_value,
@@ -188,7 +183,7 @@ fn empty_synthesis_publishes_neither_audio_nor_pause() {
     let order = order(&shared_value, 1);
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let output_result =
-        OutputSynthesis::new_instance(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+        OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
             .with_trim(TrimSilenceInitial::on())
             .with_trim_final(TrimSilenceFinal::trimming(30));
     output_result.finalize();
@@ -203,7 +198,7 @@ fn without_final_trim_entire_queue_is_published() {
     let order = order(&shared_value, 1);
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let mut output_result =
-        OutputSynthesis::new_instance(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+        OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
             .with_trim_final(TrimSilenceFinal::inactive());
     assert!(output_result.receive(&[5, 0, 0, 0]));
     output_result.finalize();
@@ -218,7 +213,7 @@ fn both_trims_coexist_in_same_order() {
     let order = order(&shared_value, 1);
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let mut output_result =
-        OutputSynthesis::new_instance(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+        OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
             .with_trim(TrimSilenceInitial::on())
             .with_trim_final(TrimSilenceFinal::trimming(1));
     assert!(output_result.receive(&[0, 0, 5, 0, 0, 0, 0]));
@@ -234,7 +229,7 @@ fn trailing_zeros_are_trimmed_across_chunks() {
     let order = order(&shared_value, 1);
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let mut output_result =
-        OutputSynthesis::new_instance(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+        OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
             .with_trim_final(TrimSilenceFinal::trimming(2));
     assert!(output_result.receive(&[5, 0, 0]));
     assert!(output_result.receive(&[0, 0]));
@@ -251,7 +246,7 @@ fn maximum_pause_caps_internal_pause_before_ring_submission() {
     let order = order(&shared_value, 1);
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let mut output_result =
-        OutputSynthesis::new_instance(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+        OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
             .with_trim_final(TrimSilenceFinal::trimming(0).with_maximum_interior(Some(4)));
     // The 9-zero pause arrives split into two chunks
     assert!(output_result.receive(&[5, 0, 0, 6, 0, 0, 0, 0]));
@@ -268,7 +263,7 @@ fn without_maximum_pause_internal_pause_is_preserved() {
     let order = order(&shared_value, 1);
     let (mut transmit_message, mut receive) = create_ring(8).unwrap();
     let mut output_result =
-        OutputSynthesis::new_instance(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
+        OutputSynthesis::new(&order, &mut transmit_message, &shared_value, TIMEOUT, None)
             .with_trim_final(TrimSilenceFinal::trimming(0));
     assert!(output_result.receive(&[6, 0, 0, 0, 0, 0, 0, 7]));
     output_result.finalize();

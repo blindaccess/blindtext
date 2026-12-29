@@ -4,7 +4,7 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use domain::{ClassAnnouncement, Role, TextFixed, say_if_cut};
+use domain::{ClassAnnouncement, ObjectAddress, Role, TextFixed, say_if_cut};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::{Mirror, ViewObject, table::option_flags};
 use infrastructure_atspi::navigation_target::HEIGHT_MAXIMUM;
@@ -15,7 +15,6 @@ use messages::screen_reader::sentence_cut;
 use messages::window_title::write_window_title;
 
 use super::super::ReaderLoop;
-use super::super::relations::Destination;
 
 /// Bytes of a title that are read. The phrase has room for them and for the notice that there is more.
 const TITLE_BYTES: usize = 512;
@@ -30,19 +29,19 @@ pub(in super::super) struct TitleRequest {
 
 /// Where the reader was when it asked for a title.
 struct AskedTitle {
-    focus: Option<Destination>,
-    window: Destination,
+    focus: Option<ObjectAddress>,
+    window: ObjectAddress,
     /// The last window that had been activated.
-    foreground: Option<Destination>,
+    foreground: Option<ObjectAddress>,
 }
 
 impl AskedTitle {
     // The title still answers the window of the focus or, if nobody knows it, the same focus.
     fn is_current(
         &self,
-        focus: Option<&Destination>,
-        window: Option<&Destination>,
-        foreground: Option<&Destination>,
+        focus: Option<&ObjectAddress>,
+        window: Option<&ObjectAddress>,
+        foreground: Option<&ObjectAddress>,
     ) -> bool {
         let is_same = window.map_or(self.focus.as_ref() == focus, |window| {
             *window == self.window
@@ -52,11 +51,11 @@ impl AskedTitle {
 }
 
 impl TitleRequest {
-    pub(in super::super) fn new_item() -> Self {
+    pub(in super::super) fn new() -> Self {
         Self {
-            request: RequestNameRelated::new_item(),
+            request: RequestNameRelated::new(),
             asked: None,
-            response: TextFixed::new_item(),
+            response: TextFixed::new(),
             cause: None,
         }
     }
@@ -75,7 +74,7 @@ pub(super) fn window_in_mirror<'a>(
     bus: &str,
     file_path: &str,
 ) -> Option<ViewObject<'a>> {
-    let mut current = mirror.id_de(bus, file_path)?;
+    let mut current = mirror.id_of(bus, file_path)?;
     for _ in 0..HEIGHT_MAXIMUM {
         let view = mirror.accessible_object(current)?;
         if view.obsolete(option_flags::OBSOLETE_ROLE) {
@@ -114,7 +113,7 @@ impl ReaderLoop {
             foreground: self.window_in_front(),
         };
         let title = &mut self.commands.window_title;
-        let source = window.reference();
+        let source = window.as_reference();
         if self
             .live
             .service()
@@ -129,16 +128,18 @@ impl ReaderLoop {
     }
 
     // The window of the focus that the mirror knows or, without it, the last one that was activated.
-    fn window_of_focus(&self) -> Option<Destination> {
+    fn window_of_focus(&self) -> Option<ObjectAddress> {
         let mirror = self.live.service_ref().mirror();
         window_in_mirror(mirror, self.bus.as_str(), self.file_path.as_str())
             .and_then(|view| mirror.reference(view.id))
             .map_or_else(
                 || {
                     self.window_in_front()
-                        .filter(|window| window.reference().sender == self.bus.as_str())
+                        .filter(|window| window.as_reference().sender == self.bus.as_str())
                 },
-                |(sender, file_path)| Destination::desde(ReferenceObject { sender, file_path }),
+                |(sender, file_path)| {
+                    ObjectAddress::from_reference(ReferenceObject { sender, file_path })
+                },
             )
     }
 
@@ -154,7 +155,7 @@ impl ReaderLoop {
                     event.value_type,
                     "Deactivate" | "Minimize" | "Close" | "Destroy"
                 )
-                && event.accessible_object == asked.window.reference()
+                && event.accessible_object == asked.window.as_reference()
         });
         if is_left {
             title.cancel(self.live.service());
@@ -162,12 +163,8 @@ impl ReaderLoop {
     }
 
     // The last window that was activated.
-    fn window_in_front(&self) -> Option<Destination> {
-        let window = self.windows_for_preheat.foreground.as_ref()?;
-        Destination::desde(ReferenceObject {
-            sender: window.bus(),
-            file_path: window.file_path(),
-        })
+    fn window_in_front(&self) -> Option<ObjectAddress> {
+        self.prewarm.windows.foreground().copied()
     }
 
     /// collects the name requested from the bus without blocking and says it when it arrives.
@@ -248,7 +245,7 @@ impl ReaderLoop {
         ) {
             Ok(()) => {
                 self.journal.note(cause, self.phrase.as_str());
-                self.last_order = Instant::now();
+                self.awaited.note_order(Instant::now());
             }
             Err(ErrorEngineSpeech::QueueFull) => {
                 self.counters.rejections_queue += 1;
@@ -267,9 +264,9 @@ impl ReaderLoop {
 mod test_suite {
     use super::*;
 
-    fn window(file_path: &str) -> Destination {
+    fn window(file_path: &str) -> ObjectAddress {
         let sender = ":1.7";
-        Destination::desde(ReferenceObject { sender, file_path }).unwrap()
+        ObjectAddress::from_reference(ReferenceObject { sender, file_path }).unwrap()
     }
 
     // No window has told that it is active, and the focus goes to a control of another one.

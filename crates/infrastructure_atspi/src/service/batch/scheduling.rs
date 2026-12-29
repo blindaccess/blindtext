@@ -27,7 +27,7 @@ pub(super) struct PlanOfRound {
 /// The mirror has the object's minimum data, not just its path.
 pub(super) fn known(mirror: &Mirror, bus: &str, file_path: &str) -> bool {
     mirror
-        .id_de(bus, file_path)
+        .id_of(bus, file_path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some()
 }
@@ -83,7 +83,7 @@ pub(super) fn ends_here(mirror: &Mirror, batch: &BatchFocus) -> bool {
 }
 
 /// Walks from the current object upward collecting what is missing. Fills the tasks from the
-/// beginning and leaves in `actual_bus`/`actual_ruta` the object to continue from, if anything
+/// beginning and leaves in `current_bus`/`current_path` the object to continue from, if anything
 /// remains. Returns how many tasks it built and whether another round must go up further.
 pub(super) fn plan_round<const B: usize, const R: usize>(
     mirror: &Mirror,
@@ -137,7 +137,7 @@ pub(super) fn plan_round<const B: usize, const R: usize>(
 
 // What the mirror knows of an object.
 fn view_of<'a>(mirror: &'a Mirror, bus: &str, file_path: &str) -> Option<ViewObject<'a>> {
-    mirror.accessible_object(mirror.id_de(bus, file_path)?)
+    mirror.accessible_object(mirror.id_of(bus, file_path)?)
 }
 
 /// The walk up through the parents ends at the first window, dialog or application.
@@ -161,7 +161,7 @@ mod tests {
     // An object that went to another parent is asked for it, and the new one is asked after it.
     #[test]
     fn a_parent_that_is_being_asked_is_followed() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(BUS).unwrap();
         for parent in [None, Some((BUS, "/new"))] {
             let mut object = mirror.edit(BUS, "/field").unwrap();
@@ -171,11 +171,11 @@ mod tests {
             object.interfaces(Interfaces::default());
             let plan = PlanOfRound {
                 with_focus: false,
-                operation_mode: ModeToken::de_toolkit(None),
+                operation_mode: ModeToken::of_toolkit(None),
             };
-            let (mut bus, mut current) = (TextFixed::<8>::new_item(), TextFixed::<8>::new_item());
+            let (mut bus, mut current) = (TextFixed::<8>::new(), TextFixed::<8>::new());
             let _ = (bus.write_str(BUS), current.write_str("/field"));
-            let mut tasks = [Task::new_instance(); OBJECTS_PER_ROUND];
+            let mut tasks = [Task::new(); OBJECTS_PER_ROUND];
             let (_, rises) = plan_round(&mirror, &mut bus, &mut current, plan, &mut tasks);
             assert_ne!(rises, Rise::No);
             let last = if parent.is_some() { "/new" } else { "/field" };
@@ -186,7 +186,7 @@ mod tests {
     // A parent whose path does not fit is left out: its beginning is the path of another object.
     #[test]
     fn a_parent_that_does_not_fit_is_not_asked() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(BUS).unwrap();
         for (path, parent) in [("/child", "/parent/long"), ("/short", "/par")] {
             let mut object = mirror.edit(BUS, path).unwrap();
@@ -197,12 +197,12 @@ mod tests {
         }
         let plan = PlanOfRound {
             with_focus: true,
-            operation_mode: ModeToken::de_toolkit(None),
+            operation_mode: ModeToken::of_toolkit(None),
         };
         for (path, last) in [("/child", "/child"), ("/short", "/par")] {
-            let (mut bus, mut current) = (TextFixed::<8>::new_item(), TextFixed::<8>::new_item());
+            let (mut bus, mut current) = (TextFixed::<8>::new(), TextFixed::<8>::new());
             let _ = (bus.write_str(BUS), current.write_str(path));
-            let mut tasks = [Task::new_instance(); OBJECTS_PER_ROUND];
+            let mut tasks = [Task::new(); OBJECTS_PER_ROUND];
             let _ = plan_round(&mirror, &mut bus, &mut current, plan, &mut tasks);
             assert_eq!(current.as_str(), last);
         }

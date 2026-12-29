@@ -231,7 +231,7 @@ fn expansion_cursor(
 impl ReaderLoop {
     // Publish farther lines silently and retain the current review position.
     pub(in super::super) fn advance_review_expansion(&mut self) {
-        if self.batch.is_some() {
+        if self.details.pending.is_some() {
             return;
         }
         let Some(document) = self
@@ -311,7 +311,7 @@ mod tests {
             text,
             window_position: None,
             source: ReviewPoint {
-                object: ObjectId::new_item(id).unwrap(),
+                object: ObjectId::new(id).unwrap(),
                 offset: 0,
             },
             continues_line: false,

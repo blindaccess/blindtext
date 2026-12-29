@@ -1,7 +1,7 @@
-//! the `hablar-foco` command: the hook that prints about the reader's run.
+//! the `speak-focus` command: the hook that prints about the reader's run.
 //!
 //! the reader prints nothing; this hook adds, at start, the real-time notice, the affinity that was
-//! applied, and the `listo` line that test scripts wait for, and at close, what was said, the
+//! applied, and the `ready_state` line that test scripts wait for, and at close, what was said, the
 //! marks, the counts, the audio report and the bus deregistration.
 
 use domain::ReaderVoice;
@@ -89,7 +89,7 @@ impl Hook for HookDiagnostic<'_> {
 pub fn execute(options: &SpeakFocusOptions) -> Outcome {
     let standard_form = std::io::stdout();
     let mut hook_callback = HookDiagnostic {
-        output_result: Output::new_instance(standard_form.lock(), format_of(options)),
+        output_result: Output::new(standard_form.lock(), format_of(options)),
         options: options.clone(),
     };
     crate::screen_reader::execution::run(

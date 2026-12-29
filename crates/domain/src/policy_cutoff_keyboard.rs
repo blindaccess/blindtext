@@ -16,13 +16,13 @@ impl PolicyCutoffKeyboard {
     ///
     /// Releases never interrupt the speech; the caller resolves whether a keystroke corresponds to
     /// control according to its keyboard map. A policy that distinguishes lone modifiers needs
-    /// [`debe_cortar_evento`](Self::debe_cortar_evento).
+    /// [`must_cut_event`](Self::debe_cortar_evento).
     #[must_use]
     pub const fn must_cut(self, pressed_key: bool, control_check: bool) -> bool {
         self.must_cut_event(pressed_key, control_check, false)
     }
 
-    /// like [`debe_cortar`](Self::debe_cortar), with the key classified as a modifier. A lone
+    /// like [`must_cut`](Self::debe_cortar), with the key classified as a modifier. A lone
     /// modifier does not cut, except control: this is orca's policy.
     #[must_use]
     pub const fn must_cut_event(

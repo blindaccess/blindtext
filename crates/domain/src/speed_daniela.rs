@@ -10,7 +10,7 @@ impl DanielaSpeed {
 
     /// Validates the adjustment range accepted by the reader.
     #[must_use]
-    pub const fn new_item(percentage: u16) -> Option<Self> {
+    pub const fn new(percentage: u16) -> Option<Self> {
         if percentage >= Self::MINIMUM && percentage <= Self::MAXIMUM {
             return Some(Self(percentage));
         }

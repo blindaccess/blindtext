@@ -39,7 +39,7 @@ impl RouteProbe {
     pub fn start() -> io::Result<Self> {
         let cancellation = Arc::new(ProbeCancellation {
             cancelled: AtomicBool::new(false),
-            alarm: Alarm::new_item()?,
+            alarm: Alarm::new()?,
         });
         let stopping = Arc::clone(&cancellation);
         let worker = thread::Builder::new()
@@ -120,7 +120,7 @@ fn read_graph(
     cancellation: &ProbeCancellation,
     deadline: Instant,
 ) -> Option<Vec<u8>> {
-    let mut events = WaitEpoll::new_item().ok()?;
+    let mut events = WaitEpoll::new().ok()?;
     events.add_to_end(&output, GRAPH_READY, false).ok()?;
     events
         .add_to_end(&cancellation.alarm, CANCEL_READY, false)
@@ -192,7 +192,7 @@ mod test_suite {
         drop(writer);
         let cancellation = ProbeCancellation {
             cancelled: AtomicBool::new(false),
-            alarm: Alarm::new_item()?,
+            alarm: Alarm::new()?,
         };
         if is_cancelled {
             cancellation.alarm.wake()?;

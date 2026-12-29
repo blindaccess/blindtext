@@ -207,7 +207,7 @@ impl<'model> DecoderPiper<'model> {
         for (session, pane) in self.first_windows(latent.form().pictures)? {
             let (start, width) = (Instant::now(), pane.width());
             infer(session, pane, latent, space, execute_alone)?.lend(&check)??;
-            cost = CostPiper::new_item(start.elapsed(), width);
+            cost = CostPiper::new(start.elapsed(), width);
         }
         Ok(cost)
     }

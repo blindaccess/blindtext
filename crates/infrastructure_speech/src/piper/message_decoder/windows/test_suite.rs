@@ -16,7 +16,7 @@ fn segments(windows: WindowsPiper, total: usize) -> Vec<(usize, usize)> {
 
 #[test]
 fn each_window_is_full_and_the_last_one_reaches_the_end() {
-    let windows = WindowsPiper::new_item(32, 64, 16).unwrap();
+    let windows = WindowsPiper::new(32, 64, 16).unwrap();
     assert_eq!(segments(windows, 0), []);
     assert_eq!(segments(windows, 31), [(0, 31)]);
     assert_eq!(segments(windows, 32), [(0, 32)]);
@@ -31,7 +31,7 @@ fn each_window_is_full_and_the_last_one_reaches_the_end() {
 
 #[test]
 fn no_segment_needs_more_frames_than_its_window() {
-    let windows = WindowsPiper::new_item(24, 40, 16).unwrap();
+    let windows = WindowsPiper::new(24, 40, 16).unwrap();
     for total in 1..200 {
         let mut covered = 0;
         for (start, length) in segments(windows, total) {
@@ -48,17 +48,17 @@ fn no_segment_needs_more_frames_than_its_window() {
 fn rejects_windows_without_room_for_a_segment() {
     for (first, following) in [(16, 64), (65, 64), (17, 32)] {
         assert_eq!(
-            WindowsPiper::new_item(first, following, 16),
+            WindowsPiper::new(first, following, 16),
             Err(ErrorRatePiper::LimitsInvalid)
         );
     }
-    assert!(WindowsPiper::new_item(17, 33, 16).is_ok());
+    assert!(WindowsPiper::new(17, 33, 16).is_ok());
 }
 
 // A width whose area cannot be counted is refused before any session is used.
 #[test]
 fn a_window_too_wide_to_count_is_refused() {
-    assert!(WindowsPiper::new_item(32, 1 << 58, 13).is_err());
-    assert!(WindowsPiper::new_item(32, super::WIDEST, 13).is_ok());
-    assert!(WindowsPiper::new_item(32, super::WIDEST + 1, 13).is_err());
+    assert!(WindowsPiper::new(32, 1 << 58, 13).is_err());
+    assert!(WindowsPiper::new(32, super::WIDEST, 13).is_ok());
+    assert!(WindowsPiper::new(32, super::WIDEST + 1, 13).is_err());
 }

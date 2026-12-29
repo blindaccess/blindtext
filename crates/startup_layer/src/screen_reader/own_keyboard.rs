@@ -66,7 +66,7 @@ impl OwnKeyboard {
         }
         // A stopped process would keep every keyboard, and nobody could wake it up.
         ffi_linux::ignore_terminal_stops().ok()?;
-        let stop = Arc::new(Alarm::new_item().ok()?);
+        let stop = Arc::new(Alarm::new().ok()?);
         let shared = Arc::new(Shared::default());
         let (ready, started) = sync_channel(1);
         let (address, alarm) = (address.to_owned(), Arc::clone(&stop));
@@ -155,7 +155,7 @@ fn serve(
     shared: &Shared,
     ready: &SyncSender<()>,
 ) -> Result<(), ErrorOwnKeyboard> {
-    let epoll = WaitEpoll::new_item()?;
+    let epoll = WaitEpoll::new()?;
     let locks = initial_locks(read_keyboard_locks().unwrap_or_default());
     let keyboards = KeyboardSet::open(&epoll)?;
     let mut storage = vec![0; OwnMonitor::STORAGE];
@@ -271,7 +271,7 @@ mod test_suite {
         for captured in [false, true] {
             let start = Instant::now();
             let mut service = OwnKeyboard {
-                stop: Arc::new(Alarm::new_item().expect("an alarm")),
+                stop: Arc::new(Alarm::new().expect("an alarm")),
                 shared: Arc::new(Shared::default()),
                 thread: None,
                 deadline: Some(start + CAPTURING),

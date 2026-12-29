@@ -79,9 +79,9 @@ impl<'a> Cursor<'a> {
 pub struct Attributes<'a>(&'a [u8]);
 
 impl<'a> Attributes<'a> {
-    /// lee un paquete.
+    /// reads a packet.
     #[must_use]
-    pub const fn new_entries(bundle: &'a [u8]) -> Self {
+    pub const fn new(bundle: &'a [u8]) -> Self {
         Self(bundle)
     }
 
@@ -125,9 +125,9 @@ impl Relation<'_> {
 pub struct Relations<'a>(&'a [u8]);
 
 impl<'a> Relations<'a> {
-    /// lee un paquete.
+    /// reads a packet.
     #[must_use]
-    pub const fn new_items(bundle: &'a [u8]) -> Self {
+    pub const fn new(bundle: &'a [u8]) -> Self {
         Self(bundle)
     }
 }
@@ -158,16 +158,13 @@ mod test_suite {
         let mut bundle = Vec::new();
         assert!(add_attribute(&mut bundle, "class", "GtkButton"));
         assert!(add_attribute(&mut bundle, "vacio", ""));
-        let pairs: Vec<_> = Attributes::new_entries(&bundle).collect();
+        let pairs: Vec<_> = Attributes::new(&bundle).collect();
         assert_eq!(pairs, [("class", "GtkButton"), ("vacio", "")]);
         assert_eq!(
-            Attributes::new_entries(&bundle).retrieve_value("class"),
+            Attributes::new(&bundle).retrieve_value("class"),
             Some("GtkButton")
         );
-        assert_eq!(
-            Attributes::new_entries(&bundle).retrieve_value("nada"),
-            None
-        );
+        assert_eq!(Attributes::new(&bundle).retrieve_value("nada"), None);
     }
 
     #[test]
@@ -187,12 +184,12 @@ mod test_suite {
         let first = bundle.len();
         add_attribute(&mut bundle, "dos", "2");
         for cutoff in 0..bundle.len() {
-            let pairs: Vec<_> = Attributes::new_entries(&bundle[..cutoff]).collect();
+            let pairs: Vec<_> = Attributes::new(&bundle[..cutoff]).collect();
             let expected: &[_] = if cutoff < first { &[] } else { &[("uno", "1")] };
             assert_eq!(pairs, expected, "cut at {cutoff}");
         }
-        assert_eq!(Attributes::new_entries(&[0xff, 0xff, 1]).count(), 0);
-        assert_eq!(Relations::new_items(&[1, 0, 0, 0, 0xff, 0xff]).count(), 0);
+        assert_eq!(Attributes::new(&[0xff, 0xff, 1]).count(), 0);
+        assert_eq!(Relations::new(&[1, 0, 0, 0, 0xff, 0xff]).count(), 0);
     }
 
     #[test]
@@ -200,7 +197,7 @@ mod test_suite {
         let mut bundle = Vec::new();
         add_relation(&mut bundle, 2, ":1.5", "/a");
         add_relation(&mut bundle, 99, ":1.5", "/b");
-        let relations: Vec<_> = Relations::new_items(&bundle).collect();
+        let relations: Vec<_> = Relations::new(&bundle).collect();
         assert_eq!(
             relations[0].type_known(),
             Some(domain::Relation::LabeledPer)
@@ -214,7 +211,7 @@ mod test_suite {
         let mut bundle = Vec::new();
         assert!(add_relation(&mut bundle, 4, ":1.5", "/a/b"));
         assert!(add_relation(&mut bundle, 9, ":1.5", "/c"));
-        let relations: Vec<_> = Relations::new_items(&bundle).collect();
+        let relations: Vec<_> = Relations::new(&bundle).collect();
         assert_eq!(
             relations,
             [

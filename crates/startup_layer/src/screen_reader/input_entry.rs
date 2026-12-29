@@ -1,7 +1,7 @@
-//! The `hablar-foco` input thread: it cuts the voice from right there, without going through the
+//! The `speak-focus` input thread: it cuts the voice from right there, without going through the
 //! core's loop.
 //!
-//! The passive service of `infraestructura_wayland` claims the keyboard monitor, and as the first
+//! The passive service of `infrastructure_wayland` claims the keyboard monitor, and as the first
 //! handling of each key it calls the immediate cut: first the audio, then the voice. This module's
 //! audio adapter raises the generation and writes the cut marks (key arrival and generation raised)
 //! into its own ring; the audio callback marks in another ring the first frame that no longer
@@ -11,7 +11,7 @@
 //! The key path takes no locks and reserves no memory: the adapter keeps the mark writer in a
 //! single-thread `RefCell`, and everything that crosses threads was built before launching.
 
-#![allow(clippy::result_large_err)] // conserva el error completo del servicio, sin empaquetarlo.
+#![allow(clippy::result_large_err)] // keeps the whole error of the service, without boxing it.
 
 use std::cell::RefCell;
 use std::env;
@@ -91,7 +91,7 @@ pub struct NoticeCutoff {
 impl NoticeCutoff {
     /// The notice shared between the input thread and the callback.
     #[must_use]
-    pub fn new_item() -> Arc<Self> {
+    pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
 
@@ -142,7 +142,7 @@ pub struct ControlCutoffAudio {
 impl ControlCutoffAudio {
     /// Wraps the flow control and adds the cut marks to it.
     #[must_use]
-    pub fn new_item(control: ControlAudio, pieces: PiecesCutoff) -> Self {
+    pub fn new(control: ControlAudio, pieces: PiecesCutoff) -> Self {
         Self {
             control,
             marks: RefCell::new(pieces.output_writer),
@@ -239,7 +239,7 @@ pub struct Keyboard {
 impl Keyboard {
     /// Keeps what is needed to reopen the monitor.
     #[must_use]
-    pub(crate) fn new_item(
+    pub(crate) fn new(
         control: &ControlAudio,
         voice: &ControlOfSpeech,
         project_data: &super::assembly::DataKeyboard,
@@ -295,7 +295,7 @@ impl Keyboard {
         let (output_writer, _reader) = concurrency::create_marks(SLOTS_INPUT)?;
         let pieces = PiecesCutoff {
             notice: Arc::clone(&self.notice),
-            output_writer: RecordInRing::new_item(output_writer),
+            output_writer: RecordInRing::new(output_writer),
             base: self.base,
             causes: Arc::clone(&self.causes),
             keycaps,
@@ -314,7 +314,7 @@ impl Keyboard {
 }
 
 /// Starts the input thread if there is a session bus with the keyboard monitor. Without a bus it is
-/// not a command error: `hablar-foco` still has no per-key cut and counts it.
+/// not a command error: `speak-focus` still has no per-key cut and counts it.
 ///
 /// # Errors
 /// The monitor is missing, does not accept the name, or a service resource is missing.
@@ -328,7 +328,7 @@ pub fn start_reader(
     let Some(direction_value) = env::var(SESSION_BUS).ok() else {
         return Ok(None);
     };
-    let audio = ControlCutoffAudio::new_item(control, pieces);
+    let audio = ControlCutoffAudio::new(control, pieces);
     let configuration = ConfigurationServiceInput {
         direction_value: &direction_value,
         monitor: ConfigurationMonitor {

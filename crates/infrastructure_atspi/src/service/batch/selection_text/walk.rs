@@ -84,12 +84,12 @@ pub(super) struct Walk {
 }
 
 impl Walk {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             levels: Vec::with_capacity(MAXIMUM_LEVELS),
             left: Vec::new(),
-            found: SelectedParts::new_item(),
-            known: SelectedParts::new_item(),
+            found: SelectedParts::new(),
+            known: SelectedParts::new(),
             added: 0,
             kept: 0,
             has_objects: false,
@@ -124,7 +124,7 @@ impl Walk {
 
     fn push(&mut self, object: &Selected<'_>) {
         let mut level = Level {
-            path: TextFixed::new_item(),
+            path: TextFixed::new(),
             start: object.range.startup_state(),
             next: object.range.startup_state(),
             end: object.range.end_point(),
@@ -186,7 +186,7 @@ impl Walk {
                     return Need::Object(level.next);
                 }
                 let end = level.end.min(level.next + PIECE);
-                return RangeText::new_item(level.next, end, end).map_or(Need::Nothing, Need::Text);
+                return RangeText::new(level.next, end, end).map_or(Need::Nothing, Need::Text);
             }
             let is_block = level.is_block;
             self.leave();
@@ -312,7 +312,7 @@ impl Walk {
     }
 
     fn note(&mut self, object: u64, start: usize, end: usize, characters: usize) {
-        if let Ok(range) = RangeText::new_item(start, end, end) {
+        if let Ok(range) = RangeText::new(start, end, end) {
             self.found.add(object, range, characters);
         }
     }

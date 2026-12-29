@@ -80,19 +80,19 @@ pub const TYPE_FOCUS_ANCESTOR: &str = "ancestro";
 pub const SOURCE_ENVIRONMENT: &str = "entorno";
 pub const SOURCE_SESSION: &str = "bus de sesion";
 
-/// Help for `blindtext diagnostico foco`.
+/// Help for `blindtext diagnostics focus`.
 pub const HELP_FOCUS: &str = "imprime el objeto que tiene el foco: aplicación, rol, nombre, descripción, estados, interfaces, atributos y los ancestros hasta la aplicación, un dato por línea.";
-/// Help for `--segundos` in `diagnostico foco`.
+/// Help for `--seconds` in `diagnostics focus`.
 pub const HELP_FOCUS_SECONDS: &str =
     "segundos que se aplican eventos al espejo antes de buscar el foco.";
-/// Help for `--json` in `diagnostico foco`.
+/// Help for `--json` in `diagnostics focus`.
 pub const HELP_FOCUS_JSON: &str = "una línea json por dato, en vez de texto.";
 
-/// Help for `--vivo` in `diagnostico arbol`.
+/// Help for `--live` in `diagnostics tree`.
 pub const HELP_LIVE: &str = "recorre además el árbol vivo de cada aplicación con GetChildren, un nodo por línea con su nivel, y lo compara con el espejo.";
-/// Help for `--profundidad` in `diagnostico arbol`.
+/// Help for `--depth` in `diagnostics tree`.
 pub const HELP_DEPTH: &str = "nivel más profundo que se lee con --vivo; la raíz es el nivel cero.";
-/// Help for `--tope-nodos` in `diagnostico arbol`.
+/// Help for `--node-limit` in `diagnostics tree`.
 pub const HELP_LIMIT_NODES: &str = "nodos que se leen como máximo por aplicación con --vivo.";
 
 /// The mirror has no object with focus.
@@ -145,7 +145,7 @@ pub const fn name_state(current_status: State) -> &'static str {
         State::Truncated => "truncado",
         State::Animated => "animado",
         State::InputInvalidates => "entrada_invalida",
-        State::AllowsAutocompletado => "admite_autocompletado",
+        State::AllowsAutocomplete => "admite_autocompletado",
         State::TextSelectable => "texto_seleccionable",
         State::Defaulted => "predeterminado",
         State::Visited => "visitado",

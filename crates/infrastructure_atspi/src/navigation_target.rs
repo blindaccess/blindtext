@@ -1,8 +1,8 @@
 //! Search for the object with focus in the mirror and its chain of ancestors.
 //!
-//! Only reads the mirror: it queries nothing on the bus. It serves the `foco` diagnostic.
+//! Only reads the mirror: it queries nothing on the bus. It serves the `navigation_target` diagnostic.
 
-use domain::{ObjectId, Role, State, is_role_window, object_current};
+use domain::{ObjectId, Role, State, WebPlace, is_role_window, object_current};
 
 use crate::mirror::{Mirror, ViewObject, table::option_flags};
 
@@ -15,15 +15,6 @@ pub fn web_document(mirror: &Mirror, object: ObjectId) -> Option<ObjectId> {
     find_document(mirror, object, |view| {
         view.role == Role::DocumentWeb && object_current(view.states)
     })
-}
-
-/// Where an object is with respect to the pages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WebPlace {
-    Inside(ObjectId),
-    Outside,
-    /// Something on the way up is not known, or may have changed.
-    Unknown,
 }
 
 /// Tells apart an object that is in no page from one whose page nobody can tell yet.
@@ -168,9 +159,9 @@ pub fn find_document(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObjectFocused {
     pub id: ObjectId,
-    /// Some ancestor, or the object itself, has the `activo` state: it is in the active window.
+    /// Some ancestor, or the object itself, has the `active_state` state: it is in the active window.
     pub window_active: bool,
-    /// Objects with the `enfocado` state across the whole mirror. In a healthy session there is
+    /// Objects with the `focused` state across the whole mirror. In a healthy session there is
     /// usually one per application with an open window, even though only one window is active.
     pub candidates: usize,
 }
@@ -201,10 +192,10 @@ pub fn ancestor_nodes(mirror: &Mirror, id: ObjectId) -> Vec<ObjectId> {
     string
 }
 
-/// Fills `destino` with the ancestors of `id` from the root down to the parent, and returns how
+/// Fills `destination` with the ancestors of `id` from the root down to the parent, and returns how
 /// many it wrote. Does not reserve memory. The walk ends the same way as in [`ancestor_nodes`].
 ///
-/// If the chain does not fit in `destino`, it keeps the ones higher up: the window and its
+/// If the chain does not fit in `destination`, it keeps the ones higher up: the window and its
 /// application are the ones that identify the context, and the containers below repeat focus to
 /// focus.
 #[must_use]
@@ -252,7 +243,7 @@ fn with_state_active(mirror: &Mirror, id: ObjectId) -> bool {
         .is_some_and(|view| view.states.includes(State::ActiveState))
 }
 
-/// Chooses the object with focus: among those with the `enfocado` state that are not destroyed, the
+/// Chooses the object with focus: among those with the `focused` state that are not destroyed, the
 /// first whose window is active; if none has one, the first. `None` if there is none.
 #[must_use]
 pub fn search_focused(mirror: &Mirror) -> Option<ObjectFocused> {

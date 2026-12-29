@@ -1,24 +1,24 @@
 //! Records to a 16-bit mono WAV what espeak delivers, with or without trimming the initial and
 //! final silence, so that a person can hear that the trims do not eat sound.
 //!
-//! uso: `cargo run --release -p pruebas_extremo_a_extremo --example grabar_recorte_wav
-//! [--sin-recorte] [--sin-recorte-final] [--pausa-final-ms MS] [--pausa-maxima-ms MS] [--presentacion] [--guion] ARCHIVO.wav`
+//! Usage: `cargo run --release -p end_to_end_tests --example record-wav-trim
+//! [--no-trimming] [--no-final-trimming] [--final-pause-ms MS] [--maximum-pause-ms MS] [--presentation] [--script] FILE.wav`
 //!
-//! Without `--presentacion` it records the usual three phrases, each preceded by 300 ms of digital
+//! Without `--presentation` it records the usual three phrases, each preceded by 300 ms of digital
 //! silence and the last followed by another 300: so the start of each phrase sounds equally
 //! «isolated» with and without trimming, and the attack of the first consonant can be compared.
-//! With `--presentacion`, for each phrase it records the first part and its continuation («Aceptar,
+//! With `--presentation`, for each phrase it records the first part and its continuation («Aceptar,
 //! botón» and «dos de cuarenta») as two consecutive commands, without digital silence in between:
 //! the pause that is heard is the one left by the final trim.
 //!
-//! With `--guion` it records five real presentations (first part and continuation, as two
+//! With `--script` it records five real presentations (first part and continuation, as two
 //! consecutive orders) with one second of silence between them and prints, in order, the runs of
 //! exact interior zeros: it serves to compare by ear the same text with different
-//! `--pausa-maxima-ms`.
+//! `--maximum-pause-ms`.
 //!
-//! the engine goes through the same path as in the product (`Espeak::sintetizar`), so what is
+//! the engine goes through the same path as in the product (`Espeak::synthesize`), so what is
 //! recorded is the pcm that the audio ring would receive. per phrase it prints how many samples of
-//! initial and final silence (exact zeros) and how many in total arrived, and with `--presentacion`
+//! initial and final silence (exact zeros) and how many in total arrived, and with `--presentation`
 //! the pause between the two parts.
 //!
 //! espeak only supports one engine per process: to record the variants you must run it once for
@@ -62,7 +62,7 @@ mod recording {
         samples: Vec<i16>,
         silence_initial: usize,
         silence_final: usize,
-        /// from `iniciar` to the first sample published by the engine.
+        /// from `launch` to the first sample published by the engine.
         startup_ms: u64,
     }
 
@@ -82,18 +82,18 @@ mod recording {
     pub fn execute() -> Result<(), Box<dyn Error>> {
         let options = read_options()?;
         let configuration = configuration_of(&options);
-        let preparation = PreparationEspeak::new_instance()?;
+        let preparation = PreparationEspeak::new()?;
         let mut engine = Espeak::make(preparation, configuration)?;
         let frequency = engine.frequency();
         if options.hyphen {
-            return grabar_hyphen(&mut engine, frequency, &options.file_path);
+            return record_hyphen(&mut engine, frequency, &options.file_path);
         }
-        let mut todo = Vec::new();
+        let mut all = Vec::new();
         for (item_index, phrase) in PHRASES.iter().enumerate() {
-            todo.extend(quiet(frequency));
+            all.extend(quiet(frequency));
             let first_entry = receive_phrase(&mut engine, phrase)?;
             print_phrase(phrase, &first_entry);
-            todo.extend(first_entry.samples.iter().copied());
+            all.extend(first_entry.samples.iter().copied());
             if options.presentation {
                 let continuation = receive_phrase(&mut engine, CONTINUATIONS[item_index])?;
                 print_phrase(CONTINUATIONS[item_index], &continuation);
@@ -103,15 +103,15 @@ mod recording {
                     "pausa_entre_ms={}",
                     pause.saturating_mul(1000) / frequency_usize.max(1)
                 );
-                todo.extend(continuation.samples.iter().copied());
+                all.extend(continuation.samples.iter().copied());
             }
         }
-        todo.extend(quiet(frequency));
-        write_wav(&options.file_path, frequency, &todo)?;
+        all.extend(quiet(frequency));
+        write_wav(&options.file_path, frequency, &all)?;
         println!(
             "listo: {} ({} muestras a {frequency} Hz)",
             options.file_path,
-            todo.len()
+            all.len()
         );
         Ok(())
     }
@@ -127,15 +127,15 @@ mod recording {
         }
     }
 
-    /// records the script to `ruta`: each presentation as two consecutive orders and one second of
+    /// records the script to `file_path`: each presentation as two consecutive orders and one second of
     /// silence between presentations. per order it prints the runs of interior zeros of 10 samples
     /// or more, in milliseconds.
-    fn grabar_hyphen(
+    fn record_hyphen(
         engine: &mut Espeak,
         frequency: u32,
         file_path: &str,
     ) -> Result<(), Box<dyn Error>> {
-        let mut todo = Vec::new();
+        let mut all = Vec::new();
         let per_second = usize::try_from(frequency)?;
         let pause = per_second * usize::try_from(SILENCE_HYPHEN_MS)? / 1000;
         for (first_entry, continuation) in HYPHEN {
@@ -148,14 +148,14 @@ mod recording {
                         .map(|samples| samples * 1000 / per_second)
                         .collect();
                 println!("orden={spoken_text:?} corridas_interiores_ms={run_instances:?}");
-                todo.extend(phrase.samples.iter().copied());
+                all.extend(phrase.samples.iter().copied());
             }
-            todo.extend(std::iter::repeat_n(0_i16, pause));
+            all.extend(std::iter::repeat_n(0_i16, pause));
         }
-        write_wav(file_path, frequency, &todo)?;
+        write_wav(file_path, frequency, &all)?;
         println!(
             "listo: {file_path} ({} muestras a {frequency} Hz)",
-            todo.len()
+            all.len()
         );
         Ok(())
     }
@@ -177,7 +177,7 @@ mod recording {
         run_instances
     }
 
-    /// the numeric value that follows the `nombre` option.
+    /// the numeric value that follows the `object_name` option.
     fn value_of(
         call_arguments: &mut impl Iterator<Item = String>,
         object_name: &str,
@@ -188,14 +188,14 @@ mod recording {
         Ok(input_value.parse()?)
     }
 
-    /// stores in `opciones` the pause of the `nombre` option, with the value that comes after it.
+    /// stores in `options` the pause of the `object_name` option, with the value that comes after it.
     fn read_pause(
         options: &mut Options,
         object_name: &str,
         call_arguments: &mut impl Iterator<Item = String>,
     ) -> Result<(), Box<dyn Error>> {
         let input_value = value_of(call_arguments, object_name)?;
-        if object_name == "--pausa-maxima-ms" {
+        if object_name == "--maximum-pause-ms" {
             options.pause_maximum_ms = Some(input_value);
         } else {
             options.pause_final_ms = input_value;
@@ -225,11 +225,11 @@ mod recording {
         let mut call_arguments = std::env::args().skip(1);
         while let Some(argument) = call_arguments.next() {
             match argument.as_str() {
-                "--sin-recorte" => options.trim_initial = false,
-                "--sin-recorte-final" => options.crop_final = false,
-                "--presentacion" => options.presentation = true,
-                "--guion" => options.hyphen = true,
-                "--pausa-final-ms" | "--pausa-maxima-ms" => {
+                "--no-trimming" => options.trim_initial = false,
+                "--no-final-trimming" => options.crop_final = false,
+                "--presentation" => options.presentation = true,
+                "--script" => options.hyphen = true,
+                "--final-pause-ms" | "--maximum-pause-ms" => {
                     read_pause(&mut options, &argument, &mut call_arguments)?;
                 }
                 _ => name_file(&mut options, argument)?,
@@ -315,9 +315,9 @@ mod recording {
         header_state.extend_from_slice(&1_u16.to_le_bytes()); // pcm entero
         header_state.extend_from_slice(&1_u16.to_le_bytes()); // mono
         header_state.extend_from_slice(&frequency.to_le_bytes());
-        header_state.extend_from_slice(&(frequency * 2).to_le_bytes()); // bytes por segundo
-        header_state.extend_from_slice(&2_u16.to_le_bytes()); // bytes por cuadro
-        header_state.extend_from_slice(&16_u16.to_le_bytes()); // bits por muestra
+        header_state.extend_from_slice(&(frequency * 2).to_le_bytes()); // bytes per second
+        header_state.extend_from_slice(&2_u16.to_le_bytes()); // bytes per frame
+        header_state.extend_from_slice(&16_u16.to_le_bytes()); // bits per sample
         header_state.extend_from_slice(b"data");
         header_state.extend_from_slice(&bytes.to_le_bytes());
         header_state

@@ -140,7 +140,7 @@ Lo que quisimos sumar:
 
 ## 🛠️ Para programar
 
-Son 34 crates de Rust, sin runtime asíncrono. La compuerta completa corre en Linux:
+Son 27 crates de Rust, sin runtime asíncrono. La compuerta completa corre en Linux:
 
 ```bash
 bash scripts/verify_project.sh

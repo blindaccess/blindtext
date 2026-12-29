@@ -61,7 +61,7 @@ mod linux {
     #[test]
     fn order_and_cutoff_are_shared_by_both_engines() {
         let models = models().expect("the models of Daniela");
-        let preparation = PreparationEspeak::new_instance().unwrap();
+        let preparation = PreparationEspeak::new().unwrap();
         let espeak = Espeak::make(preparation, ConfigurationEspeak::default()).unwrap();
         let piper = Piper::create_for_ipa(models).unwrap();
         let mut engine = combine_engines(espeak, piper, None);

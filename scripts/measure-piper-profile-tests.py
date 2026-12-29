@@ -34,7 +34,7 @@ runtime = "test-runtime"
 threads = 2
 '''
 # The preferences that a fast processor leaves after an installation.
-INSTALLED = "config poner voz daniela\nconfig set daniela-device cpu\nconfig set voz daniela\n"
+INSTALLED = "config set voice daniela\nconfig set daniela-device cpu\nconfig set voz daniela\n"
 BENCHMARK = '''\
 import os
 import sys
@@ -44,10 +44,10 @@ runtime, config, encoder, decoder, repetitions, option, profile, *options = sys.
 assert config.endswith("es_AR-daniela-high.onnx.json")
 assert encoder.endswith("es_AR-daniela-high.encoder.onnx")
 assert decoder.endswith("es_AR-daniela-high.decoder.onnx")
-assert option == "--perfil"
+assert option == "--profile"
 threads, ceiling, margin, duration = map(int, profile.split(","))
 assert (ceiling, margin, duration) == (128, 13, 100)
-assert options in ([], ["--reposo-segundos", "10"])
+assert options in ([], ["--rest-seconds", "10"])
 idle = bool(options)
 if MODE == "fail" and idle and threads == 2:
     sys.exit(33)
@@ -294,6 +294,8 @@ class ProfileMeasurementTests(unittest.TestCase):
             self.assertIn(str(path), result.stdout)
             path.unlink()
         configuration.write_text(INSTALLED)
+        self.check_unrecorded_files(package, activation_command, environment, original_files)
+        configuration.write_text(INSTALLED)
 
         # An input that changed after measurement must never reach the installed paths.
         binary.write_text('#!/bin/sh\nexit 1\n', encoding="utf-8")
@@ -371,6 +373,44 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         self.assertIn("Tu voz de ahora sigue funcionando", result.stdout)
         self.assertEqual(configuration.read_text(), INSTALLED)
         self.assertEqual({path: path.read_bytes() for path in installed_files}, original_files)
+
+    # Without a record only what some version published is of the installer, and the voice is chosen
+    # when nothing else can fail.
+    def check_unrecorded_files(
+        self, package: Path, command: list[str], environment: dict[str, str],
+        original_files: dict[Path, bytes],
+    ) -> None:
+        account = Path(environment["HOME"])
+        changed = next(path for path in original_files if path.name == "hardware_profile.py")
+        older = [f"{hashlib.sha256(data).hexdigest()}  {path.name}\n"
+                 for path, data in original_files.items()]
+        (package / "older-files").write_text("".join(older), encoding="utf-8")
+        changed.write_bytes(b"mine")
+        failing = package / "benchmark/full-disk.py"
+        failing.write_text("""import pathlib, runpy, shutil, sys
+def refuse(*_):
+    raise OSError("no room")
+shutil.copy2 = refuse
+sys.argv = sys.argv[1:]
+sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent))
+runpy.run_path(sys.argv[0], run_name="__main__")
+""", encoding="utf-8")
+        configuration = account / "config-calls"
+        configuration.write_text("")
+        for launcher, status in (([str(failing)], 1), ([], 0)):
+            (account / ".config/blindtext/daniela-files").unlink(missing_ok=True)
+            result = subprocess.run([*command[:3], *launcher, *command[3:]], env=environment,
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, status, result.stderr)
+            copies = [path.read_bytes() for path in account.rglob("*.propio.*")]
+            self.assertEqual(copies, [] if status else [b"mine"])
+            self.assertEqual(changed.read_bytes() == b"mine", bool(status))
+            chosen = configuration.read_text()
+            self.assertEqual(chosen, "" if status else "config set voice daniela\n")
+        failing.unlink()
+        for path in account.rglob("*.propio.*"):
+            path.unlink()
+        self.assertEqual({path: path.read_bytes() for path in original_files}, original_files)
 
     # An old active service cannot turn a failed restart into a success.
     def test_installer_reports_failed_restart(self):

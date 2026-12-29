@@ -58,13 +58,13 @@ pub const BLOCK_AUDIO: usize = 64;
 /// blocks that fit in the audio ring.
 const BLOCKS_IN_RING: usize = 128;
 /// `node.latency` frames that the stream asks of pipewire by default, counted at the graph's
-/// frequency (`FRECUENCIA_DEL_GRAFO`). it is the lowest figure that produced no cut in the
+/// frequency (`FREQUENCY_OF_GRAPH`). it is the lowest figure that produced no cut in the
 /// measurements of decision 0057; this single place's value applies to the reader and to
 /// `diagnostico hablar-foco`.
 const LATENCY_FRAMES: u32 = 256;
 /// frames the stream accepts at most per cycle.
 pub(super) const MAXIMUM_FRAMES: usize = 4096;
-/// samples of the fade on cut, the same one `voz_salida` uses.
+/// samples of the fade on cut, the same one `speech_output` uses.
 const SAMPLES_FADE: usize = 96;
 /// frames of one pipewire graph cycle with its default quantum (1024 at 48 kHz).
 const FRAMES_PER_CYCLE: u64 = 1024;
@@ -143,7 +143,7 @@ pub struct ReaderAssembly {
     pub control: ControlAudio,
     /// what the audio callback counts.
     pub counters: Arc<CountersAudio>,
-    /// the latency requested from pipewire, as `(cuadros, base)`.
+    /// the latency requested from pipewire, as `(pictures, base)`.
     pub requested_entry: (u32, u32),
     /// the input thread, if the keyboard monitor could be opened.
     pub input_entry: Option<Input>,
@@ -168,7 +168,7 @@ pub(super) struct AssemblyRequest<'a> {
     pub leaves_keyboard: bool,
 }
 
-/// Sets up the voice, the audio stream and the mirror service, in that order. `cuadro` is the mark
+/// Sets up the voice, the audio stream and the mirror service, in that order. `frame_state` is the mark
 /// that the audio callback writes when it delivers the first frame of each phrase.
 ///
 /// does not discover the bus applications: that is done by whoever runs the reader after greeting
@@ -193,8 +193,8 @@ pub(super) fn mount(
     let (engine, audio, notice_speech) =
         mount_speech_and_audio(frame_state, config, language, cutoff_frame, &mut startup)?;
     let speech_control = engine.control();
-    // optional key cut; `Teclado` keeps what is needed to reopen the monitor (f08.002)
-    let mut keyboard = data_keyboard.con(&audio.control, &speech_control);
+    // optional key cut; `Keyboard` keeps what is needed to reopen the monitor (f08.002)
+    let mut keyboard = data_keyboard.with(&audio.control, &speech_control);
     let (input_entry, input_failed, keyboard_foreign) = if request.leaves_keyboard {
         (None, false, Some(ReaderAnnouncement::KeyboardOccupied))
     } else {
@@ -227,8 +227,8 @@ fn mount_voice(
     producer: ProducerAudio<BLOCK_AUDIO>,
     language: SessionLanguage,
 ) -> Result<SpeechOutput, ErrorSounds> {
-    let sounds = BenchmarkSounds::new_instance(engine.frequency())?;
-    Ok(SpeechOutput::new_instance(
+    let sounds = BenchmarkSounds::new(engine.frequency())?;
+    Ok(SpeechOutput::new(
         engine,
         control.clone(),
         producer,
@@ -269,8 +269,8 @@ pub(crate) struct DataKeyboard {
 
 impl DataKeyboard {
     /// sets up the reopenable keyboard with the voice and the audio already assembled.
-    fn con(&self, control: &ControlAudio, voice: &ControlOfSpeech) -> Keyboard {
-        Keyboard::new_item(control, voice, self)
+    fn with(&self, control: &ControlAudio, voice: &ControlOfSpeech) -> Keyboard {
+        Keyboard::new(control, voice, self)
     }
 }
 
@@ -311,7 +311,7 @@ fn mount_speech_and_audio(
 }
 
 /// how much current audio the voice may have written ahead of the callback, in voice samples: what
-/// was requested, or by default [`CICLOS_DE_ADELANTO`] graph cycles. `None` does not limit.
+/// was requested, or by default [`CYCLES_OF_LEAD`] graph cycles. `None` does not limit.
 fn lead_in_samples(request: Option<usize>, frequency: u32) -> Option<usize> {
     match request {
         Some(0) => None,
@@ -340,7 +340,7 @@ fn configure_output(
 }
 
 /// `node.latency` requested, as frames and base. without its own request they are
-/// `LATENCIA_CUADROS` at the graph frequency, so the value does not change with the voice's
+/// `LATENCY_FRAMES` at the graph frequency, so the value does not change with the voice's
 /// frequency; with a requested frame count and no base it is counted at the stream's frequency, as
 /// always.
 fn latency_requested(latency: Option<u32>, base: Option<u32>) -> (u32, Option<u32>) {
@@ -375,7 +375,7 @@ fn mount_audio(
     let configuration = configure_output(frequency, config)?;
     let requested_entry = configuration.latency_requested();
     let frame_state = frame_state.with_frequency(frequency);
-    let (receiver, counters) = ReceiverAudio::new_item(processor, frame_state, Some(cutoff));
+    let (receiver, counters) = ReceiverAudio::new(processor, frame_state, Some(cutoff));
     let receiver = receiver.with_startup_probe(audio_probe);
     let audio_stream = Playback::open(configuration, receiver, frequency)?;
     Ok(PartAudio {

@@ -46,17 +46,17 @@ fn reads_without_geometry_only_when_every_measure_is_unknown() {
 // A line of one letter right after another one is not taken for a line break.
 #[test]
 fn a_line_of_one_letter_is_not_skipped() {
-    let line = |start, end| domain::RangeText::new_item(start, end, end).unwrap();
+    let line = |start, end| domain::RangeText::new(start, end, end).unwrap();
     let view = super::protocol::box_validated(0, 0, 10, 10).unwrap();
     let object = crate::input_event::ReferenceObject {
         sender: ":1.1",
         file_path: "/text",
     };
-    let mut request = super::RequestReview::new_item(object);
+    let mut request = super::RequestReview::new(object);
     request.sequence_length = 10;
     request.fragments.push(super::FragmentReview {
         range_extent: line(0, 5),
-        spoken_text: domain::TextFixed::new_item(),
+        spoken_text: domain::TextFixed::new(),
         strip_off: None,
         is_wide: false,
     });
@@ -75,14 +75,14 @@ fn a_line_is_kept_when_its_object_has_no_box() {
         sender: ":1.1",
         file_path: "/text",
     };
-    let mut request = super::RequestReview::new_item(object);
+    let mut request = super::RequestReview::new(object);
     request.chromium = true;
     request.sequence_length = 5;
     request.read_without_geometry();
-    let mut spoken_text = domain::TextFixed::new_item();
+    let mut spoken_text = domain::TextFixed::new();
     std::fmt::Write::write_str(&mut spoken_text, "Total").unwrap();
     let piece = super::FragmentReview {
-        range_extent: domain::RangeText::new_item(0, 5, 5).unwrap(),
+        range_extent: domain::RangeText::new(0, 5, 5).unwrap(),
         spoken_text,
         strip_off: None,
         is_wide: false,

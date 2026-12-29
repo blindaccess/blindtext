@@ -18,7 +18,7 @@ impl PolicyReinjection {
     ///
     /// # Errors
     /// Rejects codes outside 1..=767 and duplicates, without modifying another policy.
-    pub fn new_instance(codes_reader: &[u16]) -> Result<Self, ErrorReinjection> {
+    pub fn new(codes_reader: &[u16]) -> Result<Self, ErrorReinjection> {
         let mut of_reader = [false; AMOUNT_KEYS];
         for &source_code in codes_reader {
             if !(1..=MAX_CODE).contains(&source_code) || of_reader[usize::from(source_code)] {

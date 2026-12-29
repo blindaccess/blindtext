@@ -10,16 +10,16 @@ use crate::Mark;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SummarySegment {
     /// origin stage of the segment.
-    pub desde: u8,
+    pub from: u8,
     /// destination stage of the segment.
-    pub hasta: u8,
+    pub until: u8,
     /// percentiles of the duration in nanoseconds.
     pub percentiles: Percentiles,
 }
 
 /// result of the analysis of a sequence of marks.
 ///
-/// with `perdidas > 0` the ring discarded marks: the percentiles may be skewed (truncated causes
+/// with `losses > 0` the ring discarded marks: the percentiles may be skewed (truncated causes
 /// are counted as incomplete, but those that lost all their marks are not visible) and whoever
 /// shows it must warn about it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -68,8 +68,8 @@ impl SchemaStages {
     /// validates and builds the schema.
     ///
     /// # Errors
-    /// `Vacio` if there are no stages; `NoCreciente` if there is disorder or duplicates.
-    pub fn new_item(stages: &[u8]) -> Result<Self, ErrorSchema> {
+    /// `Blank` if there are no stages; `NoIncreasing` if there is disorder or duplicates.
+    pub fn new(stages: &[u8]) -> Result<Self, ErrorSchema> {
         if stages.is_empty() {
             return Err(ErrorSchema::Blank);
         }
@@ -93,7 +93,7 @@ impl SchemaStages {
 /// a cause is complete only if it has all the stages of the schema, and none before the previous
 /// one: a clock that goes backwards measures nothing. Marks of stages outside the schema are
 /// ignored (they do not make a cause incomplete). A stage repeated in a cause is taken by its first
-/// time. `perdidas` is what the ring reported and is copied into the summary.
+/// time. `losses` is what the ring reported and is copied into the summary.
 #[must_use]
 pub fn summarize(marks: &[Mark], schema: &SchemaStages, losses: u64) -> SummaryStages {
     let stages = schema.stages();
@@ -122,8 +122,8 @@ pub fn summarize(marks: &[Mark], schema: &SchemaStages, losses: u64) -> SummaryS
             calculate(sequence_set)
                 .ok()
                 .map(|percentiles| SummarySegment {
-                    desde: couple[0],
-                    hasta: couple[1],
+                    from: couple[0],
+                    until: couple[1],
                     percentiles,
                 })
         })
@@ -165,21 +165,15 @@ mod test_suite {
     }
 
     fn schema(stages: &[u8]) -> SchemaStages {
-        SchemaStages::new_item(stages).expect("esquema válido")
+        SchemaStages::new(stages).expect("esquema válido")
     }
 
     #[test]
     fn schema_is_validated() {
-        assert_eq!(SchemaStages::new_item(&[]), Err(ErrorSchema::Blank));
-        assert_eq!(
-            SchemaStages::new_item(&[2, 1]),
-            Err(ErrorSchema::NoIncreasing)
-        );
-        assert_eq!(
-            SchemaStages::new_item(&[1, 1]),
-            Err(ErrorSchema::NoIncreasing)
-        );
-        assert!(SchemaStages::new_item(&[1, 2, 3]).is_ok());
+        assert_eq!(SchemaStages::new(&[]), Err(ErrorSchema::Blank));
+        assert_eq!(SchemaStages::new(&[2, 1]), Err(ErrorSchema::NoIncreasing));
+        assert_eq!(SchemaStages::new(&[1, 1]), Err(ErrorSchema::NoIncreasing));
+        assert!(SchemaStages::new(&[1, 2, 3]).is_ok());
     }
 
     #[test]
@@ -203,7 +197,7 @@ mod test_suite {
         let r = summarize(&marks, &schema(&[1, 2, 3]), 0);
         assert_eq!(r.complete_items, 2);
         assert_eq!(r.spans.len(), 2);
-        assert_eq!((r.spans[0].desde, r.spans[0].hasta), (1, 2));
+        assert_eq!((r.spans[0].from, r.spans[0].until), (1, 2));
         assert_eq!(r.spans[0].percentiles.p50, 10);
         assert_eq!(r.spans[0].percentiles.greatest, 50);
         assert_eq!(r.spans[1].percentiles.greatest, 250);

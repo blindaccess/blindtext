@@ -267,7 +267,7 @@ fn piper_source(
 // The names of the speakers, if the reader understands the voice.
 fn speakers_of(json: &Path) -> Result<Vec<String>, Lack> {
     let bytes = ffi_linux::read_regular(json, MAX_BYTES_JSON as u64).map_err(|_| Lack::Damaged)?;
-    let configuration = ConfigurationPiper::desde_json(&bytes).map_err(|_| Lack::Unsupported)?;
+    let configuration = ConfigurationPiper::from_json(&bytes).map_err(|_| Lack::Unsupported)?;
     Ok(configuration.speakers().to_vec())
 }
 

@@ -101,7 +101,7 @@ pub(super) fn keep_end(phrase: &mut TerminalPhrase, space: usize) -> fmt::Result
             .split_once(' ')
             .map_or("", |(_, remainder)| remainder);
     }
-    let mut new_instance = TerminalPhrase::new_item();
+    let mut new_instance = TerminalPhrase::new();
     new_instance.write_str(pending_queue)?;
     *phrase = new_instance;
     Ok(())

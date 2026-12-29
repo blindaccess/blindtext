@@ -32,6 +32,9 @@ find_command = shutil.which
 ARGV_KEY = "force-renderer-accessibility"
 SETTINGS_KEY = "editor.accessibilitySupport"
 ABSENT = ".absent"
+# Where a file that existed was, because a link may lead to another one later.
+TARGET = ".target"
+MOVED = "lleva ahora a otro archivo y no lo toqué"
 # A string, a comment or any other single character of JSONC.
 TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\n]*|/\*.*?\*/|.', re.DOTALL)
 
@@ -155,6 +158,7 @@ def back_up(path, backup, text):
     backup.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         write(backup, text, permissions(path))
+        Path(str(backup) + TARGET).write_text(str(path.resolve()), encoding="utf-8")
     else:
         # where a link of the user leads now, because it may lead to another file later
         Path(str(backup) + ABSENT).write_text(str(path.resolve()), encoding="utf-8")
@@ -171,10 +175,15 @@ def enable_file(path, backup, key, value):
     return True
 
 
-# Tells whether a file is the one that was created. Older notes do not say where a link led.
-def is_created_file(path: Path, absent: Path) -> bool:
-    created = read(absent)
-    return str(path.resolve()) == created if created else not path.is_symlink()
+# Tells whether a link leads now to another file, which is not the one that was changed. The older
+# notes of a file that was created do not say where it was, and those of another one do not exist.
+def leads_elsewhere(path: Path, backup: Path) -> bool:
+    absent, target = Path(str(backup) + ABSENT), Path(str(backup) + TARGET)
+    note = absent if absent.exists() else target
+    if not note.exists():
+        return False
+    changed = read(note)
+    return str(path.resolve()) != changed if changed else path.is_symlink()
 
 
 # Takes back what `enable` did in one file and tells what happened, or nothing to tell.
@@ -182,11 +191,11 @@ def restore_file(path, backup, key, value):
     absent = Path(str(backup) + ABSENT)
     if not path.exists() or not (backup.exists() or absent.exists()):
         return None
+    if leads_elsewhere(path, backup):
+        return MOVED
     original = "" if absent.exists() else read(backup)
     text = read(path)
     if text == set_key(original, key, value):
-        if absent.exists() and not is_created_file(path, absent):
-            return "lleva ahora a otro archivo y no lo toqué"
         # a link of the user stays, and what it leads to is missing again
         path.resolve().unlink() if absent.exists() else write(path, original)
         return "quedó como antes de instalar"
@@ -233,7 +242,7 @@ def enable(home, state):
 
 # Deletes a saved copy that is no longer needed, and the folders that it leaves empty.
 def forget(backup, state):
-    for saved in (backup, Path(str(backup) + ABSENT)):
+    for saved in (backup, Path(str(backup) + ABSENT), Path(str(backup) + TARGET)):
         saved.unlink(missing_ok=True)
     for folder in backup.parents:
         if not folder.is_dir() or any(folder.iterdir()):
@@ -254,7 +263,10 @@ def restore(home, state):
             outcome = restore_file(path, backup, key, value)
             if outcome:
                 print(f"En {name}, {path.name} {outcome}.")
-            forget(backup, state)
+            if outcome == MOVED and backup.exists():
+                print(f"La copia de antes está en {backup}.")
+            else:
+                forget(backup, state)
         except (OSError, ValueError):
             print(f"No pude devolver {path}. La copia de antes está en {backup}.")
             failed = 1

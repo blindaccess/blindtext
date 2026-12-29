@@ -69,7 +69,7 @@ pub fn signal_event(order: OrderBytes, input_event: &EventValue<'_>) -> Vec<u8> 
     signal_event_with_place(order, input_event, 2048)
 }
 
-/// same as `senal_evento`, with a build buffer of the requested size.
+/// same as `signal_event`, with a build buffer of the requested size.
 pub fn signal_event_with_place(
     order: OrderBytes,
     input_event: &EventValue<'_>,
@@ -77,10 +77,10 @@ pub fn signal_event_with_place(
 ) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; place];
     let mut data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(input_event.path).unwrap(),
+        DirectoryPath::new(input_event.path).unwrap(),
         input_event.interface,
         input_event.member,
-        MethodSignature::new_instance(input_event.signature).unwrap(),
+        MethodSignature::new(input_event.signature).unwrap(),
     );
     data_fields.sender = input_event.sender.map(StringValue::of_text);
     let mut correspondence =
@@ -95,7 +95,7 @@ pub fn signal_event_with_place(
         b"i"
     };
     message_body
-        .open_variant(TypeUnique::new_item(value_type).unwrap())
+        .open_variant(TypeUnique::new(value_type).unwrap())
         .unwrap();
     match input_event.text {
         Some(text) => message_body.write_string(text).unwrap(),
@@ -103,13 +103,13 @@ pub fn signal_event_with_place(
     }
     message_body.close_variant();
     let listing = message_body
-        .open_list(TypeUnique::new_item(b"(sv)").unwrap())
+        .open_list(TypeUnique::new(b"(sv)").unwrap())
         .unwrap();
     for (keycode, input_value) in input_event.properties {
         message_body.open_structure().unwrap();
         message_body.write_string(keycode).unwrap();
         message_body
-            .open_variant(TypeUnique::new_item(b"s").unwrap())
+            .open_variant(TypeUnique::new(b"s").unwrap())
             .unwrap();
         message_body.write_string(input_value).unwrap();
         message_body.close_variant();
@@ -124,14 +124,13 @@ pub fn return_with_text(order: OrderBytes, spoken_text: &str) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 512];
     let data_fields = DataFields {
         serial_response: Some(3),
-        signature: Some(MethodSignature::new_instance(b"s").unwrap()),
+        signature: Some(MethodSignature::new(b"s").unwrap()),
         ..DataFields::default()
     };
-    let mut correspondence = WriterMessage::new_item(
+    let mut correspondence = WriterMessage::new(
         &mut buffer_data,
         order,
-        TypeMessage::ReturnMethod,
-        Flags::default(),
+        (TypeMessage::ReturnMethod, Flags::default()),
         5,
         &data_fields,
     )

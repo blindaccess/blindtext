@@ -29,7 +29,7 @@ fn accessible_object(
 fn focused_table_can_refresh_a_cell_that_lost_focus() {
     let table = "/table";
     let grid_cell = "/cell";
-    let mut mirror = Mirror::new_item(LimitsMirror {
+    let mut mirror = Mirror::new(LimitsMirror {
         applications: 1,
         objects_per_application: 8,
         bytes_arena: 4096,
@@ -63,7 +63,7 @@ fn focused_table_can_refresh_a_cell_that_lost_focus() {
 // Keep page menus and other browser windows out of native focus handling.
 #[test]
 fn native_menu_requires_the_current_frame() {
-    let mut mirror = Mirror::new_item(LimitsMirror {
+    let mut mirror = Mirror::new(LimitsMirror {
         applications: 1,
         objects_per_application: 8,
         bytes_arena: 4096,

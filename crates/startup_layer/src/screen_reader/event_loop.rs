@@ -4,11 +4,11 @@
 //! on each turn it checks whether a termination signal arrived, applies the pending events, and if
 //! any of them is a focus change it cuts what is being said and sends the new phrase; then it
 //! advances the pending focus batch and passes a piece of voice to the audio. when there is nothing
-//! to do it sleeps on a single waiting point (`park_timeout`, inside `Vivo::esperar`) and polls
+//! to do it sleeps on a single waiting point (`park_timeout`, inside `Live::wait_until_ready`) and polls
 //! nothing: it is woken by a bus event, a batch result, the espeak worker when it publishes pcm,
 //! and the pipewire callback when it frees space in the audio ring while the loop was waiting for
 //! it. the wait time is that of the next real deadline: the bus reconnection attempt, the close
-//! and, as a cap, `TOPE_ESPERA`, which bounds the check of signals and of the audio state. with a
+//! and, as a cap, `LIMIT_WAIT`, which bounds the check of signals and of the audio state. with a
 //! configured spin (f11.029, `lazo/espera.rs`) it spins for a short while before sleeping, but only
 //! if there has been recent activity. the focus path uses no `Mutex`, writes no logs and reuses the
 //! buffers reserved at startup.
@@ -22,12 +22,15 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use application_layer::awaited_sound::AwaitedSound;
+pub(super) use application_layer::pending_phrase::CAPACITY_TEXT;
+use application_layer::pending_phrase::PendingPhrase;
 use concurrency::{Consumer, PolicyWait};
-use domain::{EchoMode, MAXIMUM_ANCESTORS, ObjectId, TextFixed};
+use domain::{MAXIMUM_ANCESTORS, ObjectId, TextFixed};
 use infrastructure_atspi::batch_events::BatchEvents;
-use infrastructure_atspi::service::BatchFocus;
 use infrastructure_atspi::service::sort_batch;
 
+mod announcement_memory;
 mod audio;
 mod audit;
 mod batch;
@@ -42,6 +45,7 @@ mod cut_text;
 mod descendant;
 mod displaced_focus;
 mod document_load;
+mod focus_details;
 mod focus_recheck;
 mod gecko;
 mod hits;
@@ -83,7 +87,7 @@ mod text_cursor;
 mod value_copy;
 mod wait_period;
 mod wake;
-use batch::PendingBatch;
+mod writing;
 pub(crate) use coexistence::Coexistence;
 pub use counters::{Counters, ShutdownEvent};
 pub use hits::SourceName;
@@ -94,25 +98,19 @@ use super::frame_state::NoticeFrame;
 use super::input_entry::ClientOfInput;
 use super::journal::Log;
 use super::origin_state::{Causes, Key, Origin};
-pub(super) use super::retry::CAPACITY_TEXT;
-use super::retry::Retry;
 use super::speech_output::SpeechOutput;
 use super::stages::Marker;
-use super::two_times::TwoTimes;
 use crate::diagnostics::bus::Live;
 
-/// how long to wait for the last phrase to finish once `--eventos` is fulfilled.
+/// how long to wait for the last phrase to finish once `--events` is fulfilled.
 const TIMEOUT_SHUTDOWN: Duration = Duration::from_secs(5);
 /// bytes of the bus name and of the path of the focused object. a unique bus name takes a few bytes
 /// (`:1.123`), and an accessibility path is around 40 (`/org/a11y/atspi/accessible/` plus a
 /// number); 256 leaves ample margin without reserving. if either does not fit, the focus is
 /// discarded.
 const CAPACITY_REFERENCE: usize = 256;
-/// bytes of the bus and path copied from a window activation to prewarm. they are the same
-/// reference texts as the focus; the copy avoids touching the batch when it has already been freed.
-const CAPACITY_PREWARMED: usize = 256;
 /// padding of the fixed ancestor array: the length says how many slots are valid.
-const WITHOUT_ANCESTOR: ObjectId = match ObjectId::new_item(1) {
+const WITHOUT_ANCESTOR: ObjectId = match ObjectId::new(1) {
     Some(id) => id,
     None => panic!("uno es un identificador válido"),
 };
@@ -130,15 +128,8 @@ pub struct ReaderLoop {
     journal: Log,
     phrase: TextFixed<CAPACITY_TEXT>,
     value_copy: value_copy::Duplicate,
-    /// the ancestor chain of the previous focus, from root to parent: what was already said
-    /// (f11.009).
-    ancestors_previous: [ObjectId; MAXIMUM_ANCESTORS],
-    ancestors_previous_long: usize,
-    /// the chain of the current focus, built without reserving.
-    ancestors_current: [ObjectId; MAXIMUM_ANCESTORS],
-    ancestors_current_long: usize,
-    /// the last focus announcement and the state of the windows that may leave it stale.
-    announcement: pane::AnnouncementMemory,
+    /// What each source of announcements remembers.
+    announcement: announcement_memory::AnnouncementMemory,
     /// the session's desktop environment, read once at startup (decision 0070). the coexistence
     /// with Orca in the keyboard monitor, if the session bus could be watched.
     coexistence: Option<coexistence::Coexistence>,
@@ -146,40 +137,25 @@ pub struct ReaderLoop {
     file_path: TextFixed<CAPACITY_REFERENCE>,
     /// where the causes come from: the shared generator and the keys that originate them.
     origin_state: Origin,
-    waiting_pcm: Option<u32>,
-    /// the cause whose continuation is already in the engine and has not yet written its first pcm.
-    /// The cause of a continuation and its order, until it sounds.
-    waiting_continuation: Option<(u32, u64)>,
-    /// the voice has already delivered the next order: the ring still has to accept a sample.
-    continuation_per_mark: bool,
-    /// since the last order there was a turn with the audio ring out of room.
-    wait_place: bool,
-    last_order: Instant,
+    /// the orders whose first sound has not been written.
+    awaited: AwaitedSound,
     counters: Counters,
-    /// which focus leads and which second time it waits for.
-    two_times: TwoTimes,
-    /// the focus batch in progress and what has to be remembered to say its second time.
-    batch: Option<PendingBatch>,
-    /// the last closed batch, with its storage, to reuse it for the next focus.
-    batch_free: Option<BatchFocus>,
-    /// the text of the current cause that the engine has not yet accepted; `frase` keeps it.
-    retry: Retry,
+    /// the questions about the details of a focus.
+    details: focus_details::FocusDetails,
+    /// the text of the current cause that the engine has not yet accepted; `phrase` keeps it.
+    retry: PendingPhrase,
     /// the input thread's client, if available.
     input_entry: Option<ClientOfInput>,
     /// the test pause still to be made; it is consumed when made (f08.050).
     pause_pending: Option<Duration>,
-    /// character echo mode.
-    reverberation: EchoMode,
-    /// the notice of the echo's first audible frame.
-    notice_echo: Arc<NoticeFrame>,
-    confirmed_echo: confirmed_echo::EchoConfirmed,
-    revision_edit: revision_edit::EditionText,
+    /// what the user writes, and what is said of it.
+    writing: writing::Writing,
     /// the wait policy and the idle streak.
     wait_period: WaitLoop,
     /// how long the loop took to take each focus since the bus published it.
     wakeups: SamplesWake,
-    /// the prewarm of the activated or created window, if there is one (f06.035, f18.028).
-    prewarmed: Option<BatchFocus>,
+    /// the window that is prepared before its focus (f06.035, f18.028).
+    prewarm: prewarmed::Prewarm,
     /// the activated window waiting for its deadline to speak on its own, if no focus arrives
     /// (f11.008).
     pane: Option<pane::PendingWindow>,
@@ -190,15 +166,9 @@ pub struct ReaderLoop {
     commands: commands::CommandState,
     /// the notice of the cursor text's first audible frame.
     notice_text: Arc<NoticeFrame>,
-    /// `--sin-precalentado` turns it off to compare.
-    prewarmed_enabled: bool,
-    /// the last windows of the batch that may prewarm the mirror.
-    windows_for_preheat: prewarmed::WindowsForPreheat,
-    /// the prewarm counts and the focus in progress, to compare with and without prewarm.
-    count_value: prewarmed::CountFocuses,
     /// the accumulated reservations of the focus in progress and whether one is being measured;
-    /// only with `contar-reservas` (f11.031).
-    #[cfg(feature = "contar-reservas")]
+    /// only with `count-reservations` (f11.031).
+    #[cfg(feature = "count-reservations")]
     reservations: (usize, bool),
 }
 
@@ -211,47 +181,31 @@ impl ReaderLoop {
             voice,
             indicator: marker,
             frame_state: frame,
-            verification_batch: BatchEvents::new_instance(),
+            verification_batch: BatchEvents::new(),
             journal: Log::without_text(),
-            phrase: TextFixed::new_item(),
-            value_copy: value_copy::new_instance(),
-            ancestors_previous: [WITHOUT_ANCESTOR; MAXIMUM_ANCESTORS],
-            ancestors_previous_long: 0,
-            ancestors_current: [WITHOUT_ANCESTOR; MAXIMUM_ANCESTORS],
-            ancestors_current_long: 0,
-            announcement: pane::AnnouncementMemory::new_instance(),
+            phrase: TextFixed::new(),
+            value_copy: value_copy::new(),
+            announcement: announcement_memory::AnnouncementMemory::new(),
             coexistence: None,
-            bus: TextFixed::new_item(),
-            file_path: TextFixed::new_item(),
-            origin_state: Origin::new_item(),
-            waiting_pcm: None,
-            waiting_continuation: None,
-            continuation_per_mark: false,
-            wait_place: false,
-            last_order: Instant::now(),
+            bus: TextFixed::new(),
+            file_path: TextFixed::new(),
+            origin_state: Origin::new(),
+            awaited: AwaitedSound::starting(Instant::now()),
             counters: Counters::default(),
-            two_times: TwoTimes::new_item(),
-            batch: None,
-            batch_free: None,
-            retry: Retry::new_item(),
+            details: focus_details::FocusDetails::default(),
+            retry: PendingPhrase::default(),
             input_entry: None,
             pause_pending: None,
-            reverberation: EchoMode::No,
-            notice_echo: Arc::new(NoticeFrame::default()),
-            confirmed_echo: confirmed_echo::EchoConfirmed::new_item(),
-            revision_edit: revision_edit::EditionText::new_instance(),
-            wait_period: WaitLoop::new_instance(PolicyWait::WITHOUT_ROTATION),
-            wakeups: SamplesWake::new_items(),
-            prewarmed: None,
+            writing: writing::Writing::new(),
+            wait_period: WaitLoop::new(PolicyWait::WITHOUT_ROTATION),
+            wakeups: SamplesWake::new(),
+            prewarm: prewarmed::Prewarm::default(),
             pane: None,
             minimized_window: minimized_window::MinimizedWindow::default(),
-            spoken_text: text_cursor::TextCursor::new_item(),
-            commands: commands::CommandState::new_item(),
+            spoken_text: text_cursor::TextCursor::new(),
+            commands: commands::CommandState::new(),
             notice_text: Arc::new(NoticeFrame::default()),
-            prewarmed_enabled: true,
-            windows_for_preheat: prewarmed::WindowsForPreheat::default(),
-            count_value: prewarmed::CountFocuses::default(),
-            #[cfg(feature = "contar-reservas")]
+            #[cfg(feature = "count-reservations")]
             reservations: (0, false),
         }
     }
@@ -266,7 +220,7 @@ impl ReaderLoop {
     /// the wait policy: by default it sleeps directly, without spinning.
     #[must_use]
     pub const fn with_wait(mut self, policy: PolicyWait) -> Self {
-        self.wait_period = WaitLoop::new_instance(policy);
+        self.wait_period = WaitLoop::new(policy);
         self
     }
 
@@ -287,7 +241,7 @@ impl ReaderLoop {
     /// key: whatever a key causes carries its cause.
     #[must_use]
     pub fn with_source(mut self, causes: Arc<Causes>, keycaps: Consumer<Key>) -> Self {
-        self.origin_state = Origin::new_item().with_keys(causes, keycaps);
+        self.origin_state = Origin::new().with_keys(causes, keycaps);
         self
     }
 
@@ -302,7 +256,7 @@ impl ReaderLoop {
     /// enables or disables the mirror prewarm when a window is activated (f06.035).
     #[must_use]
     pub const fn with_prewarmed(mut self, enabled: bool) -> Self {
-        self.prewarmed_enabled = enabled;
+        self.prewarm.is_disabled = !enabled;
         self
     }
 
@@ -372,7 +326,7 @@ impl ReaderLoop {
             // without the full bus name or path it cannot search the mirror
             return self.meet_unreadable_focus();
         }
-        // the batch is already filtered: the focus's cause is assigned inside `hablar`
+        // the batch is already filtered: the focus's cause is assigned inside `speak`
         let filtered = self.indicator.now_ns();
         self.speak(delivered_value, filtered, received_bus)?;
         self.manage_the_focus_changes(delivered_value, received_bus);

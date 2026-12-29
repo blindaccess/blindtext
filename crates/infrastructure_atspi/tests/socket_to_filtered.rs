@@ -59,8 +59,7 @@ mod linux {
     fn e1_delays(event: &[u8]) -> Vec<u64> {
         let (connection, mut peer) = couple(TIMEOUT);
         let mut storage = vec![0_u8; CONFIGURATION.bytes_reception];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (mut emitter, mut receiver) = create_channel_events(64).unwrap();
         let (mark, published) = mpsc::channel();
         // The production callback: filter, copy and publish to the core; then take the mark.

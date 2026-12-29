@@ -39,7 +39,7 @@ impl TextContent {
     }
 }
 
-/// Cuts `texto` to `maximo` bytes without splitting a character.
+/// Cuts `spoken_text` to `greatest` bytes without splitting a character.
 #[must_use]
 pub fn crop(spoken_text: &str, greatest: usize) -> &str {
     if spoken_text.len() <= greatest {
@@ -61,11 +61,11 @@ pub struct Arena {
 }
 
 impl Arena {
-    /// Empty arena with `inicial` bytes reserved and a size cap of `tope`.
+    /// Empty arena with `starting` bytes reserved and a size cap of `limit`.
     ///
     /// # Errors
     /// No memory for the initial reservation.
-    pub fn new_instance(starting: usize, limit: usize) -> Result<Self, ErrorMirror> {
+    pub fn new(starting: usize, limit: usize) -> Result<Self, ErrorMirror> {
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(starting.min(limit))
@@ -83,7 +83,7 @@ impl Arena {
         self.bytes.len().saturating_sub(self.garbage)
     }
 
-    /// bytes ocupados, vivos o basura.
+    /// occupied bytes, live or garbage.
     #[must_use]
     pub fn in_use(&self) -> usize {
         self.bytes.len()
@@ -183,10 +183,10 @@ impl Arena {
     /// # Errors
     /// Out of memory.
     pub fn empties_for_compact(&self) -> Result<Self, ErrorMirror> {
-        Self::new_instance(self.living().saturating_add(4096), self.limit)
+        Self::new(self.living().saturating_add(4096), self.limit)
     }
 
-    /// Copies a text from `origen` into this arena.
+    /// Copies a text from `origin_state` into this arena.
     ///
     /// # Errors
     /// No room or no memory.
@@ -208,7 +208,7 @@ mod test_suite {
 
     #[test]
     fn stores_and_reads_text_and_distinguishes_empty_from_missing() {
-        let mut arena = Arena::new_instance(16, 1024).unwrap();
+        let mut arena = Arena::new(16, 1024).unwrap();
         let hello = arena.add_to_end("hola".as_bytes()).unwrap();
         let blank = arena.add_to_end(b"").unwrap();
         assert_eq!(arena.spoken_text(hello), Some("hola"));
@@ -219,14 +219,14 @@ mod test_suite {
 
     #[test]
     fn respects_limit() {
-        let mut arena = Arena::new_instance(0, 8).unwrap();
+        let mut arena = Arena::new(0, 8).unwrap();
         arena.add_to_end(b"12345678").unwrap();
         assert_eq!(arena.add_to_end(b"9"), Err(ErrorMirror::ArenaFull));
     }
 
     #[test]
     fn in_place_rewrite_leaves_garbage_without_growth() {
-        let mut arena = Arena::new_instance(0, 64).unwrap();
+        let mut arena = Arena::new(0, 64).unwrap();
         let spoken_text = arena.add_to_end(b"abcdef").unwrap();
         let new_item = arena.rewrite(spoken_text, b"xyz").unwrap();
         assert_eq!(arena.spoken_text(new_item), Some("xyz"));
@@ -236,9 +236,9 @@ mod test_suite {
 
     #[test]
     fn invalid_position_does_not_panic() {
-        let mut arena = Arena::new_instance(0, 64).unwrap();
+        let mut arena = Arena::new(0, 64).unwrap();
         let spoken_text = arena.add_to_end(b"abc").unwrap();
-        let another_item = Arena::new_instance(0, 64).unwrap();
+        let another_item = Arena::new(0, 64).unwrap();
         assert_eq!(another_item.bytes(spoken_text), None);
     }
 

@@ -2,6 +2,8 @@
 //! of that cause. the rounds in which the audio ring accepted nothing are counted and attributed to
 //! the cause in progress.
 
+use application_layer::awaited_sound::VoiceEvent;
+
 use super::super::continuation_stages::StageContinuation;
 use super::super::speech_output::{EventOrderSpeech, Progress};
 use super::super::stages::Stage;
@@ -9,40 +11,33 @@ use super::super::voice_stages::StageSpeech;
 use super::ReaderLoop;
 
 impl ReaderLoop {
-    /// sets the pcm and continuation waits to zero: each new focus starts clean.
-    pub(super) fn restart_waits(&mut self) {
-        self.waiting_pcm = None;
-        self.wait_place = false;
-        self.waiting_continuation = None;
-        self.continuation_per_mark = false;
-    }
-
+    /// Follows what the voice did in a pass, and marks the first sound of each order.
     pub(super) fn note_first_pcm(&mut self, advance: Progress) {
         if advance.blocked_item {
             self.counters.writes_blocked += 1;
-            self.wait_place |= self.waiting_pcm.is_some();
+            self.awaited.note_voice(VoiceEvent::NoRoom);
         }
-        // what sounds next is not the first sound of a phrase that failed
-        if let Some(EventOrderSpeech::Failure(id)) = advance.order
-            && self.waiting_pcm == Some(self.voice.cause_of_order(id))
-        {
-            self.waiting_pcm = None;
-        }
-        // the first part may start after the second one was ordered
-        let awaited = self.waiting_continuation.map(|(_, order)| order);
-        if matches!(advance.order, Some(EventOrderSpeech::Start(id)) if Some(id) == awaited) {
-            self.continuation_per_mark = true;
+        match advance.order {
+            Some(EventOrderSpeech::Failure(id)) => {
+                let cause = self.voice.cause_of_order(id);
+                self.awaited.note_voice(VoiceEvent::Failed { cause });
+            }
+            Some(EventOrderSpeech::Start(order)) => {
+                self.awaited.note_voice(VoiceEvent::Started { order });
+            }
+            _ => {}
         }
         if !advance.wrote_value {
             return;
         }
-        if let Some(cause) = self.waiting_pcm.take() {
+        let written = self.awaited.take_written();
+        if let Some(cause) = written.first {
             self.indicator.stamp(Stage::FirstPcmWritten, cause);
-            if std::mem::take(&mut self.wait_place) {
-                self.counters.first_pcm_after_wait_of_place += 1;
-            }
         }
-        self.note_pcm_continuation();
+        self.counters.first_pcm_after_wait_of_place += u32::from(written.lacked_room);
+        if let Some(cause) = written.continuation {
+            self.note_pcm_continuation(cause);
+        }
     }
 
     /// the current samples ahead of the callback, according to the audio producer.
@@ -50,15 +45,8 @@ impl ReaderLoop {
         self.voice.depth()
     }
 
-    /// Marks the first PCM of the continuation when the voice has already delivered its new order.
-    fn note_pcm_continuation(&mut self) {
-        if !self.continuation_per_mark {
-            return;
-        }
-        self.continuation_per_mark = false;
-        let Some((cause, _)) = self.waiting_continuation.take() else {
-            return;
-        };
+    // Marks the first PCM of the continuation.
+    fn note_pcm_continuation(&mut self, cause: u32) {
         self.indicator
             .mark_number(StageContinuation::FirstPcm.number(), cause);
         let depth = self.depth();
@@ -76,7 +64,7 @@ impl ReaderLoop {
                 (StageSpeech::End, hours.end_point),
             ] {
                 if let Some(hour) = hour {
-                    let nanos = self.indicator.nanos_de(hour);
+                    let nanos = self.indicator.nanos_of(hour);
                     self.indicator.mark_number_in(stage.number(), cause, nanos);
                 }
             }

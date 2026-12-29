@@ -2,64 +2,54 @@
 
 use std::fmt::Write as _;
 
-use domain::{ElectronApplication, LiveChange, ObjectId, Role, State, TextFixed, object_current};
-use infrastructure_atspi::input_event::{AtspiEvent, ReferenceObject};
+use application_layer::live_regions::ChangedContent;
+use domain::{
+    ElectronApplication, LiveChange, ObjectAddress, ObjectId, ReferenceObject, Role, State,
+    WebPlace, object_current,
+};
+use infrastructure_atspi::input_event::AtspiEvent;
 use infrastructure_atspi::live_region::{LiveAttributes, knows_live_attributes};
 use infrastructure_atspi::mirror::{Mirror, ViewObject, table::option_flags};
-use infrastructure_atspi::navigation_target::{Privacy, WebPlace, privacy_of, web_place};
+use infrastructure_atspi::navigation_target::{Privacy, privacy_of, web_place};
 
 use super::web_document;
 
 pub(super) type Phrase = super::super::NoticeText;
 
-const REFERENCE_BYTES: usize = 256;
-
 /// The mark of an object inside a text.
 pub(super) const EMBEDDED: char = '\u{fffc}';
 
-/// Content indicated by a region event.
-#[derive(Clone, Copy)]
-pub(super) enum ChangedContent<'a> {
-    /// The words, and where they are in the text of the emitter.
-    Text(&'a str, i32),
-    Child(ReferenceObject<'a>),
-    /// The emitter itself appeared as an alert, the only sign that Firefox gives of it.
-    Alert,
+// Select the signals that may include a region's content.
+pub(super) fn content_of<'a>(event: &AtspiEvent<'a>) -> Option<(LiveChange, ChangedContent<'a>)> {
+    if event.class_kind != "Object" {
+        return None;
+    }
+    // Firefox and Chromium add `/system` to the details of changes made by the page.
+    let detail = event.detail.split('/').next().unwrap_or_default();
+    let (kind, content) = match (event.value_type, detail) {
+        ("TextChanged", "insert") => (LiveChange::Text, words_of(event)),
+        ("TextChanged", "delete") => (LiveChange::Removal, words_of(event)),
+        ("ChildrenChanged", "add") => (LiveChange::Addition, child_of(event)),
+        ("ChildrenChanged", "remove") => (LiveChange::Removal, child_of(event)),
+        ("StateChanged", "showing") => (
+            LiveChange::Addition,
+            (event.data1 == 1).then_some(ChangedContent::Alert),
+        ),
+        _ => return None,
+    };
+    Some((kind, content?))
 }
 
-impl<'a> ChangedContent<'a> {
-    // Selects the signals that may include a region's content.
-    pub(super) fn from_event(event: &AtspiEvent<'a>) -> Option<(LiveChange, Self)> {
-        if event.class_kind != "Object" {
-            return None;
-        }
-        // Firefox and Chromium add `/system` to the details of changes made by the page.
-        let detail = event.detail.split('/').next().unwrap_or_default();
-        let (kind, content) = match (event.value_type, detail) {
-            ("TextChanged", "insert") => (LiveChange::Text, Self::words(event)),
-            ("TextChanged", "delete") => (LiveChange::Removal, Self::words(event)),
-            ("ChildrenChanged", "add") => (LiveChange::Addition, Self::child(event)),
-            ("ChildrenChanged", "remove") => (LiveChange::Removal, Self::child(event)),
-            ("StateChanged", "showing") => (
-                LiveChange::Addition,
-                (event.data1 == 1).then_some(Self::Alert),
-            ),
-            _ => return None,
-        };
-        Some((kind, content?))
-    }
+// Omit a slice with only embedded objects: each object has its own event.
+fn words_of<'a>(event: &AtspiEvent<'a>) -> Option<ChangedContent<'a>> {
+    let text = event.text_of_value()?;
+    text.contains(|letter: char| letter != EMBEDDED && !letter.is_whitespace())
+        .then_some(ChangedContent::Text(text, event.data1))
+}
 
-    // Omit a slice with only embedded objects: each object has its own event.
-    fn words(event: &AtspiEvent<'a>) -> Option<Self> {
-        let text = event.text_of_value()?;
-        text.contains(|letter: char| letter != EMBEDDED && !letter.is_whitespace())
-            .then_some(Self::Text(text, event.data1))
-    }
-
-    // Take the object that was added or removed.
-    fn child(event: &AtspiEvent<'a>) -> Option<Self> {
-        event.reference_of_value().map(Self::Child)
-    }
+// Take the object that was added or removed.
+fn child_of<'a>(event: &AtspiEvent<'a>) -> Option<ChangedContent<'a>> {
+    event.reference_of_value().map(ChangedContent::Child)
 }
 
 // Reject changes that already have a current, irrelevant live-region policy.
@@ -69,7 +59,7 @@ pub(super) fn may_announce(
     (kind, content): (LiveChange, ChangedContent<'_>),
 ) -> bool {
     let Some(view) = mirror
-        .id_de(emitter.sender, emitter.file_path)
+        .id_of(emitter.sender, emitter.file_path)
         .and_then(|id| mirror.accessible_object(id))
     else {
         return true;
@@ -92,7 +82,7 @@ pub(super) fn surely_announces(
     change: (LiveChange, ChangedContent<'_>),
 ) -> bool {
     let view = mirror
-        .id_de(emitter.sender, emitter.file_path)
+        .id_of(emitter.sender, emitter.file_path)
         .and_then(|id| mirror.accessible_object(id));
     let is_known = |view: ViewObject<'_>| match change.1 {
         ChangedContent::Alert => !view.obsolete(option_flags::OBSOLETE_ROLE),
@@ -157,7 +147,7 @@ pub(super) struct RegionChange {
 
 impl RegionChange {
     // Verifies that the source is in the active document.
-    pub(super) fn new_item(
+    pub(super) fn new(
         mirror: &Mirror,
         document: ObjectId,
         emitter: ReferenceObject<'_>,
@@ -165,7 +155,7 @@ impl RegionChange {
         content: ChangedContent<'_>,
     ) -> Option<Self> {
         let source = permitted_source(mirror, document, emitter)?;
-        let mut text = Phrase::new_item();
+        let mut text = Phrase::new();
         let child = match content {
             ChangedContent::Text(value, _) => {
                 text.write_str(value.trim()).ok()?;
@@ -195,7 +185,7 @@ impl RegionChange {
 
     // The inserted words without the marks of the objects among them.
     pub(super) fn words(&self) -> Option<Phrase> {
-        let mut words = Phrase::new_item();
+        let mut words = Phrase::new();
         for part in self.text.as_str().split(EMBEDDED).map(str::trim) {
             let space = if words.is_empty() || part.is_empty() {
                 ""
@@ -215,16 +205,16 @@ impl RegionChange {
 pub(super) struct UnresolvedChange {
     /// The page of the focus, unless nobody can tell it yet.
     pub document: Option<ObjectId>,
-    emitter: Address,
+    emitter: ObjectAddress,
     pub kind: LiveChange,
-    child: Option<Address>,
+    child: Option<ObjectAddress>,
     alert: bool,
     pub attempts: u8,
 }
 
 impl UnresolvedChange {
     // Queue references only until the role is known.
-    pub(super) fn new_item(
+    pub(super) fn new(
         (application, document): (&str, Option<ObjectId>),
         emitter: ReferenceObject<'_>,
         kind: LiveChange,
@@ -237,11 +227,11 @@ impl UnresolvedChange {
             // A deleted slice cannot be recovered from the current object.
             ChangedContent::Text(..) if kind == LiveChange::Removal => return None,
             ChangedContent::Text(..) | ChangedContent::Alert => None,
-            ChangedContent::Child(child) => Some(Address::from_reference(child)?),
+            ChangedContent::Child(child) => Some(ObjectAddress::from_reference(child)?),
         };
         Some(Self {
             document,
-            emitter: Address::from_reference(emitter)?,
+            emitter: ObjectAddress::from_reference(emitter)?,
             kind,
             child,
             alert: matches!(content, ChangedContent::Alert),
@@ -250,7 +240,7 @@ impl UnresolvedChange {
     }
 
     // Returns the first reference the mirror does not yet have complete.
-    pub(super) fn unknown(&self, mirror: &Mirror) -> Option<Address> {
+    pub(super) fn unknown(&self, mirror: &Mirror) -> Option<ObjectAddress> {
         std::iter::once(&self.emitter)
             .chain(self.child.as_ref())
             .find(|address| {
@@ -269,7 +259,7 @@ impl UnresolvedChange {
         } else {
             ChangedContent::Child(target.as_reference())
         };
-        RegionChange::new_item(
+        RegionChange::new(
             mirror,
             self.document?,
             self.emitter.as_reference(),
@@ -282,7 +272,7 @@ impl UnresolvedChange {
 // A known object has data in the mirror and not just its path.
 pub(super) fn known(mirror: &Mirror, reference: ReferenceObject<'_>) -> bool {
     mirror
-        .id_de(reference.sender, reference.file_path)
+        .id_of(reference.sender, reference.file_path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some()
 }
@@ -297,7 +287,7 @@ pub(super) fn is_stale(mirror: &Mirror, object: ObjectId) -> bool {
 
 // Tell whether nobody doubts what an object is, what is around it nor its way to the page.
 pub(super) fn is_settled(mirror: &Mirror, reference: ReferenceObject<'_>) -> bool {
-    let id = mirror.id_de(reference.sender, reference.file_path);
+    let id = mirror.id_of(reference.sender, reference.file_path);
     let Some(view) = id.and_then(|id| mirror.accessible_object(id)) else {
         return false;
     };
@@ -310,43 +300,15 @@ pub(super) fn is_settled(mirror: &Mirror, reference: ReferenceObject<'_>) -> boo
 // The mirror may only have the name that an object had before, and an alert is said by its name.
 pub(super) fn has_old_name(mirror: &Mirror, reference: ReferenceObject<'_>) -> bool {
     mirror
-        .id_de(reference.sender, reference.file_path)
+        .id_of(reference.sender, reference.file_path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some_and(|view| view.obsolete(option_flags::OBSOLETE_NAME))
 }
 
-/// Own reference to an object, to query it without lending the mirror or the event.
-#[derive(Clone, Copy)]
-pub(in super::super) struct Address {
-    sender: TextFixed<REFERENCE_BYTES>,
-    path: TextFixed<REFERENCE_BYTES>,
-}
-
-impl Address {
-    // Copies a mirror reference to issue the query without lending it.
-    pub(super) fn of(mirror: &Mirror, object: ObjectId) -> Option<Self> {
-        let (sender, file_path) = mirror.reference(object)?;
-        Self::from_reference(ReferenceObject { sender, file_path })
-    }
-
-    // Copies a complete reference; a truncated one is not usable for querying.
-    pub(in super::super) fn from_reference(reference: ReferenceObject<'_>) -> Option<Self> {
-        let mut address = Self {
-            sender: TextFixed::new_item(),
-            path: TextFixed::new_item(),
-        };
-        address.sender.write_str(reference.sender).ok()?;
-        address.path.write_str(reference.file_path).ok()?;
-        (!address.sender.trimmed() && !address.path.trimmed()).then_some(address)
-    }
-
-    // Lends the original reference to the AT-SPI service.
-    pub(in super::super) fn as_reference(&self) -> ReferenceObject<'_> {
-        ReferenceObject {
-            sender: self.sender.as_str(),
-            file_path: self.path.as_str(),
-        }
-    }
+// Copy the reference of an object, to ask about it without lending the mirror.
+pub(super) fn address_of(mirror: &Mirror, object: ObjectId) -> Option<ObjectAddress> {
+    let (sender, file_path) = mirror.reference(object)?;
+    ObjectAddress::from_reference(ReferenceObject { sender, file_path })
 }
 
 // Checks current role, origin and scope before retaining text from an event.
@@ -355,7 +317,7 @@ pub(super) fn permitted_source(
     document: ObjectId,
     reference: ReferenceObject<'_>,
 ) -> Option<ObjectId> {
-    let id = mirror.id_de(reference.sender, reference.file_path)?;
+    let id = mirror.id_of(reference.sender, reference.file_path)?;
     let is_public = is_known_public(mirror, reference);
     (is_public && web_document(mirror, id) == Some(document)).then_some(id)
 }
@@ -363,7 +325,7 @@ pub(super) fn permitted_source(
 // Tells whether the words of an object can be kept, wherever it is.
 pub(super) fn is_known_public(mirror: &Mirror, reference: ReferenceObject<'_>) -> bool {
     mirror
-        .id_de(reference.sender, reference.file_path)
+        .id_of(reference.sender, reference.file_path)
         .and_then(|id| mirror.accessible_object(id).map(|view| (id, view)))
         .is_some_and(|(id, view)| allows_text(view) && privacy_of(mirror, id) == Privacy::Public)
 }
@@ -387,7 +349,7 @@ mod tests {
     // Resolve a synthetic edit only after the provider reports its role.
     #[test]
     fn uncached_password_edits_are_rejected() {
-        let mut mirror = Mirror::new_item(LimitsMirror {
+        let mut mirror = Mirror::new(LimitsMirror {
             applications: 1,
             objects_per_application: 8,
             bytes_arena: 4096,
@@ -408,10 +370,10 @@ mod tests {
             page.states(states);
             page.interfaces(Interfaces::default());
         }
-        let document = mirror.id_de(sender, "/page").unwrap();
+        let document = mirror.id_of(sender, "/page").unwrap();
         let edit = |kind| {
             let content = ChangedContent::Text("synthetic", 0);
-            UnresolvedChange::new_item((sender, Some(document)), emitter, kind, content)
+            UnresolvedChange::new((sender, Some(document)), emitter, kind, content)
         };
         assert!(edit(LiveChange::Removal).is_none());
         let pending = edit(LiveChange::Text).unwrap();
@@ -433,14 +395,14 @@ mod tests {
     #[test]
     fn a_change_keeps_the_words_around_its_objects() {
         let mirror = web_page(":1.7", "/page", &["/message"]);
-        let document = mirror.id_de(":1.7", "/page").unwrap();
+        let document = mirror.id_of(":1.7", "/page").unwrap();
         let emitter = ReferenceObject {
             sender: ":1.7",
             file_path: "/message",
         };
         let change = |text, start| {
             let content = ChangedContent::Text(text, start);
-            RegionChange::new_item(&mirror, document, emitter, LiveChange::Text, content).unwrap()
+            RegionChange::new(&mirror, document, emitter, LiveChange::Text, content).unwrap()
         };
         let mixed = change("Payment failed \u{fffc} try again\u{fffc}", 0);
         assert_eq!(mixed.words().unwrap().as_str(), "Payment failed try again");
@@ -457,14 +419,14 @@ mod tests {
             alert.index_card("Saved", "", 0, Some((":1.7", "/page")));
             alert.role(Role::Alert.input_value());
         }
-        let document = mirror.id_de(":1.7", "/page").unwrap();
+        let document = mirror.id_of(":1.7", "/page").unwrap();
         let emitter = ReferenceObject {
             sender: ":1.7",
             file_path: "/alert",
         };
         let is_unknown = |mirror: &Mirror, content| {
             let page = (":1.7", Some(document));
-            UnresolvedChange::new_item(page, emitter, LiveChange::Addition, content)
+            UnresolvedChange::new(page, emitter, LiveChange::Addition, content)
                 .unwrap()
                 .unknown(mirror)
                 .is_some()
@@ -507,7 +469,7 @@ mod tests {
             file_path,
         };
         let mut mirror = web_page(":1.7", "/page", &["/old", "/other"]);
-        let document = mirror.id_de(":1.7", "/page").unwrap();
+        let document = mirror.id_of(":1.7", "/page").unwrap();
         let mut states = StateSet::default();
         states.insert_item(State::Stale);
         mirror.edit(":1.7", "/old").unwrap().states(states);
@@ -535,7 +497,7 @@ mod tests {
                 let mut text = mirror.edit(":1.7", "/text").unwrap();
                 text.index_card("", "", 0, Some((":1.7", "/box")));
             }
-            let document = mirror.id_de(":1.7", "/page").unwrap();
+            let document = mirror.id_of(":1.7", "/page").unwrap();
             assert!(is_settled(&mirror, object("/text")));
             for path in ["/text", "/box"] {
                 let mut mirror = web_page(":1.7", "/page", &["/box", "/text"]);

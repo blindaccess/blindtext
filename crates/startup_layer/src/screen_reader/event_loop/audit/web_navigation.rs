@@ -11,9 +11,9 @@ use infrastructure_atspi::navigation_target::web_document;
 use messages::command_notice::CommandNotice;
 use messages::screen_reader::web_navigation_mode;
 
-use super::web_mode::{WebFocus, WebMode, uses_native_keys};
 use super::{AuditOrigin, AuditResponse, ReaderLoop};
 use crate::screen_reader::input_entry::ClientOfInput;
+use application_layer::web_mode::{WebFocus, WebMode, uses_native_keys};
 
 const REVIEW_RETRY: Duration = Duration::from_millis(250);
 const REVIEW_ATTEMPTS: u8 = 7;
@@ -374,7 +374,7 @@ mod tests {
     // Who goes back to type does not lose the keys to an earlier attempt to open the page.
     #[test]
     fn a_choice_ends_the_attempts_from_before() {
-        let object = ObjectId::new_item(7).unwrap();
+        let object = ObjectId::new(7).unwrap();
         let focus = WebFocus {
             document: object,
             object,

@@ -1,7 +1,7 @@
 //! What the mirror needs to store the result of a standalone query or of a batch, and to decide
 //! what to query.
 //!
-//! Queries arrive over the bus; this does not talk to the bus. Each `fijar_*` clears the stale bit
+//! Queries arrive over the bus; this does not talk to the bus. Each write clears the stale bit
 //! of the data it writes.
 
 use domain::{ObjectId, StateSet};
@@ -144,7 +144,7 @@ impl EditorObject<'_> {
     pub fn id(&self) -> Option<ObjectId> {
         self.table
             .slot_index(self.slot_index)
-            .and_then(|r| ObjectId::new_item(r.id))
+            .and_then(|r| ObjectId::new(r.id))
     }
 
     /// Writes the role.
@@ -169,7 +169,7 @@ impl EditorObject<'_> {
         let mut put = 0;
         if let Some(r) = self.table.slot_mut(self.slot_index) {
             r.states = r.late.merge_states(self.asked, states.bits(), r.states);
-            states = StateSet::desde_bits(r.states);
+            states = StateSet::from_bits(r.states);
             if r.states & BIT_DEFUNCT != 0 {
                 put = option_flags::DEFUNCT;
             }
@@ -231,7 +231,7 @@ impl EditorObject<'_> {
         self.bundle(Field::Description, text, option_flags::OBSOLETE_DESCRIPTION);
     }
 
-    /// escribe la cantidad de hijos; negativa es desconocida. The children that came or left after
+    /// writes the number of children; a negative one is unknown. The children that came or left after
     /// the question are already counted.
     pub(crate) fn children(&mut self, children: i32) {
         if let Some(r) = self.table.slot_mut(self.slot_index)
@@ -284,7 +284,7 @@ impl EditorObject<'_> {
         self.option_flags(obsolete, if stored_value { 0 } else { obsolete });
     }
 
-    /// guarda el paquete de atributos (ver `atributos::agregar_atributo`). An answer from before
+    /// stores the packet of attributes (see `attributes::add_attribute`). An answer from before
     /// they changed is kept as an old one, and never takes the place of a newer one.
     pub fn attributes(&mut self, bundle: &[u8]) {
         if self.is_late(option_flags::OBSOLETE_ATTRIBUTES) {
@@ -293,7 +293,7 @@ impl EditorObject<'_> {
         self.bundle(Field::Attributes, bundle, option_flags::OBSOLETE_ATTRIBUTES);
     }
 
-    /// Stores the relations packet (see `atributos::agregar_relacion`).
+    /// Stores the relations packet (see `attributes::add_relation`).
     pub fn relations(&mut self, bundle: &[u8]) {
         if self.is_late(option_flags::OBSOLETE_RELATIONS) {
             return;
@@ -331,7 +331,7 @@ impl Mirror {
         })
     }
 
-    /// What needs to be requested from an object to have everything the focus needs. `foco` adds
+    /// What needs to be requested from an object to have everything the focus needs. `navigation_target` adds
     /// attributes and relations, which are only requested from the focused object. An object not
     /// even in the mirror needs everything. It does not count as a use of the object.
     #[must_use]
@@ -368,7 +368,7 @@ impl Mirror {
     /// The parent of an object as bus name and path, if the mirror knows it.
     #[must_use]
     pub fn parent_of(&self, bus: &str, file_path: &str) -> Option<(&str, &str)> {
-        let id = self.id_de(bus, file_path)?;
+        let id = self.id_of(bus, file_path)?;
         let parent_node = self.accessible_object(id)?.parent_node?;
         self.reference(parent_node)
     }

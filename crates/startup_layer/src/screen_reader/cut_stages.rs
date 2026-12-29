@@ -1,5 +1,5 @@
-//! the key cut stages. numbered apart from the focus ones (starting at 101) so that `diagnostico
-//! latencia` summarizes the cut in its own section.
+//! the key cut stages. numbered apart from the focus ones (starting at 101) so that `diagnostics
+//! latency` summarizes the cut in its own section.
 
 use messages::speak_focus::{
     FIRST_STAGE_CUTOFF, STAGE_FIRST_FRAME_AFTER_CUTOFF, STAGE_GENERATION_INCREASE,

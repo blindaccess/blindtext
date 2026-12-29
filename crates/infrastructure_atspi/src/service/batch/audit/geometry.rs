@@ -20,7 +20,7 @@ impl RequestReview {
     ) -> Self {
         Self {
             scope: ReviewScope::Document,
-            ..Self::new_item(accessible_object)
+            ..Self::new(accessible_object)
         }
     }
 }
@@ -35,7 +35,7 @@ impl ServiceMirror {
             sender: &request.accessible_object.sender,
             file_path: &request.accessible_object.file_path,
         };
-        let id = self.mirror.id_de(reference.sender, reference.file_path);
+        let id = self.mirror.id_of(reference.sender, reference.file_path);
         // Read logical lines directly when the object exposes no geometry interface.
         if request.scope == ReviewScope::Document
             && id

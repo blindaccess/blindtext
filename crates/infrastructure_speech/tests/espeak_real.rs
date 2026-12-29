@@ -1,6 +1,6 @@
 //! Real voice in a separate executable, through the single global cycle.
 #![cfg(target_os = "linux")]
-#![allow(clippy::unwrap_used)] // un fallo del adaptador debe fallar la prueba real.
+#![allow(clippy::unwrap_used)] // a failure of the adapter has to fail the real test.
 
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use infrastructure_speech::{ConfigurationEspeak, Espeak, SettingEspeak};
 #[test]
 fn real_espeak_outputs_pcm_on_pull_and_accepts_next_announcement_after_cancel() {
     // Before the own worker; no other test of this binary uses C.
-    let preparation = PreparationEspeak::new_instance().unwrap();
+    let preparation = PreparationEspeak::new().unwrap();
     let mut engine = Espeak::make(preparation, ConfigurationEspeak::default()).unwrap();
     assert!(engine.frequency() > 0);
     engine.launch("hola mundo", Priority::Enqueue).unwrap();

@@ -34,7 +34,7 @@ pub fn text_abbreviation(abbreviation: &str) -> Option<&'static str> {
 /// not spoken.
 ///
 /// # Errors
-/// Propagates the writer's first error; a `TextoFijo` never fails.
+/// Propagates the writer's first error; a `TextFixed` never fails.
 pub fn write_character(
     destination: &mut impl std::fmt::Write,
     character: char,
@@ -132,7 +132,7 @@ pub fn key_clip_character(character: char) -> Option<KeyClipCharacter> {
 
 /// Returns the Spanish name of a sign according to the punctuation level.
 ///
-/// `algunos` names frequent phrase signs; `la mayoría` adds separators and quotes; `todos` adds the
+/// `Some` names frequent phrase signs; `Most` adds separators and quotes; `All` adds the
 /// remaining ASCII symbols and the listed Unicode signs.
 #[must_use]
 pub fn name_symbol(symbol: char, tier: PunctuationLevel) -> Option<&'static str> {

@@ -1,4 +1,4 @@
-//! `SesionBus::llamar_lote` against a private `dbus-daemon`: all requests go out without waiting
+//! `SessionBus::call_batch` against a private `dbus-daemon`: all requests go out without waiting
 //! for the previous reply, in windows if they do not fit, and the deadline leaves no hung requests.
 //!
 //! requires `dbus-daemon`. on other systems it is ignored.
@@ -41,7 +41,7 @@ mod linux {
 
     #[test]
     fn forty_requests_run_in_windows_and_each_gets_one_reply() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut session = SessionBus::open_resource(&bus.direction_value, TIMEOUT, |_| {}).unwrap();
         let requests: Vec<_> = (0..40).map(bus_id).collect();
         let mut seen_items = vec![0_u32; requests.len()];
@@ -100,7 +100,7 @@ mod linux {
 
     #[test]
     fn remote_error_is_batch_reply_and_arguments_are_forwarded() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut session = SessionBus::open_resource(&bus.direction_value, TIMEOUT, |_| {}).unwrap();
         let requests = [
             RequestBatch {
@@ -140,7 +140,7 @@ mod linux {
 
     #[test]
     fn expired_deadline_sends_nothing_and_session_stays_usable() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut session = SessionBus::open_resource(&bus.direction_value, TIMEOUT, |_| {}).unwrap();
         let requests: Vec<_> = (0..5).map(bus_id).collect();
         let summary = session

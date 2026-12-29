@@ -28,9 +28,9 @@ pub enum ErrorPositionText {
     OutsideOfText,
 }
 
-/// Half-open character interval `[inicio, fin)`.
+/// Half-open character interval `[startup_state, end_point)`.
 ///
-/// `longitud_texto` and both ends count `char` values; therefore they do not necessarily match the
+/// `length_text` and both ends count `char` values; therefore they do not necessarily match the
 /// byte indices of a UTF-8 string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RangeText {
@@ -39,13 +39,13 @@ pub struct RangeText {
 }
 
 impl RangeText {
-    /// Builds a valid range within a text of `longitud_texto` characters.
+    /// Builds a valid range within a text of `length_text` characters.
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorPosicionTexto::InicioMayorQueFin`] if `inicio` exceeds `fin`, or
-    /// [`ErrorPosicionTexto::FueraDeTexto`] if `fin` exceeds the length of the text.
-    pub fn new_item(
+    /// Returns [`ErrorPositionText::StartGreaterThatEnd`] if `startup_state` exceeds `end_point`, or
+    /// [`ErrorPositionText::OutsideOfText`] if `end_point` exceeds the length of the text.
+    pub fn new(
         startup_state: usize,
         end_point: usize,
         length_text: usize,
@@ -97,7 +97,7 @@ pub struct ChangeSelectionText {
 
 impl ChangeSelectionText {
     #[must_use]
-    pub fn entre(previous: Option<RangeText>, current_item: Option<RangeText>) -> Self {
+    pub fn between(previous: Option<RangeText>, current_item: Option<RangeText>) -> Self {
         let (Some(previous), Some(current_item)) = (previous, current_item) else {
             return Self {
                 addition_items: current_item.map_or(0, RangeText::sequence_length),
@@ -114,10 +114,9 @@ impl ChangeSelectionText {
             () if addition_items == 0 => None,
             () if overlapping == 0 => Some(current_item),
             () if current_item.startup_state == beginning_common => {
-                RangeText::new_item(final_common, current_item.end_point, current_item.end_point)
-                    .ok()
+                RangeText::new(final_common, current_item.end_point, current_item.end_point).ok()
             }
-            () if current_item.end_point == final_common => RangeText::new_item(
+            () if current_item.end_point == final_common => RangeText::new(
                 current_item.startup_state,
                 beginning_common,
                 current_item.end_point,
@@ -133,20 +132,17 @@ impl ChangeSelectionText {
     }
 }
 
-/// Position between characters of a text; the end may be `longitud_texto`.
+/// Position between characters of a text; the end may be `length_text`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PositionCursor(usize);
 
 impl PositionCursor {
-    /// Builds a valid position between `0` and `longitud_texto`, inclusive.
+    /// Builds a valid position between `0` and `length_text`, inclusive.
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorPosicionTexto::FueraDeTexto`] if `posicion` exceeds the length.
-    pub fn new_instance(
-        item_position: usize,
-        length_text: usize,
-    ) -> Result<Self, ErrorPositionText> {
+    /// Returns [`ErrorPositionText::OutsideOfText`] if `item_position` exceeds the length.
+    pub fn new(item_position: usize, length_text: usize) -> Result<Self, ErrorPositionText> {
         if item_position > length_text {
             return Err(ErrorPositionText::OutsideOfText);
         }
@@ -168,22 +164,22 @@ mod test_suite {
 
     #[test]
     fn range_is_half_open_and_allows_empty_at_end() {
-        let range_extent = RangeText::new_item(1, 3, 3).unwrap();
+        let range_extent = RangeText::new(1, 3, 3).unwrap();
         assert_eq!(range_extent.startup_state(), 1);
         assert_eq!(range_extent.end_point(), 3);
         assert_eq!(range_extent.sequence_length(), 2);
-        let blank = RangeText::new_item(3, 3, 3).unwrap();
+        let blank = RangeText::new(3, 3, 3).unwrap();
         assert!(blank.is_empty_value());
     }
 
     #[test]
     fn range_rejects_reversed_and_out_of_text_endpoints() {
         assert_eq!(
-            RangeText::new_item(2, 1, 3),
+            RangeText::new(2, 1, 3),
             Err(ErrorPositionText::StartGreaterThatEnd)
         );
         assert_eq!(
-            RangeText::new_item(0, 4, 3),
+            RangeText::new(0, 4, 3),
             Err(ErrorPositionText::OutsideOfText)
         );
     }
@@ -194,32 +190,27 @@ mod test_suite {
         let sequence_length = spoken_text.chars().count();
         assert_eq!(sequence_length, 3);
         assert_eq!(spoken_text.len(), 7);
-        let range_extent = RangeText::new_item(1, 3, sequence_length).unwrap();
+        let range_extent = RangeText::new(1, 3, sequence_length).unwrap();
         assert_eq!(range_extent.sequence_length(), 2);
-        assert_eq!(
-            PositionCursor::new_instance(3, sequence_length)
-                .unwrap()
-                .offset(),
-            3
-        );
+        assert_eq!(PositionCursor::new(3, sequence_length).unwrap().offset(), 3);
     }
 
     #[test]
     fn cursor_accepts_end_and_rejects_positions_beyond() {
-        assert_eq!(PositionCursor::new_instance(3, 3).unwrap().offset(), 3);
+        assert_eq!(PositionCursor::new(3, 3).unwrap().offset(), 3);
         assert_eq!(
-            PositionCursor::new_instance(4, 3),
+            PositionCursor::new(4, 3),
             Err(ErrorPositionText::OutsideOfText)
         );
     }
 
     #[test]
     fn selection_distinguishes_extend_reduce_and_replace() {
-        let previous = RangeText::new_item(2, 4, 10).unwrap();
-        let extended = RangeText::new_item(2, 6, 10).unwrap();
-        let added_item = RangeText::new_item(4, 6, 10).unwrap();
+        let previous = RangeText::new(2, 4, 10).unwrap();
+        let extended = RangeText::new(2, 6, 10).unwrap();
+        let added_item = RangeText::new(4, 6, 10).unwrap();
         assert_eq!(
-            ChangeSelectionText::entre(Some(previous), Some(extended)),
+            ChangeSelectionText::between(Some(previous), Some(extended)),
             ChangeSelectionText {
                 addition_items: 2,
                 withdrawn: 0,
@@ -227,12 +218,12 @@ mod test_suite {
             }
         );
         assert_eq!(
-            ChangeSelectionText::entre(Some(extended), Some(previous)).withdrawn,
+            ChangeSelectionText::between(Some(extended), Some(previous)).withdrawn,
             2
         );
-        let other_item = RangeText::new_item(7, 9, 10).unwrap();
+        let other_item = RangeText::new(7, 9, 10).unwrap();
         assert_eq!(
-            ChangeSelectionText::entre(Some(previous), Some(other_item)),
+            ChangeSelectionText::between(Some(previous), Some(other_item)),
             ChangeSelectionText {
                 addition_items: 2,
                 withdrawn: 2,
@@ -240,7 +231,7 @@ mod test_suite {
             }
         );
         assert_eq!(
-            ChangeSelectionText::entre(Some(previous), None).withdrawn,
+            ChangeSelectionText::between(Some(previous), None).withdrawn,
             2
         );
     }

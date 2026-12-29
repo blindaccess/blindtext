@@ -16,9 +16,9 @@ fn control_detects_allocation_while_mechanisms_do_not_allocate() {
     let (_, control) = count_reservations(|| black_box(vec![0_u8; 4096]));
     assert!(control > 0);
     let (mut producer, mut consumer) = create_ring(3).unwrap();
-    let counter = CounterGeneration::new_item();
+    let counter = CounterGeneration::new();
     let mut fade = FadeCutoff::without_cutoff();
-    let audio_channel = ChannelMix::new_item(0.5, 0.0).unwrap();
+    let audio_channel = ChannelMix::new(0.5, 0.0).unwrap();
     let voice = [0.5; 16];
     let sounds = [0.25; 16];
     let mut output_result = [0.0; 32];
@@ -49,7 +49,7 @@ fn control_detects_allocation_while_mechanisms_do_not_allocate() {
     assert_eq!(reservations, 0);
 }
 
-/// the summary expected from a `procesar` without disconnection.
+/// the summary expected from a `execute_processing` without disconnection.
 fn summary(
     copied_items: usize,
     dropped_items: usize,
@@ -121,7 +121,7 @@ fn prepared_audio_stream_cuts_discards_and_resumes_without_reservations() {
 fn preloaded_sounds_are_queried_and_played_without_allocations() {
     use application_layer::AudioOutput;
     use infrastructure_audio::{BenchmarkSounds, create_stream_audio};
-    let benchmark = BenchmarkSounds::new_instance(48_000).unwrap();
+    let benchmark = BenchmarkSounds::new(48_000).unwrap();
     let names = ["inicio", "fin", "error", "limite", "espera"];
     let addresses =
         names.map(|object_name| benchmark.retrieve_value(object_name).unwrap().as_ptr());

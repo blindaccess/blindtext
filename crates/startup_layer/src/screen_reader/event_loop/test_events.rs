@@ -11,7 +11,7 @@ use infrastructure_dbus::{
 
 // A mirror with one object of this name and role.
 pub(super) fn mirror_with(sender: &str, file_path: &str, name: &str, role: Role) -> Mirror {
-    let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+    let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
     mirror.register_application(sender).unwrap();
     let mut object = mirror.edit(sender, file_path).unwrap();
     object.index_card(name, "", 0, Some((sender, "/parent")));
@@ -40,10 +40,10 @@ pub(super) fn declare_old(mirror: &mut Mirror, sender: &str, file_path: &str, pr
     let fields = DataFields {
         sender: Some(StringValue::of_text(sender)),
         ..DataFields::event_signal(
-            DirectoryPath::new_instance(file_path.as_bytes()).unwrap(),
+            DirectoryPath::new(file_path.as_bytes()).unwrap(),
             "org.a11y.atspi.Event.Object",
             "PropertyChange",
-            MethodSignature::new_instance(b"siiva{sv}").unwrap(),
+            MethodSignature::new(b"siiva{sv}").unwrap(),
         )
     };
     let mut message =
@@ -52,13 +52,10 @@ pub(super) fn declare_old(mirror: &mut Mirror, sender: &str, file_path: &str, pr
     body.write_string(property).unwrap();
     body.write_i32(0).unwrap();
     body.write_i32(0).unwrap();
-    body.open_variant(TypeUnique::new_item(b"i").unwrap())
-        .unwrap();
+    body.open_variant(TypeUnique::new(b"i").unwrap()).unwrap();
     body.write_i32(0).unwrap();
     body.close_variant();
-    let properties = body
-        .open_list(TypeUnique::new_item(b"(sv)").unwrap())
-        .unwrap();
+    let properties = body.open_list(TypeUnique::new(b"(sv)").unwrap()).unwrap();
     body.close_list(properties).unwrap();
     let bytes = message.complete().unwrap().to_vec();
     let message = MessageText::decode_message(&bytes).unwrap();

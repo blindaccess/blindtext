@@ -11,7 +11,6 @@ workspace = true
 
 [dependencies]
 application_layer = { path = "../application_layer" }
-domain = { path = "../domain" }
 concurrency = { path = "../concurrency" }
 ffi_alsa = { path = "../ffi_alsa" }
 thiserror.workspace = true

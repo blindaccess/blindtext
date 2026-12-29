@@ -102,7 +102,7 @@ const RELEVANCE_ATTRIBUTES: [&str; 2] = ["relevant", "container-relevant"];
 
 // Write only the kinds of change that exist, once each.
 fn known_relevance(value: &str) -> TextFixed<32> {
-    let mut known = TextFixed::new_item();
+    let mut known = TextFixed::new();
     for kind in ["all", "additions", "removals", "text"] {
         if value.split_ascii_whitespace().any(|token| token == kind) {
             let link = if known.is_empty() { "" } else { " " };
@@ -121,7 +121,7 @@ fn turn_of(name: &str) -> u8 {
     }
 }
 
-/// Empaqueta los atributos antes de incorporarlos al espejo. The ones that decide something go
+/// Packs the attributes before they go into the mirror. The ones that decide something go
 /// first, because the others may not leave room.
 pub(crate) fn pack_attributes(
     entries: &Dictionary<'_>,
@@ -269,15 +269,14 @@ mod tests {
         let mut bytes = vec![0; 64 * 1024];
         let fields = DataFields {
             serial_response: Some(1),
-            signature: Some(MethodSignature::new_instance(b"a{ss}").unwrap()),
+            signature: Some(MethodSignature::new(b"a{ss}").unwrap()),
             ..DataFields::default()
         };
         let (order, flags) = (OrderBytes::Small, Flags::default());
         let kind = TypeMessage::ReturnMethod;
-        let mut message =
-            WriterMessage::new_item(&mut bytes, order, kind, flags, 1, &fields).unwrap();
+        let mut message = WriterMessage::new(&mut bytes, order, (kind, flags), 1, &fields).unwrap();
         let body = message.message_body();
-        let dictionary = TypeUnique::new_item(b"a{ss}").unwrap();
+        let dictionary = TypeUnique::new(b"a{ss}").unwrap();
         let list = body.open_list(dictionary.element().unwrap()).unwrap();
         for (key, value) in pairs {
             body.open_structure().unwrap();
@@ -308,7 +307,7 @@ mod tests {
         ];
         for _ in 0..2 {
             let bundle = packed(&pairs);
-            let attributes = Attributes::new_entries(&bundle);
+            let attributes = Attributes::new(&bundle);
             assert_eq!(attributes.retrieve_value("live"), Some("polite"));
             assert_eq!(attributes.retrieve_value("display"), Some("block"));
             assert_eq!(attributes.retrieve_value("id"), Some("status"));
@@ -327,7 +326,7 @@ mod tests {
             ];
             for _ in 0..2 {
                 let bundle = packed(&pairs);
-                let attributes = Attributes::new_entries(&bundle);
+                let attributes = Attributes::new(&bundle);
                 assert_eq!(attributes.retrieve_value("live"), Some("polite"));
                 assert_eq!(attributes.retrieve_value("relevant"), Some("text"));
                 pairs.reverse();

@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fmt::Write as _;
 
-use domain::{ObjectId, PresentationData, Role, TextFixed, is_cell_coordinate};
+use domain::{ObjectAddress, ObjectId, PresentationData, Role, TextFixed, is_cell_coordinate};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::table::option_flags;
 use infrastructure_atspi::service::{RelatedNameState, RequestNameRelated};
@@ -12,21 +12,21 @@ use messages::screen_reader::object_navigation_unavailable;
 use messages::{text_data_for_role_in, write_reader_text};
 
 use super::super::safe_view;
-use super::{Destination, ReaderLoop, TableContext};
+use super::{ReaderLoop, TableContext};
 
 pub(super) const NAME_BYTES: usize = 256;
 
 pub(super) struct RememberedCell {
-    table: Destination,
-    cell: Destination,
+    table: ObjectAddress,
+    cell: ObjectAddress,
     anchor: Option<ObjectId>,
     focus: Option<ObjectId>,
 }
 
 pub(super) struct CellNaming {
     request: RequestNameRelated,
-    table: Destination,
-    cell: Destination,
+    table: ObjectAddress,
+    cell: ObjectAddress,
     row: Option<i32>,
     cause: u32,
 }
@@ -38,9 +38,9 @@ impl ReaderLoop {
         let Some(cell) = self.remembered_table_context().and_then(|table| table.cell) else {
             return self.commands.navigation.cursor;
         };
-        let place = cell.reference();
+        let place = cell.as_reference();
         let mirror = self.live.service_ref().mirror();
-        mirror.id_de(place.sender, place.file_path)
+        mirror.id_of(place.sender, place.file_path)
     }
 
     // Use the remembered cell while the focus and the object navigator stay in place.
@@ -57,15 +57,15 @@ impl ReaderLoop {
     // Presents the known cell through the mirror; if it is not listed, requests only its name.
     pub(super) fn present_table_cell(
         &mut self,
-        table: &Destination,
+        table: &ObjectAddress,
         path: &str,
         row: Option<i32>,
         cause: u32,
     ) -> Result<(), Box<dyn Error>> {
-        let bus = table.bus.as_str();
+        let bus = table.as_reference().sender;
         let mirror = self.live.service_ref().mirror();
         let known = mirror
-            .id_de(bus, path)
+            .id_of(bus, path)
             .and_then(|id| mirror.accessible_object(id))
             .is_some_and(|view| {
                 safe_view(&view)
@@ -75,7 +75,7 @@ impl ReaderLoop {
                         .object_name
                         .is_none_or(|name| !is_cell_coordinate(name))
             });
-        let cell = Destination::desde(ReferenceObject {
+        let cell = ObjectAddress::from_reference(ReferenceObject {
             sender: bus,
             file_path: path,
         });
@@ -83,7 +83,7 @@ impl ReaderLoop {
             self.commands.navigation.table.current = None;
             return self.load_navigation_token(bus.to_owned(), path.to_owned(), cause);
         };
-        let mut request = RequestNameRelated::new_item();
+        let mut request = RequestNameRelated::new();
         if self
             .live
             .service()
@@ -107,7 +107,7 @@ impl ReaderLoop {
         let Some(mut naming) = self.commands.navigation.table.naming.take() else {
             return Ok(());
         };
-        let mut name = TextFixed::<NAME_BYTES>::new_item();
+        let mut name = TextFixed::<NAME_BYTES>::new();
         match self
             .live
             .service()

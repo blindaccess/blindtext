@@ -10,7 +10,7 @@ pub enum Alignment {
 }
 
 impl Alignment {
-    /// Alignment of a type code. One-byte codes and unknown ones give `Uno`.
+    /// Alignment of a type code. One-byte codes and unknown ones give `One`.
     #[must_use]
     pub const fn of_code(source_code: u8) -> Self {
         match source_code {
@@ -21,7 +21,7 @@ impl Alignment {
         }
     }
 
-    /// Padding bytes missing from `posicion` up to the next boundary.
+    /// Padding bytes missing from `item_position` up to the next boundary.
     #[inline]
     #[must_use]
     pub const fn padding(self, item_position: usize) -> usize {

@@ -34,7 +34,7 @@ pub struct Causes {
 impl Causes {
     /// A new generator, ready to share.
     #[must_use]
-    pub fn new_items() -> Arc<Self> {
+    pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
 
@@ -95,9 +95,9 @@ pub struct Origin {
 impl Origin {
     /// An origin with its own generator and no keys.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            causes: Causes::new_items(),
+            causes: Causes::new(),
             keycaps: None,
             latest: [Recent::default(); RECENT],
             list_head: 0,
@@ -131,7 +131,7 @@ impl Origin {
 
     /// A new cause, with no key behind it.
     #[must_use]
-    pub fn new_instance(&self) -> u32 {
+    pub fn new_cause(&self) -> u32 {
         self.causes.following()
     }
 
@@ -200,7 +200,7 @@ impl Origin {
             .find(|key_button| key_button.cause != 0 && key_button.cause == cause)
     }
 
-    /// What the most recent unattributed key caused, arrived up to one second before `hora_ns`,
+    /// What the most recent unattributed key caused, arrived up to one second before `time_ns`,
     /// adopts its cause; if there is no such key, the cause is new. A key causes only one thing:
     /// the first one that claims it keeps it.
     pub fn of_source(&mut self, time_ns: u64) -> u32 {
@@ -265,17 +265,17 @@ mod test_suite {
     }
 
     fn source_with(keycaps: &[Key]) -> Origin {
-        let causes = Causes::new_items();
+        let causes = Causes::new();
         let (mut producer, consumer) = create_ring(16).unwrap();
         for key_button in keycaps {
             producer.transmit_message(*key_button).unwrap();
         }
-        Origin::new_item().with_keys(causes, consumer)
+        Origin::new().with_keys(causes, consumer)
     }
 
     #[test]
     fn generator_neither_repeats_nor_returns_zero() {
-        let causes = Causes::new_items();
+        let causes = Causes::new();
         let a = causes.following();
         let b = causes.following();
         assert!(a != 0 && b != 0 && a != b);
@@ -284,7 +284,7 @@ mod test_suite {
     // The counter goes round without giving two keys one cause, and the last key still wins.
     #[test]
     fn causes_stay_apart_when_the_counter_goes_round() {
-        let causes = Causes::new_items();
+        let causes = Causes::new();
         causes.last_item.store(u32::MAX - 1, Ordering::Relaxed);
         let given = [causes.following(), causes.following(), causes.following()];
         assert_eq!(given, [u32::MAX, 1, 2]);

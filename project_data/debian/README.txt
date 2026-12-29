@@ -92,9 +92,11 @@ Other voices
 To add a voice, leave its file in the BlindText folder of your home
 folder, without unpacking it, and press Insert+0. Each press goes to
 the next voice, and that voice says its name. After the last one comes
-eSpeak again. RHVoice voices are one .zip file. Piper voices are two
-files, .onnx and .onnx.json. If a voice lacks something, the reader says
-what and goes on with the one that you had.
+eSpeak again. An RHVoice voice is one .zip file, and its language is
+another one: only Spanish is included. Piper voices are two files, .onnx
+and .onnx.json. If a voice lacks something, the reader says what and
+goes on with the one that you had. With the system in English, BlindText
+already speaks English with eSpeak, and nothing has to be downloaded.
 
 Recovering speech
 

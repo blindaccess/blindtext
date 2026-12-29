@@ -8,7 +8,6 @@ mod response;
 mod search;
 mod structural;
 mod web_context;
-mod web_mode;
 mod web_navigation;
 mod web_positions;
 

@@ -17,7 +17,7 @@ pub struct BusPrivate {
 }
 
 impl BusPrivate {
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         let mut daemon = Command::new("dbus-daemon");
         daemon.args(["--session", "--nofork", "--print-address=1"]);
         Self::start(&mut daemon, STARTUP).expect("dirección del daemon")

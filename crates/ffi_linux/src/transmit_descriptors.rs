@@ -14,8 +14,8 @@ const SIZE_CONTROL: usize = rustix::cmsg_space!(ScmRights(MAX_DESCRIPTORS_SENT))
 
 /// Sends bytes and, together with them, the requested descriptors, without allocating memory.
 ///
-/// The descriptors travel attached to the first byte of `datos`, as the receiver expects. The
-/// control area lives on the stack and admits up to [`MAX_DESCRIPTORES_ENVIADOS`] descriptors. It
+/// The descriptors travel attached to the first byte of `project_data`, as the receiver expects. The
+/// control area lives on the stack and admits up to [`MAX_DESCRIPTORS_SENT`] descriptors. It
 /// does not deliver `SIGPIPE` if the peer closed. It may send fewer bytes than received; the
 /// descriptors have already left in that first send, and the caller must not repeat them for the
 /// rest of the bytes.

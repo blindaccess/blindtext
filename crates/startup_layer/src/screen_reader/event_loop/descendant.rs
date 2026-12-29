@@ -12,6 +12,7 @@ use infrastructure_atspi::service::{LabelApplication, ServiceMirror};
 use infrastructure_atspi::variants::{DataVariant, classify};
 
 use super::ReaderLoop;
+use super::displaced_focus::focused_object;
 use super::source_items::app_switcher::switcher_choice;
 
 #[derive(Default)]
@@ -48,7 +49,7 @@ impl DescendantActive {
             ("Object", "StateChanged", "focused") if input_event.data1 == 0 => {
                 if self.origin_state.is_some()
                     && self.origin_state
-                        == mirror.id_de(
+                        == mirror.id_of(
                             input_event.accessible_object.sender,
                             input_event.accessible_object.file_path,
                         )
@@ -71,7 +72,7 @@ impl DescendantActive {
         current_item: ReferenceObject<'_>,
     ) -> Option<ReferenceObject<'a>> {
         let destination = destination_of_event(input_event)?;
-        let origin_state = mirror.id_de(
+        let origin_state = mirror.id_of(
             input_event.accessible_object.sender,
             input_event.accessible_object.file_path,
         )?;
@@ -106,7 +107,7 @@ impl DescendantActive {
             return true;
         }
         let Some(navigation_target) = mirror
-            .id_de(current_item.sender, current_item.file_path)
+            .id_of(current_item.sender, current_item.file_path)
             .and_then(|id| mirror.accessible_object(id))
         else {
             return false;
@@ -176,7 +177,7 @@ fn completion_focus(
                         if target == input_event.accessible_object
                 )
                 && mirror
-                    .id_de(
+                    .id_of(
                         other.accessible_object.sender,
                         other.accessible_object.file_path,
                     )
@@ -249,7 +250,7 @@ fn view_of<'a>(
     mirror: &'a Mirror,
     accessible_object: ReferenceObject<'_>,
 ) -> Option<ViewObject<'a>> {
-    mirror.accessible_object(mirror.id_de(accessible_object.sender, accessible_object.file_path)?)
+    mirror.accessible_object(mirror.id_of(accessible_object.sender, accessible_object.file_path)?)
 }
 
 fn paragraph_in_panel(
@@ -324,7 +325,9 @@ impl ReaderLoop {
             self.announcement
                 .overview
                 .observe(&input_event, mirror, hour);
-            self.announcement.stale |= switcher_choice(&input_event, mirror).is_some();
+            if switcher_choice(&input_event, mirror).is_some() {
+                self.announcement.last_focus.note_cut();
+            }
             let current_item = ReferenceObject {
                 sender: self.bus.as_str(),
                 file_path: self.file_path.as_str(),
@@ -345,9 +348,10 @@ impl ReaderLoop {
             };
             // The same object again still hides the same control.
             if new_item != current_item {
-                self.announcement
-                    .displaced
-                    .note(mirror, current_item, new_item);
+                self.announcement.displaced.note(
+                    focused_object(mirror, current_item),
+                    focused_object(mirror, new_item),
+                );
             }
             self.bus.clear();
             let _ = self.bus.write_str(new_item.sender);

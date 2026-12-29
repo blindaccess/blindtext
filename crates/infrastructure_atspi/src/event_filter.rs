@@ -43,7 +43,7 @@ mod test_suite {
     use crate::tests_common::{input_event, owner_changed};
 
     fn mirror_with(bus: &str) -> Mirror {
-        let mut mirror = Mirror::new_item(LimitsMirror {
+        let mut mirror = Mirror::new(LimitsMirror {
             applications: 4,
             objects_per_application: 16,
             bytes_arena: 4096,

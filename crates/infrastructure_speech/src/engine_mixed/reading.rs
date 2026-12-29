@@ -14,7 +14,7 @@ pub(super) struct Phonemizer {
 }
 
 impl Phonemizer {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             destination: Box::new([0; CAPACITY_PHONEMES]),
         }

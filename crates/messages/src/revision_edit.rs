@@ -72,7 +72,7 @@ fn sayable(text: EditedText<'_>, language: SessionLanguage) -> &str {
 fn is_mute(text: &str, language: SessionLanguage) -> bool {
     let mut characters = text.chars();
     if let (Some(only), None) = (characters.next(), characters.next()) {
-        let mut name = TextFixed::<64>::new_item();
+        let mut name = TextFixed::<64>::new();
         let _ = write_character_in(&mut name, only, language);
         return only.is_control() && name.is_empty();
     }

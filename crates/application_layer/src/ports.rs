@@ -104,7 +104,7 @@ pub struct ChunkSpeech {
 }
 
 /// text acceptance is atomic; an error does not accept part of the announcement. The borrowed text
-/// is not retained on return. `sintetizar` produces a bounded chunk in the voice thread; it does
+/// is not retained on return. `synthesize` produces a bounded chunk in the voice thread; it does
 /// not belong to the input fast path nor to the audio path.
 pub trait SpeechEngine {
     type Error;
@@ -233,7 +233,7 @@ pub trait RecordLatency {
     fn losses(&self) -> u64;
 }
 
-/// session settings failure; codes only, the text comes from `mensajes`.
+/// session settings failure; codes only, the text comes from `messages`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ErrorSettings {
     #[error("ajustes.no_disponible")]

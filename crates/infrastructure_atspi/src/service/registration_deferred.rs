@@ -58,9 +58,9 @@ struct ResultRecord {
 }
 
 impl RecordDeferred {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            review: ReviewSubscription::new_item(),
+            review: ReviewSubscription::new(),
             retry: RegistrationRetry::default(),
             pending: false,
             course: None,
@@ -85,7 +85,7 @@ impl RecordDeferred {
 
     /// The new session needs its own registry and has a different context table.
     pub(super) fn replace_session(&mut self) {
-        self.review = ReviewSubscription::new_item();
+        self.review = ReviewSubscription::new();
         self.course = None;
         self.registry = RegistryName::default();
         self.for_incorporate.clear();
@@ -144,7 +144,7 @@ impl RecordDeferred {
         } else {
             TaskRecord::Subscribe(first)
         };
-        self.course = Some(RecordInProgress::new_item(task, deadline));
+        self.course = Some(RecordInProgress::new(task, deadline));
     }
 
     /// Continue later from the event that the registry did not confirm.
@@ -214,7 +214,7 @@ impl RecordDeferred {
                     self.subscribed = delivered_value;
                     TaskRecord::applications(false)
                 };
-                self.course = Some(RecordInProgress::new_item(task, deadline));
+                self.course = Some(RecordInProgress::new(task, deadline));
                 None
             }
             TaskRecord::Applications {
@@ -224,7 +224,7 @@ impl RecordDeferred {
                 let applications = match response {
                     ResponseRecord::Applications(_) if there_was_removal && !retry => {
                         let task = TaskRecord::applications(true);
-                        self.course = Some(RecordInProgress::new_item(task, deadline));
+                        self.course = Some(RecordInProgress::new(task, deadline));
                         return None;
                     }
                     ResponseRecord::Applications(applications) if !there_was_removal => {
@@ -274,7 +274,7 @@ impl TaskRecord {
 }
 
 impl RecordInProgress {
-    fn new_item(task: TaskRecord, deadline: Duration) -> Self {
+    fn new(task: TaskRecord, deadline: Duration) -> Self {
         Self {
             task,
             expires: Instant::now()
@@ -350,11 +350,11 @@ mod test_suite {
 
     #[test]
     fn lists_applications_after_subscription_error() {
-        let private = BusPrivate::new_item();
+        let private = BusPrivate::new();
         let deadline = Duration::from_secs(2);
         let mut session =
             SessionBus::open_resource(&private.direction_value, deadline, |_| {}).unwrap();
-        let mut registration = RecordDeferred::new_item();
+        let mut registration = RecordDeferred::new();
         registration.submit_request();
         registration.submit_request();
 
@@ -379,8 +379,8 @@ mod test_suite {
     #[test]
     fn removal_invalidates_pending_list_and_retries_once() {
         let deadline = Duration::from_secs(2);
-        let mut registration = RecordDeferred::new_item();
-        let mut course = RecordInProgress::new_item(TaskRecord::applications(false), deadline);
+        let mut registration = RecordDeferred::new();
+        let mut course = RecordInProgress::new(TaskRecord::applications(false), deadline);
         course.delivered_message = true;
         registration.course = Some(course);
         for retry in [false, true] {

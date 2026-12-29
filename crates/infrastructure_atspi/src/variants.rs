@@ -13,7 +13,7 @@ pub enum DataVariant<'a> {
     Integer(i32),
     Natural(u32),
     Boolean(bool),
-    /// referencia a un objeto, `(so)`.
+    /// reference to an object, `(so)`.
     Reference(ReferenceObject<'a>),
     /// any other type: it is discarded.
     Discarded,
@@ -39,7 +39,7 @@ fn reference_of(input_value: Amount<'_>) -> Result<Option<ReferenceObject<'_>>, 
     }
 }
 
-/// classifies a variant. an unknown type gives `Descartado`.
+/// classifies a variant. an unknown type gives `Discarded`.
 ///
 /// # Errors
 /// only if the content is malformed.
@@ -65,7 +65,7 @@ pub struct PropertiesEvent<'a> {
 impl<'a> PropertiesEvent<'a> {
     /// wraps the dictionary of an event.
     #[must_use]
-    pub fn new_item(entries: Dictionary<'a>) -> Self {
+    pub fn new(entries: Dictionary<'a>) -> Self {
         Self { entries }
     }
 }

@@ -51,7 +51,7 @@ impl ErrorRemoteShortcuts {
 }
 
 /// Failures applying the reply to a grab update.
-#[allow(clippy::large_enum_variant)] // nombre remoto inline, sin reserva en recepción.
+#[allow(clippy::large_enum_variant)] // remote name inline, without reserving in the reception.
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 pub enum ErrorUpdateShortcuts {
     #[error("teclado.cable")]
@@ -129,11 +129,10 @@ mod test_suite {
             name_error,
             ..DataFields::default()
         };
-        let mut output_writer = WriterMessage::new_item(
+        let mut output_writer = WriterMessage::new(
             buffer_data,
             order,
-            value_type,
-            Flags::default(),
+            (value_type, Flags::default()),
             5,
             &data_fields,
         )?;
@@ -169,7 +168,7 @@ mod test_suite {
             &mut buffer_data,
             OrderBytes::Small,
             TypeMessage::ReturnMethod,
-            MethodSignature::new_instance(b"u").unwrap(),
+            MethodSignature::new(b"u").unwrap(),
             None,
             |message_body| message_body.write_u32(9).unwrap(),
         )

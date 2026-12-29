@@ -1,6 +1,6 @@
 //! The voice worker's stages. They are numbered separately (starting at 131) and carry the cause of
 //! the phrase that originated them (that of the focus, the key or the text; the loop notes it with
-//! `atribuir` when sending each order), not the engine's order number: they serve to attribute the
+//! `assign_cause` when sending each order), not the engine's order number: they serve to attribute the
 //! gap between the first part and the continuation
 //! (`docs/mediciones/2026-11-18-hueco-continuacion.md`).
 

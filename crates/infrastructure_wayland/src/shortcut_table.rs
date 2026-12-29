@@ -50,9 +50,7 @@ impl<'a> TableShortcuts<'a> {
     ///
     /// # Errors
     /// Returns capacity exceeded, a missing symbol, or the position of a duplicate association.
-    pub fn new_instance(
-        associations: &'a [AssociationShortcut],
-    ) -> Result<Self, ErrorTableShortcuts> {
+    pub fn new(associations: &'a [AssociationShortcut]) -> Result<Self, ErrorTableShortcuts> {
         if associations.len() > MAXIMUM_ASSOCIATIONS_SHORTCUTS {
             return Err(ErrorTableShortcuts::Capacity {
                 quantity: associations.len(),
@@ -208,7 +206,7 @@ mod test_suite {
                 ReaderCommand::GoTOTheWordNext,
             ),
         ];
-        let table = TableShortcuts::new_instance(&associations).unwrap();
+        let table = TableShortcuts::new(&associations).unwrap();
         let press = input_event(false, 97, 1, 0x20);
         assert_eq!(
             table.resolve_value(OperatingMode::Focus, press),
@@ -234,7 +232,7 @@ mod test_suite {
             0xA4,
             ReaderCommand::GoToTheCharacterNext,
         )];
-        let table = TableShortcuts::new_instance(&associations).unwrap();
+        let table = TableShortcuts::new(&associations).unwrap();
         assert_eq!(
             table.resolve_value(OperatingMode::Focus, input_event(false, 97, 2, 0xA4)),
             Some(ReaderCommand::GoToTheCharacterNext)
@@ -265,7 +263,7 @@ mod test_suite {
             )]
         };
         let chord = table(1);
-        let chord = TableShortcuts::new_instance(&chord).unwrap();
+        let chord = TableShortcuts::new(&chord).unwrap();
         for (symbol, state) in [(0x74, 0x10), (0x54, 0x2), (0x54, 0x12)] {
             let event = input_event(false, symbol, 1, state);
             assert_eq!(
@@ -277,7 +275,7 @@ mod test_suite {
         let shifted = input_event(false, 0x74, 1, 0x3);
         assert_eq!(chord.resolve_value(OperatingMode::Focus, shifted), None);
         let plain = table(0);
-        let plain = TableShortcuts::new_instance(&plain).unwrap();
+        let plain = TableShortcuts::new(&plain).unwrap();
         let event = input_event(false, 0x54, 0, 0x2);
         assert_eq!(plain.resolve_value(OperatingMode::Focus, event), None);
     }
@@ -292,7 +290,7 @@ mod test_suite {
             ReaderCommand::GoToTheCharacterNext,
         );
         assert_eq!(
-            TableShortcuts::new_instance(&[
+            TableShortcuts::new(&[
                 keycode,
                 association(
                     OperatingMode::Focus,
@@ -306,7 +304,7 @@ mod test_suite {
             ErrorTableShortcuts::DuplicateItem { item_index: 1 }
         );
         assert!(
-            TableShortcuts::new_instance(&[
+            TableShortcuts::new(&[
                 keycode,
                 association(
                     OperatingMode::Navigation,
@@ -333,7 +331,7 @@ mod test_suite {
                 )
             });
         assert_eq!(
-            TableShortcuts::new_instance(&associations).unwrap_err(),
+            TableShortcuts::new(&associations).unwrap_err(),
             ErrorTableShortcuts::Capacity {
                 quantity: MAXIMUM_ASSOCIATIONS_SHORTCUTS + 1,
                 greatest: MAXIMUM_ASSOCIATIONS_SHORTCUTS,
@@ -361,7 +359,7 @@ mod limits {
             modifiers_virtual: 0,
         };
         assert_eq!(
-            TableShortcuts::new_instance(&[])
+            TableShortcuts::new(&[])
                 .unwrap()
                 .resolve_value(OperatingMode::Focus, input_event),
             None
@@ -374,7 +372,7 @@ mod limits {
             reader_command: ReaderCommand::GoToTheCharacterNext,
         }];
         assert_eq!(
-            TableShortcuts::new_instance(&associations).unwrap_err(),
+            TableShortcuts::new(&associations).unwrap_err(),
             ErrorTableShortcuts::WithoutSymbol { item_index: 0 }
         );
     }
@@ -389,7 +387,7 @@ mod limits {
                 state_xkb: 0,
                 reader_command: ReaderCommand::GoToTheCharacterNext,
             });
-        let table = TableShortcuts::new_instance(&associations).unwrap();
+        let table = TableShortcuts::new(&associations).unwrap();
         let input_event = EventWithModifiers {
             input_event: EventKeyboard {
                 released_resource: false,

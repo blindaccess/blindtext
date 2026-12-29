@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Duration::from_secs(2),
         |_| {},
     )?;
-    let mut service = ServiceMirror::new_item(
+    let mut service = ServiceMirror::new(
         connection.accessibility,
         connection.direction_value,
         LimitsMirror::default(),
@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sender: bus.clone(),
         file_path: "/org/a11y/atspi/accessible/root".to_owned(),
     });
-    let mut request = RequestReview::new_item(ReferenceObject {
+    let mut request = RequestReview::new(ReferenceObject {
         sender: &bus,
         file_path: &file_path,
     });

@@ -54,7 +54,7 @@ mod linux {
     }
 
     fn rehearse_traversal() -> Outcome<()> {
-        let mut translator = TranslatorDistribution::new_item(MAP, current_status(0, 0, 0))?;
+        let mut translator = TranslatorDistribution::new(MAP, current_status(0, 0, 0))?;
         let generation = translator.generation();
         let masks = translator.masks_lock();
         assert_eq!(masks.numeric.map(std::num::NonZeroU32::get), Some(0x20));
@@ -64,7 +64,7 @@ mod linux {
         );
         let (_, positive) = count_reservations(|| black_box(vec![0_u8; 4096]));
         assert!(positive > 0);
-        let source_code = CodeXkb::desde_evdev(30)?;
+        let source_code = CodeXkb::from_evdev(30)?;
         let (outcome, reservations) = count_reservations(|| -> Result<(), ErrorDistribution> {
             for _ in 0..1000 {
                 for (mods, anticipated) in [
@@ -87,10 +87,10 @@ mod linux {
     }
 
     fn rehearse_replacement() -> Outcome<()> {
-        let mut translator = TranslatorDistribution::new_item(MAP, current_status(0, 0, 0))?;
+        let mut translator = TranslatorDistribution::new(MAP, current_status(0, 0, 0))?;
         let previous = translator.generation();
-        let other_item = TranslatorDistribution::new_item(MAP, current_status(0, 0, 0))?;
-        let source_code = CodeXkb::desde_evdev(30)?;
+        let other_item = TranslatorDistribution::new(MAP, current_status(0, 0, 0))?;
+        let source_code = CodeXkb::from_evdev(30)?;
         assert!(matches!(
             translator.translate(&other_item.generation(), source_code),
             Err(ErrorDistribution::GenerationNoCurrent)
@@ -119,7 +119,7 @@ mod linux {
         let spoken_text = std::fs::read(file_path)?;
         let mapping = MapXkb::from_text(&spoken_text)?;
         let translator = mapping.create_state(current_status(0, 0, 0))?;
-        let outcome = translator.translate(CodeXkb::new_item(source_code)?)?;
+        let outcome = translator.translate(CodeXkb::new(source_code)?)?;
         assert_eq!(outcome.symbols(), [anticipated]);
         println!(
             "mapa aportado por ensayo Wayland: código XKB={source_code}, símbolo={anticipated}, grupo0 explícito"

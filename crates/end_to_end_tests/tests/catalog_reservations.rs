@@ -13,7 +13,7 @@ static ALLOCATOR: AllocatorCounter = AllocatorCounter;
 
 #[test]
 fn language_query_does_not_reserve_before_or_after_shutdown() {
-    let mut preparation = PreparationEspeak::new_instance().unwrap();
+    let mut preparation = PreparationEspeak::new().unwrap();
     let catalog = preparation.catalog_voices().unwrap();
     let (_, control) = count_reservations(|| black_box(vec![0_u8; 4096]));
     assert!(control > 0, "el contador no detectó la reserva de control");

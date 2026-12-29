@@ -39,7 +39,7 @@ fn prioritizes_dictionary_and_isolates_context_per_segment() {
         original: "hola😀",
         pronunciation: "",
     }];
-    let dictionary = PronunciationDictionary::new_item(&entries);
+    let dictionary = PronunciationDictionary::new(&entries);
     let options = NormalizationOptions {
         dictionary_application: &dictionary,
         ..NormalizationOptions::default()

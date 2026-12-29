@@ -52,7 +52,7 @@ mod linux {
     }
 
     impl Shared {
-        fn new_item() -> Self {
+        fn new() -> Self {
             Self {
                 enabled: AtomicBool::new(false),
                 request_silence: AtomicBool::new(false),
@@ -74,7 +74,7 @@ mod linux {
 
     struct ReceiverMix {
         processor: ProcessorMix<256>,
-        channel_speech_silenciado: ChannelMix,
+        muted_speech_channel: ChannelMix,
         channel_sounds_active: ChannelMix,
         shared_value: Arc<Shared>,
         thread_control: ThreadId,
@@ -91,7 +91,7 @@ mod linux {
             {
                 return true;
             }
-            let (voice, sounds) = (self.channel_speech_silenciado, self.channel_sounds_active);
+            let (voice, sounds) = (self.muted_speech_channel, self.channel_sounds_active);
             if self.processor.establish_channels(voice, sounds).is_err() {
                 return false;
             }
@@ -177,18 +177,17 @@ mod linux {
     }
 
     fn check_cycle(library: LibraryPipewire, cycle: u8) -> Result<(), Box<dyn Error>> {
-        let shared_value = Arc::new(Shared::new_item());
+        let shared_value = Arc::new(Shared::new());
         let (control_speech, mut producer_speech, processor_speech) =
             create_stream_audio::<256>(256)?;
         let (control_sounds, mut producer_sounds, processor_sounds) =
             create_stream_audio::<256>(256)?;
         prepare_source(&control_speech, &mut producer_speech, 0.0625)?;
         prepare_source(&control_sounds, &mut producer_sounds, 0.125)?;
-        let channel_speech = ChannelMix::new_item(0.5, 0.0).map_err(ErrorProcessorMix::from)?;
-        let channel_sounds = ChannelMix::new_item(1.0, 0.0).map_err(ErrorProcessorMix::from)?;
-        let channel_speech_silenciado =
-            ChannelMix::new_item(0.0, 0.0).map_err(ErrorProcessorMix::from)?;
-        let processor = ProcessorMix::new_item(
+        let channel_speech = ChannelMix::new(0.5, 0.0).map_err(ErrorProcessorMix::from)?;
+        let channel_sounds = ChannelMix::new(1.0, 0.0).map_err(ErrorProcessorMix::from)?;
+        let muted_speech_channel = ChannelMix::new(0.0, 0.0).map_err(ErrorProcessorMix::from)?;
+        let processor = ProcessorMix::new(
             processor_speech,
             processor_sounds,
             4096,
@@ -197,7 +196,7 @@ mod linux {
         )?;
         let receiver = ReceiverMix {
             processor,
-            channel_speech_silenciado,
+            muted_speech_channel,
             channel_sounds_active: channel_sounds,
             shared_value: Arc::clone(&shared_value),
             thread_control: thread::current().id(),
@@ -205,9 +204,8 @@ mod linux {
             measurement: MeasurementCallback::default(),
         };
         let gate = prepare_gate(cycle)?;
-        let configuration =
-            ConfigurationOutput::new_instance(48_000, 128 * u32::from(cycle), 4096)?;
-        let mut audio_stream = StreamOutput::new_item(&library, configuration, receiver)?;
+        let configuration = ConfigurationOutput::new(48_000, 128 * u32::from(cycle), 4096)?;
+        let mut audio_stream = StreamOutput::new(&library, configuration, receiver)?;
         println!("salida preparada pid {} ciclo {cycle}", std::process::id());
         std::io::stdout().flush()?;
         wait_silence_and_end(&audio_stream, &gate, &shared_value)?;

@@ -84,18 +84,19 @@ pub fn split_voice(file: &[u8], speaker: Option<i64>) -> Result<PartsVoice, Erro
     if decoder.values.iter().any(outside) {
         return Err(ErrorVoiceGraph::Unsupported);
     }
+    let keeps_speaker = fixed.is_none();
     let speaker = fixed.map_or_default(speaker_tensor);
     let phrase = graph.inputs.iter().filter(|(name, _)| *name != SPEAKER);
     let phrase: Vec<_> = phrase.map(|(_, whole)| *whole).collect();
     let (given, taken) = (latent_field(GRAPH_OUTPUT), latent_field(GRAPH_INPUT));
     Ok(PartsVoice {
         encoder: graph.write(
-            &encoder,
+            (&encoder, keeps_speaker),
             &[&speaker, &phrase.concat()],
             &[&rename(latent, LATENT), &given],
         ),
         decoder: graph.write(
-            &decoder,
+            (&decoder, keeps_speaker),
             &[&speaker, &taken, &rename(LATENT, latent)],
             &[samples.1],
         ),
@@ -241,15 +242,21 @@ impl<'file> Graph<'file> {
         Ok(Part { nodes, values })
     }
 
-    // Write one part as a whole ONNX file, with other fields before and after its operations.
-    fn write(&self, part: &Part<'_>, before: &[&[u8]], after: &[&[u8]]) -> Vec<u8> {
+    // Write one part as a whole ONNX file, with other fields before and after its operations. The speaker
+    // of the model stays only if nothing takes its place.
+    fn write(
+        &self,
+        (part, keeps_speaker): (&Part<'_>, bool),
+        before: &[&[u8]],
+        after: &[&[u8]],
+    ) -> Vec<u8> {
         let mut name = Vec::new();
         put_bytes(&mut name, GRAPH_NAME, b"voice");
         let used = self
             .tensors
             .iter()
-            // the speaker has only one value, which is the one that was chosen
-            .filter(|(name, _)| **name != SPEAKER && part.values.contains(*name));
+            .filter(|(name, _)| part.values.contains(*name))
+            .filter(|(name, _)| keeps_speaker || **name != SPEAKER);
         let mut pieces: Vec<&[u8]> = vec![&name];
         pieces.extend(used.map(|(_, tensor)| tensor.whole));
         pieces.extend(before);

@@ -13,7 +13,7 @@ fn tuple_value(elements: &[String]) -> String {
     }
 }
 
-/// Generates a decoder that reads, in order, the simple values of `firmas`.
+/// Generates a decoder that reads, in order, the simple values of `signatures`.
 ///
 /// Stops at the first compound type: the reader stays there so the caller can walk it, without
 /// copying or inventing a type.

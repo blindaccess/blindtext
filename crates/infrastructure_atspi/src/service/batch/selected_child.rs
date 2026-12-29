@@ -35,12 +35,18 @@ pub struct RequestSelectedChild {
     pending_parent: Option<AskedOwner>,
 }
 
+impl Default for RequestSelectedChild {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestSelectedChild {
     /// Prepares a query with no active connection.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            request: RequestIndividual::new_item(),
+            request: RequestIndividual::new(),
             pending_parent: None,
         }
     }
@@ -57,7 +63,7 @@ impl ServiceMirror {
         parent: ReferenceObject<'_>,
         roles: &'static [Role],
     ) -> Result<(), ErrorService> {
-        let mut path = TextFixed::new_item();
+        let mut path = TextFixed::new();
         let _ = path.write_str(parent.file_path);
         if path.trimmed() {
             return Err(ErrorService::Omitted);

@@ -1,18 +1,18 @@
 //! Measures how long the first espeak PCM takes after cutting the previous phrase, without
 //! pipewire.
 //!
-//! Reproduces what the `hablar-foco` loop does with the voice: it cuts (`ControlVoz::cortar`),
-//! sends the new phrase (`iniciar` with `Interrumpir`) and takes out PCM with `sintetizar`. The
+//! Reproduces what the `speak-focus` loop does with the voice: it cuts (`ControlSpeech::cut_off`),
+//! sends the new phrase (`launch` with `Interrupt`) and takes out PCM with `synthesize`. The
 //! consumption imitates an 8192-sample audio ring that empties in real time, so the worker feels
 //! the same backpressure as with the pipewire stream. It does not measure the audio: it measures
-//! from the command to the first chunk with samples that `sintetizar` returns.
+//! from the command to the first chunk with samples that `synthesize` returns.
 //!
-//! Usage: `cargo run --release -p pruebas_extremo_a_extremo --example corte_primer_pcm [vueltas]
-//! [pausa_ms] [anillo]` the pause between phrases is fixed (500 ms by default, as in the test
-//! application) or, with `0`, random between 0 and 1200 ms. `anillo` is the samples the simulated
+//! Usage: `cargo run --release -p end_to_end_tests --example first_pcm_cutoff [rounds]
+//! [pause_ms] [ring]` the pause between phrases is fixed (500 ms by default, as in the test
+//! application) or, with `0`, random between 0 and 1200 ms. `ring` is the samples the simulated
 //! consumption accepts all at once when each phrase starts (8192 by default); with `0` the espeak
 //! worker waits for room in its ring for about 350 ms, and a cut during that time tests the
-//! backpressure. It prints one line per phrase (`corte: ...`) and a summary per phrase.
+//! backpressure. It prints one line per phrase (`cutoff: ...`) and a summary per phrase.
 
 #[cfg(target_os = "linux")]
 #[path = "support/ring_capacity.rs"]
@@ -55,7 +55,7 @@ mod measurement {
             .and_then(|v| v.parse().ok())
             .unwrap_or(500);
         let ring = ring_capacity(call_arguments.next().as_deref(), RING_AUDIO)?;
-        let preparation = PreparationEspeak::new_instance()?;
+        let preparation = PreparationEspeak::new()?;
         let mut engine = Espeak::make(preparation, ConfigurationEspeak::default())?;
         let frequency = f64::from(engine.frequency());
         let control = engine.control();

@@ -97,7 +97,7 @@ impl AccessibilityConnection {
 /// Opens the accessibility bus: `AT_SPI_BUS_ADDRESS` if it exists; otherwise, `GetAddress` on the
 /// session bus.
 ///
-/// `senales` receives the signals from the accessibility bus on its loop thread.
+/// `signals` receives the signals from the accessibility bus on its loop thread.
 ///
 /// # Errors
 /// There is no address, or some connection fails or the `GetAddress` call fails.
@@ -162,7 +162,7 @@ pub fn get_direction(session: &mut SessionBus) -> Result<String, ErrorSession> {
     Ok(direction_value)
 }
 
-/// referencia a un objeto accesible: nombre de bus y ruta, ambos propios.
+/// reference to an accessible object: bus name and path, both owned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccessibleObject {
     pub sender: String,
@@ -184,7 +184,7 @@ type WriteProperty = fn(&mut Writer<'_>) -> Result<(), ErrorCable>;
 type ReadProperty = for<'a> fn(&mut Reader<'a>) -> Result<Option<&'a str>, ErrorCable>;
 
 /// Requests a text property of the `Application` interface. A failure counts as a missing datum; an
-/// expired deadline is noted in `vencio` and cuts the requests that follow, so that a hung
+/// expired deadline is noted in `deadline_elapsed` and cuts the requests that follow, so that a hung
 /// application costs one deadline and not one per property.
 fn property_application(
     accessibility: &mut SessionBus,
@@ -219,7 +219,7 @@ fn property_application(
 }
 
 /// Reads `ToolkitName`, `ToolkitVersion`, `Version` and `AtspiVersion` from an application. If one
-/// request expires, the missing ones are not made and `sin_respuesta` is set to `true`.
+/// request expires, the missing ones are not made and `without_response` is set to `true`.
 pub fn read_data_application(
     accessibility: &mut SessionBus,
     application_layer: &AccessibleObject,
@@ -352,7 +352,7 @@ pub struct SummaryDeregistration {
     pub skipped_items: usize,
 }
 
-/// One `DeregisterEvent` per initial event, with `plazo` for each request. It is a courtesy on a
+/// One `DeregisterEvent` per initial event, with `deadline` for each request. It is a courtesy on a
 /// normal exit, never something one depends on to be clean: if the process dies, at-spi removes the
 /// listener when its name leaves the bus. The first failure cuts the batch, because a registration
 /// that does not answer would not answer the rest, and exiting cannot cost one deadline per event.

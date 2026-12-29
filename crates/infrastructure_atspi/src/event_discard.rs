@@ -156,7 +156,7 @@ pub fn voids(new_item: &KeyEvent<'_>, former: &KeyEvent<'_>) -> bool {
         && precedence(new_item) >= precedence(former)
 }
 
-/// Marks as no longer current the pending ones that `nuevo` overrides. Returns how many.
+/// Marks as no longer current the pending ones that `new` overrides. Returns how many.
 pub fn discard_cancelled(pending_items: &mut [Pending<'_>], new_item: &KeyEvent<'_>) -> usize {
     let mut discarded_items = 0_usize;
     for pending in pending_items.iter_mut() {

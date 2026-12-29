@@ -310,13 +310,13 @@ fn read_grabs(message: &MessageText<'_>) -> Option<GrabLists> {
     }
     let mut body = message.message_body();
     let modifiers = body
-        .read_list(TypeUnique::new_item(b"au").ok()?)
+        .read_list(TypeUnique::new(b"au").ok()?)
         .ok()?
         .take(GRAB_LIMIT + 1)
         .map(|value| number(&value.ok()?))
         .collect::<Option<Vec<_>>>()?;
     let keystrokes = body
-        .read_list(TypeUnique::new_item(b"a(uu)").ok()?)
+        .read_list(TypeUnique::new(b"a(uu)").ok()?)
         .ok()?
         .take(GRAB_LIMIT + 1)
         .map(|value| match value.ok()? {
@@ -356,11 +356,10 @@ fn write_reply<'b>(
         name_error,
         ..DataFields::default()
     };
-    WriterMessage::new_item(
+    WriterMessage::new(
         buffer,
         OrderBytes::Small,
-        kind,
-        Flags::default(),
+        (kind, Flags::default()),
         serial,
         &fields,
     )?
@@ -376,11 +375,11 @@ fn write_key<'b>(
     found: Translated,
 ) -> Result<&'b [u8], ErrorCable> {
     let fields = DataFields {
-        file_path: Some(DirectoryPath::new_instance(MANAGER_PATH)?),
+        file_path: Some(DirectoryPath::new(MANAGER_PATH)?),
         interface: Some(StringValue::of_text(INTERFACE)),
         member: Some(StringValue::of_text("KeyEvent")),
         destination: Some(StringValue::of_text(reader)),
-        signature: Some(MethodSignature::new_instance(b"buuuq")?),
+        signature: Some(MethodSignature::new(b"buuuq")?),
         ..DataFields::default()
     };
     let mut signal = WriterMessage::event_signal(buffer, OrderBytes::Small, serial, &fields)?;

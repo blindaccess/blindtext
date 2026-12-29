@@ -74,7 +74,7 @@ pub fn write_register_event(
         output_writer,
         input_event,
         |output_writer| {
-            let mark = output_writer.open_list(TypeUnique::new_item(b"s")?)?;
+            let mark = output_writer.open_list(TypeUnique::new(b"s")?)?;
             for property in properties {
                 output_writer.write_string(property)?;
             }

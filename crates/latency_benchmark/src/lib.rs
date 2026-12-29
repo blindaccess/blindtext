@@ -1,4 +1,4 @@
-//! Latency measurement binary. Percentile and stage calculation lives in `concurrencia::latencia`
+//! Latency measurement binary. Percentile and stage calculation lives in `concurrency::latency`
 //! (decision 0052) and is re-exported here for the measurement examples.
 
 #![forbid(unsafe_code)]

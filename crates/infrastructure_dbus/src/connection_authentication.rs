@@ -45,11 +45,11 @@ pub enum ErrorAuthenticationConnection {
 /// Completes `EXTERNAL`, the optional descriptor negotiation, and `BEGIN`.
 ///
 /// Uses fixed buffers on the stack. Each read and write keeps its partial progress; data that
-/// follows the end of authentication in the same read is passed to `receptor`.
+/// follows the end of authentication in the same read is passed to `receiver`.
 ///
 /// # Errors
 /// Returns socket, protocol, reception or deadline errors. `EAGAIN` waits for availability and
-/// `EINTR` retries; end of stream before the protocol completes returns `FinDeConexion`. If the
+/// `EINTR` retries; end of stream before the protocol completes returns `EndOfConnection`. If the
 /// address declared a GUID, the server must deliver the same GUID in its `OK`.
 pub fn authenticate_connection(
     connection: &mut ConnectionUnix,
@@ -61,7 +61,7 @@ pub fn authenticate_connection(
     ensure_timeout(upper_bound)?;
     confirm_connection(connection, upper_bound)?;
 
-    let mut client = ClientAuthentication::new_item(uid, negotiate_descriptors);
+    let mut client = ClientAuthentication::new(uid, negotiate_descriptors);
     let mut output_result = [0_u8; LONG_OUTPUT_AUTHENTICATION];
     let startup_state = client.launch(&mut output_result)?;
     send_all(
@@ -152,7 +152,7 @@ pub fn authenticate_connection(
                             upper_bound,
                         )?;
                     }
-                    _ => return Err(error_de_socket(error)),
+                    _ => return Err(socket_error(error)),
                 }
             }
         }
@@ -196,7 +196,7 @@ fn send_all(
                             upper_bound,
                         )?;
                     }
-                    _ => return Err(error_de_socket(error)),
+                    _ => return Err(socket_error(error)),
                 }
             }
         }
@@ -211,7 +211,7 @@ fn wait_until_ready(
 ) -> Result<(), ErrorAuthenticationConnection> {
     ensure_timeout(upper_bound)?;
     ffi_linux::wait_socket(connection.as_fd(), interest, upper_bound)
-        .map_err(|errno| error_de_socket(io::Error::from_raw_os_error(errno.raw_os_error())))
+        .map_err(|errno| socket_error(io::Error::from_raw_os_error(errno.raw_os_error())))
 }
 
 fn ensure_timeout(upper_bound: Instant) -> Result<(), ErrorAuthenticationConnection> {
@@ -222,7 +222,7 @@ fn ensure_timeout(upper_bound: Instant) -> Result<(), ErrorAuthenticationConnect
     }
 }
 
-fn error_de_socket(error: io::Error) -> ErrorAuthenticationConnection {
+fn socket_error(error: io::Error) -> ErrorAuthenticationConnection {
     if error.kind() == io::ErrorKind::TimedOut {
         ErrorAuthenticationConnection::TimeoutExhausted
     } else {
@@ -371,7 +371,7 @@ mod test_suite {
         });
 
         let mut storage = [0; 64];
-        let mut receiver = Reception::new_instance(&mut storage);
+        let mut receiver = Reception::new(&mut storage);
         let descriptors = authenticate_connection(
             &mut connection,
             1000,
@@ -421,7 +421,7 @@ mod test_suite {
         });
 
         let mut storage = [0; 64];
-        let mut receiver = Reception::new_instance(&mut storage);
+        let mut receiver = Reception::new(&mut storage);
         let descriptors = authenticate_connection(
             &mut connection,
             1000,
@@ -448,7 +448,7 @@ mod test_suite {
             read_greeting(&mut stream)
         });
         let mut storage = [0; 64];
-        let mut receiver = Reception::new_instance(&mut storage);
+        let mut receiver = Reception::new(&mut storage);
 
         let outcome = authenticate_connection(
             &mut connection,
@@ -479,7 +479,7 @@ mod test_suite {
             io::copy(&mut stream, &mut io::sink()).map(|_| ())
         });
         let mut storage = [0; 64];
-        let mut receiver = Reception::new_instance(&mut storage);
+        let mut receiver = Reception::new(&mut storage);
 
         let started = Instant::now();
 
@@ -522,7 +522,7 @@ mod test_suite {
             Ok(rest.is_empty())
         });
         let mut storage = [0; 64];
-        let mut receiver = Reception::new_instance(&mut storage);
+        let mut receiver = Reception::new(&mut storage);
 
         let outcome = authenticate_connection(
             &mut connection,

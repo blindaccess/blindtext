@@ -120,15 +120,21 @@ pub struct RequestSelectionText {
     is_short: bool,
 }
 
+impl Default for RequestSelectionText {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestSelectionText {
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            individual: RequestIndividual::new_item(),
+            individual: RequestIndividual::new(),
             search_query: QuerySelectionText::Quantity,
-            bus: TextFixed::new_item(),
-            file_path: TextFixed::new_item(),
-            objects: Box::new(ObjectsOfSelection::new_item()),
+            bus: TextFixed::new(),
+            file_path: TextFixed::new(),
+            objects: Box::new(ObjectsOfSelection::new()),
             is_short: false,
         }
     }
@@ -325,7 +331,7 @@ fn range_of(message: &MessageText<'_>) -> Option<RangeText> {
     let (start, end) =
         read_response_org_a11y_atspi_text_get_selection(&mut message.message_body()).ok()?;
     let end = usize::try_from(end).ok()?;
-    RangeText::new_item(usize::try_from(start).ok()?, end, end).ok()
+    RangeText::new(usize::try_from(start).ok()?, end, end).ok()
 }
 
 #[cfg(test)]

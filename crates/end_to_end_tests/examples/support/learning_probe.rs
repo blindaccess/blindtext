@@ -57,11 +57,11 @@ struct Probe {
 }
 
 impl Probe {
-    fn new_instance(operation_mode: OperatingMode) -> Outcome<Self> {
+    fn new(operation_mode: OperatingMode) -> Outcome<Self> {
         let runtime = keyboard_common::validate_session_private()?;
         let direction_value = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
         let upper_bound = Instant::now() + Duration::from_secs(70);
-        let audio = AudioLearning::new_item()?;
+        let audio = AudioLearning::new()?;
         let monitor = MonitorKeyboard::open_with_shortcuts_exact(
             &direction_value,
             ConfigurationMonitor::default(),
@@ -69,12 +69,12 @@ impl Probe {
             &[],
             upper_bound,
         )?;
-        let processor = ProcessorShortcuts::new_item(
-            TableShortcuts::new_instance(&ASSOCIATIONS)?,
+        let processor = ProcessorShortcuts::new(
+            TableShortcuts::new(&ASSOCIATIONS)?,
             prepare_modifiers_reader(ProfileKeyboard::Desktop, false, &[])?,
             operation_mode,
         );
-        let session = LearningKeyboard::new_item(monitor, processor)?;
+        let session = LearningKeyboard::new(monitor, processor)?;
         Ok(Self {
             session,
             audio,
@@ -84,7 +84,7 @@ impl Probe {
         })
     }
 
-    #[allow(clippy::result_large_err)] // La medición conserva el error inline del monitor.
+    #[allow(clippy::result_large_err)] // The measurement keeps the error of the monitor inline.
     fn activate(&mut self) -> Outcome<()> {
         mark("preparado")?;
         let (outcome, reservations) = count_reservations(|| self.session.enter());
@@ -129,7 +129,7 @@ impl Probe {
         }
     }
 
-    #[allow(clippy::result_large_err)] // La medición no empaqueta el fallo en heap.
+    #[allow(clippy::result_large_err)] // The measurement does not box the failure in the heap.
     fn following(&mut self) -> Outcome<Option<EventReceived>> {
         handle_measured(&mut self.session)?;
         let (outcome, reservations) = count_reservations(|| {
@@ -196,8 +196,8 @@ impl Probe {
     }
 
     fn renew_six_seconds(&mut self) -> Outcome<()> {
-        let hasta = Instant::now() + Duration::from_secs(6);
-        while Instant::now() < hasta {
+        let until = Instant::now() + Duration::from_secs(6);
+        while Instant::now() < until {
             require(
                 handle_measured(&mut self.session)? == StateLearning::ActiveState,
                 "aprendizaje.renovacion_no_activa",
@@ -254,7 +254,7 @@ pub(super) fn execute() -> Outcome<()> {
         Ok("navegacion") => OperatingMode::Navigation,
         _ => return Err(failure("aprendizaje.modo_invalido").into()),
     };
-    let mut probe = Probe::new_instance(operation_mode)?;
+    let mut probe = Probe::new(operation_mode)?;
     keyboard_common::control_positive();
     probe.activate()?;
     if std::env::var("BLINDTEXT_APRENDIZAJE_FINAL").as_deref() == Ok("watchdog") {

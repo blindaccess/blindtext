@@ -16,7 +16,7 @@ pub(super) fn validate_value(current_status: State) -> Result<State, ErrorHealth
 }
 
 pub(super) fn validate_engine(engine: &mut EngineEspeak) -> Result<(), ErrorHealthPcmEspeak> {
-    let mut probe = ProbePcm::new_instance(engine.frequency());
+    let mut probe = ProbePcm::new(engine.frequency());
     let cancel = AtomicBool::new(false);
     let outcome = engine
         .synthesize(c"a", |block_segment| probe.receive(block_segment), &cancel)
@@ -34,7 +34,7 @@ struct ProbePcm {
 }
 
 impl ProbePcm {
-    fn new_instance(frequency: u32) -> Self {
+    fn new(frequency: u32) -> Self {
         Self {
             quantity: 0,
             greatest: u64::from(frequency) * SECONDS_MAXIMUM,

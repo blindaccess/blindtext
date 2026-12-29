@@ -2,21 +2,17 @@
 
 use std::fmt::Write as _;
 
-use domain::ObjectId;
-use infrastructure_atspi::input_event::ReferenceObject;
+use application_layer::live_regions::{Expansion, MAXIMUM_EMBEDDED};
+use domain::{ObjectAddress, ObjectId, ReferenceObject};
 use infrastructure_atspi::service::{
     BatchFocus, IndexLink, RequestLink, RequestText, ServiceMirror, StateBatchFocus, StateLink,
     StateText,
 };
 
-use super::super::source::{Address, EMBEDDED, Phrase, known, permitted_source};
-use super::super::turns::Expansion;
+use super::super::source::{EMBEDDED, Phrase, known, permitted_source};
 use super::super::web_document;
 use super::resolution::restart_batch;
 use infrastructure_atspi::mirror::Mirror;
-
-// More objects than these do not fit in a brief utterance.
-pub(in super::super) const MAXIMUM_EMBEDDED: usize = 8;
 
 // The utterance is held in a fixed buffer without reserving memory when delivered.
 #[allow(clippy::large_enum_variant)]
@@ -54,15 +50,15 @@ impl Default for Embedded {
     // Reserves the queries only once.
     fn default() -> Self {
         Self {
-            parent: Phrase::new_item(),
+            parent: Phrase::new(),
             cursor: 0,
             index: 0,
-            output: Phrase::new_item(),
+            output: Phrase::new(),
             objects: [None; MAXIMUM_EMBEDDED],
             stage: Stage::AskText,
             metadata: None,
-            link: RequestLink::new_item(),
-            text: RequestText::new_item(),
+            link: RequestLink::new(),
+            text: RequestText::new(),
         }
     }
 }
@@ -72,7 +68,7 @@ impl Embedded {
     pub(super) fn start(
         &mut self,
         service: &mut ServiceMirror,
-        parent: &Address,
+        parent: &ObjectAddress,
         text: &Phrase,
     ) -> Progress {
         self.parent = *text;
@@ -92,7 +88,7 @@ impl Embedded {
     pub(super) fn take_expansion(&mut self) -> Option<Expansion> {
         let objects = std::mem::take(&mut self.objects);
         objects[0]?;
-        let mut own = Phrase::new_item();
+        let mut own = Phrase::new();
         for part in self.parent.as_str().split(EMBEDDED) {
             let _ = own.write_str(part);
         }
@@ -103,7 +99,7 @@ impl Embedded {
     }
 
     // Copies the span up to the next child and requests it; with no more children, it ends.
-    fn next_child(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
+    fn next_child(&mut self, service: &mut ServiceMirror, parent: &ObjectAddress) -> Progress {
         let rest = self.parent.as_str().get(self.cursor..).unwrap_or_default();
         let Some(position) = rest.find(EMBEDDED) else {
             return self.finish(rest.len(), self.parent.trimmed());
@@ -114,7 +110,7 @@ impl Embedded {
         self.cursor += position + EMBEDDED.len_utf8();
         // hypertext binds each character to its object: the children also count loose text
         let index = i32::try_from(self.index).ok();
-        let Some(index) = index.and_then(IndexLink::new_item) else {
+        let Some(index) = index.and_then(IndexLink::new) else {
             return Progress::Failed;
         };
         self.ask_link(service, parent, index)
@@ -124,7 +120,7 @@ impl Embedded {
     fn ask_link(
         &mut self,
         service: &mut ServiceMirror,
-        parent: &Address,
+        parent: &ObjectAddress,
         index: IndexLink,
     ) -> Progress {
         if !service.has_room_for_notices(parent.as_reference().sender) {
@@ -153,7 +149,7 @@ impl Embedded {
             return Progress::Failed;
         }
         self.output.drop_cut_word();
-        let mut phrase = Phrase::new_item();
+        let mut phrase = Phrase::new();
         let _ = phrase.write_str(self.output.as_str().trim());
         if is_cut || self.output.trimmed() {
             phrase.note_missing();
@@ -166,7 +162,11 @@ impl Embedded {
     }
 
     // Advances the request for the child or its text without waiting.
-    pub(super) fn advance(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
+    pub(super) fn advance(
+        &mut self,
+        service: &mut ServiceMirror,
+        parent: &ObjectAddress,
+    ) -> Progress {
         match self.stage {
             Stage::AskLink(index) => self.ask_link(service, parent, index),
             Stage::AskMetadata => self.ask_metadata(service, parent),
@@ -178,12 +178,12 @@ impl Embedded {
     }
 
     // Add the text of the child, and go on with the next one.
-    fn advance_text(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
+    fn advance_text(&mut self, service: &mut ServiceMirror, parent: &ObjectAddress) -> Progress {
         if !self.child_allowed(service.mirror(), parent) {
             service.cancel_text(&mut self.text);
             return Progress::Failed;
         }
-        let mut text = Phrase::new_item();
+        let mut text = Phrase::new();
         match service.advance_text(&mut self.text, &mut text) {
             Ok(StateText::InProgress) => return Progress::Pending,
             Ok(StateText::Completed) => text.drop_cut_word(),
@@ -204,8 +204,8 @@ impl Embedded {
     }
 
     // Resolve missing anchor metadata before requesting any text.
-    fn advance_link(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
-        match service.advance_link(&mut self.link, &mut Phrase::new_item()) {
+    fn advance_link(&mut self, service: &mut ServiceMirror, parent: &ObjectAddress) -> Progress {
+        match service.advance_link(&mut self.link, &mut Phrase::new()) {
             Ok(StateLink::InProgress) => Progress::Pending,
             Ok(StateLink::Completed) => self.ask_metadata(service, parent),
             _ => Progress::Failed,
@@ -213,7 +213,7 @@ impl Embedded {
     }
 
     // Ask for the card of the anchor, or go on if it is known.
-    fn ask_metadata(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
+    fn ask_metadata(&mut self, service: &mut ServiceMirror, parent: &ObjectAddress) -> Progress {
         let child = Self::anchor(&self.link, parent);
         if known(service.mirror(), child) {
             return self.request_child(service, parent);
@@ -222,7 +222,7 @@ impl Embedded {
             self.stage = Stage::AskMetadata;
             return Progress::Pending;
         }
-        let Some(address) = Address::from_reference(child) else {
+        let Some(address) = ObjectAddress::from_reference(child) else {
             return Progress::Failed;
         };
         if !restart_batch(&mut self.metadata, service, &address) {
@@ -233,7 +233,11 @@ impl Embedded {
     }
 
     // Wait for the anchor role without blocking the reader.
-    fn advance_metadata(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
+    fn advance_metadata(
+        &mut self,
+        service: &mut ServiceMirror,
+        parent: &ObjectAddress,
+    ) -> Progress {
         let Some(batch) = self.metadata.as_mut() else {
             return Progress::Failed;
         };
@@ -245,7 +249,7 @@ impl Embedded {
     }
 
     // Keep the anchor on the parent's connection.
-    fn anchor<'a>(link: &'a RequestLink, parent: &'a Address) -> ReferenceObject<'a> {
+    fn anchor<'a>(link: &'a RequestLink, parent: &'a ObjectAddress) -> ReferenceObject<'a> {
         ReferenceObject {
             sender: parent.as_reference().sender,
             file_path: link.path_anchor(),
@@ -253,10 +257,10 @@ impl Embedded {
     }
 
     // Check the child against the parent's current document.
-    fn child_allowed(&self, mirror: &Mirror, parent: &Address) -> bool {
+    fn child_allowed(&self, mirror: &Mirror, parent: &ObjectAddress) -> bool {
         let reference = parent.as_reference();
         mirror
-            .id_de(reference.sender, reference.file_path)
+            .id_of(reference.sender, reference.file_path)
             .and_then(|id| web_document(mirror, id))
             .and_then(|document| {
                 permitted_source(mirror, document, Self::anchor(&self.link, parent))
@@ -265,7 +269,7 @@ impl Embedded {
     }
 
     // Start a text request only for a validated anchor.
-    fn request_child(&mut self, service: &mut ServiceMirror, parent: &Address) -> Progress {
+    fn request_child(&mut self, service: &mut ServiceMirror, parent: &ObjectAddress) -> Progress {
         if !self.child_allowed(service.mirror(), parent) {
             return Progress::Failed;
         }
@@ -278,7 +282,7 @@ impl Embedded {
             return Progress::Failed;
         }
         let mirror = service.mirror();
-        let object = mirror.id_de(child.sender, child.file_path);
+        let object = mirror.id_of(child.sender, child.file_path);
         if let Some(place) = self.objects.get_mut(self.index) {
             *place = object;
         }

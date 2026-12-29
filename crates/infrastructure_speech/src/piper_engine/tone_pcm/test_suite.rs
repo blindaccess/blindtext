@@ -129,7 +129,7 @@ fn scaler(percentage: usize) -> Scaler {
 #[test]
 fn rounds_duration_both_ways_without_overpublishing() {
     for (percentage, pictures) in [(55_u8, 1), (150, 2)] {
-        let mut t = TonePcm::new_item(scaler(usize::from(percentage)), percentage);
+        let mut t = TonePcm::new(scaler(usize::from(percentage)), percentage);
         let mut r = receiver();
         t.launch(&mut r).unwrap();
         t.feed_input(&[7.; BLOCK], &mut r).unwrap();
@@ -142,7 +142,7 @@ fn rounds_duration_both_ways_without_overpublishing() {
 
 #[test]
 fn partial_frame_is_discarded_and_generation_advances() {
-    let mut t = TonePcm::new_item(scaler(55), 55);
+    let mut t = TonePcm::new(scaler(55), 55);
     let mut r = receiver();
     t.launch(&mut r).unwrap();
     t.feed_input(&[1.; BLOCK * 2], &mut r).unwrap();
@@ -158,7 +158,7 @@ fn partial_frame_is_discarded_and_generation_advances() {
 
 #[test]
 fn arbitrary_spans_preserve_exact_duration() {
-    let mut t = TonePcm::new_item(Echo::default(), 100);
+    let mut t = TonePcm::new(Echo::default(), 100);
     let mut r = receiver();
     let project_data: Vec<_> = (0_u16..768).map(f32::from).collect();
     t.launch(&mut r).unwrap();
@@ -170,7 +170,7 @@ fn arbitrary_spans_preserve_exact_duration() {
 }
 #[test]
 fn cutoff_resets_state_without_mixing_commands() {
-    let mut t = TonePcm::new_item(Echo::default(), 100);
+    let mut t = TonePcm::new(Echo::default(), 100);
     let mut r = receiver();
     r.upper_bound = 0;
     t.launch(&mut r).unwrap();
@@ -183,7 +183,7 @@ fn cutoff_resets_state_without_mixing_commands() {
 }
 #[test]
 fn rejects_incomplete_duration() {
-    let mut t = TonePcm::new_item(Echo::default(), 100);
+    let mut t = TonePcm::new(Echo::default(), 100);
     let mut r = receiver();
     t.launch(&mut r).unwrap();
     t.feed_input(&[3.; 255], &mut r).unwrap();
@@ -191,7 +191,7 @@ fn rejects_incomplete_duration() {
 }
 #[test]
 fn empties_on_finalization_and_detects_insufficient_output() {
-    let mut t = TonePcm::new_item(
+    let mut t = TonePcm::new(
         Echo {
             hold: true,
             ..Echo::default()
@@ -204,7 +204,7 @@ fn empties_on_finalization_and_detects_insufficient_output() {
     assert_eq!(r.audio, [] as [f32; 0]);
     t.finalize(&mut r).unwrap();
     assert_eq!(r.audio, vec![4.; BLOCK]);
-    let mut t = TonePcm::new_item(
+    let mut t = TonePcm::new(
         Echo {
             hold: true,
             lose: 301,
@@ -225,7 +225,7 @@ fn the_trial_finds_the_most_audio_that_rubber_band_keeps() {
     for percentage in [57_u8, 80, 150] {
         let ratio = f64::from(percentage) / 100.0;
         let dsp = EngineRubberband::prepare(22_050, 1.0, ratio).unwrap();
-        let mut t = TonePcm::new_item(dsp, percentage);
+        let mut t = TonePcm::new(dsp, percentage);
         let held = t.measure_held().unwrap();
         let mut r = receiver();
         t.launch(&mut r).unwrap();

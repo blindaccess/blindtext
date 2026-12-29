@@ -103,7 +103,7 @@ mod test_suite {
     struct FileFolder(tempfile::TempDir);
 
     impl FileFolder {
-        fn new_instance() -> Self {
+        fn new() -> Self {
             let folder = tempfile::tempdir().unwrap();
             fs::create_dir(folder.path().join("autostart")).unwrap();
             Self(folder)
@@ -143,25 +143,25 @@ mod test_suite {
 
     #[test]
     fn missing_input_in_all_directories_does_not_start() {
-        let empties = FileFolder::new_instance();
+        let empties = FileFolder::new();
         let thing = AutostartOrcaXdg::with_folders(vec![empties.path()]);
         assert!(!thing.orca_would_launch());
     }
 
     #[test]
     fn system_input_starts_orca() {
-        let operating_system = FileFolder::new_instance();
+        let operating_system = FileFolder::new();
         operating_system.put(ACTIVE_FLAG);
-        let user = FileFolder::new_instance();
+        let user = FileFolder::new();
         let thing = AutostartOrcaXdg::with_folders(vec![user.path(), operating_system.path()]);
         assert!(thing.orca_would_launch());
     }
 
     #[test]
     fn user_hidden_true_setting_overrides_system_setting() {
-        let operating_system = FileFolder::new_instance();
+        let operating_system = FileFolder::new();
         operating_system.put(ACTIVE_FLAG);
-        let user = FileFolder::new_instance();
+        let user = FileFolder::new();
         user.put("[Desktop Entry]\nHidden=true\n");
         let thing = AutostartOrcaXdg::with_folders(vec![user.path(), operating_system.path()]);
         assert!(!thing.orca_would_launch());
@@ -179,13 +179,13 @@ mod test_suite {
 
     #[test]
     fn unreadable_entry_is_treated_as_active() {
-        let folder = FileFolder::new_instance();
+        let folder = FileFolder::new();
         // A directory with the entry's name cannot be read as a file.
         fs::create_dir_all(folder.path().join(INPUT)).unwrap();
         let thing = AutostartOrcaXdg::with_folders(vec![folder.path()]);
         assert!(thing.orca_would_launch());
         // nor can one that is too long
-        let folder = FileFolder::new_instance();
+        let folder = FileFolder::new();
         folder.put(&format!("Hidden=true\n{}", "#".repeat(1 << 16)));
         let thing = AutostartOrcaXdg::with_folders(vec![folder.path()]);
         assert!(thing.orca_would_launch());

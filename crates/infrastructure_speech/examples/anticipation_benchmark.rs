@@ -148,7 +148,7 @@ mod linux {
         let library = PathBuf::from(next()?);
         let voice = PathBuf::from(next()?);
         let gap = Duration::from_millis(next()?.parse::<std::num::NonZeroU32>()?.get().into());
-        let piper = Piper::make(PreparationEspeak::new_instance()?, models(library, &voice))?;
+        let piper = Piper::make(PreparationEspeak::new()?, models(library, &voice))?;
         let mut engine = EngineReader::Daniela(piper);
         println!("anticipated,step,line,first_pcm_us,cpu_ms");
         for anticipated in [false, true, false, true] {

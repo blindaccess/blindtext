@@ -6,13 +6,12 @@
 
 use std::time::{Duration, Instant};
 
-use domain::{Role, TextFixed};
+use domain::{ObjectAddress, Role, TextFixed};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{
     ErrorService, RequestNameRelated, RequestSelectedChild, SelectedChildReply, ServiceMirror,
 };
 
-use super::super::super::relations::Destination;
 use super::{REFERENCE_BYTES, is_chromium};
 
 /// The wait for a question that does not fit among those in flight.
@@ -43,9 +42,9 @@ pub(super) enum ChoiceStep {
 pub(super) struct Choice {
     pub(super) step: ChoiceStep,
     /// The focus when the choice changed, which the user may leave before its name comes.
-    pub(super) focus: Destination,
+    pub(super) focus: ObjectAddress,
     /// The object that has the choice.
-    pub(super) owner: Destination,
+    pub(super) owner: ObjectAddress,
     pub(super) order: u32,
     scope: SelectionScope,
     /// When to ask again.
@@ -63,8 +62,8 @@ impl Choice {
     ) -> Option<Self> {
         let choice = Self {
             step: ChoiceStep::Owner,
-            focus: Destination::desde(focus)?,
-            owner: Destination::desde(owner)?,
+            focus: ObjectAddress::from_reference(focus)?,
+            owner: ObjectAddress::from_reference(owner)?,
             order,
             scope,
             ask_at: None,
@@ -83,7 +82,7 @@ impl Choice {
         if self.ask_at.is_some_and(|when| Instant::now() < when) {
             return Some(self);
         }
-        let owner = self.owner.reference();
+        let owner = self.owner.as_reference();
         let sent = match &self.step {
             ChoiceStep::Owner => ask_owner(service, owner, self.scope),
             ChoiceStep::Chosen(path) => ask_name(service, owner.sender, path.as_str()),
@@ -108,8 +107,8 @@ impl Choice {
         let ChoiceStep::Child(request) = &mut self.step else {
             return Some(self);
         };
-        let bus = self.owner.reference().sender;
-        let mut path = TextFixed::new_item();
+        let bus = self.owner.as_reference().sender;
+        let mut path = TextFixed::new();
         match service.advance_selected_child(request, bus, &mut path) {
             Ok(SelectedChildReply::Pending) => Some(self),
             Ok(SelectedChildReply::Found) if (bus, path.as_str()) != focus => {
@@ -155,7 +154,7 @@ fn ask_owner(
     owner: ReferenceObject<'_>,
     scope: SelectionScope,
 ) -> Result<ChoiceStep, ErrorService> {
-    let mut request = Box::new(RequestSelectedChild::new_item());
+    let mut request = Box::new(RequestSelectedChild::new());
     match scope {
         SelectionScope::Asked(roles) => {
             service.start_browser_selection(&mut request, owner, roles)?;
@@ -170,7 +169,7 @@ fn ask_name(
     bus: &str,
     path: &str,
 ) -> Result<ChoiceStep, ErrorService> {
-    let mut request = RequestNameRelated::new_item();
+    let mut request = RequestNameRelated::new();
     service.start_name_related(&mut request, bus, path)?;
     Ok(ChoiceStep::Name {
         request,

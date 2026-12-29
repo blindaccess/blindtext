@@ -95,7 +95,7 @@ mod probe {
     ) -> Result<(), Box<dyn Error>> {
         check_area_insufficient(serializer);
         let mut ids = [0; 64];
-        let mut area = AreaEncodingPiper::new_instance(&mut ids);
+        let mut area = AreaEncodingPiper::new(&mut ids);
         let greatest = NonZeroUsize::MIN.saturating_add(95);
         let mut space_latent = vec![0.0; message_decoder.capacity_area(greatest)?];
         warm_daniela(serializer, message_decoder, &mut area, &mut space_latent)?;
@@ -116,7 +116,7 @@ mod probe {
 
     fn check_area_insufficient(serializer: &EncoderPiper<'_>) {
         let mut brief = [0; 1];
-        let mut area_brief = AreaEncodingPiper::new_instance(&mut brief);
+        let mut area_brief = AreaEncodingPiper::new(&mut brief);
         assert!(matches!(
             serializer.serialize(PHONEMES, &mut area_brief),
             Err(ErrorEncoderPiper::Phonemes(

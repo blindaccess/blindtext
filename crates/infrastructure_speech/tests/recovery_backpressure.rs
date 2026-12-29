@@ -21,7 +21,7 @@ fn wait_for_drop(engine: &Espeak) {
 
 #[test]
 fn worker_survives_full_pcm_ring_and_accepts_new_phrase() {
-    let preparation = PreparationEspeak::new_instance().unwrap();
+    let preparation = PreparationEspeak::new().unwrap();
     let deadline = Duration::from_secs(2);
     let mut engine = Espeak::make(
         preparation,

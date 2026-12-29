@@ -1,7 +1,7 @@
 //! The names of the keys and of their values, common to the file and to `blindtext config`.
 //!
 //! They are stable identifiers of the file, not translatable texts: that is why they live here and
-//! not in `mensajes`. The command line uses them through this module so as not to repeat them.
+//! not in `messages`. The command line uses them through this module so as not to repeat them.
 
 use crate::voice_format::{
     voice_accepted, voice_from_text, voice_from_toml, voice_text, voice_to_toml,
@@ -28,7 +28,7 @@ pub enum AcceptedValues {
 #[error("configuracion.valor_invalido")]
 pub struct ValueInvalid(pub PreferenceKey);
 
-/// The names of the echo modes, in the order of [`ModoEco::TODOS`].
+/// The names of the echo modes, in the order of [`EchoMode::ALL_MASCULINE`].
 const NAMES_ECHO: [&str; EchoMode::ALL_MASCULINE.len()] = [
     name_echo(EchoMode::ALL_MASCULINE[0]),
     name_echo(EchoMode::ALL_MASCULINE[1]),
@@ -38,7 +38,7 @@ const NAMES_ECHO: [&str; EchoMode::ALL_MASCULINE.len()] = [
 ];
 pub(crate) const NAMES_ACTIVATION: [&str; 2] = [name_activation(true), name_activation(false)];
 
-/// The names of the reader keys, in the order of [`TeclaLector::TODAS`].
+/// The names of the reader keys, in the order of [`ReaderKey::ALL_FEMININE`].
 const NAMES_KEY_READER: [&str; 3] = [
     name_key_reader(ReaderKey::ALL_FEMININE[0]),
     name_key_reader(ReaderKey::ALL_FEMININE[1]),
@@ -157,10 +157,10 @@ pub const fn admitted_items(keycode: PreferenceKey) -> AcceptedValues {
 fn value_from_ms(keycode: PreferenceKey, ms: u64) -> Result<PreferenceValue, ValueInvalid> {
     let invalid_value = ValueInvalid(keycode);
     match keycode {
-        PreferenceKey::PauseMaximum => PauseMaximum::new_instance(ms)
+        PreferenceKey::PauseMaximum => PauseMaximum::new(ms)
             .map(PreferenceValue::PauseMaximum)
             .map_err(|_| invalid_value),
-        PreferenceKey::PauseFinal => PauseFinal::new_instance(ms)
+        PreferenceKey::PauseFinal => PauseFinal::new(ms)
             .map(PreferenceValue::PauseFinal)
             .map_err(|_| invalid_value),
         PreferenceKey::Echo
@@ -174,11 +174,11 @@ fn value_from_ms(keycode: PreferenceKey, ms: u64) -> Result<PreferenceValue, Val
     }
 }
 
-/// Interprets the value the user typed in the terminal (`blindtext config poner`).
+/// Interprets the value the user typed in the terminal (`blindtext config set`).
 ///
 /// # Errors
 ///
-/// [`ValorInvalido`] if the text is not a value the key accepts.
+/// [`ValueInvalid`] if the text is not a value the key accepts.
 pub fn value_from_text(
     keycode: PreferenceKey,
     spoken_text: &str,

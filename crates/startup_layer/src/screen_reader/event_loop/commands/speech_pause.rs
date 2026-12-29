@@ -7,13 +7,13 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::time::Instant;
 
+use application_layer::spoken_memory::Unheard;
 use domain::{ClassAnnouncement, ObjectId};
 use infrastructure_wayland::keyboard::EventKeyboard;
 
-use super::super::super::speech_output::Unheard;
 use super::super::ReaderLoop;
 use super::super::continuous_reading::WebSayAll;
-use super::super::source_items::unsaid::Scope;
+use application_layer::waiting_speech::Scope;
 
 /// Where Control is, counted from the press that silenced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

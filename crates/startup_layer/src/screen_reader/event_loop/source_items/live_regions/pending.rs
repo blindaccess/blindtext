@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use application_layer::live_regions::ReadyRegion;
 use domain::{LivePoliteness, ObjectId};
 use infrastructure_atspi::live_region::knows_live_attributes;
 use infrastructure_atspi::mirror::table::option_flags;
@@ -10,8 +11,7 @@ use infrastructure_atspi::service::{
     BatchFocus, ObjectAttributesReply, RequestObjectAttributes, RequestText, ServiceMirror,
 };
 
-use super::source::{Address, Phrase, RegionChange, UnresolvedChange, allows_text};
-use super::turns::ReadyRegion;
+use super::source::{Phrase, RegionChange, UnresolvedChange, address_of, allows_text};
 
 mod confirmation;
 mod content;
@@ -20,7 +20,6 @@ mod policy;
 mod resolution;
 pub(super) use confirmation::Confirming;
 use content::{finish_text, name_text, read_object};
-pub(super) use embedded::MAXIMUM_EMBEDDED;
 use embedded::{Embedded, Progress};
 use policy::{interpret, or_its_words};
 pub(in super::super) use resolution::restart_batch;
@@ -112,8 +111,8 @@ impl Default for PendingRegion {
             confirming: Confirming::No,
             batch: None,
             step: None,
-            attributes: RequestObjectAttributes::new_item(),
-            text: RequestText::new_item(),
+            attributes: RequestObjectAttributes::new(),
+            text: RequestText::new(),
             embedded: Embedded::default(),
         }
     }
@@ -281,7 +280,7 @@ fn finish_attributes(
     event: &RegionChange,
     (object, target): (ObjectId, Target),
 ) -> Outcome {
-    let Some(address) = Address::of(service.mirror(), object) else {
+    let Some(address) = address_of(service.mirror(), object) else {
         service.cancel_object_attributes(requests.attributes);
         return Outcome::Discard;
     };
@@ -319,7 +318,7 @@ fn advance_embedded(
     object: ObjectId,
     politeness: LivePoliteness,
 ) -> Outcome {
-    let Some(address) = Address::of(service.mirror(), object) else {
+    let Some(address) = address_of(service.mirror(), object) else {
         embedded.cancel(service);
         return Outcome::Discard;
     };
@@ -350,7 +349,7 @@ fn start_attributes(
     object: ObjectId,
     target: Target,
 ) -> Outcome {
-    let Some(address) = Address::of(service.mirror(), object) else {
+    let Some(address) = address_of(service.mirror(), object) else {
         return Outcome::Discard;
     };
     if !service.has_room_for_notices(address.as_reference().sender) {

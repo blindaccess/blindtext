@@ -55,7 +55,7 @@ pub enum InputBatch<'a> {
 /// The slots of a batch and the presentation order of the last one.
 pub struct BatchEvents {
     events: Vec<InputChannel>,
-    /// Priority and position in `eventos` of each event to present, already sorted.
+    /// Priority and position in `events` of each event to present, already sorted.
     order: Vec<(Priority, usize)>,
     rescued_focus: Option<usize>,
 }
@@ -71,14 +71,14 @@ pub fn lost_events_of(batch: &BatchEvents, bus: &str) -> bool {
 
 impl Default for BatchEvents {
     fn default() -> Self {
-        Self::new_instance()
+        Self::new()
     }
 }
 
 impl BatchEvents {
     /// Reserves the slots at once.
     #[must_use]
-    pub fn new_instance() -> Self {
+    pub fn new() -> Self {
         Self {
             events: Vec::with_capacity(SLOTS_BATCH),
             order: Vec::with_capacity(SLOTS_BATCH),
@@ -86,7 +86,7 @@ impl BatchEvents {
         }
     }
 
-    /// Empties the batch and fills it with what is in the channel, up to `RANURAS_TANDA`. Returns
+    /// Empties the batch and fills it with what is in the channel, up to `SLOTS_BATCH`. Returns
     /// how many it took.
     pub fn populate(&mut self, receiver: &mut ReceiverEvents) -> usize {
         self.fill_with_rescue(receiver, None)
@@ -113,7 +113,7 @@ impl BatchEvents {
     /// Adds an event by hand; if the batch is full, it returns it.
     ///
     /// # Errors
-    /// The batch already has `RANURAS_TANDA` events.
+    /// The batch already has `SLOTS_BATCH` events.
     // The error returns the whole slot on purpose: this way no memory is allocated on failure
     #[allow(clippy::result_large_err)]
     pub fn add_to_end(&mut self, input_event: EventRaw) -> Result<(), EventRaw> {
@@ -161,7 +161,7 @@ impl BatchEvents {
                 self.rescued_focus = None;
             }
             let keycode = KeyEvent::from(&input_event);
-            // The batch never has more than `RANURAS_TANDA` events, so there is always room.
+            // The batch never has more than `SLOTS_BATCH` events, so there is always room.
             let (Some(preceding), Some(place)) = (
                 pending_items.get_mut(..how_many),
                 positions.get_mut(how_many),
@@ -353,7 +353,7 @@ mod test_suite {
 
     #[test]
     fn repeated_focus_on_same_object_is_presented_once() {
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         for data1 in [1, 0, 1] {
             verification_batch
                 .add_to_end(current_status(OBJECT, "focused", data1))
@@ -371,7 +371,7 @@ mod test_suite {
 
     #[test]
     fn all_changes_apply_in_arrival_order_even_if_cancelled() {
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         verification_batch
             .add_to_end(current_status(OBJECT, "checked", 1))
             .ok()
@@ -393,7 +393,7 @@ mod test_suite {
 
     #[test]
     fn presents_by_priority_then_by_arrival_order() {
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         verification_batch
             .add_to_end(spoken_text(OBJECT))
             .ok()
@@ -416,7 +416,7 @@ mod test_suite {
 
     #[test]
     fn inserted_text_is_never_cancelled() {
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         verification_batch
             .add_to_end(spoken_text(OBJECT))
             .ok()
@@ -432,7 +432,7 @@ mod test_suite {
 
     #[test]
     fn filtered_content_is_not_presented_or_cancelled() {
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         verification_batch
             .add_to_end(current_status(OBJECT, "focused", 1))
             .ok()
@@ -454,7 +454,7 @@ mod test_suite {
 
     #[test]
     fn non_event_changes_are_applied_but_not_presented() {
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         verification_batch
             .add_to_end(raw_bytes(&owner_changed(":1.9", ":1.9", "")))
             .ok()
@@ -470,7 +470,7 @@ mod test_suite {
 
     #[test]
     fn full_batch_returns_event() {
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         for _ in 0..SLOTS_BATCH {
             verification_batch
                 .add_to_end(spoken_text(OBJECT))
@@ -486,7 +486,7 @@ mod test_suite {
 
     #[test]
     fn coalesces_repeated_format_changes_for_same_object() {
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         for file_path in [OBJECT, OBJECT, OTHER, OBJECT] {
             let change_event = input_event(
                 "Object",
@@ -523,7 +523,7 @@ mod test_suite {
 
     #[test]
     fn preserves_minimize_restore_order_and_groups_repeats() {
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         for (file_path, value_type) in [
             (OBJECT, "Minimize"),
             (OTHER, "Minimize"),
@@ -550,7 +550,7 @@ mod test_suite {
     #[test]
     fn fill_drains_channel_and_replaces_previous_batch() {
         let (mut emitter, mut receiver) = crate::event_channel::create_channel_events(8).unwrap();
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         verification_batch
             .add_to_end(spoken_text(OTHER))
             .ok()

@@ -8,7 +8,7 @@ mod row;
 use std::error::Error;
 use std::fmt::Write as _;
 
-use domain::{ObjectId, ReaderCommand, TablePosition, TableStep, TextFixed};
+use domain::{ObjectAddress, ObjectId, ReaderCommand, TablePosition, TableStep, TextFixed};
 use infrastructure_atspi::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_TABLE, INTERFACE_ORG_A11Y_ATSPI_TABLE_CELL,
 };
@@ -23,7 +23,7 @@ use messages::screen_reader::TableNavigationNotice;
 use self::cell_name::{CellNaming, RememberedCell};
 use self::headers::{FixedHeaders, FixedKind, HeaderVisit};
 use self::row::RowReading;
-use super::super::super::{ReaderLoop, relations::Destination};
+use super::super::super::ReaderLoop;
 use super::{REFERENCE_BYTES, safe_view};
 
 #[derive(Default)]
@@ -40,13 +40,13 @@ pub(in super::super) struct TableNavigation {
 }
 
 struct TableContext {
-    table: Destination,
-    cell: Option<Destination>,
+    table: ObjectAddress,
+    cell: Option<ObjectAddress>,
 }
 
 struct TableVisit {
     request: RequestTableNavigation,
-    table: Destination,
+    table: ObjectAddress,
     intent: TableIntent,
     locating: bool,
     row: Option<i32>,
@@ -127,13 +127,13 @@ impl ReaderLoop {
             return Ok(());
         }
         let (target, query) = match context.cell.as_ref() {
-            Some(cell) => (cell.reference(), TableNavigationQuery::ReadCellPosition),
+            Some(cell) => (cell.as_reference(), TableNavigationQuery::ReadCellPosition),
             None => (
-                context.table.reference(),
+                context.table.as_reference(),
                 TableNavigationQuery::CellAt(TablePosition::FIRST),
             ),
         };
-        let mut request = RequestTableNavigation::new_item();
+        let mut request = RequestTableNavigation::new();
         if self
             .live
             .service()
@@ -168,7 +168,7 @@ impl ReaderLoop {
                     .accessible_object(*id)
                     .is_some_and(|view| safe_view(&view))
             })
-            .or_else(|| mirror.id_de(self.bus.as_str(), self.file_path.as_str()))?;
+            .or_else(|| mirror.id_of(self.bus.as_str(), self.file_path.as_str()))?;
         table_ancestors(mirror, id)
     }
 
@@ -181,10 +181,10 @@ impl ReaderLoop {
         let Some(mut visit) = self.commands.navigation.table.pending.take() else {
             return Ok(());
         };
-        let mut path = TextFixed::<REFERENCE_BYTES>::new_item();
+        let mut path = TextFixed::<REFERENCE_BYTES>::new();
         let reply = self.live.service().advance_table_navigation(
             &mut visit.request,
-            visit.table.bus.as_str(),
+            visit.table.as_reference().sender,
             &mut path,
         );
         match reply {
@@ -255,7 +255,7 @@ impl ReaderLoop {
             .service()
             .start_table_navigation(
                 &mut visit.request,
-                visit.table.reference(),
+                visit.table.as_reference(),
                 TableNavigationQuery::CellAt(position),
             )
             .is_err()
@@ -284,8 +284,9 @@ impl ReaderLoop {
         self.commands.navigation.table.fixed = None;
     }
 
-    // Forget the cell of a table that is no longer there.
-    pub(super) fn forget_table_cell(&mut self) {
+    // Forget the last cell that was told. A shortcut acts on what was said last, and a cell that was read
+    // from another place is not the one of the user when they come back.
+    pub(in crate::screen_reader::event_loop) fn forget_table_cell(&mut self) {
         self.commands.navigation.table.current = None;
     }
 
@@ -336,7 +337,7 @@ fn supports(view: ViewObject<'_>, interface: &str) -> bool {
 }
 
 // Copies the request reference to avoid borrowing the mirror.
-fn mirror_destination(mirror: &Mirror, id: ObjectId) -> Option<Destination> {
+fn mirror_destination(mirror: &Mirror, id: ObjectId) -> Option<ObjectAddress> {
     let (sender, file_path) = mirror.reference(id)?;
-    Destination::desde(ReferenceObject { sender, file_path })
+    ObjectAddress::from_reference(ReferenceObject { sender, file_path })
 }

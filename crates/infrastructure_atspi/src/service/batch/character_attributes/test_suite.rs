@@ -1,3 +1,4 @@
+use domain::StrikeThrough;
 use infrastructure_dbus::{
     DataFields, Flags, MethodSignature, OrderBytes, TypeMessage, TypeUnique, WriterMessage,
 };
@@ -12,21 +13,20 @@ fn response(entries: &[(&str, &str)], startup_state: i32, end_point: i32) -> Vec
     let mut bytes = vec![0; 8192];
     let data_fields = DataFields {
         serial_response: Some(1),
-        signature: Some(MethodSignature::new_instance(b"a{ss}ii").unwrap()),
+        signature: Some(MethodSignature::new(b"a{ss}ii").unwrap()),
         ..DataFields::default()
     };
-    let mut correspondence = WriterMessage::new_item(
+    let mut correspondence = WriterMessage::new(
         &mut bytes,
         OrderBytes::Small,
-        TypeMessage::ReturnMethod,
-        Flags::default(),
+        (TypeMessage::ReturnMethod, Flags::default()),
         2,
         &data_fields,
     )
     .unwrap();
     let message_body = correspondence.message_body();
     let dictionary = message_body
-        .open_list(TypeUnique::new_item(b"(ss)").unwrap())
+        .open_list(TypeUnique::new(b"(ss)").unwrap())
         .unwrap();
     for (keycode, input_value) in entries {
         message_body.open_structure().unwrap();
@@ -82,7 +82,7 @@ fn collects_segment_attributes_at_requested_position() {
         value_format.decoration.underline,
         Some(UnderlineStyle::Double)
     );
-    assert!(value_format.decoration.struck_through);
+    assert_eq!(value_format.decoration.strike, StrikeThrough::Yes);
     assert_eq!(
         value_format.composition.validity_state,
         Some(domain::CharacterValidity::Valid)
@@ -214,7 +214,7 @@ fn discards_values_with_invalid_format() {
         value_format.decoration.underline,
         Some(UnderlineStyle::Other)
     );
-    assert!(value_format.decoration.struck_through);
+    assert_eq!(value_format.decoration.strike, StrikeThrough::Yes);
     assert!(value_format.dimensions.indentation.is_none());
     assert_eq!(value_format.composition.invisible, None);
     assert_eq!(value_format.composition.validity_state, None);

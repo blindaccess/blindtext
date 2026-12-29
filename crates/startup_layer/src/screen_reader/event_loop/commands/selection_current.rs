@@ -41,10 +41,10 @@ impl SelectionRequest {
         refusal.is_none() || waits
     }
 
-    pub(in super::super) fn new_item() -> Self {
+    pub(in super::super) fn new() -> Self {
         Self {
-            request: RequestSelectionText::new_item(),
-            text: TextFixed::new_item(),
+            request: RequestSelectionText::new(),
+            text: TextFixed::new(),
             quantity: 0,
             focus: None,
             cause: None,
@@ -256,7 +256,7 @@ mod test_suite {
     fn a_step_without_room_goes_on() {
         let room = ErrorSession::WithoutResponse(EndRequest::Denied);
         let room = SelectionStartError::from(ErrorService::Session(room));
-        let mut selection = SelectionRequest::new_item();
+        let mut selection = SelectionRequest::new();
         for step in [QuerySelectionText::Quantity, QuerySelectionText::FirstRange] {
             assert!(selection.follow(step, Some(&room)) && selection.waiting.is_some());
             assert!(selection.follow(step, None) && selection.waiting.is_none());
@@ -271,7 +271,7 @@ mod test_suite {
     // Many numbers do not fit once they are words: the phrase then says that it was shortened.
     #[test]
     fn a_selection_that_does_not_fit_says_so() {
-        let mut phrase = TextFixed::new_item();
+        let mut phrase = TextFixed::new();
         let numbers = "999 ".repeat(200);
         for (content, fits) in [("999 y 5", true), (numbers.as_str(), false)] {
             let selection = CurrentSelection::Text {

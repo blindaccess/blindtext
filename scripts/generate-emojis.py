@@ -19,8 +19,8 @@ COMPONENTS = "crates/messages/src/emojis/component_parts.rs"
 ASCII_EXCLUDED = "0123456789#*"
 GROUPS_GCB = {
     "EXTENSIONS": ("Extend", "SpacingMark"),
-    "PREFIXES_GRAFEMA": ("Prepend",),
-    "CONTROLS_GRAFEMA": ("Control", "CR", "LF"),
+    "GRAPHEME_PREFIXES": ("Prepend",),
+    "GRAPHEME_CONTROLS": ("Control", "CR", "LF"),
 }
 VALUES_GCB = {"Prepend", "CR", "LF", "Control", "Extend", "Regional_Indicator",
                "SpacingMark", "L", "V", "T", "LV", "LVT", "ZWJ", "Other"}

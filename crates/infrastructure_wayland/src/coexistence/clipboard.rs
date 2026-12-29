@@ -68,10 +68,10 @@ impl ClipboardProvider {
         };
         Ok(DataFields::call_method(
             Some(service),
-            DirectoryPath::new_instance(path)?,
+            DirectoryPath::new(path)?,
             interface,
             member,
-            MethodSignature::new_instance(signature)?,
+            MethodSignature::new(signature)?,
         ))
     }
 }
@@ -174,7 +174,7 @@ fn new_request(
         context,
         provider,
         current_status: StateClipboard::InProgress,
-        spoken_text: TextFixed::new_item(),
+        spoken_text: TextFixed::new(),
     }
 }
 
@@ -203,11 +203,10 @@ fn write_request(
     if let Some(owner) = owner {
         fields.destination = Some(StringValue::of_text(owner));
     }
-    let mut message = WriterMessage::new_item(
+    let mut message = WriterMessage::new(
         buffer_data,
         OrderBytes::Small,
-        TypeMessage::CallMethod,
-        Flags::WITHOUT_STARTUP,
+        (TypeMessage::CallMethod, Flags::WITHOUT_STARTUP),
         serial,
         &fields,
     )?;

@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fmt::Write as _;
 
-use domain::{ClassAnnouncement, ReaderCommand, TextFixed};
+use domain::{ClassAnnouncement, ObjectAddress, ReaderCommand, TextFixed};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{
     AvailableAction, ObjectActions, RelatedNameState, RequestActions, ServiceMirror,
@@ -14,7 +14,7 @@ use messages::action_list::{
 use messages::command_notice::CommandNotice;
 use messages::screen_reader::text_cut;
 
-use super::super::{ReaderLoop, relations::Destination};
+use super::super::ReaderLoop;
 
 #[derive(Clone, Copy)]
 enum RequestStage {
@@ -26,7 +26,7 @@ enum RequestStage {
 }
 
 struct ActionFocus {
-    destination: Destination,
+    destination: ObjectAddress,
     generation: u32,
 }
 
@@ -45,11 +45,11 @@ pub(in super::super) struct ActionsRequest {
 
 impl ActionsRequest {
     // Reserves the buffers once per reader.
-    pub(in super::super) fn new_item() -> Self {
+    pub(in super::super) fn new() -> Self {
         Self {
-            request: RequestActions::new_item(),
-            list: ObjectActions::new_item(),
-            fresh: ObjectActions::new_item(),
+            request: RequestActions::new(),
+            list: ObjectActions::new(),
+            fresh: ObjectActions::new(),
             selected: 0,
             focus: None,
             stage: RequestStage::Idle,
@@ -77,7 +77,7 @@ impl ActionsRequest {
     // Keeps the list only for the same object and the same focus instance.
     fn belongs_to(&self, source: ReferenceObject<'_>, generation: u32) -> bool {
         self.focus.as_ref().is_some_and(|focus| {
-            focus.generation == generation && focus.destination.reference() == source
+            focus.generation == generation && focus.destination.as_reference() == source
         })
     }
 
@@ -133,9 +133,9 @@ impl ReaderLoop {
             sender: self.bus.as_str(),
             file_path: self.file_path.as_str(),
         };
-        pending.focus = Destination::desde(source).map(|destination| ActionFocus {
+        pending.focus = ObjectAddress::from_reference(source).map(|destination| ActionFocus {
             destination,
-            generation: self.two_times.current_cause(),
+            generation: self.details.turns.current_cause(),
         });
         if self
             .live
@@ -289,7 +289,7 @@ impl ReaderLoop {
                 sender: self.bus.as_str(),
                 file_path: self.file_path.as_str(),
             },
-            self.two_times.current_cause(),
+            self.details.turns.current_cause(),
         )
     }
 
@@ -305,7 +305,7 @@ impl ReaderLoop {
         if list.entries().is_empty() && !list.tells_all() {
             return self.refuse_action_list();
         }
-        let mut names = TextFixed::<1024>::new_item();
+        let mut names = TextFixed::<1024>::new();
         for action in list.entries() {
             if !names.is_empty() {
                 let _ = names.write_str(", ");
@@ -352,7 +352,7 @@ impl ReaderLoop {
         &mut self,
         notice: ActionNotice,
     ) -> Result<(), Box<dyn Error>> {
-        let mut phrase = TextFixed::<256>::new_item();
+        let mut phrase = TextFixed::<256>::new();
         let _ = write_action_notice(&mut phrase, notice, self.voice.language());
         self.speak_announcement(phrase.as_str(), ClassAnnouncement::AnnouncementPolite)
     }

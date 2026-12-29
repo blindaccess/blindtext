@@ -24,11 +24,17 @@ pub enum StateFocusRescued {
 /// Reusable storage to confirm a recovered focus.
 pub struct RequestFocusRescued(RequestIndividual);
 
+impl Default for RequestFocusRescued {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestFocusRescued {
     /// Creates an empty request.
     #[must_use]
-    pub fn new_item() -> Self {
-        Self(RequestIndividual::new_item())
+    pub fn new() -> Self {
+        Self(RequestIndividual::new())
     }
 }
 
@@ -47,7 +53,7 @@ impl ServiceMirror {
 
     /// Collects the reply and stores the states if they are valid.
     ///
-    /// `objeto` must be the same one the request was started with.
+    /// `accessible_object` must be the same one the request was started with.
     ///
     /// # Errors
     /// The connection closed or the object could not be stored in the mirror.

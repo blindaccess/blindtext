@@ -110,7 +110,7 @@ fn read_output(directory: &std::path::Path) -> String {
 fn child() {
     use ffi_espeak::{ErrorEspeak, PreparationEspeak};
 
-    match PreparationEspeak::new_instance() {
+    match PreparationEspeak::new() {
         Err(ErrorEspeak::State {
             operation: "inicializar",
             current_status,
@@ -119,7 +119,7 @@ fn child() {
         Ok(_) => panic!("la inicialización aceptó un directorio sin datos"),
     }
     assert!(matches!(
-        PreparationEspeak::new_instance(),
+        PreparationEspeak::new(),
         Err(ErrorEspeak::CycleClaimed)
     ));
 }

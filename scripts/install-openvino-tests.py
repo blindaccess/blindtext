@@ -64,6 +64,16 @@ class InstallOpenvinoTests(unittest.TestCase):
         for line in record:
             self.assertEqual(hashlib.sha256(Path(line[66:]).read_bytes()).hexdigest(), line[:64])
 
+    # The record is read later from another folder, so its paths are whole.
+    def test_a_relative_folder_is_noted_whole(self) -> None:
+        with contextlib.chdir(self.root):
+            self.libraries = self.libraries.relative_to(self.root)
+            code, output = self.install(SETTINGS["FILES"])
+        self.assertEqual(code, 0, output)
+        record = (self.root / ".config/blindtext/openvino-files").read_text().splitlines()
+        self.assertTrue(record)
+        self.assertTrue(all(Path(line[66:]).is_file() for line in record))
+
     def test_rejects_another_runtime_version(self):
         (self.libraries / "libonnxruntime.so").write_bytes(b"other")
         code, output = self.install(SETTINGS["FILES"])

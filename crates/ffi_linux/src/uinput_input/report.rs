@@ -4,7 +4,7 @@ use rustix::io::Errno;
 
 use super::{
     BYTES_EVENT, BYTES_REPORT, ErrorEmptyingVirtual, REPORT_SYNCHRONIZED, ResultEmptyingVirtual,
-    TYPE_SINCRONIZACION,
+    SYNCHRONIZATION_TYPE,
 };
 
 #[derive(Debug)]
@@ -15,7 +15,7 @@ pub(super) struct ReportPending {
 }
 
 impl ReportPending {
-    pub(super) const fn new_item() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
             bytes: [0; BYTES_REPORT],
             item_position: BYTES_REPORT,
@@ -42,7 +42,7 @@ impl ReportPending {
         self.bytes[16..18].copy_from_slice(&value_type.to_ne_bytes());
         self.bytes[18..20].copy_from_slice(&source_code.to_ne_bytes());
         self.bytes[20..24].copy_from_slice(&input_value.to_ne_bytes());
-        self.bytes[40..42].copy_from_slice(&TYPE_SINCRONIZACION.to_ne_bytes());
+        self.bytes[40..42].copy_from_slice(&SYNCHRONIZATION_TYPE.to_ne_bytes());
         self.bytes[42..44].copy_from_slice(&REPORT_SYNCHRONIZED.to_ne_bytes());
         self.item_position = 0;
         Ok(())
@@ -97,7 +97,7 @@ mod test_suite {
             StateKeyVirtual::PressedKey,
             StateKeyVirtual::Repeated,
         ] {
-            let mut report = ReportPending::new_item();
+            let mut report = ReportPending::new();
             report
                 .enqueue(TYPE_KEY, 767, current_status as i32)
                 .unwrap();
@@ -112,7 +112,7 @@ mod test_suite {
 
     #[test]
     fn a_turn_of_a_wheel_keeps_its_direction() {
-        let mut report = ReportPending::new_item();
+        let mut report = ReportPending::new();
         report.enqueue(TYPE_RELATIVE, WHEELS[1], -1).unwrap();
         assert_eq!(&report.bytes[16..18], &2_u16.to_ne_bytes());
         assert_eq!(&report.bytes[18..20], &6_u16.to_ne_bytes());
@@ -122,7 +122,7 @@ mod test_suite {
 
     #[test]
     fn short_writes_preserve_prefix_and_reject_next_key() {
-        let mut report = ReportPending::new_item();
+        let mut report = ReportPending::new();
         report
             .enqueue(TYPE_KEY, 30, StateKeyVirtual::PressedKey as i32)
             .unwrap();
@@ -155,7 +155,7 @@ mod test_suite {
 
     #[test]
     fn eagain_eintr_and_errors_preserve_suffix_without_internal_retry() {
-        let mut report = ReportPending::new_item();
+        let mut report = ReportPending::new();
         report
             .enqueue(TYPE_KEY, 30, StateKeyVirtual::PressedKey as i32)
             .unwrap();
@@ -194,7 +194,7 @@ mod test_suite {
     #[test]
     fn null_or_impossible_write_invalidates_without_midwrite_retry() {
         for quantity in [0, 1, 23, 25, BYTES_REPORT + 1, BYTES_REPORT + BYTES_EVENT] {
-            let mut report = ReportPending::new_item();
+            let mut report = ReportPending::new();
             report
                 .enqueue(TYPE_KEY, 30, StateKeyVirtual::PressedKey as i32)
                 .unwrap();
@@ -217,11 +217,11 @@ mod test_suite {
         }
     }
 
-    #[cfg(feature = "medicion_asignaciones")]
+    #[cfg(feature = "measure_allocations")]
     #[test]
     fn serialization_and_drain_do_not_reserve_on_thread() {
         let ((), reservations) = crate::count_reservations(|| {
-            let mut report = ReportPending::new_item();
+            let mut report = ReportPending::new();
             report
                 .enqueue(TYPE_KEY, 30, StateKeyVirtual::PressedKey as i32)
                 .unwrap();

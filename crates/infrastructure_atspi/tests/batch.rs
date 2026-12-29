@@ -14,22 +14,21 @@ use infrastructure_dbus::{
 const BUS: &str = ":1.3";
 
 fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-    TypeUnique::new_item(spoken_text.as_bytes()).unwrap()
+    TypeUnique::new(spoken_text.as_bytes()).unwrap()
 }
 
-/// method return with the body that `escribir` writes.
+/// method return with the body that `author` writes.
 fn return_code(signature: &str, author: impl FnOnce(&mut Writer<'_>)) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 4096];
     let data_fields = DataFields {
         serial_response: Some(3),
-        signature: Some(MethodSignature::new_instance(signature.as_bytes()).unwrap()),
+        signature: Some(MethodSignature::new(signature.as_bytes()).unwrap()),
         ..DataFields::default()
     };
-    let mut correspondence = WriterMessage::new_item(
+    let mut correspondence = WriterMessage::new(
         &mut buffer_data,
         OrderBytes::Small,
-        TypeMessage::ReturnMethod,
-        Flags::default(),
+        (TypeMessage::ReturnMethod, Flags::default()),
         5,
         &data_fields,
     )
@@ -41,13 +40,13 @@ fn return_code(signature: &str, author: impl FnOnce(&mut Writer<'_>)) -> Vec<u8>
 fn reference(e: &mut Writer<'_>, bus: &str, file_path: &str) {
     e.open_structure().unwrap();
     e.write_string(bus).unwrap();
-    e.write_path(DirectoryPath::new_instance(file_path.as_bytes()).unwrap())
+    e.write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
         .unwrap();
     e.close_structure();
 }
 
 fn mirror() -> Mirror {
-    let mut mirror = Mirror::new_item(LimitsMirror {
+    let mut mirror = Mirror::new(LimitsMirror {
         applications: 2,
         objects_per_application: 32,
         bytes_arena: 32 * 1024,
@@ -158,7 +157,7 @@ fn seven_queries_complete_unknown_object() {
     });
     apply(&mut mirror, Query::Relations, &relations).unwrap();
 
-    let id = mirror.id_de(BUS, "/o").unwrap();
+    let id = mirror.id_of(BUS, "/o").unwrap();
     let view = mirror.accessible_object(id).unwrap();
     assert_eq!(view.object_name, Some("Aceptar"));
     assert_eq!(view.details, Some("acepta"));
@@ -168,7 +167,7 @@ fn seven_queries_complete_unknown_object() {
     assert!(view.states.includes(State::Focused));
     assert!(view.interfaces.has("org.a11y.atspi.Action"));
     assert!(!view.with_data_obsolete());
-    assert_eq!(view.parent_node, mirror.id_de(BUS, "/padre"));
+    assert_eq!(view.parent_node, mirror.id_of(BUS, "/padre"));
     assert_eq!(
         mirror.attributes(id).unwrap().retrieve_value("class"),
         Some("GtkButton")
@@ -186,7 +185,7 @@ fn wrong_reply_type_errors_and_leaves_data_stale() {
         apply(&mut mirror, Query::Role, &spoken_text),
         Err(ErrorBatch::TypeUnexpected)
     );
-    let id = mirror.id_de(BUS, "/o").unwrap();
+    let id = mirror.id_of(BUS, "/o").unwrap();
     assert!(
         mirror.accessible_object(id).is_none(),
         "sigue siendo marcador"
@@ -225,7 +224,7 @@ fn null_relation_destination_is_ignored_and_batch_continues() {
 
     apply(&mut mirror, Query::Relations, &relations).unwrap();
 
-    let id = mirror.id_de(BUS, "/o").unwrap();
+    let id = mirror.id_of(BUS, "/o").unwrap();
     let relations: Vec<_> = mirror.relations(id).unwrap().collect();
     assert_eq!(relations.len(), 2);
     assert_eq!(relations[0].value_type, 2);
@@ -239,8 +238,8 @@ fn parentless_accessible_leaves_old_parent_stale() {
     let mut mirror = mirror();
     apply(&mut mirror, Query::EntryRecord, &card(Some("/padre"))).unwrap();
     say_what_it_is(&mut mirror);
-    let id = mirror.id_de(BUS, "/o").unwrap();
-    let parent = mirror.id_de(BUS, "/padre");
+    let id = mirror.id_of(BUS, "/o").unwrap();
+    let parent = mirror.id_of(BUS, "/padre");
     assert!(parent.is_some());
     let view = mirror.accessible_object(id).unwrap();
     assert_eq!(view.parent_node, parent);
@@ -273,7 +272,7 @@ fn an_empty_answer_of_another_type_is_not_taken() {
     let mut mirror = mirror();
     apply(&mut mirror, Query::EntryRecord, &card(Some("/padre"))).unwrap();
     say_what_it_is(&mut mirror);
-    let object = mirror.id_de(BUS, "/o").unwrap();
+    let object = mirror.id_of(BUS, "/o").unwrap();
     let known = |mirror: &Mirror| {
         let view = mirror.accessible_object(object).unwrap();
         (view.states, view.object_name.map(str::to_owned))

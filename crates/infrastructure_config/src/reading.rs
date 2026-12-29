@@ -2,7 +2,7 @@
 //!
 //! Nothing in the file can bring the reader down: a syntax error leaves all keys at their defaults;
 //! an unknown key is ignored; an invalid value leaves its key at the default. Each case is recorded
-//! as [`AvisoConfiguracion`] so that whoever composes it can report it.
+//! as [`NoticeConfiguration`] so that whoever composes it can report it.
 
 use std::io;
 use std::path::Path;
@@ -148,7 +148,7 @@ pub(crate) fn read_bounded(path: &Path) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-/// Reads the file at `ruta`. If it does not exist, everything stays at default without notices.
+/// Reads the file at `file_path`. If it does not exist, everything stays at default without notices.
 #[must_use]
 pub fn read_file(file_path: &Path) -> PreferencesRead {
     match read_bounded(file_path) {

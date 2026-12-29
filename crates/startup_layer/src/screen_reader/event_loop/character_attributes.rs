@@ -8,8 +8,8 @@ use infrastructure_atspi::service::{
 };
 use messages::character_attributes::{unavailable, write_character_format};
 
-use super::source_items::unsaid::Scope;
 use super::{ReaderLoop, reverberation::focus_allows_reading};
+use application_layer::waiting_speech::Scope;
 
 #[derive(Clone, Copy)]
 struct Query {
@@ -35,11 +35,11 @@ pub(super) struct AttributesCharacter {
 }
 
 impl AttributesCharacter {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             announce_changes: false,
             pending: None,
-            request: RequestAttributesCharacter::new_item(),
+            request: RequestAttributesCharacter::new(),
             last_entry: None,
             range_extent: None,
         }
@@ -223,7 +223,7 @@ impl ReaderLoop {
         }
     }
 
-    pub(super) fn olvidar_attributes_character(&mut self) {
+    pub(super) fn forget_attributes_character(&mut self) {
         self.cancel_attributes_character();
         self.commands.character_attributes.range_extent = None;
         self.commands.character_attributes.last_entry = None;

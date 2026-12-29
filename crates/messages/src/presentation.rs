@@ -187,9 +187,9 @@ mod test_suite {
 
     #[test]
     fn selects_regional_spanish_without_faking_other_translations() {
-        let catalog = MessageCatalog::for_language(Language::new_item("es-AR").unwrap()).unwrap();
+        let catalog = MessageCatalog::for_language(Language::new("es-AR").unwrap()).unwrap();
         assert_eq!(catalog.role(Role::ControlButton), "botón");
-        assert!(MessageCatalog::for_language(Language::new_item("fr-FR").unwrap()).is_none());
-        assert!(MessageCatalog::for_language(Language::new_item("ES").unwrap()).is_some());
+        assert!(MessageCatalog::for_language(Language::new("fr-FR").unwrap()).is_none());
+        assert!(MessageCatalog::for_language(Language::new("ES").unwrap()).is_some());
     }
 }

@@ -28,10 +28,20 @@ pub enum FontEffect {
     Outline,
 }
 
+// Whether a line crosses the text out. Without that attribute there is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StrikeThrough {
+    #[default]
+    No,
+    Yes,
+    /// The application says something of it that nobody understands.
+    Unknown,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct TextDecoration {
     pub underline: Option<UnderlineStyle>,
-    pub struck_through: bool,
+    pub strike: StrikeThrough,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,8 +75,8 @@ pub enum FontStretchDegree {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VariantCharacter {
     Normal,
-    Versalitas(SmallCapsScope),
-    VersalitasSmall(SmallCapsScope),
+    SmallCaps(SmallCapsScope),
+    AllSmallCaps(SmallCapsScope),
     BoxSingle,
     UppercaseOfTitle,
 }
@@ -165,8 +175,8 @@ fn normalize_label(accessible_label: &str) -> Option<TextFixed<MAXIMUM_BYTES_LAN
     if accessible_label.len() > MAXIMUM_BYTES_LANGUAGE {
         return None;
     }
-    let mut spoken_text = TextFixed::new_item();
-    for character in Language::new_item(accessible_label)
+    let mut spoken_text = TextFixed::new();
+    for character in Language::new(accessible_label)
         .ok()?
         .accessible_label()
         .chars()

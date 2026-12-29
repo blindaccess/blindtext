@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[test]
 fn characters_and_cancellation_reuse_cycle() {
-    let mut engine = PreparationEspeak::new_instance().unwrap().adopt();
+    let mut engine = PreparationEspeak::new().unwrap().adopt();
     let cancel = AtomicBool::new(false);
     for character in ['a', 'ñ', '😀'] {
         let mut samples = 0;

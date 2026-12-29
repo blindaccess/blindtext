@@ -1,7 +1,7 @@
 //! measures the decoding of an already built keyboard signal.
 
 #![forbid(unsafe_code)]
-#![allow(clippy::unwrap_used)] // la construcción inválida debe fallar antes de medir.
+#![allow(clippy::unwrap_used)] // an invalid setup has to fail before measuring.
 
 use ffi_linux::{AllocatorCounter, count_reservations};
 use infrastructure_dbus::{
@@ -31,10 +31,10 @@ fn keyevent_decoding_does_not_allocate_memory() {
     let data_fields = DataFields {
         sender: Some(StringValue::of_text(OWNER)),
         ..DataFields::event_signal(
-            DirectoryPath::new_instance(PATH_MONITOR_KEYBOARD.as_bytes()).unwrap(),
+            DirectoryPath::new(PATH_MONITOR_KEYBOARD.as_bytes()).unwrap(),
             INTERFACE_MONITOR_KEYBOARD,
             MEMBER_EVENT_KEYBOARD,
-            MethodSignature::new_instance(SIGNATURE_EVENT_KEYBOARD).unwrap(),
+            MethodSignature::new(SIGNATURE_EVENT_KEYBOARD).unwrap(),
         )
     };
     let mut output_result =
@@ -142,7 +142,7 @@ fn shortcut_variants_and_writes_do_not_reserve_on_caller_thread() {
         assert_eq!(masthead.data_fields.signature_body().bytes(), b"aua(uu)");
         let mut message_body = correspondence.message_body();
         let Amount::List(mut listing) = message_body
-            .fetch_value(TypeUnique::new_item(b"au").unwrap())
+            .fetch_value(TypeUnique::new(b"au").unwrap())
             .unwrap()
         else {
             panic!("teclado.test_modificadores_no_lista");
@@ -150,7 +150,7 @@ fn shortcut_variants_and_writes_do_not_reserve_on_caller_thread() {
         assert!(matches!(listing.next(), Some(Ok(Amount::U32(0xFFE3)))));
         assert!(listing.next().is_none());
         let Amount::List(mut listing) = message_body
-            .fetch_value(TypeUnique::new_item(b"a(uu)").unwrap())
+            .fetch_value(TypeUnique::new(b"a(uu)").unwrap())
             .unwrap()
         else {
             panic!("teclado.test_pulsaciones_no_lista");
@@ -210,7 +210,7 @@ fn virtual_modifiers_preserve_events_without_reserving_measured_paths() {
     let (_, control) = count_reservations(|| black_box(vec![0_u8; 4096]));
     assert!(control > 0);
     let (correct, reservations) = count_reservations(|| {
-        let Ok(mut virtual_devices) = ModifiersVirtual::new_item(black_box(&assignments)) else {
+        let Ok(mut virtual_devices) = ModifiersVirtual::new(black_box(&assignments)) else {
             return false;
         };
         let mut correct = true;
@@ -313,7 +313,7 @@ fn per_mode_table_is_prepared_and_resolved_without_allocation() {
     let (_, control) = count_reservations(|| black_box(vec![0_u8; 4096]));
     assert!(control > 0);
     let (outcome, reservations) = count_reservations(|| {
-        TableShortcuts::new_instance(black_box(&associations))
+        TableShortcuts::new(black_box(&associations))
             .unwrap()
             .resolve_value(OperatingMode::Focus, black_box(input_event))
     });
@@ -364,8 +364,8 @@ fn consumer_changes_mode_with_held_modifier_without_reservations() {
     assert!(control > 0);
     let (correct, reservations) = count_reservations(|| {
         let user_profile = prepare_modifiers_reader(ProfileKeyboard::Desktop, false, &[]).unwrap();
-        let mut processor = ProcessorShortcuts::new_item(
-            TableShortcuts::new_instance(black_box(&associations)).unwrap(),
+        let mut processor = ProcessorShortcuts::new(
+            TableShortcuts::new(black_box(&associations)).unwrap(),
             user_profile,
             OperatingMode::Focus,
         );

@@ -12,7 +12,7 @@ pub(super) fn position_of_option<'a>(
         return None;
     }
     position_related(view.id, relations, |relation| {
-        let id = mirror.id_de(relation.bus, relation.file_path)?;
+        let id = mirror.id_of(relation.bus, relation.file_path)?;
         let member = mirror.accessible_object(id)?;
         (!member.defunct()
             && !member.obsolete(option_flags::OBSOLETE_ROLE)
@@ -44,7 +44,7 @@ mod tests_position {
     use super::*;
 
     fn id(number: u32) -> ObjectId {
-        ObjectId::new_item(number).unwrap()
+        ObjectId::new(number).unwrap()
     }
 
     fn relation(file_path: &str) -> Relation<'_> {

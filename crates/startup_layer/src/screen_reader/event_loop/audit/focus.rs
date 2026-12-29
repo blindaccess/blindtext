@@ -129,7 +129,7 @@ impl ReaderLoop {
             return self.say_focus_notice(ReviewFocusNotice::OutsideView, cause);
         };
         let mirror = self.live.service_ref().mirror();
-        let focused = mirror.id_de(self.bus.as_str(), self.file_path.as_str());
+        let focused = mirror.id_of(self.bus.as_str(), self.file_path.as_str());
         let plan = if focused == Some(point.object) {
             FocusPlan::Set(offset)
         } else {
@@ -183,7 +183,7 @@ impl ReaderLoop {
             sender: &sender,
             file_path: &file_path,
         };
-        let mut request = RequestReviewFocus::new_item();
+        let mut request = RequestReviewFocus::new();
         if self
             .live
             .service()

@@ -25,7 +25,7 @@ fn presentation_traversal_does_not_reserve() {
     // long multibyte name and all valid states: the worst case of the presentation
     let object_name = "Ñandú pingüino ".repeat(10);
     let details = "descripción larga con tildes y eñes ".repeat(4);
-    let id = ObjectId::new_item(1).unwrap();
+    let id = ObjectId::new(1).unwrap();
     let mut states = StateSet::default();
     for input_value in 0..64 {
         if let Some(current_status) = State::from_value(input_value) {
@@ -51,14 +51,14 @@ fn presentation_traversal_does_not_reserve() {
 
 fn assert_no_reservations(object: AccessibleObject<'_>, language: SessionLanguage) {
     let ancestor_nodes = [object.id];
-    let mut phrase = TextFixed::<CAPACITY_PHRASE_FOCUS>::new_item();
+    let mut phrase = TextFixed::<CAPACITY_PHRASE_FOCUS>::new();
 
     let ((project_data, written_items), reservations) = count_reservations(|| {
         let segment_collection =
             SegmentsPresentation::<CAPACITY_SEGMENTS>::populate(black_box(&ancestor_nodes), object);
         phrase.clear();
         write_focus(&mut phrase, object.object_name, object.role, language).unwrap();
-        let mut continuation = TextFixed::<CAPACITY_PHRASE_FOCUS>::new_item();
+        let mut continuation = TextFixed::<CAPACITY_PHRASE_FOCUS>::new();
         write_focus_continuation(
             &mut continuation,
             &segment_collection,

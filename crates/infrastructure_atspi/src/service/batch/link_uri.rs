@@ -6,7 +6,7 @@ use infrastructure_dbus::{Amount, MessageText};
 use crate::batch::Query;
 use crate::service::{ErrorService, ServiceMirror};
 
-use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
+use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, only_value};
 use super::related_name::RelatedNameState;
 use crate::batch::ArgumentsBatch;
 use crate::generated::constants::{
@@ -17,11 +17,17 @@ use crate::input_event::ReferenceObject;
 /// Reusable storage for an individual target request.
 pub struct RequestUri(RequestIndividual);
 
+impl Default for RequestUri {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestUri {
     /// Creates an empty request.
     #[must_use]
-    pub fn new_item() -> Self {
-        Self(RequestIndividual::new_item())
+    pub fn new() -> Self {
+        Self(RequestIndividual::new())
     }
 
     /// Indicates whether a request is in flight.
@@ -104,7 +110,7 @@ fn copy_uri<const N: usize>(
     correspondence: &MessageText<'_>,
     destination: &mut TextFixed<N>,
 ) -> bool {
-    let Some(Ok(Amount::StringValue(uri))) = correspondence.input_values().next() else {
+    let Some(Amount::StringValue(uri)) = only_value(correspondence) else {
         return false;
     };
     let Ok(uri) = uri.spoken_text() else {

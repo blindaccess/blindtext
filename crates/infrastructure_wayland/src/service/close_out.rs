@@ -87,7 +87,7 @@ pub struct ThreadInput<V: CutoffImmediate, A: CutoffImmediate> {
 }
 
 impl<V: CutoffImmediate, A: CutoffImmediate> ThreadInput<V, A> {
-    pub(super) fn new_item(
+    pub(super) fn new(
         threadlet: JoinHandle<Return<V, A>>,
         shared_value: Arc<Shared>,
         connection: Weak<UnixStream>,
@@ -237,7 +237,7 @@ mod test_suite {
         other_extreme
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let shared_value = Arc::new(Shared::new_item().unwrap());
+        let shared_value = Arc::new(Shared::new().unwrap());
         let (notice_end, end_point) = sync_channel(0);
         let (keep_going, pause) = sync_channel(1);
         let worker = thread::spawn(move || -> Return<Cutoff, Cutoff> {
@@ -246,7 +246,7 @@ mod test_suite {
             panic!("trabajador de ensayo sin recursos");
         });
         let input_entry =
-            ThreadInput::new_item(worker, shared_value, Arc::downgrade(&socket), end_point);
+            ThreadInput::new(worker, shared_value, Arc::downgrade(&socket), end_point);
         let startup_state = Instant::now();
         if consume {
             input_entry.request_stop().unwrap();

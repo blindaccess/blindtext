@@ -46,7 +46,7 @@ pub struct RequestSettings {
 
 /// what was found in the session. `None` is a key that could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SituacionSettings {
+pub struct SettingsSituation {
     pub toolkit: Option<bool>,
     pub screen_reader: Option<bool>,
     /// orca has an active autostart entry conditioned on `screen-reader-enabled`.
@@ -84,7 +84,7 @@ pub struct PlanSettings {
 #[must_use]
 pub fn decide_settings(
     command_request: RequestSettings,
-    situacion: SituacionSettings,
+    situacion: SettingsSituation,
 ) -> PlanSettings {
     let mut plan = PlanSettings::default();
     if command_request.toolkit {
@@ -134,7 +134,7 @@ fn decide_key(
 mod test_suite {
     use super::*;
 
-    const OFF: SituacionSettings = SituacionSettings {
+    const OFF: SettingsSituation = SettingsSituation {
         toolkit: Some(false),
         screen_reader: Some(false),
         orca_would_launch: false,
@@ -173,7 +173,7 @@ mod test_suite {
 
     #[test]
     fn already_active_key_is_not_written() {
-        let situacion = SituacionSettings {
+        let situacion = SettingsSituation {
             toolkit: Some(true),
             ..OFF
         };
@@ -190,7 +190,7 @@ mod test_suite {
 
     #[test]
     fn reader_is_skipped_when_orca_starts() {
-        let situacion = SituacionSettings {
+        let situacion = SettingsSituation {
             orca_would_launch: true,
             ..OFF
         };
@@ -208,7 +208,7 @@ mod test_suite {
 
     #[test]
     fn accepting_orca_lifts_veto() {
-        let situacion = SituacionSettings {
+        let situacion = SettingsSituation {
             orca_would_launch: true,
             ..OFF
         };
@@ -219,7 +219,7 @@ mod test_suite {
 
     #[test]
     fn unreadable_key_is_skipped_without_output() {
-        let situacion = SituacionSettings {
+        let situacion = SettingsSituation {
             screen_reader: None,
             ..OFF
         };

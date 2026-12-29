@@ -2,16 +2,17 @@
 
 use std::error::Error;
 
-use domain::{ObjectId, Role, TextFixed, is_cell_coordinate, object_current};
+use domain::{
+    ObjectAddress, ObjectId, Role, TextFixed, TextGranularity, is_cell_coordinate, object_current,
+};
 use infrastructure_atspi::mirror::{Mirror, ViewObject, table::option_flags};
 use infrastructure_atspi::service::{
     BatchFocus, ObjectChildReply, RequestObjectChild, RequestText, StateBatchFocus, StateText,
-    TextGranularity,
 };
 
 use super::super::REFERENCE_BYTES;
+use super::ReaderLoop;
 use super::cell_name::NAME_BYTES;
-use super::{Destination, ReaderLoop};
 
 enum LookupStage {
     Child(RequestObjectChild),
@@ -21,7 +22,7 @@ enum LookupStage {
 
 pub(super) struct CellTextLookup {
     stage: LookupStage,
-    cell: Destination,
+    cell: ObjectAddress,
     child_path: TextFixed<REFERENCE_BYTES>,
     fallback: TextFixed<NAME_BYTES>,
     cause: u32,
@@ -31,18 +32,18 @@ impl ReaderLoop {
     // Follows only the first child when the cell's name adds no content.
     pub(super) fn start_cell_text(
         &mut self,
-        cell: &Destination,
+        cell: &ObjectAddress,
         fallback: &TextFixed<NAME_BYTES>,
         cause: u32,
     ) -> bool {
         if !is_cell_coordinate(fallback.as_str()) {
             return false;
         }
-        let mut request = RequestObjectChild::new_item();
+        let mut request = RequestObjectChild::new();
         if self
             .live
             .service()
-            .start_object_child(&mut request, cell.reference(), 0)
+            .start_object_child(&mut request, cell.as_reference(), 0)
             .is_err()
         {
             return false;
@@ -50,7 +51,7 @@ impl ReaderLoop {
         self.commands.navigation.table.cell_text = Some(Box::new(CellTextLookup {
             stage: LookupStage::Child(request),
             cell: *cell,
-            child_path: TextFixed::new_item(),
+            child_path: TextFixed::new(),
             fallback: *fallback,
             cause,
         }));
@@ -74,7 +75,7 @@ impl ReaderLoop {
 
     // Resolve the first child without requesting its contents.
     fn resolve_cell_child(&mut self, lookup: &mut CellTextLookup) -> bool {
-        let bus = lookup.cell.bus.as_str();
+        let bus = lookup.cell.as_reference().sender;
         let service = self.live.service();
         match &mut lookup.stage {
             LookupStage::Child(request) => {
@@ -85,7 +86,7 @@ impl ReaderLoop {
                 }
                 let path = lookup.child_path.as_str();
                 // the question about the paragraph also brings the card of the cell around it
-                let is_known = service.mirror().id_de(bus, path).is_some();
+                let is_known = service.mirror().id_of(bus, path).is_some();
                 if !is_known || !is_public(service.mirror(), &lookup.cell) {
                     let Ok(batch) = service.start_batch_focus(bus, path) else {
                         return false;
@@ -110,8 +111,8 @@ impl ReaderLoop {
         let Some(child) = lookup.paragraph(service.mirror()) else {
             return false;
         };
-        let mut text = Box::new(RequestText::new_item());
-        let bus = lookup.cell.bus.as_str();
+        let mut text = Box::new(RequestText::new());
+        let bus = lookup.cell.as_reference().sender;
         let path = lookup.child_path.as_str();
         if service
             .start_text(&mut text, bus, path, 0, TextGranularity::Line)
@@ -134,7 +135,7 @@ impl ReaderLoop {
             service.cancel_text(request);
             return self.say_cell_name(Some(&lookup.fallback), lookup.cause);
         }
-        let mut text = TextFixed::<NAME_BYTES>::new_item();
+        let mut text = TextFixed::<NAME_BYTES>::new();
         match service.advance_text(request, &mut text) {
             Ok(StateText::InProgress) => {
                 self.commands.navigation.table.cell_text = Some(lookup);
@@ -161,9 +162,9 @@ impl ReaderLoop {
 }
 
 // Tell whether a cell may be read: its role is known and it is not a secret one.
-fn is_public(mirror: &Mirror, cell: &Destination) -> bool {
+fn is_public(mirror: &Mirror, cell: &ObjectAddress) -> bool {
     mirror
-        .id_de(cell.bus.as_str(), cell.file_path.as_str())
+        .id_of(cell.as_reference().sender, cell.as_reference().file_path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some_and(|view| !view.obsolete(option_flags::OBSOLETE_ROLE) && !view.role.is_private())
 }
@@ -171,13 +172,16 @@ fn is_public(mirror: &Mirror, cell: &Destination) -> bool {
 impl CellTextLookup {
     // Tell whether the page has taken the paragraph out of the cell since it was asked.
     fn has_moved(&self, mirror: &Mirror, child: &ViewObject<'_>) -> bool {
-        let cell = mirror.id_de(self.cell.bus.as_str(), self.cell.file_path.as_str());
+        let cell = mirror.id_of(
+            self.cell.as_reference().sender,
+            self.cell.as_reference().file_path,
+        );
         cell.is_none() || child.obsolete(option_flags::OBSOLETE_PARENT) || child.parent_node != cell
     }
 
     // Reject protected, stale, moved and missing children.
     fn paragraph(&self, mirror: &Mirror) -> Option<ObjectId> {
-        let child = mirror.id_de(self.cell.bus.as_str(), self.child_path.as_str())?;
+        let child = mirror.id_of(self.cell.as_reference().sender, self.child_path.as_str())?;
         let view = mirror.accessible_object(child)?;
         (view.role == Role::Paragraph
             && !view.defunct()
@@ -201,7 +205,7 @@ mod tests {
 
     // Two cells of a table, and the question about the paragraph of the first one.
     fn cells() -> (Mirror, CellTextLookup) {
-        let mut mirror = Mirror::new_item(LimitsMirror {
+        let mut mirror = Mirror::new(LimitsMirror {
             applications: 1,
             objects_per_application: 8,
             bytes_arena: 4096,
@@ -216,14 +220,16 @@ mod tests {
             cell.interfaces(Interfaces::default());
         }
         let mut lookup = CellTextLookup {
-            cell: Destination::new_item(),
-            child_path: TextFixed::new_item(),
-            fallback: TextFixed::new_item(),
-            stage: LookupStage::Child(RequestObjectChild::new_item()),
+            cell: ObjectAddress::from_reference(domain::ReferenceObject {
+                sender: SENDER,
+                file_path: "/cell",
+            })
+            .unwrap(),
+            child_path: TextFixed::new(),
+            fallback: TextFixed::new(),
+            stage: LookupStage::Child(RequestObjectChild::new()),
             cause: 1,
         };
-        lookup.cell.bus.write_str(SENDER).unwrap();
-        lookup.cell.file_path.write_str("/cell").unwrap();
         lookup.child_path.write_str("/child").unwrap();
         (mirror, lookup)
     }

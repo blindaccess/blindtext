@@ -74,11 +74,11 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Reads a struct without returning its fields, and leaves the cursor after it. `tipo` is the
+    /// Reads a struct without returning its fields, and leaves the cursor after it. `value_type` is the
     /// complete struct, for example `(so)`.
     ///
     /// # Errors
-    /// [`ErrorCable::TipoInesperado`] if `tipo` is not a struct, or an error from its fields.
+    /// [`ErrorCable::TypeUnexpected`] if `value_type` is not a struct, or an error from its fields.
     pub fn read_structure(&mut self, value_type: TypeUnique<'a>) -> Result<Values<'a>, ErrorCable> {
         let data_fields = value_type.data_fields().ok_or(ErrorCable::TypeUnexpected {
             anticipated: b'(',
@@ -91,14 +91,14 @@ impl<'a> Reader<'a> {
             traversal.bypass(data_field)?;
         }
         self.reach(&traversal);
-        Ok(Values::new_entries(interior, data_fields))
+        Ok(Values::new(interior, data_fields))
     }
 
-    /// Reads an array without looking at its elements, and leaves the cursor after it. `tipo` is
+    /// Reads an array without looking at its elements, and leaves the cursor after it. `value_type` is
     /// the complete array, for example `as`.
     ///
     /// # Errors
-    /// [`ErrorCable::TipoInesperado`] if `tipo` is not an array, or a length out of limit or range.
+    /// [`ErrorCable::TypeUnexpected`] if `value_type` is not an array, or a length out of limit or range.
     pub fn read_list(&mut self, value_type: TypeUnique<'a>) -> Result<List<'a>, ErrorCable> {
         let element = value_type.element().ok_or(ErrorCable::TypeUnexpected {
             anticipated: b'a',
@@ -111,11 +111,11 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Reads a dictionary without looking at its entries, and leaves the cursor after it. `tipo` is
+    /// Reads a dictionary without looking at its entries, and leaves the cursor after it. `value_type` is
     /// the complete dictionary, for example `a{sv}`.
     ///
     /// # Errors
-    /// [`ErrorCable::TipoInesperado`] if `tipo` is not a dictionary, or a length out of limit or
+    /// [`ErrorCable::TypeUnexpected`] if `value_type` is not a dictionary, or a length out of limit or
     /// range.
     pub fn read_dictionary(
         &mut self,
@@ -151,7 +151,7 @@ pub struct Values<'a> {
 }
 
 impl<'a> Values<'a> {
-    fn new_entries(reader: Reader<'a>, types: Types<'a>) -> Self {
+    fn new(reader: Reader<'a>, types: Types<'a>) -> Self {
         Self {
             reader,
             types,
@@ -160,12 +160,12 @@ impl<'a> Values<'a> {
         }
     }
 
-    /// Values of a block that ends together with `lector`: no bytes can remain after the last type.
+    /// Values of a block that ends together with `screen_reader`: no bytes can remain after the last type.
     #[must_use]
     pub fn of_block(reader: Reader<'a>, signature: MethodSignature<'a>) -> Self {
         Self {
             requires_end: true,
-            ..Self::new_entries(reader, signature.types())
+            ..Self::new(reader, signature.types())
         }
     }
 
@@ -298,14 +298,14 @@ mod test_suite {
     use crate::order::OrderBytes;
 
     fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-        TypeUnique::new_item(spoken_text.as_bytes()).unwrap()
+        TypeUnique::new(spoken_text.as_bytes()).unwrap()
     }
 
     fn compact_object(project_data: &[u8]) -> Reader<'_> {
-        Reader::new_item(project_data, OrderBytes::Small)
+        Reader::new(project_data, OrderBytes::Small)
     }
 
-    fn u32_de(input_value: Result<Amount<'_>, ErrorCable>) -> u32 {
+    fn u32_of(input_value: Result<Amount<'_>, ErrorCable>) -> u32 {
         match input_value {
             Ok(Amount::U32(number)) => number,
             other_item => panic!("se esperaba un u32: {other_item:?}"),
@@ -317,7 +317,7 @@ mod test_suite {
         // Array of a single t = 5 in big-endian order, with padding that does not count toward the
         // length.
         let project_data = [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5];
-        let mut reader = Reader::new_item(&project_data, OrderBytes::Large);
+        let mut reader = Reader::new(&project_data, OrderBytes::Large);
         let mut listing = reader.read_list(value_type("at")).unwrap();
         assert_eq!(listing.bytes_remaining(), 8);
         assert!(matches!(listing.next(), Some(Ok(Amount::U64(5)))));
@@ -329,10 +329,10 @@ mod test_suite {
     fn specification_example_variant() {
         let project_data = [
             0x01, b't', 0x00, // firma
-            0, 0, 0, 0, 0, // relleno hasta 8
+            0, 0, 0, 0, 0, // padding up to 8
             0, 0, 0, 0, 0, 0, 0, 5, // valor
         ];
-        let mut reader = Reader::new_item(&project_data, OrderBytes::Large);
+        let mut reader = Reader::new(&project_data, OrderBytes::Large);
         let variant = reader.read_variant().unwrap();
         assert_eq!(variant.value_type().bytes(), b"t");
         assert!(matches!(variant.input_value(), Ok(Amount::U64(5))));
@@ -354,7 +354,7 @@ mod test_suite {
         let input_values: Vec<u32> = compact_object(&project_data)
             .read_list(value_type("au"))
             .unwrap()
-            .map(u32_de)
+            .map(u32_of)
             .collect();
         assert_eq!(input_values, [1, 2]);
     }
@@ -402,7 +402,7 @@ mod test_suite {
         let project_data = [
             1, 0, 0, 0, b'a', 0, 0, 0, // s
             7, 0, 0, 0, // u
-            9, // y, después de la estructura
+            9, // y, after the structure
         ];
         let mut reader = compact_object(&project_data);
         let mut data_fields = reader.read_structure(value_type("(su)")).unwrap();
@@ -412,7 +412,7 @@ mod test_suite {
             Some(Ok(Amount::StringValue(string))) => assert_eq!(string.spoken_text(), Ok("a")),
             other_item => panic!("{other_item:?}"),
         }
-        assert_eq!(u32_de(data_fields.next().unwrap()), 7);
+        assert_eq!(u32_of(data_fields.next().unwrap()), 7);
         assert!(data_fields.next().is_none());
     }
 
@@ -428,12 +428,12 @@ mod test_suite {
     #[test]
     fn traverses_text_to_variant_dictionary() {
         let project_data = [
-            26, 0, 0, 0, 0, 0, 0, 0, // largo y relleno de la lista
+            26, 0, 0, 0, 0, 0, 0, 0, // length and padding of the list
             1, 0, 0, 0, b'a', 0, // clave a
-            1, b'u', 0, 0, 0, 0, // variante u, con relleno hasta 4
+            1, b'u', 0, 0, 0, 0, // variant u, with padding up to 4
             5, 0, 0, 0, // valor
             1, 0, 0, 0, b'b', 0, // clave b
-            1, b'y', 0, 6, // variante y
+            1, b'y', 0, 6, // variant y
         ];
         let mut reader = compact_object(&project_data);
         let mut dictionary = reader.read_dictionary(value_type("a{sv}")).unwrap();
@@ -442,7 +442,7 @@ mod test_suite {
         let Amount::Alternative(variant) = input_value else {
             panic!("se esperaba una variante");
         };
-        assert_eq!(u32_de(variant.input_value()), 5);
+        assert_eq!(u32_of(variant.input_value()), 5);
         let (keycode, input_value) = dictionary.next().unwrap().unwrap();
         assert!(matches!(keycode, Amount::StringValue(c) if c.bytes() == b"b"));
         let Amount::Alternative(variant) = input_value else {
@@ -518,7 +518,7 @@ mod test_suite {
     #[test]
     fn block_with_extra_bytes_fails_at_end() {
         let project_data = [1, 0, 0, 0, 9];
-        let signature = MethodSignature::new_instance(b"u").unwrap();
+        let signature = MethodSignature::new(b"u").unwrap();
         let mut input_values = Values::of_block(compact_object(&project_data), signature);
         assert!(input_values.next().unwrap().is_ok());
         assert_eq!(
@@ -533,7 +533,7 @@ mod test_suite {
     #[test]
     fn exact_block_ends_cleanly() {
         let project_data = [1, 0, 0, 0];
-        let signature = MethodSignature::new_instance(b"u").unwrap();
+        let signature = MethodSignature::new(b"u").unwrap();
         let mut input_values = Values::of_block(compact_object(&project_data), signature);
         assert!(input_values.next().unwrap().is_ok());
         assert!(input_values.next().is_none());
@@ -543,7 +543,7 @@ mod test_suite {
     fn skipping_block_rejects_trailing_bytes() {
         for signature in [
             MethodSignature::EMPTIES,
-            MethodSignature::new_instance(b"u").unwrap(),
+            MethodSignature::new(b"u").unwrap(),
         ] {
             let project_data = [1, 0, 0, 0, 9];
             let mut input_values = Values::of_block(compact_object(&project_data), signature);
@@ -565,14 +565,14 @@ mod test_suite {
         let project_data = [1, 0, 0, 0];
         let mut input_values = Values::of_block(
             compact_object(&project_data),
-            MethodSignature::new_instance(b"u").unwrap(),
+            MethodSignature::new(b"u").unwrap(),
         );
         assert_eq!(input_values.bypass(), Some(Ok(())));
         assert!(input_values.bypass().is_none());
         assert!(input_values.next().is_none());
     }
 
-    /// `niveles` variants nested within each other, with a byte in the center.
+    /// `levels` variants nested within each other, with a byte in the center.
     fn variants_nested(levels: usize) -> Vec<u8> {
         let mut project_data = b"\x01v\0".repeat(levels.saturating_sub(1));
         project_data.extend_from_slice(b"\x01y\0\x07");

@@ -24,7 +24,7 @@ pub enum ErrorPreference {
 /// the absolute path to an artifact the reader needs (the ONNX library or the voice).
 ///
 /// exists only valid: not empty, absolute, without NUL, and of reasonable length. It is not stored
-/// in [`Preferencias`] because a path is not a copyable value; `arranque` reads it.
+/// in [`Preferences`] because a path is not a copyable value; `startup_layer` reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VoicePath(String);
 
@@ -36,9 +36,9 @@ impl VoicePath {
     ///
     /// # Errors
     ///
-    /// [`ErrorPreferencia::RutaInvalida`] if it is empty, does not start with `/`, carries a NUL,
-    /// or exceeds [`RutaVoz::MAXIMO`].
-    pub fn new_instance(input_value: &str) -> Result<Self, ErrorPreference> {
+    /// [`ErrorPreference::PathInvalidates`] if it is empty, does not start with `/`, carries a NUL,
+    /// or exceeds [`VoicePath::MAXIMUM`].
+    pub fn new(input_value: &str) -> Result<Self, ErrorPreference> {
         if input_value.is_empty()
             || input_value.len() > Self::MAXIMUM
             || !input_value.starts_with('/')
@@ -70,8 +70,8 @@ impl<const MINIMUM: u64, const MAXIMUM: u64> PauseMs<MINIMUM, MAXIMUM> {
     ///
     /// # Errors
     ///
-    /// returns [`ErrorPreferencia::FueraDeRango`] if `ms` falls outside `MINIMO..=MAXIMO`.
-    pub const fn new_instance(ms: u64) -> Result<Self, ErrorPreference> {
+    /// returns [`ErrorPreference::OutsideOfRange`] if `ms` falls outside `MINIMO..=MAXIMO`.
+    pub const fn new(ms: u64) -> Result<Self, ErrorPreference> {
         if ms < MINIMUM || ms > MAXIMUM {
             return Err(ErrorPreference::OutsideOfRange);
         }
@@ -108,7 +108,7 @@ pub enum EchoMode {
     ConfirmedItem,
     Word,
     Sentence,
-    /// no hace eco.
+    /// Says nothing.
     No,
 }
 
@@ -162,11 +162,11 @@ pub enum TextFormattingKey {
 /// the preferences that exist today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PreferenceKey {
-    /// [`PausaMaxima`].
+    /// [`PauseMaximum`].
     PauseMaximum,
-    /// [`PausaFinal`].
+    /// [`PauseFinal`].
     PauseFinal,
-    /// [`ModoEco`].
+    /// [`EchoMode`].
     Echo,
     TextFormatting(TextFormattingKey),
     FormatToTheNavigate,
@@ -174,7 +174,7 @@ pub enum PreferenceKey {
     Web(WebKey),
     /// How capital letters are marked.
     Capitals,
-    /// [`TeclaLector`].
+    /// [`ReaderKey`].
     ReaderKey,
     Speech(VoiceKey),
 }
@@ -387,25 +387,19 @@ mod test_suite {
 
     #[test]
     fn maximum_pause_accepts_boundary_values_and_rejects_outside() {
-        assert_eq!(PauseMaximum::new_instance(10).unwrap().ms(), 10);
-        assert_eq!(PauseMaximum::new_instance(2000).unwrap().ms(), 2000);
+        assert_eq!(PauseMaximum::new(10).unwrap().ms(), 10);
+        assert_eq!(PauseMaximum::new(2000).unwrap().ms(), 2000);
+        assert_eq!(PauseMaximum::new(9), Err(ErrorPreference::OutsideOfRange));
         assert_eq!(
-            PauseMaximum::new_instance(9),
-            Err(ErrorPreference::OutsideOfRange)
-        );
-        assert_eq!(
-            PauseMaximum::new_instance(2001),
+            PauseMaximum::new(2001),
             Err(ErrorPreference::OutsideOfRange)
         );
     }
 
     #[test]
     fn final_pause_allows_zero() {
-        assert_eq!(PauseFinal::new_instance(0).unwrap().ms(), 0);
-        assert_eq!(
-            PauseFinal::new_instance(2001),
-            Err(ErrorPreference::OutsideOfRange)
-        );
+        assert_eq!(PauseFinal::new(0).unwrap().ms(), 0);
+        assert_eq!(PauseFinal::new(2001), Err(ErrorPreference::OutsideOfRange));
     }
 
     #[test]
@@ -422,14 +416,14 @@ mod test_suite {
 
     #[test]
     fn defaults_are_within_their_valid_range() {
-        assert!(PauseMaximum::new_instance(PAUSE_MAXIMUM_PER_OMISSION_MS).is_ok());
-        assert!(PauseFinal::new_instance(PAUSE_FINAL_PER_OMISSION_MS).is_ok());
+        assert!(PauseMaximum::new(PAUSE_MAXIMUM_PER_OMISSION_MS).is_ok());
+        assert!(PauseFinal::new(PAUSE_FINAL_PER_OMISSION_MS).is_ok());
     }
 
     #[test]
     fn set_changes_only_its_key() {
         let mut preferences = Preferences::default();
-        let input_value = PreferenceValue::PauseMaximum(PauseMaximum::new_instance(80).unwrap());
+        let input_value = PreferenceValue::PauseMaximum(PauseMaximum::new(80).unwrap());
         preferences.put(input_value);
         assert_eq!(
             preferences.input_value(PreferenceKey::PauseMaximum),
@@ -503,18 +497,18 @@ mod test_suite {
     #[test]
     fn speech_path_exists_only_when_validated() {
         assert_eq!(
-            VoicePath::new_instance("/opt/voz").map(|file_path| file_path.as_text().to_owned()),
+            VoicePath::new("/opt/voz").map(|file_path| file_path.as_text().to_owned()),
             Ok("/opt/voz".to_owned())
         );
         for invalidates in ["", "opt/voz", "./voz", "/opt/voz\0"] {
             assert_eq!(
-                VoicePath::new_instance(invalidates),
+                VoicePath::new(invalidates),
                 Err(ErrorPreference::PathInvalidates),
                 "{invalidates:?}"
             );
         }
         assert_eq!(
-            VoicePath::new_instance(&format!("/{}", "a".repeat(VoicePath::MAXIMUM))),
+            VoicePath::new(&format!("/{}", "a".repeat(VoicePath::MAXIMUM))),
             Err(ErrorPreference::PathInvalidates)
         );
     }

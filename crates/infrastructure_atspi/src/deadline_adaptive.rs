@@ -40,14 +40,14 @@ pub struct EstimatorTimeout {
 
 impl Default for EstimatorTimeout {
     fn default() -> Self {
-        Self::new_item()
+        Self::new()
     }
 }
 
 impl EstimatorTimeout {
     /// An estimator with no samples.
     #[must_use]
-    pub const fn new_item() -> Self {
+    pub const fn new() -> Self {
         Self {
             samples: [Duration::ZERO; SAMPLES_PER_APPLICATION],
             following: 0,
@@ -114,12 +114,12 @@ mod test_suite {
 
     #[test]
     fn no_samples_returns_ceiling() {
-        assert_eq!(EstimatorTimeout::new_item().deadline(&LIMITS), ms(250));
+        assert_eq!(EstimatorTimeout::new().deadline(&LIMITS), ms(250));
     }
 
     #[test]
     fn timeout_uses_larger_value_plus_margin() {
-        let mut estimator = EstimatorTimeout::new_item();
+        let mut estimator = EstimatorTimeout::new();
         for input_value in [10, 40, 25] {
             estimator.note(ms(input_value));
         }
@@ -128,7 +128,7 @@ mod test_suite {
 
     #[test]
     fn applies_margin() {
-        let mut estimator = EstimatorTimeout::new_item();
+        let mut estimator = EstimatorTimeout::new();
         estimator.note(ms(30));
         let three = LimitsTimeout {
             margin: 3,
@@ -139,21 +139,21 @@ mod test_suite {
 
     #[test]
     fn stays_above_floor() {
-        let mut estimator = EstimatorTimeout::new_item();
+        let mut estimator = EstimatorTimeout::new();
         estimator.note(Duration::from_micros(300));
         assert_eq!(estimator.deadline(&LIMITS), ms(20));
     }
 
     #[test]
     fn stays_below_ceiling() {
-        let mut estimator = EstimatorTimeout::new_item();
+        let mut estimator = EstimatorTimeout::new();
         estimator.note(ms(200));
         assert_eq!(estimator.deadline(&LIMITS), ms(250));
     }
 
     #[test]
     fn ceiling_wins_when_floor_exceeds_it() {
-        let mut estimator = EstimatorTimeout::new_item();
+        let mut estimator = EstimatorTimeout::new();
         estimator.note(ms(1));
         let distorted_items = LimitsTimeout {
             floor: ms(500),
@@ -164,7 +164,7 @@ mod test_suite {
 
     #[test]
     fn broken_window_discards_stale_state() {
-        let mut estimator = EstimatorTimeout::new_item();
+        let mut estimator = EstimatorTimeout::new();
         estimator.note(ms(100));
         assert_eq!(estimator.deadline(&LIMITS), ms(200));
         for _ in 0..SAMPLES_PER_APPLICATION {
@@ -176,7 +176,7 @@ mod test_suite {
 
     #[test]
     fn sample_shorter_than_window_does_not_evict_largest_value() {
-        let mut estimator = EstimatorTimeout::new_item();
+        let mut estimator = EstimatorTimeout::new();
         estimator.note(ms(100));
         for _ in 0..SAMPLES_PER_APPLICATION - 1 {
             estimator.note(ms(10));
@@ -186,7 +186,7 @@ mod test_suite {
 
     #[test]
     fn expired_batch_counts_toward_used_timeout_budget() {
-        let mut estimator = EstimatorTimeout::new_item();
+        let mut estimator = EstimatorTimeout::new();
         for _ in 0..5 {
             estimator.note(ms(5));
         }
@@ -202,7 +202,7 @@ mod test_suite {
 
     #[test]
     fn recovered_application_returns_to_short_deadlines() {
-        let mut estimator = EstimatorTimeout::new_item();
+        let mut estimator = EstimatorTimeout::new();
         estimator.note_expired(ms(250));
         assert_eq!(estimator.deadline(&LIMITS), ms(250));
         for _ in 0..SAMPLES_PER_APPLICATION {

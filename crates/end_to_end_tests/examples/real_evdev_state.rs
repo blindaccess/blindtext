@@ -32,7 +32,7 @@ mod linux {
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
         );
         let codes: Vec<u16> = (1..=31).chain([48]).collect();
-        let configuration = ConfigurationKeyboardVirtual::new_instance(&object_name, &codes)?;
+        let configuration = ConfigurationKeyboardVirtual::new(&object_name, &codes)?;
         let mut source_object = KeyboardVirtual::make(&configuration)?;
         let file_path = PathBuf::from("/sys/devices/virtual/input").join(source_object.sysname());
         let item_index = wait_node(&file_path)?;

@@ -150,10 +150,10 @@ mod test_suite {
         let data_fields = DataFields {
             sender: Some(StringValue::of_text(sender)),
             ..DataFields::event_signal(
-                DirectoryPath::new_instance(file_path.as_bytes()).unwrap(),
+                DirectoryPath::new(file_path.as_bytes()).unwrap(),
                 interface,
                 member,
-                MethodSignature::new_instance(signature).unwrap(),
+                MethodSignature::new(signature).unwrap(),
             )
         };
         let mut armed =

@@ -30,7 +30,7 @@ pub(super) struct OutputSynthesis<'a> {
 }
 
 impl<'a> OutputSynthesis<'a> {
-    pub(super) fn new_instance(
+    pub(super) fn new(
         order: &'a OrderText,
         pcm: &'a mut Producer<MessageText>,
         shared_value: &'a Shared,

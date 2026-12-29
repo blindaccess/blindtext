@@ -2,7 +2,7 @@ use std::fmt::{self, Write};
 
 use domain::{
     CharacterColor, CharacterFormat, CharacterLanguage, CharacterTypography, FontStyle,
-    TextDecoration, UnderlineStyle,
+    StrikeThrough, TextDecoration, UnderlineStyle,
 };
 
 use crate::language::SessionLanguage;
@@ -243,13 +243,21 @@ impl<W: Write> FormatSpeech<'_, W> {
             self.output
                 .write_str(underline_name(current.underline, language))?;
         }
-        if current.struck_through != previous.struck_through {
+        self.strike(current.strike, previous.strike)
+    }
+
+    // Report where a line that crosses the text out begins and ends.
+    fn strike(&mut self, current: StrikeThrough, previous: StrikeThrough) -> fmt::Result {
+        let language = self.language;
+        let strike = match current {
+            _ if current == previous => None,
+            StrikeThrough::Yes => Some(language.text("sí", "yes")),
+            StrikeThrough::No => Some("no"),
+            StrikeThrough::Unknown => None,
+        };
+        if let Some(strike) = strike {
             self.label(language.text("Tachado", "Strikethrough"))?;
-            self.output.write_str(if current.struck_through {
-                language.text("sí", "yes")
-            } else {
-                "no"
-            })?;
+            self.output.write_str(strike)?;
         }
         Ok(())
     }
@@ -278,6 +286,26 @@ fn style_name(style: FontStyle, language: SessionLanguage) -> &'static str {
 mod tests {
     use super::*;
     use domain::{CharacterValidity, FontEffect};
+
+    // The line ends where its text ends, and an answer that nobody understands is not told.
+    #[test]
+    fn a_strike_is_told_when_it_begins_and_when_it_ends() {
+        let of_strike = |strike| {
+            let mut format = CharacterFormat::default();
+            format.decoration.strike = strike;
+            format
+        };
+        let told = |current, previous| {
+            let mut output = String::new();
+            let (current, previous) = (of_strike(current), of_strike(previous));
+            let language = SessionLanguage::Spanish;
+            write_character_format(&mut output, &current, Some(&previous), language).unwrap();
+            output
+        };
+        assert_eq!(told(StrikeThrough::Yes, StrikeThrough::No), "Tachado, sí.");
+        assert_eq!(told(StrikeThrough::No, StrikeThrough::Yes), "Tachado, no.");
+        assert_eq!(told(StrikeThrough::Unknown, StrikeThrough::No), "");
+    }
 
     // Only what changes is told, although the rest of the format is also there.
     #[test]

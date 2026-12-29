@@ -364,9 +364,8 @@ mod linux {
             cycle,
         };
         let gate = prepare_gate(cycle)?;
-        let configuration =
-            ConfigurationOutput::new_instance(48_000, 128 * u32::from(cycle), 4096)?;
-        let mut audio_stream = StreamOutput::new_item(&library, configuration, processor)?;
+        let configuration = ConfigurationOutput::new(48_000, 128 * u32::from(cycle), 4096)?;
+        let mut audio_stream = StreamOutput::new(&library, configuration, processor)?;
         println!("salida preparada pid {} ciclo {cycle}", std::process::id());
         std::io::stdout().flush()?;
         wait_callbacks(

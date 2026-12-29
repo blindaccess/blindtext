@@ -11,6 +11,8 @@ session_error() {
 session_output_apart() { # OUTPUT FILE...
   output_apart=$1
   shift
+  # this library is also read while the output is written
+  set -- "$@" "${directory_script:?}/lib/session-isolated.sh"
   for file_apart in "$@"; do
     # a link may lead to a file that does not exist yet
     if [ "$output_apart" -ef "$file_apart" ] ||

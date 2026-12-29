@@ -1,4 +1,4 @@
-//! comandos `blindtext diagnostico ...`.
+//! Commands `blindtext diagnostics ...`.
 
 #[cfg(target_os = "linux")]
 pub mod bus;

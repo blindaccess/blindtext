@@ -58,7 +58,7 @@ mod linux {
         let name = folder.file_name().unwrap().to_str().unwrap();
         let navigation = models_of(models.library.clone(), &folder, name)
             .expect("the navigation voice is missing");
-        let preparation = PreparationEspeak::new_instance().unwrap();
+        let preparation = PreparationEspeak::new().unwrap();
         let espeak = Espeak::make(preparation, ConfigurationEspeak::default()).unwrap();
         let mut engine = combine_engines(
             espeak,

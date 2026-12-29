@@ -12,7 +12,7 @@ const ENCODING_UNKNOWN: i32 = 0x1000_10ff;
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
 pub fn execute() -> Outcome<()> {
-    let preparation = PreparationEspeak::new_instance()?;
+    let preparation = PreparationEspeak::new()?;
     let mut voice = Espeak::make(preparation, ConfigurationEspeak::default())?;
     indicator("BT_PHASE_BEGIN fallo texto=abc id=1")?;
     start_spelling(&mut voice, "abc", Priority::Enqueue, SpellingMode::Ordinary)?;

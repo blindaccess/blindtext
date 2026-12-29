@@ -1,5 +1,5 @@
-//! Measures normalizing sentences with a bounded writer. `normalization_cost /ruta.csv
-//! [--ampliado]`.
+//! Measures normalizing sentences with a bounded writer. `normalization_cost /path.csv
+//! [--extended]`.
 
 #[path = "support/normalization_corpus.rs"]
 mod corpus;
@@ -18,7 +18,7 @@ struct Writer {
     surpassed: bool,
 }
 impl Writer {
-    fn new_item() -> Self {
+    fn new() -> Self {
         Self {
             bytes: [0; MAX_OUTPUT],
             sequence_length: 0,
@@ -130,8 +130,8 @@ mod measurement {
         }
         let cases = match args.next().as_deref() {
             None => &CASES[..HISTORICAL],
-            Some(selection_option) if selection_option == "--ampliado" => &CASES[..],
-            _ => return Err("se admite solo la opción --ampliado".into()),
+            Some(selection_option) if selection_option == "--extended" => &CASES[..],
+            _ => return Err("se admite solo la opción --extended".into()),
         };
         if args.next().is_some() {
             return Err("sobran argumentos".into());
@@ -154,7 +154,7 @@ mod measurement {
     }
 
     fn capture_record(cases: &[Case]) -> io::Result<Capture> {
-        let mut output_writer = Writer::new_item();
+        let mut output_writer = Writer::new();
         let first_entry = measure(&cases[0], &mut output_writer)?;
         for use_case in &cases[1..] {
             measure(use_case, &mut output_writer)?;
@@ -332,7 +332,7 @@ mod test_suite {
 
     #[test]
     fn writer_rejects_overflow_without_overwriting_prefix() {
-        let mut output_writer = Writer::new_item();
+        let mut output_writer = Writer::new();
         let block_segment = "x".repeat(4096);
         assert!(output_writer.write_str(&block_segment).is_ok());
         assert_eq!(output_writer.sequence_length, 4096);

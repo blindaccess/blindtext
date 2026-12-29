@@ -9,7 +9,7 @@ use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
-/// XML folders whose code goes into `infraestructura_atspi`, from the repository root.
+/// XML folders whose code goes into `infrastructure_atspi`, from the repository root.
 pub const FOLDERS_ATSPI: [&str; 2] = ["interfaces/atspi", "interfaces/wayland"];
 
 /// Output folder of the generated code, from the repository root.

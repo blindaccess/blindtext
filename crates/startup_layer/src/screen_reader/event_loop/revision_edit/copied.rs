@@ -2,6 +2,7 @@
 
 use std::error::Error;
 
+use application_layer::text_edits::VALIDITY_NS;
 use domain::{EchoMode, EditionConfirmed, ObjectId};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{QuerySelectionText, StateSelectionText};
@@ -14,7 +15,6 @@ use super::super::{
     text_cursor::MASK_CONTROL,
     value_copy::{CopyPending, Phase},
 };
-use super::VALIDITY_NS;
 use crate::screen_reader::origin_state::Key;
 
 impl ReaderLoop {
@@ -22,7 +22,7 @@ impl ReaderLoop {
         if current_status & MASK_CONTROL == 0 || !matches!(symbol, 0x43 | 0x63) {
             return;
         }
-        if self.reverberation != EchoMode::No {
+        if self.writing.mode != EchoMode::No {
             self.value_copy.pending = self.prepare_copy();
         }
     }
@@ -31,7 +31,7 @@ impl ReaderLoop {
         self.coexistence.as_mut()?.watcher()?;
         let navigation_target = self.focus_for_copy()?;
         let key_button = self.origin_state.claim_key_of_edition()?;
-        Some(CopyPending::new_instance(navigation_target, key_button))
+        Some(CopyPending::new(navigation_target, key_button))
     }
 
     pub(in super::super) fn cancel_copy(&mut self) {

@@ -45,7 +45,7 @@ impl ConfigurationCutoffPassive {
     /// Validates unique evdev codes from 1 to 767, without inferring symbols or XKB.
     ///
     /// # Errors
-    /// `SoloControl` requires a non-empty list; both policies reject codes out of range (including
+    /// `OnlyControl` requires a non-empty list; both policies reject codes out of range (including
     /// `KEY_RESERVED=0`) or duplicates. The policy that spares lone modifiers is rejected, since
     /// this reader is not told which codes they are. No descriptor is opened.
     pub fn activated(
@@ -133,7 +133,7 @@ pub struct ReportCutoffPassive<V, A> {
     results: [Option<Result<(), ErrorCutoff<V, A>>>; MAX_EVENTS_INPUT],
 }
 impl<V, A> ReportCutoffPassive<V, A> {
-    fn new_item(current_status: StateAttentionPassive) -> Self {
+    fn new(current_status: StateAttentionPassive) -> Self {
         Self {
             current_status,
             read_values: 0,
@@ -195,20 +195,20 @@ impl ReaderPassiveCutoff {
         // Not changing the clock avoids purging events that arrived since the opening. The report
         // does not use or publish evdev timestamps.
         Ok(Some(Self {
-            engine: Engine::new_item(input_entry, options),
+            engine: Engine::new(input_entry, options),
         }))
     }
     #[must_use]
     pub fn descriptor(&self) -> Option<BorrowedFd<'_>> {
         self.engine.input_entry.as_ref().map(AsFd::as_fd)
     }
-    /// Cierre idempotente; no sintetiza eventos ni modifica permisos.
+    /// Closing twice does nothing; it makes no events and changes no permissions.
     pub fn shut(&mut self) {
         self.engine.shut();
     }
     /// Makes at most one read of 64 events, without waiting or reserving internal memory. Each
     /// permitted press or repeat cuts audio and speech before the next event is examined. The
-    /// borrowed controls must meet `CorteInmediato`. An opening in the middle of a sequence may see
+    /// borrowed controls must meet `CutoffImmediate`. An opening in the middle of a sequence may see
     /// repeat/release without a prior press.
     pub fn manage<V: CutoffImmediate, A: CutoffImmediate>(
         &mut self,
@@ -232,7 +232,7 @@ struct Engine<E> {
     options: Options,
 }
 impl<E: Input> Engine<E> {
-    fn new_item(input_entry: E, options: Options) -> Self {
+    fn new(input_entry: E, options: Options) -> Self {
         Self {
             input_entry: Some(input_entry),
             options,
@@ -255,12 +255,12 @@ impl<E: Input> Engine<E> {
         voice: &V,
         audio: &A,
     ) -> ReportCutoffPassive<V::Error, A::Error> {
-        let mut report = ReportCutoffPassive::new_item(StateAttentionPassive::Dataset);
+        let mut report = ReportCutoffPassive::new(StateAttentionPassive::Dataset);
         let mut events = [EventInputRaw::default(); MAX_EVENTS_INPUT];
         let read_values = match self.read_batch(&mut events) {
             Ok(quantity) => quantity,
             Err(StateAttentionPassive::Completed(cause)) => return self.complete(cause, report),
-            Err(current_status) => return ReportCutoffPassive::new_item(current_status),
+            Err(current_status) => return ReportCutoffPassive::new(current_status),
         };
         report.read_values = read_values;
         for &input_event in &events[..read_values] {
@@ -313,7 +313,7 @@ fn classify(input_event: EventInputRaw, options: &Options) -> Result<bool, Cause
                 .must_cut(input_event.input_value != 0, control))
         }
         (1, _) => Err(CauseEndPassive::KeyInvalidates),
-        _ => Ok(false), // LED, REP, MSC, movimiento y demás no solicitan corte.
+        _ => Ok(false), // LED, REP, MSC, movement and the rest do not ask for a cut.
     }
 }
 

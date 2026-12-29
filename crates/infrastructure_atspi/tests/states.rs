@@ -73,8 +73,8 @@ fn round_trip_preserves_unknown_bits() {
 
 fn list_of_integers(input_values: &[u32]) -> Vec<u8> {
     let mut buffer_data = [0_u8; 64];
-    let mut e = Writer::new_item(&mut buffer_data, OrderBytes::Small);
-    let mark = e.open_list(TypeUnique::new_item(b"u").unwrap()).unwrap();
+    let mut e = Writer::new(&mut buffer_data, OrderBytes::Small);
+    let mark = e.open_list(TypeUnique::new(b"u").unwrap()).unwrap();
     for input_value in input_values {
         e.write_u32(*input_value).unwrap();
     }
@@ -83,8 +83,8 @@ fn list_of_integers(input_values: &[u32]) -> Vec<u8> {
 }
 
 fn transform(bytes: &[u8]) -> Result<StateSet, infrastructure_dbus::ErrorCable> {
-    let mut reader = Reader::new_item(bytes, OrderBytes::Small);
-    let listing = reader.read_list(TypeUnique::new_item(b"au").unwrap())?;
+    let mut reader = Reader::new(bytes, OrderBytes::Small);
+    let listing = reader.read_list(TypeUnique::new(b"au").unwrap())?;
     set_from_list(listing)
 }
 

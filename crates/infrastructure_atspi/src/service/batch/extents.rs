@@ -23,11 +23,17 @@ pub enum StateExtents {
 /// Reusable storage for a rectangle request.
 pub struct RequestExtents(RequestIndividual);
 
+impl Default for RequestExtents {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestExtents {
     /// Creates an empty request.
     #[must_use]
-    pub fn new_item() -> Self {
-        Self(RequestIndividual::new_item())
+    pub fn new() -> Self {
+        Self(RequestIndividual::new())
     }
 }
 

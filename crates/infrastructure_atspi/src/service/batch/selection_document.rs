@@ -2,6 +2,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use infrastructure_dbus::{Amount, MessageText, Values};
 
+use super::individual_query::only_value;
 use crate::batch::reference;
 
 const SIGNATURE: &[u8] = b"a((so)i(so)ib)";
@@ -37,7 +38,7 @@ pub(super) fn read_selection_document(
     {
         return None;
     }
-    let Amount::List(ranges) = correspondence.input_values().next()?.ok()? else {
+    let Amount::List(ranges) = only_value(correspondence)? else {
         return None;
     };
     let mut quantity = 0;
@@ -110,22 +111,21 @@ mod test_suite {
     fn read_from(ranges: &[ValueRange<'_>]) -> Option<SelectionDocument> {
         let data_fields = DataFields {
             serial_response: Some(1),
-            signature: Some(MethodSignature::new_instance(SIGNATURE).unwrap()),
+            signature: Some(MethodSignature::new(SIGNATURE).unwrap()),
             ..DataFields::default()
         };
         let mut bytes = [0; 4096];
-        let mut output_writer = WriterMessage::new_item(
+        let mut output_writer = WriterMessage::new(
             &mut bytes,
             OrderBytes::Small,
-            TypeMessage::ReturnMethod,
-            Flags::default(),
+            (TypeMessage::ReturnMethod, Flags::default()),
             1,
             &data_fields,
         )
         .unwrap();
         let message_body = output_writer.message_body();
         let listing = message_body
-            .open_list(TypeUnique::new_item(b"((so)i(so)ib)").unwrap())
+            .open_list(TypeUnique::new(b"((so)i(so)ib)").unwrap())
             .unwrap();
         for &(startup_state, end_point, active_state) in ranges {
             message_body.open_structure().unwrap();
@@ -133,7 +133,7 @@ mod test_suite {
                 message_body.open_structure().unwrap();
                 message_body.write_string(bus).unwrap();
                 message_body
-                    .write_path(DirectoryPath::new_instance(file_path.as_bytes()).unwrap())
+                    .write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
                     .unwrap();
                 message_body.close_structure();
                 message_body.write_i32(item_position).unwrap();

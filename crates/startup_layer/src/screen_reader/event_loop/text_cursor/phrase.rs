@@ -2,8 +2,7 @@
 
 use std::fmt::{self, Write as _};
 
-use domain::StyleUppercase;
-use infrastructure_atspi::service::TextGranularity;
+use domain::{StyleUppercase, TextGranularity};
 use messages::indentation::{write_code_line_with_indentation, write_line_with_indentation};
 use messages::language::SessionLanguage;
 use messages::screen_reader::{ReaderAnnouncement, text_cut};

@@ -79,8 +79,7 @@ mod linux {
             bytes_reception: 8192,
         };
         let mut storage = vec![0_u8; 8192];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client) =
             LoopDbus::fire(configuration, connection, &input_entry, |_| {})?;
         let (begin_state, wait_start) = mpsc::channel::<()>();
@@ -88,7 +87,7 @@ mod linux {
         let reader = thread::spawn(move || -> Result<(Vec<u32>, UnixStream), String> {
             wait_start.recv().map_err(|e| e.to_string())?;
             let mut delivered_value = vec![0_u8; 16384];
-            let mut reception = Reception::new_instance(&mut delivered_value);
+            let mut reception = Reception::new(&mut delivered_value);
             let mut seen_items = Vec::with_capacity(MESSAGES as usize);
             let upper_bound = Instant::now() + Duration::from_secs(20);
             while seen_items.len() < MESSAGES as usize && Instant::now() < upper_bound {
@@ -112,7 +111,7 @@ mod linux {
         let destination = format!("org.blindtext.{}", "Largo".repeat(40));
         let accessible_object = ObjectDiagnostic {
             destination: Some(&destination),
-            file_path: DirectoryPath::new_instance(b"/org/blindtext")?,
+            file_path: DirectoryPath::new(b"/org/blindtext")?,
         };
         let mut accepted = Vec::with_capacity(MESSAGES as usize);
         let upper_bound = Instant::now() + Duration::from_secs(20);
@@ -182,7 +181,7 @@ mod linux {
     fn accessible_object() -> Outcome<ObjectDiagnostic<'static>> {
         Ok(ObjectDiagnostic {
             destination: Some("org.blindtext.Test"),
-            file_path: DirectoryPath::new_instance(b"/org/blindtext")?,
+            file_path: DirectoryPath::new(b"/org/blindtext")?,
         })
     }
 
@@ -199,7 +198,7 @@ mod linux {
         })
     }
 
-    /// Collects until it has `cantidad` results, waiting for the loop's signal.
+    /// Collects until it has `quantity` results, waiting for the loop's signal.
     fn gather(client: &mut ClientLoop, quantity: usize) -> Outcome<Vec<(u64, EndRequest)>> {
         let mut collected_items = Vec::new();
         let upper_bound = Instant::now() + TIMEOUT;
@@ -218,10 +217,9 @@ mod linux {
     fn full_command_ring_returns_typed_error_without_blocking() -> Outcome<()> {
         let (connection, _peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let configuration = ConfigurationLoop { orders: 2, ..SMALL };
-        let (event_loop, mut client) = LoopDbus::new_item(configuration, connection, &input_entry)?;
+        let (event_loop, mut client) = LoopDbus::new(configuration, connection, &input_entry)?;
         let accessible_object = accessible_object()?;
         // The loop is not running yet: the orders pile up in the ring.
         let first_element = ping(&mut client, &accessible_object, 1, None)?;
@@ -284,8 +282,7 @@ mod linux {
     fn no_free_request_slots_return_typed_error_and_recover_after_completion() -> Outcome<()> {
         let (connection, _peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let configuration = ConfigurationLoop {
             requests: 2,
             ..SMALL
@@ -360,8 +357,7 @@ mod linux {
     fn collects_contexts_in_reverse_completion_order() -> Outcome<()> {
         let (connection, mut peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
         prepare_two_results(&mut client, &mut peer, &accessible_object()?)?;
         assert_eq!(collect_context(&mut client, 2)?, EndRequest::Response);
@@ -375,8 +371,7 @@ mod linux {
     fn dropping_deferred_result_releases_its_slot() -> Outcome<()> {
         let (connection, mut peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let configuration = ConfigurationLoop {
             requests: 2,
             ..SMALL
@@ -403,8 +398,7 @@ mod linux {
     fn oversized_call_is_rejected_without_using_slot() -> Outcome<()> {
         let (connection, _peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let configuration = ConfigurationLoop {
             bytes_message: 128,
             bytes_output: 128,
@@ -415,7 +409,7 @@ mod linux {
         let length = format!("org.blindtext.{}", "Largo".repeat(40));
         let large = ObjectDiagnostic {
             destination: Some(&length),
-            file_path: DirectoryPath::new_instance(b"/org/blindtext")?,
+            file_path: DirectoryPath::new(b"/org/blindtext")?,
         };
         assert!(matches!(
             ping(&mut client, &large, 1, None),
@@ -425,7 +419,7 @@ mod linux {
         // The same client keeps serving calls that do fit.
         let small_item = ObjectDiagnostic {
             destination: None,
-            file_path: DirectoryPath::new_instance(b"/a")?,
+            file_path: DirectoryPath::new(b"/a")?,
         };
         ping(&mut client, &small_item, 2, Some(Duration::from_millis(20)))?;
         assert_eq!(gather(&mut client, 1)?, [(2, EndRequest::Deadline)]);
@@ -438,8 +432,7 @@ mod linux {
     fn stop_fails_pending_requests_and_rejects_new_ones() -> Outcome<()> {
         let (connection, _peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
         let accessible_object = accessible_object()?;
         // The other end never answers, and the requests have no deadline.
@@ -469,8 +462,7 @@ mod linux {
     fn dropping_thread_or_client_stops_event_loop() -> Outcome<()> {
         let (connection, _peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
         let accessible_object = accessible_object()?;
         // Dropping the thread stops it and waits for it: no thread is left alive.
@@ -492,8 +484,7 @@ mod linux {
     fn cancellation_returns_cancelled_request_and_frees_its_slot() -> Outcome<()> {
         let (connection, _peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let configuration = ConfigurationLoop {
             requests: 1,
             ..SMALL
@@ -524,8 +515,7 @@ mod linux {
     fn signals_reach_caller_callback_on_bus_thread() -> Outcome<()> {
         let (connection, mut peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (alerts, receive_notice) = mpsc::channel::<(Option<String>, String)>();
         let (threadlet, mut client) =
             LoopDbus::fire(SMALL, connection, &input_entry, move |event_signal| {
@@ -540,17 +530,16 @@ mod linux {
             })?;
         let mut buffer_data = [0_u8; 256];
         let mut data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(b"/org/blindtext")?,
+            DirectoryPath::new(b"/org/blindtext")?,
             "org.blindtext.Test",
             "Evento",
             MethodSignature::EMPTIES,
         );
         data_fields.sender = Some(StringValue::of_text(":1.1"));
-        let bytes = WriterMessage::new_item(
+        let bytes = WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            TypeMessage::Signal,
-            Flags::default(),
+            (TypeMessage::Signal, Flags::default()),
             1,
             &data_fields,
         )?
@@ -582,11 +571,11 @@ mod linux {
         Ok(())
     }
 
-    /// A small `Evento` signal, to check that signals still arrive.
+    /// A small `EventValue` signal, to check that signals still arrive.
     fn signal_event() -> Outcome<Vec<u8>> {
         let mut buffer_data = [0_u8; 256];
         let mut data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(b"/org/blindtext")?,
+            DirectoryPath::new(b"/org/blindtext")?,
             "org.blindtext.Test",
             "Evento",
             MethodSignature::EMPTIES,
@@ -641,8 +630,7 @@ mod linux {
         assert!(storm.len() > 16 * SMALL.bytes_reception);
         peer.write_all(&storm)?;
         let mut storage = vec![0_u8; SMALL.bytes_reception];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client, receive_seen) = fire_counting_turns(connection, &input_entry)?;
         assert_eq!(distinct_turns(&receive_seen, STORM)?, 1);
         client.shut()?;
@@ -658,8 +646,7 @@ mod linux {
         let (connection, mut peer) = couple()?;
         let chunk = signal_event()?.repeat(PER_WRITE);
         let mut storage = vec![0_u8; SMALL.bytes_reception];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client, receive_seen) = fire_counting_turns(connection, &input_entry)?;
         let writer = thread::spawn(move || -> std::io::Result<UnixStream> {
             for _ in 0..WRITES {
@@ -686,8 +673,7 @@ mod linux {
         // accessibility bus, the entire session and with it every event).
         let (connection, mut peer) = couple()?;
         let mut storage = vec![0_u8; SMALL.bytes_reception];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (alerts, receive_notice) = mpsc::channel::<()>();
         let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, move |_| {
             let _ = alerts.send(());
@@ -724,8 +710,7 @@ mod linux {
     fn overlong_reply_does_not_discard_adjacent_messages() -> Outcome<()> {
         let (connection, mut peer) = couple()?;
         let mut storage = vec![0_u8; SMALL.bytes_reception];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
         let accessible_object = accessible_object()?;
         ping(&mut client, &accessible_object, 1, None)?;
@@ -762,8 +747,7 @@ mod linux {
     fn oversized_dbus_message_closes_connection() -> Outcome<()> {
         let (connection, mut peer) = couple()?;
         let mut storage = vec![0_u8; SMALL.bytes_reception];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
         let accessible_object = accessible_object()?;
         ping(&mut client, &accessible_object, 1, None)?;
@@ -784,8 +768,7 @@ mod linux {
     fn invalid_configuration_is_rejected_before_creation() -> Outcome<()> {
         let (connection, _peer) = couple()?;
         let mut storage = vec![0_u8; 4096];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let unacceptable = [
             ConfigurationLoop {
                 requests: 0,
@@ -807,7 +790,7 @@ mod linux {
             let Some(current_item) = connection.take() else {
                 break;
             };
-            let outcome = LoopDbus::new_item(configuration, current_item, &input_entry);
+            let outcome = LoopDbus::new(configuration, current_item, &input_entry);
             assert!(matches!(
                 outcome.err(),
                 Some(ErrorLoop::ConfigurationInvalidates)

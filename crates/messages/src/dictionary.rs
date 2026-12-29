@@ -9,7 +9,7 @@ pub struct DictionaryEntry<'a> {
 
 /// Owning index of borrowed references, without copying the content of the strings.
 ///
-/// Built when configuring the reader; `buscar` neither reserves nor modifies the index. It does not
+/// Built when configuring the reader; `look_up` neither reserves nor modifies the index. It does not
 /// validate or trim keys or pronunciations: an empty pronunciation is valid.
 #[derive(Debug, Clone, Default)]
 pub struct PronunciationDictionary<'a> {
@@ -28,7 +28,7 @@ impl<'a> PronunciationDictionary<'a> {
     /// entry of the original sequence, even if its pronunciation is empty. Does not change case
     /// sensitivity nor normalize Unicode.
     #[must_use]
-    pub fn new_item(entries: &[DictionaryEntry<'a>]) -> Self {
+    pub fn new(entries: &[DictionaryEntry<'a>]) -> Self {
         let mut entries = entries.to_vec();
         entries.sort_by(|left, right| left.original.cmp(right.original));
         entries.dedup_by(|following, previous| following.original == previous.original);
@@ -83,7 +83,7 @@ mod test_suite {
                 pronunciation: "clave vacía",
             },
         ];
-        let dictionary = PronunciationDictionary::new_item(&entries);
+        let dictionary = PronunciationDictionary::new(&entries);
         assert_eq!(dictionary.look_up("ñ"), Some("primera"));
         assert_eq!(dictionary.look_up("C++"), Some("ce más más"));
         assert_eq!(dictionary.look_up("c++"), None);
@@ -112,7 +112,7 @@ mod test_suite {
             }
             for length in 0..=entries.len() {
                 let source_versions = &entries[..length];
-                let dictionary = PronunciationDictionary::new_item(source_versions);
+                let dictionary = PronunciationDictionary::new(source_versions);
                 for search_query in key_codes.into_iter().chain(["ausente", "Ñ🦀"]) {
                     let anticipated = source_versions
                         .iter()
@@ -131,11 +131,11 @@ mod test_suite {
     #[test]
     fn is_empty_distinguishes_empty_index() {
         assert!(PronunciationDictionary::EMPTY.is_empty_value());
-        assert!(PronunciationDictionary::new_item(&[]).is_empty_value());
+        assert!(PronunciationDictionary::new(&[]).is_empty_value());
         let entries = [DictionaryEntry {
             original: "a",
             pronunciation: "b",
         }];
-        assert!(!PronunciationDictionary::new_item(&entries).is_empty_value());
+        assert!(!PronunciationDictionary::new(&entries).is_empty_value());
     }
 }

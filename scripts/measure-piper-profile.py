@@ -26,7 +26,7 @@ def benchmark_command(args, candidate):
     command = [
         str(args.benchmark_executable.resolve()), str(args.runtime.resolve()),
         *map(str, voice_model_files(voice)),
-        str(args.repetitions), "--perfil", f"{candidate['threads']},{DECODER_PROFILE}",
+        str(args.repetitions), "--profile", f"{candidate['threads']},{DECODER_PROFILE}",
     ]
     device = PREFERENCES.get(candidate["id"])
     return command, [] if device is None else ["--openvino", device, str(args.openvino.resolve())]
@@ -35,7 +35,7 @@ def benchmark_command(args, candidate):
 # Capture each complete run and leave its diagnostics available on failure.
 def capture_series(command, output, idle, repetitions):
     options, device = command
-    command = [*options, *(["--reposo-segundos", str(IDLE_SECONDS)] if idle else []), *device]
+    command = [*options, *(["--rest-seconds", str(IDLE_SECONDS)] if idle else []), *device]
     timeout_seconds = 60 + repetitions * 3 * (IDLE_SECONDS * idle + 30)
     with output.open("x", encoding="utf-8") as csv_stream, output.with_suffix(".log").open("x") as log:
         subprocess.run(command, stdout=csv_stream, stderr=log, check=True,

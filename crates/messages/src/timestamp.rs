@@ -82,12 +82,12 @@ mod test_suite {
 
     #[test]
     fn writes_leap_day_and_iso_date_as_words() {
-        let calendar_date = Date::new_instance(29, 2, 2000).expect("fecha validada");
+        let calendar_date = Date::new(29, 2, 2000).expect("fecha validada");
         let mut spoken_text = String::new();
         write_date(calendar_date, &mut spoken_text).expect("escritor de cadena");
         assert_eq!(spoken_text, "veintinueve de febrero de dos mil");
 
-        let calendar_date = Date::new_instance(2, 11, 2026).expect("fecha validada");
+        let calendar_date = Date::new(2, 11, 2026).expect("fecha validada");
         spoken_text.clear();
         write_date(calendar_date, &mut spoken_text).expect("escritor de cadena");
         assert_eq!(spoken_text, "dos de noviembre de dos mil veintiséis");
@@ -98,7 +98,7 @@ mod test_suite {
         let mut spoken_text = String::new();
 
         write_time(
-            Hour::new_instance(0, 0, None).expect("hora válida"),
+            Hour::new(0, 0, None).expect("hora válida"),
             &mut spoken_text,
         )
         .expect("escritor de cadena");
@@ -106,7 +106,7 @@ mod test_suite {
 
         spoken_text.clear();
         write_time(
-            Hour::new_instance(1, 1, None).expect("hora válida"),
+            Hour::new(1, 1, None).expect("hora válida"),
             &mut spoken_text,
         )
         .expect("escritor de cadena");
@@ -114,7 +114,7 @@ mod test_suite {
 
         spoken_text.clear();
         write_time(
-            Hour::new_instance(23, 59, Some(59)).expect("hora válida"),
+            Hour::new(23, 59, Some(59)).expect("hora válida"),
             &mut spoken_text,
         )
         .expect("escritor de cadena");
@@ -125,7 +125,7 @@ mod test_suite {
 
         spoken_text.clear();
         write_time(
-            Hour::new_instance(0, 0, Some(0)).expect("hora válida"),
+            Hour::new(0, 0, Some(0)).expect("hora válida"),
             &mut spoken_text,
         )
         .expect("escritor de cadena");
@@ -136,7 +136,7 @@ mod test_suite {
     fn apocopates_one_before_noun_units() {
         let mut spoken_text = String::new();
         write_time(
-            Hour::new_instance(21, 21, Some(31)).expect("hora válida"),
+            Hour::new(21, 21, Some(31)).expect("hora válida"),
             &mut spoken_text,
         )
         .expect("escritor de cadena");
@@ -156,8 +156,8 @@ mod test_suite {
             }
         }
 
-        let calendar_date = Date::new_instance(29, 2, 2000).expect("fecha validada");
-        let hour = Hour::new_instance(1, 1, Some(0)).expect("hora válida");
+        let calendar_date = Date::new(29, 2, 2000).expect("fecha validada");
+        let hour = Hour::new(1, 1, Some(0)).expect("hora válida");
         assert_eq!(
             write_date(calendar_date, &mut WriterFailed),
             Err(fmt::Error)

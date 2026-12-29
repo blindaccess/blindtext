@@ -10,9 +10,9 @@ mod order;
 mod screen_reader;
 mod voices;
 
-/// with `contar-reservas`, the binary counts the memory reservations of the thread that serves
+/// with `count-reservations`, the binary counts the memory reservations of the thread that serves
 /// focus events.
-#[cfg(feature = "contar-reservas")]
+#[cfg(feature = "count-reservations")]
 #[global_allocator]
 static ALLOCATOR_COUNTER: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
@@ -29,7 +29,7 @@ fn main() -> ExitCode {
     let language = session_language();
     let parameters = parse_localized(language);
     let outcome = match parameters.order {
-        // `blindtext lector` is the explicit synonym of the reader
+        // `blindtext reader` is the explicit synonym of the reader
         Some(CliCommand::Reader(options)) => run_reader(&options, language),
         Some(CliCommand::Config { action_event }) => config::run(&action_event, language),
         Some(CliCommand::Diagnostic {

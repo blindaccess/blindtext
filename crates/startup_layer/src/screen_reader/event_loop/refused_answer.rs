@@ -7,11 +7,11 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use infrastructure_atspi::service::TextGranularity;
+use domain::{ObjectAddress, TextGranularity};
 use infrastructure_audio::MarkAudio;
 
+use super::ReaderLoop;
 use super::audit::RestOfUnit;
-use super::{ReaderLoop, relations::Destination};
 
 /// An answer that had no room, and what was true at that time.
 pub(super) struct RefusedAnswer {
@@ -24,7 +24,7 @@ pub(super) struct RefusedAnswer {
     /// The end of a reviewed unit, which only makes sense after its start.
     pub(super) rest: Option<RestOfUnit>,
     mark: MarkAudio,
-    focus: Option<Destination>,
+    focus: Option<ObjectAddress>,
     /// Its window was active, and an answer about it is not said after it is left.
     was_active: bool,
     /// The last thing that the voice took.
@@ -48,7 +48,7 @@ impl ReaderLoop {
             mark,
             focus: self.focus_destination(),
             was_active: self.focus_current().is_some(),
-            last_order: self.last_order,
+            last_order: self.awaited.last_order(),
         });
     }
 
@@ -62,11 +62,16 @@ impl ReaderLoop {
     // Tell whether nothing was said, asked or cut since the answer was refused, in the same focus.
     fn is_answer_current(&self, answer: &RefusedAnswer) -> bool {
         self.retry.pending().is_none()
-            && self.last_order == answer.last_order
-            && (answer.text.is_none() || self.spoken_text.in_progress.is_none())
+            && self.awaited.last_order() == answer.last_order
+            && (answer.text.is_none() || self.is_asked_text_free())
             && self.voice.voice_uncut(&answer.mark)
             && self.focus_destination() == answer.focus
             && (!answer.was_active || self.focus_current().is_some())
+    }
+
+    // Tell whether no other text was asked since, and the one of the answer can still be said.
+    fn is_asked_text_free(&self) -> bool {
+        self.spoken_text.in_progress.is_none() && self.asked_text_allowed()
     }
 
     // Give the answer again if it is still the last thing that the user asked.

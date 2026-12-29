@@ -16,7 +16,7 @@ pub struct StateXkb {
 }
 
 impl StateXkb {
-    pub(crate) fn new_item(
+    pub(crate) fn new(
         mapping: Rc<MapInternal>,
         current_status: StateModifiersXkb,
     ) -> Result<Self, ErrorXkb> {

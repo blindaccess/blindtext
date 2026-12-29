@@ -34,7 +34,7 @@ pub struct SamplesWake {
 impl SamplesWake {
     /// Reserves the matrix all at once, when the loop is created.
     #[must_use]
-    pub fn new_items() -> Self {
+    pub fn new() -> Self {
         Self {
             samples: vec![(0, 0); CAPACITY].into_boxed_slice(),
             length: 0,

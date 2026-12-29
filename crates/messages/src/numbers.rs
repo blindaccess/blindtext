@@ -32,7 +32,7 @@ pub fn write_control_value(
 /// The destination cannot complete the write.
 pub fn write_value_control(destination: &mut impl Write, input_value: f64) -> fmt::Result {
     // The longest f64 decimal is a negative subnormal.
-    let mut number = TextFixed::<328>::new_item();
+    let mut number = TextFixed::<328>::new();
     write!(number, "{input_value}")?;
     match number.as_str().split_once('.') {
         Some((integer, fraction)) => write!(destination, "{integer},{fraction}"),
@@ -353,8 +353,8 @@ impl FormOrdinal {
 /// Writes a masculine ordinal from 1 to 9999.
 ///
 /// # Errors
-/// Returns [`ErrorOrdinal::FueraDeRango`] outside the supported range and
-/// [`ErrorOrdinal::ErrorDeEscritura`] if the destination fails.
+/// Returns [`ErrorOrdinal::OutsideOfRange`] outside the supported range and
+/// [`ErrorOrdinal::ErrorOfWriting`] if the destination fails.
 pub fn write_ordinal(number: u16, destination: &mut impl Write) -> Result<(), ErrorOrdinal> {
     write_ordinal_form(number, FormOrdinal::Separated, destination)
 }
@@ -362,8 +362,8 @@ pub fn write_ordinal(number: u16, destination: &mut impl Write) -> Result<(), Er
 /// Writes the explicit feminine form of an ordinal between 1 and 9999.
 ///
 /// # Errors
-/// Returns [`ErrorOrdinal::FueraDeRango`] outside the supported range and
-/// [`ErrorOrdinal::ErrorDeEscritura`] if the destination fails.
+/// Returns [`ErrorOrdinal::OutsideOfRange`] outside the supported range and
+/// [`ErrorOrdinal::ErrorOfWriting`] if the destination fails.
 pub fn write_ordinal_feminine(
     number: u16,
     destination: &mut impl Write,

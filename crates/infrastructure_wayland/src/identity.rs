@@ -13,7 +13,7 @@ mod privileged;
 
 pub(crate) use owner::TrustedOwner;
 
-const EJECUTABLES_ALLOWED: [&str; 4] = [
+const ALLOWED_EXECUTABLES: [&str; 4] = [
     "/usr/bin/gnome-shell",
     "/usr/bin/kwin_wayland",
     EXPLICIT_CHORDS,
@@ -163,7 +163,7 @@ fn find_allowed(runnable: &File) -> Result<(&'static str, File), ErrorIdentityCo
     if !file_trusted(&current_item) {
         return Err(ErrorIdentityCompositor::NoAllowed);
     }
-    for file_path in EJECUTABLES_ALLOWED {
+    for file_path in ALLOWED_EXECUTABLES {
         let Ok(file_item) = open_allowed(Path::new(file_path)) else {
             continue;
         };
@@ -278,10 +278,10 @@ mod test_suite {
     fn fixed_proc_descriptor_inspects_same_object_as_self_exe() {
         let procedure = File::open("/proc/self").unwrap();
         let from_directory = open_executable(&procedure).unwrap().metadata().unwrap();
-        let directo = File::open("/proc/self/exe").unwrap().metadata().unwrap();
-        assert!(same_object(&from_directory, &directo));
+        let direct = File::open("/proc/self/exe").unwrap().metadata().unwrap();
+        assert!(same_object(&from_directory, &direct));
         assert!(!same_object(
-            &directo,
+            &direct,
             &File::open("/dev/null").unwrap().metadata().unwrap()
         ));
     }

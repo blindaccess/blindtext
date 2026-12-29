@@ -19,11 +19,17 @@ pub enum StateValueCurrent {
 /// Reusable storage for a current-value query.
 pub struct RequestValueCurrent(RequestIndividual);
 
+impl Default for RequestValueCurrent {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestValueCurrent {
     /// Creates an empty request.
     #[must_use]
-    pub fn new_item() -> Self {
-        Self(RequestIndividual::new_item())
+    pub fn new() -> Self {
+        Self(RequestIndividual::new())
     }
 }
 
@@ -103,21 +109,20 @@ mod test_suite {
         let mut bytes = vec![0; 256];
         let data_fields = DataFields {
             serial_response: Some(1),
-            signature: Some(MethodSignature::new_instance(b"v").unwrap()),
+            signature: Some(MethodSignature::new(b"v").unwrap()),
             ..DataFields::default()
         };
-        let mut correspondence = WriterMessage::new_item(
+        let mut correspondence = WriterMessage::new(
             &mut bytes,
             OrderBytes::Small,
-            TypeMessage::ReturnMethod,
-            Flags::default(),
+            (TypeMessage::ReturnMethod, Flags::default()),
             1,
             &data_fields,
         )
         .unwrap();
         correspondence
             .message_body()
-            .open_variant(TypeUnique::new_item(value_type).unwrap())
+            .open_variant(TypeUnique::new(value_type).unwrap())
             .unwrap();
         author(correspondence.message_body());
         correspondence.message_body().close_variant();

@@ -54,7 +54,7 @@ pub struct ReaderMarks {
 }
 
 impl ReaderMarks {
-    /// copies the pending marks into `destino`, in order, and returns how many it copied.
+    /// copies the pending marks into `destination`, in order, and returns how many it copied.
     pub fn empty_in(&mut self, destination: &mut [Mark]) -> usize {
         let mut copied_items = 0;
         for gap in destination.iter_mut() {

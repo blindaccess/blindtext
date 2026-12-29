@@ -139,7 +139,7 @@ What we wanted to add:
 
 ## 🛠️ To develop
 
-34 crates of Rust, without an asynchronous runtime. The whole gate runs on Linux:
+27 crates of Rust, without an asynchronous runtime. The whole gate runs on Linux:
 
 ```bash
 bash scripts/verify_project.sh

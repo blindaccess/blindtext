@@ -5,10 +5,10 @@ use std::fmt::Write as _;
 
 use infrastructure_wayland::coexistence::{ReaderControlAction, Watcher};
 
-use super::source_items::unsaid::Scope;
 use super::{Coexistence, ReaderLoop};
 use crate::screen_reader::audio_run::AudioRun;
 use crate::screen_reader::session::{ReaderSession, SessionEnd};
+use application_layer::waiting_speech::Scope;
 
 impl ReaderLoop {
     // Drive speech and events until the session asks to stop or reload.

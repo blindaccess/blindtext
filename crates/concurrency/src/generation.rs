@@ -58,7 +58,7 @@ pub struct CounterGeneration(AtomicU64);
 
 impl CounterGeneration {
     #[must_use]
-    pub const fn new_item() -> Self {
+    pub const fn new() -> Self {
         Self(AtomicU64::new(0))
     }
 
@@ -67,10 +67,10 @@ impl CounterGeneration {
         MarkGeneration(self.0.load(Ordering::Acquire))
     }
 
-    /// advances only once if `marca` is still current.
+    /// advances only once if `mark` is still current.
     ///
     /// the mark must come from this counter and from the same session. Under contention only one
-    /// caller can advance from a mark; the others get `MarcaObsoleta`. There are no retries.
+    /// caller can advance from a mark; the others get `MarkObsolete`. There are no retries.
     #[must_use]
     pub fn advance_from(&self, mark: MarkGeneration) -> ProgressGeneration {
         let Some(following) = mark.0.checked_add(1) else {
@@ -116,7 +116,7 @@ mod test_suite {
 
     #[test]
     fn conditional_advance_occurs_once_from_current_marker() {
-        let counter = CounterGeneration::new_item();
+        let counter = CounterGeneration::new();
         let starting = counter.current_item();
         let ProgressGeneration::AdvancedStage(advanced) = counter.advance_from(starting) else {
             panic!("la marca inicial debía avanzar");
@@ -147,7 +147,7 @@ mod test_suite {
 
     #[test]
     fn conditional_advance_with_same_mark_has_one_winner_across_two_threads() {
-        let counter = CounterGeneration::new_item();
+        let counter = CounterGeneration::new();
         let mark = counter.current_item();
         let barrier = std::sync::Barrier::new(2);
         let (first_element, second_item) = std::thread::scope(|scope_range| {
@@ -178,7 +178,7 @@ mod test_suite {
 
     #[test]
     fn change_invalidates_old_work_and_preserves_current_work() {
-        let counter = CounterGeneration::new_item();
+        let counter = CounterGeneration::new();
         let former = counter.current_item();
         let new_item = counter.move_ahead().unwrap();
         assert!(!counter.is_current_item(former));
@@ -198,7 +198,7 @@ mod test_suite {
 
     #[test]
     fn concurrent_emitters_get_distinct_markers() {
-        let counter = CounterGeneration::new_item();
+        let counter = CounterGeneration::new();
         let marks = std::thread::scope(|scope_range| {
             let tasks: Vec<_> = (0..4)
                 .map(|_| {

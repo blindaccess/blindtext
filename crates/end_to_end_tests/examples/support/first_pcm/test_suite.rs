@@ -10,7 +10,7 @@ fn prepare_receiver() -> (Recipient, ProducerAudio<64>) {
         .unwrap();
     let receiver = Recipient {
         processor,
-        current_status: Arc::new(State::new_item()),
+        current_status: Arc::new(State::new()),
     };
     (receiver, producer)
 }

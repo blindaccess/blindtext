@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [features]
 # measures the memory reservations of each focus event's traversal (f11.031); off by default.
-contar-reservas = ["ffi_linux/medicion_asignaciones"]
+count-reservations = ["ffi_linux/measure_allocations"]
 
 [lints]
 workspace = true
@@ -34,7 +34,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 tempfile = "3.27.0"
-ffi_linux = { path = "../ffi_linux", features = ["medicion_asignaciones"] }
+ffi_linux = { path = "../ffi_linux", features = ["measure_allocations"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 unicode-normalization = "0.1.25"

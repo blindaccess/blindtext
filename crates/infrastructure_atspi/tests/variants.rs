@@ -6,11 +6,11 @@ use infrastructure_atspi::variants::{DataVariant, PropertiesEvent, classify};
 use infrastructure_dbus::{DirectoryPath, ErrorCable, OrderBytes, Reader, TypeUnique, Writer};
 
 fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-    TypeUnique::new_item(spoken_text.as_bytes()).unwrap()
+    TypeUnique::new(spoken_text.as_bytes()).unwrap()
 }
 
 fn classify_bytes(bytes: &[u8]) -> Result<DataVariant<'_>, ErrorCable> {
-    let mut reader = Reader::new_item(bytes, OrderBytes::Small);
+    let mut reader = Reader::new(bytes, OrderBytes::Small);
     let variant = reader.read_variant()?;
     classify(&variant)
 }
@@ -18,7 +18,7 @@ fn classify_bytes(bytes: &[u8]) -> Result<DataVariant<'_>, ErrorCable> {
 #[test]
 fn recognizes_text_integers_and_booleans() {
     let mut buffer_data = [0_u8; 64];
-    let mut e = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+    let mut e = Writer::new(&mut buffer_data, OrderBytes::Small);
     e.open_variant(value_type("s")).unwrap();
     e.write_string("hola").unwrap();
     e.close_variant();
@@ -28,7 +28,7 @@ fn recognizes_text_integers_and_booleans() {
     );
 
     let mut buffer_data = [0_u8; 64];
-    let mut e = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+    let mut e = Writer::new(&mut buffer_data, OrderBytes::Small);
     e.open_variant(value_type("i")).unwrap();
     e.write_i32(-4).unwrap();
     e.close_variant();
@@ -38,7 +38,7 @@ fn recognizes_text_integers_and_booleans() {
     );
 
     let mut buffer_data = [0_u8; 64];
-    let mut e = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+    let mut e = Writer::new(&mut buffer_data, OrderBytes::Small);
     e.open_variant(value_type("b")).unwrap();
     e.write_boolean(true).unwrap();
     e.close_variant();
@@ -51,12 +51,11 @@ fn recognizes_text_integers_and_booleans() {
 #[test]
 fn recognizes_only_one_reference() {
     let mut buffer_data = [0_u8; 128];
-    let mut e = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+    let mut e = Writer::new(&mut buffer_data, OrderBytes::Small);
     e.open_variant(value_type("(so)")).unwrap();
     e.open_structure().unwrap();
     e.write_string(":1.9").unwrap();
-    e.write_path(DirectoryPath::new_instance(b"/a/b").unwrap())
-        .unwrap();
+    e.write_path(DirectoryPath::new(b"/a/b").unwrap()).unwrap();
     e.close_structure();
     e.close_variant();
     match classify_bytes(e.written()).unwrap() {
@@ -70,16 +69,16 @@ fn recognizes_only_one_reference() {
 
 #[test]
 fn unexpected_types_are_discarded() {
-    // doble
+    // double
     let mut buffer_data = [0_u8; 64];
-    let mut e = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+    let mut e = Writer::new(&mut buffer_data, OrderBytes::Small);
     e.open_variant(value_type("d")).unwrap();
     e.write_double(1.5).unwrap();
     e.close_variant();
     assert_eq!(classify_bytes(e.written()).unwrap(), DataVariant::Discarded);
     // list of integers
     let mut buffer_data = [0_u8; 64];
-    let mut e = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+    let mut e = Writer::new(&mut buffer_data, OrderBytes::Small);
     e.open_variant(value_type("ai")).unwrap();
     let mark = e.open_list(value_type("i")).unwrap();
     e.write_i32(1).unwrap();
@@ -88,7 +87,7 @@ fn unexpected_types_are_discarded() {
     assert_eq!(classify_bytes(e.written()).unwrap(), DataVariant::Discarded);
     // structure that is not a reference
     let mut buffer_data = [0_u8; 64];
-    let mut e = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+    let mut e = Writer::new(&mut buffer_data, OrderBytes::Small);
     e.open_variant(value_type("(ii)")).unwrap();
     e.open_structure().unwrap();
     e.write_i32(1).unwrap();
@@ -109,7 +108,7 @@ fn truncated_variant_returns_error_without_panic() {
 #[test]
 fn dictionary_mixes_types_and_preserves_known_entries() {
     let mut buffer_data = [0_u8; 256];
-    let mut e = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+    let mut e = Writer::new(&mut buffer_data, OrderBytes::Small);
     let mark = e.open_list(value_type("a{sv}").element().unwrap()).unwrap();
     for (keycode, signature) in [("nombre", "s"), ("peso", "d"), ("cantidad", "u")] {
         e.open_structure().unwrap();
@@ -124,9 +123,9 @@ fn dictionary_mixes_types_and_preserves_known_entries() {
         e.close_structure();
     }
     e.close_list(mark).unwrap();
-    let mut reader = Reader::new_item(e.written(), OrderBytes::Small);
+    let mut reader = Reader::new(e.written(), OrderBytes::Small);
     let dictionary = reader.read_dictionary(value_type("a{sv}")).unwrap();
-    let project_data: Vec<_> = PropertiesEvent::new_item(dictionary)
+    let project_data: Vec<_> = PropertiesEvent::new(dictionary)
         .map(Result::unwrap)
         .collect();
     assert_eq!(

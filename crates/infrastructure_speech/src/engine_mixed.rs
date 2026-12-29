@@ -21,7 +21,7 @@ use super::engine_reader::ErrorConsumerOfSpeech;
 use orders::{OrderMixed, QueueMixed, TypeOrder};
 use reading::Phonemizer;
 
-const SIN_PCM: ChunkSpeech = ChunkSpeech {
+const WITHOUT_PCM: ChunkSpeech = ChunkSpeech {
     samples: 0,
     completed_record: false,
 };
@@ -29,7 +29,7 @@ const END: ChunkSpeech = ChunkSpeech {
     samples: 0,
     completed_record: true,
 };
-const COMMANDS_FAST_RECORDADAS: usize = 256;
+const REMEMBERED_FAST_COMMANDS: usize = 256;
 
 #[derive(Clone, Copy)]
 enum Synthesis {
@@ -55,12 +55,12 @@ pub struct EngineMixed {
     phonemizer: Phonemizer,
     active: Option<Active>,
     startup_state: Option<u64>,
-    ids_fast: [(u64, u64); COMMANDS_FAST_RECORDADAS],
+    ids_fast: [(u64, u64); REMEMBERED_FAST_COMMANDS],
 }
 
 impl EngineMixed {
-    pub(super) fn new_item(espeak: Espeak, piper: Piper, navigation: Option<Piper>) -> Self {
-        let control = ControlMixed::new_item(
+    pub(super) fn new(espeak: Espeak, piper: Piper, navigation: Option<Piper>) -> Self {
+        let control = ControlMixed::new(
             espeak.control(),
             piper.control(),
             navigation.as_ref().map(Piper::control),
@@ -72,11 +72,11 @@ impl EngineMixed {
             navigation,
             control,
             mark,
-            pending_queue: QueueMixed::new_instance(),
-            phonemizer: Phonemizer::new_item(),
+            pending_queue: QueueMixed::new(),
+            phonemizer: Phonemizer::new(),
             active: None,
             startup_state: None,
-            ids_fast: [(0, 0); COMMANDS_FAST_RECORDADAS],
+            ids_fast: [(0, 0); REMEMBERED_FAST_COMMANDS],
         }
     }
 
@@ -240,7 +240,7 @@ impl EngineMixed {
                     .phonemizer
                     .collect(&mut self.espeak, active.id, submission)?
                 else {
-                    return Ok(SIN_PCM);
+                    return Ok(WITHOUT_PCM);
                 };
                 let voice = neural_voice(&mut self.piper, &mut self.navigation, target);
                 reading::speak(voice, active.id, ipa)?;
@@ -271,7 +271,7 @@ impl EngineMixed {
                 // The notice of a cut order may stay ahead of the current PCM; ensure another turn
                 // even if the worker is already asleep.
                 thread::current().unpark();
-                Ok(SIN_PCM)
+                Ok(WITHOUT_PCM)
             }
             Err(ErrorEngineSpeech::AnnouncementDiscarded { .. }) => {
                 Err(ErrorEngineSpeech::AnnouncementDiscarded { id })
@@ -369,5 +369,5 @@ fn neural_voice<'a>(
 }
 
 fn index_fast(local: u64) -> usize {
-    usize::try_from(local % COMMANDS_FAST_RECORDADAS as u64).unwrap_or_default()
+    usize::try_from(local % REMEMBERED_FAST_COMMANDS as u64).unwrap_or_default()
 }

@@ -89,10 +89,10 @@ impl Shared {
     ///
     /// # Errors
     /// System error when creating the descriptors.
-    pub fn new_item() -> Result<Self, ffi_linux::Errno> {
+    pub fn new() -> Result<Self, ffi_linux::Errno> {
         Ok(Self {
-            alarm_loop: Alarm::new_item()?,
-            alarm_client: Alarm::new_item()?,
+            alarm_loop: Alarm::new()?,
+            alarm_client: Alarm::new()?,
             sleeping: AtomicBool::new(false),
             halt: AtomicBool::new(false),
             consumer: OnceLock::new(),

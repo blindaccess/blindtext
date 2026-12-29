@@ -58,7 +58,7 @@ impl WebReviewIdentity {
         })?;
         let mut identity = Box::new(Self {
             window,
-            request: RequestUri::new_item(),
+            request: RequestUri::new(),
             page: None,
         });
         service
@@ -71,7 +71,7 @@ impl WebReviewIdentity {
         if !self.request.active_state() {
             return false;
         }
-        let mut address = TextFixed::<DOCUMENT_URI_BYTES>::new_item();
+        let mut address = TextFixed::<DOCUMENT_URI_BYTES>::new();
         match service.advance_uri(&mut self.request, &mut address) {
             Ok(RelatedNameState::InProgress) => true,
             Ok(RelatedNameState::Completed) => {

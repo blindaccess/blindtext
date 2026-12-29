@@ -6,7 +6,7 @@ static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 const MANIFEST: &str = "version_formato=1\nvoz=es_AR-daniela-high\nformato=f32le\ncanales=1\nfrecuencia_hz=22050\nclaves=2\ntextos_unicos=1\n";
 struct FileFolder(std::path::PathBuf);
 impl FileFolder {
-    fn new_instance() -> Self {
+    fn new() -> Self {
         let file_path = std::env::temp_dir().join(format!(
             "paquete-daniela-{}-{}",
             std::process::id(),
@@ -35,7 +35,7 @@ impl Drop for FileFolder {
 
 #[test]
 fn valid_package_copies_in_parts_and_survives_file_removal() {
-    let folder = FileFolder::new_instance();
+    let folder = FileFolder::new();
     let bundle = PackageDaniela::open_resource(&folder.0).unwrap();
     fs::remove_file(folder.0.join("audio.f32le")).unwrap();
     let clip = bundle.search_key("primera").unwrap();
@@ -80,7 +80,7 @@ fn rejects_corrupt_files_and_contents() {
         ("audio.f32le", vec![1; 7]),
     ];
     for (object_name, contents_value) in cases {
-        let folder = FileFolder::new_instance();
+        let folder = FileFolder::new();
         fs::write(folder.0.join(object_name), contents_value).unwrap();
         assert!(
             PackageDaniela::open_resource(&folder.0).is_err(),
@@ -93,7 +93,7 @@ fn rejects_corrupt_files_and_contents() {
 #[test]
 fn a_manifest_over_the_limit_is_not_opened() {
     let error_of = |length| {
-        let folder = FileFolder::new_instance();
+        let folder = FileFolder::new();
         fs::write(folder.0.join("manifiesto.txt"), vec![b'a'; length]).unwrap();
         PackageDaniela::open_resource(&folder.0).err().unwrap()
     };
@@ -110,7 +110,7 @@ fn a_manifest_over_the_limit_is_not_opened() {
 
 #[test]
 fn identifies_missing_package_file() {
-    let folder = FileFolder::new_instance();
+    let folder = FileFolder::new();
     fs::remove_file(folder.0.join("manifiesto.txt")).unwrap();
     let error = PackageDaniela::open_resource(&folder.0).err().unwrap();
     assert!(matches!(

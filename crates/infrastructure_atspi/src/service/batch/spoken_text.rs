@@ -1,6 +1,6 @@
 //! A text request for the focused object (f11.012): only one in flight, without blocking the loop.
 //!
-//! `Text.GetStringAtOffset(offset, granularidad)` requests the character, word or line surrounding
+//! `Text.GetStringAtOffset(offset, granularity)` requests the character, word or line surrounding
 //! the cursor. The request goes out over the same session and the same mechanism as the focus batch
 //! — the application's direct connection if there is one — and is collected without waiting, on
 //! each turn of the loop. The text is copied into a fixed caller buffer; what does not fit is
@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use domain::{ObjectId, TextFixed};
+use domain::{ObjectId, TextFixed, TextGranularity};
 use infrastructure_dbus::EndRequest;
 
 use crate::session::{BatchInFlight, RequestBatch, SessionBus};
@@ -22,25 +22,13 @@ use super::selection_text::walk::width;
 use super::{PATIENT_TIMEOUT, character_attributes::read_position, requests::session_for};
 use crate::service::{ErrorService, ServiceMirror, connections::DirectConnectionId};
 
-/// Text granularity requested, with the `atspi.TextGranularity` wire value.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TextGranularity {
-    Character,
-    Word,
-    Sentence,
-    Line,
-}
-
-impl TextGranularity {
-    /// The value of the at-spi enumeration.
-    #[must_use]
-    pub const fn input_value(self) -> u32 {
-        match self {
-            Self::Character => 0,
-            Self::Word => 1,
-            Self::Sentence => 2,
-            Self::Line => 3,
-        }
+/// The value of the at-spi enumeration.
+const fn wire_value(granularity: TextGranularity) -> u32 {
+    match granularity {
+        TextGranularity::Character => 0,
+        TextGranularity::Word => 1,
+        TextGranularity::Sentence => 2,
+        TextGranularity::Line => 3,
     }
 }
 
@@ -71,10 +59,16 @@ pub struct RequestText {
     search_query: QueryText,
     /// Offset where the received text begins.
     startup_state: i32,
-    /// desplazamiento donde termina.
+    /// offset where it ends.
     end_point: i32,
     /// The application counts the characters outside the basic plane, such as an emoji, as two.
     is_wide: bool,
+}
+
+impl Default for RequestText {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl RequestText {
@@ -86,9 +80,9 @@ impl RequestText {
 
     /// Empty request, with its storage ready to be reused.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            batch: BatchInFlight::new_item(),
+            batch: BatchInFlight::new(),
             straight: None,
             source: None,
             upper_bound: Instant::now(),
@@ -268,7 +262,7 @@ impl ServiceMirror {
         request.search_query = search_query;
         send(session, request, bus, file_path)?;
         request.straight = straight;
-        request.source = self.mirror.id_de(bus, file_path);
+        request.source = self.mirror.id_of(bus, file_path);
         Ok(())
     }
 

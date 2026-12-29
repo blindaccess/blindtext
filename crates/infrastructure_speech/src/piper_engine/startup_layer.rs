@@ -22,7 +22,7 @@ impl Piper {
     /// Reserves the rings, creates the ONNX environment and launches the worker with the voice
     /// warmed up.
     ///
-    /// `preparacion` is created at startup, before other threads, because of eSpeak's global state.
+    /// `preparation` is created at startup, before other threads, because of eSpeak's global state.
     ///
     /// # Errors
     /// The library or the voice is missing, or the environment, thread or warm-up could not be
@@ -37,7 +37,7 @@ impl Piper {
     /// Creates the engine and returns eSpeak's original preparation if Piper's startup fails.
     ///
     /// # Errors
-    /// The same as [`Self::crear`], along with the preparation not adopted for speaking with
+    /// The same as [`Self::make`], along with the preparation not adopted for speaking with
     /// eSpeak.
     pub fn create_with_backup(
         preparation: PreparationEspeak,
@@ -49,7 +49,7 @@ impl Piper {
     /// Creates the engine with an optional package of precomputed clips.
     ///
     /// # Errors
-    /// The same as [`Self::crear_con_respaldo`].
+    /// The same as [`Self::create_with_backup`].
     pub fn create_with_backup_and_package(
         preparation: PreparationEspeak,
         models: ModelsDaniela,
@@ -110,7 +110,7 @@ impl Piper {
         let (orders, commands_consumer) = create_ring(COMMANDS)?;
         let (hint_orders, hints) = create_ring(COMMANDS)?;
         let (pcm_producer, pcm) = create_pcm()?;
-        let shared_value = Shared::new_item();
+        let shared_value = Shared::new();
         let mark_audio = shared_value.generations.current_item();
         let traded = shared_value.traded_value(
             (commands_consumer, hints),
@@ -261,10 +261,10 @@ impl Shared {
         }
     }
 
-    fn new_item() -> Self {
+    fn new() -> Self {
         Self {
-            generations: Arc::new(CounterGeneration::new_item()),
-            hints: Arc::new(CounterGeneration::new_item()),
+            generations: Arc::new(CounterGeneration::new()),
+            hints: Arc::new(CounterGeneration::new()),
             processed_item: Arc::new(AtomicU64::new(0)),
             closed_item: Arc::new(AtomicBool::new(false)),
             consumer: Arc::new(OnceLock::new()),

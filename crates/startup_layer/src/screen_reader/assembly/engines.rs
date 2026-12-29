@@ -200,7 +200,7 @@ fn is_whole(models: &ModelsDaniela) -> bool {
         return false;
     };
     let has_card = ffi_linux::read_regular(card, MAX_BYTES_JSON as u64)
-        .is_ok_and(|card| ConfigurationPiper::desde_json(&card).is_ok());
+        .is_ok_and(|card| ConfigurationPiper::from_json(&card).is_ok());
     let PartsModel::Split { encoder, decoder } = &models.parts else {
         return false;
     };
@@ -288,14 +288,14 @@ mod tests_threshold {
         let rate = SpeechRate::new(375).unwrap();
         let mut config = ReaderConfig {
             speech_rate: rate,
-            speed_daniela: DanielaSpeed::new_item(120).unwrap(),
+            speed_daniela: DanielaSpeed::new(120).unwrap(),
             daniela_own_pace: true,
             ..ReaderConfig::default()
         };
         let own = (config.speed_daniela, DanielaDuration::default());
         assert_eq!(pace_daniela(&config), own);
         config.speed_daniela = rate.into();
-        config.daniela_duration = DanielaDuration::new_item(80).unwrap();
+        config.daniela_duration = DanielaDuration::new(80).unwrap();
         let own = (config.speed_daniela, config.daniela_duration);
         assert_eq!(pace_daniela(&config), own);
         // also when what was asked for is what the preference gives
@@ -337,7 +337,7 @@ mod tests_threshold {
         for (percentage, anticipated) in [(50, 88), (100, 175), (101, 177), (257, 450), (300, 450)]
         {
             assert_eq!(
-                speed_espeak(DanielaSpeed::new_item(percentage).unwrap()),
+                speed_espeak(DanielaSpeed::new(percentage).unwrap()),
                 anticipated
             );
         }

@@ -116,7 +116,7 @@ mod linux {
                 return Err(3);
             }
         }
-        let mut audio_channel = Channel::new_item(SocketDiagnostic(socket));
+        let mut audio_channel = Channel::new(SocketDiagnostic(socket));
         audio_channel
             .enqueue(WireFrame::GreetingHello(session))
             .map_err(code_error)?;

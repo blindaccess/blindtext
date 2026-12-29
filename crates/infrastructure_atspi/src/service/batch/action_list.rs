@@ -14,7 +14,7 @@ use crate::generated::constants::{
 use crate::input_event::ReferenceObject;
 use crate::service::{ErrorService, ServiceMirror};
 
-use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
+use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, only_value};
 use super::related_name::RelatedNameState;
 
 const MAXIMUM_ACTIONS: usize = 32;
@@ -66,14 +66,20 @@ pub struct ObjectActions {
     unnamed: bool,
 }
 
+impl Default for ObjectActions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ObjectActions {
     /// Reserves space to reuse across successive queries.
     #[must_use]
-    pub const fn new_item() -> Self {
+    pub const fn new() -> Self {
         Self {
             items: [AvailableAction {
                 index: 0,
-                name: TextFixed::new_item(),
+                name: TextFixed::new(),
                 mark: 0,
             }; MAXIMUM_ACTIONS],
             length: 0,
@@ -128,12 +134,18 @@ pub struct RequestActions {
     fallback_index: Option<usize>,
 }
 
+impl Default for RequestActions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestActions {
     /// Creates an empty request.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            request: RequestIndividual::new_item(),
+            request: RequestIndividual::new(),
             fallback_index: None,
         }
     }
@@ -260,12 +272,7 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestActions,
     ) -> Result<RelatedNameState, ErrorService> {
-        let reply = self.advance_individual(&mut request.request, |message| {
-            matches!(
-                message.input_values().next(),
-                Some(Ok(Amount::Boolean(true)))
-            )
-        })?;
+        let reply = self.advance_individual(&mut request.request, was_carried_out)?;
         Ok(action_state(&reply))
     }
 
@@ -274,6 +281,11 @@ impl ServiceMirror {
         self.cancel_individual(&mut request.request);
         request.fallback_index = None;
     }
+}
+
+// Tell whether the application says that it did what was asked.
+fn was_carried_out(message: &MessageText<'_>) -> bool {
+    matches!(only_value(message), Some(Amount::Boolean(true)))
 }
 
 /// Distinguishes an accepted reply from a rejected execution.
@@ -293,7 +305,7 @@ fn copy_actions(message: &MessageText<'_>, destination: &mut ObjectActions) -> b
     if message.masthead().data_fields.signature_body().bytes() != b"a(sss)" {
         return false;
     }
-    let Some(Ok(Amount::List(actions))) = message.input_values().next() else {
+    let Some(Amount::List(actions)) = only_value(message) else {
         return false;
     };
     for (index, entry) in (0..).zip(actions) {
@@ -315,7 +327,7 @@ fn copy_actions(message: &MessageText<'_>, destination: &mut ObjectActions) -> b
 
 // Read the reply of a name that was asked alone.
 fn read_action_name<'a>(message: &MessageText<'a>) -> Option<&'a str> {
-    let Amount::StringValue(name) = message.input_values().next()?.ok()? else {
+    let Amount::StringValue(name) = only_value(message)? else {
         return None;
     };
     name.spoken_text().ok()
@@ -347,6 +359,7 @@ fn action_name(entry: Option<Amount<'_>>) -> Option<&str> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use super::super::individual_query::test_suite::answer;
     use super::*;
     use infrastructure_dbus::{
         DataFields, Flags, MethodSignature, OrderBytes, TypeMessage, TypeUnique, WriterMessage,
@@ -362,21 +375,20 @@ mod tests {
         let mut bytes = vec![0; 4096];
         let fields = DataFields {
             serial_response: Some(1),
-            signature: Some(MethodSignature::new_instance(signature).unwrap()),
+            signature: Some(MethodSignature::new(signature).unwrap()),
             ..DataFields::default()
         };
-        let mut message = WriterMessage::new_item(
+        let mut message = WriterMessage::new(
             &mut bytes,
             OrderBytes::Small,
-            TypeMessage::ReturnMethod,
-            Flags::default(),
+            (TypeMessage::ReturnMethod, Flags::default()),
             1,
             &fields,
         )
         .unwrap();
         let body = message.message_body();
         let mark = body
-            .open_list(TypeUnique::new_item(&signature[1..]).unwrap())
+            .open_list(TypeUnique::new(&signature[1..]).unwrap())
             .unwrap();
         for name in names {
             body.open_structure().unwrap();
@@ -395,7 +407,7 @@ mod tests {
     fn retains_provider_indices_when_an_action_has_no_name() {
         let bytes = response(&["", ";;", "Close"]);
         let message = MessageText::decode_message(&bytes).unwrap();
-        let mut choices = ObjectActions::new_item();
+        let mut choices = ObjectActions::new();
         assert!(copy_actions(&message, &mut choices));
         copy_action_name(&mut choices.items[1], "click");
         choices.retain_named();
@@ -415,7 +427,32 @@ mod tests {
         for (kind, names) in [(b"a(s)" as &[u8], &["click"][..]), (b"ai", &[])] {
             let bytes = response_of(kind, names);
             let message = MessageText::decode_message(&bytes).unwrap();
-            assert!(!copy_actions(&message, &mut ObjectActions::new_item()));
+            assert!(!copy_actions(&message, &mut ObjectActions::new()));
+        }
+    }
+
+    // Only the answer of its own method names an action, or says that it was carried out.
+    #[test]
+    fn an_answer_of_another_method_is_not_believed() {
+        for (signature, is_own) in [("s", true), ("ss", false)] {
+            let bytes = answer(signature, None, |body| {
+                for _ in signature.chars() {
+                    body.write_string("click").unwrap();
+                }
+            });
+            let message = MessageText::decode_message(&bytes).unwrap();
+            assert_eq!(read_action_name(&message).is_some(), is_own);
+        }
+        for (signature, value, is_done) in
+            [("b", true, true), ("b", false, false), ("bb", true, false)]
+        {
+            let bytes = answer(signature, None, |body| {
+                for _ in signature.chars() {
+                    body.write_boolean(value).unwrap();
+                }
+            });
+            let message = MessageText::decode_message(&bytes).unwrap();
+            assert_eq!(was_carried_out(&message), is_done, "{signature} {value}");
         }
     }
 
@@ -425,7 +462,7 @@ mod tests {
         let read = |names: &[&str]| {
             let bytes = response(names);
             let message = MessageText::decode_message(&bytes).unwrap();
-            let mut choices = ObjectActions::new_item();
+            let mut choices = ObjectActions::new();
             assert!(copy_actions(&message, &mut choices));
             choices
         };
@@ -449,7 +486,7 @@ mod tests {
         let action = |name: &str| {
             let bytes = response(&[name]);
             let message = MessageText::decode_message(&bytes).unwrap();
-            let mut choices = ObjectActions::new_item();
+            let mut choices = ObjectActions::new();
             assert!(copy_actions(&message, &mut choices));
             choices.entries()[0]
         };

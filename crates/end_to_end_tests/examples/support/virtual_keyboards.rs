@@ -1,5 +1,5 @@
 //! Test resources that identify and use exclusively our own uinput keyboards.
-#![allow(dead_code, unused_imports)] // Cada sonda usa un subconjunto de las operaciones compartidas.
+#![allow(dead_code, unused_imports)] // Each probe uses some of the shared operations.
 use ffi_linux::{
     CaptureInput, ConfigurationKeyboardVirtual, DeviceInput, Errno, ErrorReadingInput,
     EventInputRaw, InterestSocket, KeyboardVirtual, wait_socket,
@@ -18,7 +18,7 @@ pub(crate) use transmit_key::transmit_message;
 pub type Outcome<T> = Result<T, Box<dyn Error>>;
 
 pub fn make(object_name: &str, codes: &[u16]) -> Outcome<KeyboardVirtual> {
-    let configuration = ConfigurationKeyboardVirtual::new_instance(object_name, codes)?;
+    let configuration = ConfigurationKeyboardVirtual::new(object_name, codes)?;
     Ok(KeyboardVirtual::make(&configuration)?)
 }
 

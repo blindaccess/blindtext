@@ -12,8 +12,14 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use domain::{CAPACITY_SEGMENTS, ReaderCommand, SegmentsPresentation, TextFixed, TraversalStream};
-use infrastructure_atspi::service::{RequestStream, TextGranularity};
+use application_layer::continuous_reading::ReadingCourse;
+use application_layer::spoken_focus::AncestorChain;
+use domain::{
+    CAPACITY_SEGMENTS, ObjectAddress, ReaderCommand, SegmentsPresentation, TextFixed,
+    TextGranularity,
+};
+use infrastructure_atspi::navigation_target::ancestors_in;
+use infrastructure_atspi::service::RequestStream;
 use messages::command_notice::CommandNotice;
 use messages::speak_focus::{
     CAPACITY_PHRASE_FOCUS, FocusParts, write_focus, write_focus_continuation,
@@ -22,7 +28,6 @@ use messages::speak_focus::{
 use super::super::speech_output::OrderOfReading;
 use super::ReaderLoop;
 use super::batch::object_of_mirror;
-use super::relations::Destination;
 use super::spoken_text::{AncestorPresentation, write_ancestors};
 
 mod action_list;
@@ -40,8 +45,6 @@ mod system_info;
 pub(super) mod voice_choice;
 mod where_detailed;
 mod window_title;
-
-pub(super) use say_all_text::write_part;
 
 /// the state of the commands that lives in the loop.
 pub(super) struct CommandState {
@@ -73,7 +76,7 @@ pub(super) struct CommandState {
     pub last_time: Option<Instant>,
     pub stream_pending: bool,
     pub first_part: FirstPart,
-    pub candidate_reverse: Option<Destination>,
+    pub candidate_reverse: Option<ObjectAddress>,
     pub loading: super::document_load::MemoryLoad,
     /// the focus data for «where am I», in a separate buffer (f11.016).
     pub continuation: TextFixed<CAPACITY_PHRASE_FOCUS>,
@@ -91,9 +94,9 @@ pub(super) struct CommandState {
 
 impl CommandState {
     /// empty state, with its buffer already reserved.
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            character_attributes: super::character_attributes::AttributesCharacter::new_item(),
+            character_attributes: super::character_attributes::AttributesCharacter::new(),
             audit: None,
             sleeping_apps: super::application_sleep::SleepingApps::default(),
             web_positions: super::audit::WebPositions::default(),
@@ -105,20 +108,20 @@ impl CommandState {
             say_all_on_page_load: false,
             paused: None,
             held: None,
-            query_stream: RequestStream::new_item(),
+            query_stream: RequestStream::new(),
             stream_lookup: None,
-            window_title: window_title::TitleRequest::new_item(),
-            link: link_destination::LinkRequest::new_item(),
-            selection: selection_current::SelectionRequest::new_item(),
-            extents: size_position::ExtentsRequest::new_item(),
-            actions: action_list::ActionsRequest::new_item(),
+            window_title: window_title::TitleRequest::new(),
+            link: link_destination::LinkRequest::new(),
+            selection: selection_current::SelectionRequest::new(),
+            extents: size_position::ExtentsRequest::new(),
+            actions: action_list::ActionsRequest::new(),
             last_where_i_am: None,
             last_time: None,
             stream_pending: false,
             first_part: FirstPart::NotAwaited,
             candidate_reverse: None,
             loading: super::document_load::MemoryLoad::default(),
-            continuation: TextFixed::new_item(),
+            continuation: TextFixed::new(),
             cause: 0,
             exit_request: None,
             lock_keys: super::lock_keys::LockKeys::default(),
@@ -127,12 +130,6 @@ impl CommandState {
         }
     }
 }
-
-/// A reading that starts where the application has its cursor, before the reader knows the place.
-pub(super) const AT_CURSOR: i32 = -1;
-
-/// Objects that a continuous reading remembers, to notice that it goes around in circles.
-const RECENT_OBJECTS: usize = 16;
 
 /// Whether the user has asked to say all and nothing of it has been said yet.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -143,29 +140,12 @@ pub(super) enum FirstPart {
     Broken,
 }
 
-/// what remains of say-all: where the next line starts and whether it waits for the previous one to
-/// sound.
+/// A reading of the text of the focus, and what the voice does with its last part.
 pub(super) struct SayAll {
-    pub traversal: TraversalStream<Destination, RECENT_OBJECTS>,
-    pub following: i32,
+    pub course: ReadingCourse<ObjectAddress>,
     pub waiting_order: Option<OrderOfReading>,
     /// The text that the voice had no room for.
     pub refused: Option<say_all_text::RefusedText>,
-    /// reads by sentence; returns to lines where the application does not provide sentences
-    /// (f20.008).
-    pub granularity: TextGranularity,
-    /// The parts that sounded, to go back from the last one (f20.010).
-    pub sounded: say_all_skip::SoundedParts,
-    /// The end of a sentence that does not fit in a phrase and is being read by parts.
-    pub rest: Option<i32>,
-    /// The same end when the last text was asked, to ask it again after a pause.
-    pub asked_rest: Option<i32>,
-    /// The rest of a sentence failed once and was asked again.
-    pub asked_again: bool,
-    /// The voice could not say the last part, and it was given again.
-    pub said_again: bool,
-    /// The end of the last sentence that was said by parts, to go back inside it.
-    pub sentence_end: Option<i32>,
 }
 
 impl ReaderLoop {
@@ -220,7 +200,7 @@ impl ReaderLoop {
         ) {
             return self.say_where_i_am();
         }
-        let Some(destination) = Destination::desde(self.text_source()) else {
+        let Some(destination) = ObjectAddress::from_reference(self.text_source()) else {
             return self.say_command_notice(CommandNotice::Unavailable);
         };
         let cursor = self.spoken_text.cursor;
@@ -232,17 +212,9 @@ impl ReaderLoop {
         self.cancel_text_cursor();
         self.commands.paused = None;
         self.commands.say_all = Some(SayAll {
-            traversal: TraversalStream::new_item(destination),
-            following: cursor.unwrap_or(AT_CURSOR),
+            course: ReadingCourse::starting(destination, cursor, granularity),
             waiting_order: None,
             refused: None,
-            granularity,
-            sounded: say_all_skip::SoundedParts::starting(&destination, cursor.unwrap_or(0)),
-            rest: None,
-            asked_rest: None,
-            asked_again: false,
-            said_again: false,
-            sentence_end: None,
         });
         self.commands.first_part = FirstPart::Awaited;
         self.request_line_say_all();
@@ -255,7 +227,7 @@ impl ReaderLoop {
             .commands
             .say_all
             .as_ref()
-            .map_or(TextGranularity::Line, |say| say.granularity);
+            .map_or(TextGranularity::Line, |say| say.course.text.unit());
         self.request_text_say_all(granularity);
     }
 
@@ -278,20 +250,14 @@ impl ReaderLoop {
         // a label may be of a password since its name was asked
         self.announcement.relations.leave_private(service, language);
         let mirror = service.mirror();
-        let Some(id) = mirror.id_de(self.bus.as_str(), self.file_path.as_str()) else {
+        let Some(id) = mirror.id_of(self.bus.as_str(), self.file_path.as_str()) else {
             return false;
         };
-        let length = infrastructure_atspi::navigation_target::ancestors_in(
-            mirror,
-            id,
-            &mut self.ancestors_current,
-        );
-        let mut ids = [id; domain::MAXIMUM_ANCESTORS];
-        ids[..length].copy_from_slice(&self.ancestors_current[..length]);
-        let panel = super::overview::panel_en(mirror, &ids[..length], self.bus.as_str());
+        let chain = AncestorChain::read(|ids| ancestors_in(mirror, id, ids));
+        let panel = super::overview::panel_in(mirror, chain.as_slice(), self.bus.as_str());
         write_ancestors(
             &mut self.phrase,
-            &ids[..length],
+            chain.as_slice(),
             mirror,
             AncestorPresentation {
                 overview: panel,

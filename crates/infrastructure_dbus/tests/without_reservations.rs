@@ -52,7 +52,7 @@ fn receiving_fragments_and_skipping_event_does_not_allocate() {
     let project_data = common::signal_state_changed(OrderBytes::Small);
     let mut storage = [0_u8; 1024];
     let (outcome, reservations) = count_reservations(|| {
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         for byte in project_data.chunks(1) {
             reception.attach(byte)?;
         }
@@ -76,10 +76,10 @@ fn change_of_owner(
 ) -> Result<Vec<u8>, infrastructure_dbus::ErrorCable> {
     let mut buffer_data = [0_u8; 256];
     let mut data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+        DirectoryPath::new(b"/org/freedesktop/DBus")?,
         "org.freedesktop.DBus",
         "NameOwnerChanged",
-        MethodSignature::new_instance(signature)?,
+        MethodSignature::new(signature)?,
     );
     data_fields.sender = Some(StringValue::of_text("org.freedesktop.DBus"));
     let mut correspondence = infrastructure_dbus::WriterMessage::event_signal(
@@ -128,10 +128,10 @@ fn writing_messages_to_foreign_buffer_does_not_allocate() {
     let mut buffer_data = [0_u8; 512];
     let (outcome, reservations) = count_reservations(|| {
         let mut data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(b"/org/blindtext")?,
+            DirectoryPath::new(b"/org/blindtext")?,
             "org.blindtext.Interface",
             "Evento",
-            MethodSignature::new_instance(b"su")?,
+            MethodSignature::new(b"su")?,
         );
         data_fields.sender = Some(StringValue::of_text(":1.7"));
         let mut correspondence = infrastructure_dbus::WriterMessage::event_signal(
@@ -236,7 +236,7 @@ fn rejects_oversized_message_on_receive_without_reserving() {
     masthead[4..8].copy_from_slice(&(1_u32 << 27).to_le_bytes());
     let mut storage = [0_u8; 64];
     let (outcome, reservations) = count_reservations(|| {
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         reception.attach(black_box(&masthead))
     });
     assert!(outcome.is_err());
@@ -369,17 +369,16 @@ mod sockets {
         let mut buffer_data = [0_u8; 256];
         let mut data_fields = DataFields::call_method(
             Some("org.blindtext.Destination"),
-            DirectoryPath::new_instance(b"/org/blindtext").unwrap(),
+            DirectoryPath::new(b"/org/blindtext").unwrap(),
             "org.blindtext.Interface",
             "Pasar",
-            MethodSignature::new_instance(b"h").unwrap(),
+            MethodSignature::new(b"h").unwrap(),
         );
         data_fields.descriptors = Some(1);
-        let mut output_writer = WriterMessage::new_item(
+        let mut output_writer = WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            TypeMessage::CallMethod,
-            Flags::WITHOUT_RESPONSE,
+            (TypeMessage::CallMethod, Flags::WITHOUT_RESPONSE),
             1,
             &data_fields,
         )
@@ -390,8 +389,7 @@ mod sockets {
         send_with_descriptors(peer.as_fd(), correspondence, &[source_object.as_fd()]).unwrap();
 
         let mut storage = [0_u8; 512];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
         let mut output_result: [Option<OwnedFd>; 1] = [None];
         let (outcome, reservations) = count_reservations(|| {
             let reading = input_entry.read_from(&connection);
@@ -431,7 +429,7 @@ mod event_loop {
     fn serial_of_the_call(peer: &mut UnixStream) -> Result<u32, Box<dyn Error + Send + Sync>> {
         peer.set_read_timeout(Some(Duration::from_secs(10)))?;
         let mut storage = [0_u8; 1024];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         loop {
             let count = peer.read(reception.space_free())?;
             if count == 0 {
@@ -449,17 +447,16 @@ mod event_loop {
         let serial = serial_of_the_call(&mut couple)?;
         let mut buffer_data = [0_u8; 512];
         let mut event_signal = DataFields::event_signal(
-            DirectoryPath::new_instance(b"/org/blindtext")?,
+            DirectoryPath::new(b"/org/blindtext")?,
             "org.blindtext.Test",
             "Evento",
             MethodSignature::EMPTIES,
         );
         event_signal.sender = Some(StringValue::of_text(":1.1"));
-        let bytes = WriterMessage::new_item(
+        let bytes = WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            TypeMessage::Signal,
-            Flags::default(),
+            (TypeMessage::Signal, Flags::default()),
             1,
             &event_signal,
         )?
@@ -470,11 +467,10 @@ mod event_loop {
             signature: Some(MethodSignature::EMPTIES),
             ..DataFields::default()
         };
-        let bytes = WriterMessage::new_item(
+        let bytes = WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            TypeMessage::ReturnMethod,
-            Flags::default(),
+            (TypeMessage::ReturnMethod, Flags::default()),
             2,
             &response,
         )?
@@ -505,13 +501,12 @@ mod event_loop {
 
         // Everything that reserves memory is created before measuring.
         let mut storage = [0_u8; 1024];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (event_loop, mut client) =
-            LoopDbus::new_item(ConfigurationLoop::default(), connection, &input_entry).unwrap();
+            LoopDbus::new(ConfigurationLoop::default(), connection, &input_entry).unwrap();
         let accessible_object = ObjectDiagnostic {
             destination: Some("org.freedesktop.DBus"),
-            file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus").unwrap(),
+            file_path: DirectoryPath::new(b"/org/freedesktop/DBus").unwrap(),
         };
         let signals = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&signals);

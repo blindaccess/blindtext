@@ -9,7 +9,7 @@ mod keyboard_common;
 static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
 #[cfg(target_os = "linux")]
-#[allow(clippy::result_large_err)] // conserva los errores inline del adaptador.
+#[allow(clippy::result_large_err)] // keeps the errors of the adapter inline.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use infrastructure_wayland::{
         ConfigurationMonitor, ErrorMonitorKeyboard, ErrorReceptionMonitor, MonitorKeyboard,

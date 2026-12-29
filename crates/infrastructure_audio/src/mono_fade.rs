@@ -8,7 +8,7 @@ use super::mix::FadeCutoff;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OperatingMode {
-    Directo,
+    Direct,
     Output,
     WaitInput,
     Input,
@@ -28,12 +28,12 @@ pub(crate) struct FadeMono {
 
 impl FadeMono {
     /// creates the direct state, compatible with the default configuration.
-    pub(crate) const fn new_item() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             duration: 0,
             last_item: 0.0,
             origin_state: 0.0,
-            operation_mode: OperatingMode::Directo,
+            operation_mode: OperatingMode::Direct,
             ramp: FadeCutoff::without_cutoff(),
         }
     }
@@ -43,7 +43,7 @@ impl FadeMono {
         self.duration = samples;
         self.last_item = 0.0;
         self.origin_state = 0.0;
-        self.operation_mode = OperatingMode::Directo;
+        self.operation_mode = OperatingMode::Direct;
         self.ramp.resume();
     }
 
@@ -80,7 +80,7 @@ impl FadeMono {
     pub(crate) fn mute_audio(&mut self) {
         self.last_item = 0.0;
         self.origin_state = 0.0;
-        self.operation_mode = OperatingMode::Directo;
+        self.operation_mode = OperatingMode::Direct;
         self.ramp.resume();
     }
 
@@ -117,7 +117,7 @@ impl FadeMono {
     /// Copies mono samples and applies the gradual input to a new generation.
     ///
     /// The caller guarantees equal lengths and only passes new samples here, never the pending tail
-    /// of the cut generation. It must first drain the synthetic output with `llenar_salida_corte`;
+    /// of the cut generation. It must first drain the synthetic output with `fill_output_cutoff`;
     /// nothing is copied while the mode is output.
     pub(crate) fn copy_contents(&mut self, input_entry: &[f32], output_result: &mut [f32]) {
         #[cfg(test)]
@@ -134,7 +134,7 @@ impl FadeMono {
         if self.operation_mode == OperatingMode::Input {
             for (&demonstration, destination) in input_entry.iter().zip(output_result) {
                 if self.ramp.completed_record() {
-                    self.operation_mode = OperatingMode::Directo;
+                    self.operation_mode = OperatingMode::Direct;
                     *destination = demonstration;
                     self.last_item = demonstration;
                 } else {
@@ -147,7 +147,7 @@ impl FadeMono {
                     self.last_item = input_value;
                     self.ramp.move_ahead();
                     if self.ramp.completed_record() {
-                        self.operation_mode = OperatingMode::Directo;
+                        self.operation_mode = OperatingMode::Direct;
                     }
                 }
             }
@@ -162,7 +162,7 @@ impl FadeMono {
 
 impl Default for FadeMono {
     fn default() -> Self {
-        Self::new_item()
+        Self::new()
     }
 }
 
@@ -172,7 +172,7 @@ mod test_suite {
 
     #[test]
     fn synthetic_output_and_input_persist_across_buffers() {
-        let mut fade = FadeMono::new_item();
+        let mut fade = FadeMono::new();
         fade.configure(3);
         let mut emitted_events = [0.0; 1];
         fade.copy_contents(&[0.9], &mut emitted_events);
@@ -195,7 +195,7 @@ mod test_suite {
 
     #[test]
     fn repeated_cutoff_does_not_restart_or_extend_ramp() {
-        let mut fade = FadeMono::new_item();
+        let mut fade = FadeMono::new();
         fade.configure(3);
         let mut emitted_events = [0.0; 1];
         fade.copy_contents(&[0.8], &mut emitted_events);
@@ -211,7 +211,7 @@ mod test_suite {
 
     #[test]
     fn cutoff_during_input_starts_at_last_emitted_sample() {
-        let mut fade = FadeMono::new_item();
+        let mut fade = FadeMono::new();
         fade.configure(3);
         fade.cut_off();
         let mut new_instance = [0.0; 2];
@@ -226,7 +226,7 @@ mod test_suite {
 
     #[test]
     fn input_underflow_resets_input_without_changing_direct_mode() {
-        let mut fade = FadeMono::new_item();
+        let mut fade = FadeMono::new();
         fade.configure(3);
         fade.cut_off();
         let mut input_entry = [0.0; 1];
@@ -264,7 +264,7 @@ mod test_suite {
     }
     #[test]
     fn saves_last_direct_input_when_input_ends_mid_buffer() {
-        let mut fade = FadeMono::new_item();
+        let mut fade = FadeMono::new();
         fade.configure(3);
         fade.cut_off();
         let mut output_result = [0.0; 4];

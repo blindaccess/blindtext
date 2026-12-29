@@ -1,7 +1,7 @@
 //! `EXTERNAL` authentication and file descriptor negotiation, as a pure state machine: it receives
 //! bytes and returns what to send.
 //!
-//! It does not touch sockets. Whoever uses it writes what it leaves in `salida` and passes it what
+//! It does not touch sockets. Whoever uses it writes what it leaves in `output_result` and passes it what
 //! arrives. The deadline is also the caller's: a server that answers garbage forever receives
 //! `ERROR` forever, at no memory cost.
 
@@ -56,7 +56,7 @@ pub enum ReasonFails {
     ResponseUnexpected,
     /// The line has bytes that are not ASCII, or a NUL.
     LineNoAscii,
-    /// The line exceeds [`LARGO_MAXIMO_LINEA`].
+    /// The line exceeds [`LONG_MAXIMUM_LINE`].
     LineTooMuchLong,
 }
 
@@ -81,10 +81,10 @@ pub struct ClientAuthentication {
 }
 
 impl ClientAuthentication {
-    /// Client that will present itself as `uid`. `negociar_descriptores` can only be `true` if the
+    /// Client that will present itself as `uid`. `negotiate_descriptors` can only be `true` if the
     /// transport passes descriptors: the specification requires it.
     #[must_use]
-    pub fn new_item(uid: u32, negotiate_descriptors: bool) -> Self {
+    pub fn new(uid: u32, negotiate_descriptors: bool) -> Self {
         Self {
             uid,
             negotiate_descriptors,
@@ -107,17 +107,17 @@ impl ClientAuthentication {
             .filter(|guid| !guid.is_empty())
     }
 
-    /// Leaves in `salida` the credentials NUL and `AUTH EXTERNAL` with the uid. It only does
+    /// Leaves in `output_result` the credentials NUL and `AUTH EXTERNAL` with the uid. It only does
     /// something the first time.
     ///
     /// # Errors
-    /// [`ErrorCable::BuferInsuficiente`] if it does not fit. The state does not change and it can
+    /// [`ErrorCable::BufferInsufficient`] if it does not fit. The state does not change and it can
     /// be retried.
     pub fn launch(&mut self, output_result: &mut [u8]) -> Result<Progress, ErrorCable> {
         if self.current_status != StateAuthentication::WithoutStart {
             return Ok(self.without_changes());
         }
-        let mut output_writer = Writer::new_item(output_result, OrderBytes::NATIVE);
+        let mut output_writer = Writer::new(output_result, OrderBytes::NATIVE);
         output_writer.emit_bytes(GREETING)?;
         write_uid_in_hexadecimal(self.uid, &mut output_writer)?;
         output_writer.emit_bytes(END_OF_LINE)?;
@@ -128,14 +128,14 @@ impl ClientAuthentication {
         ))
     }
 
-    /// Processes at most one line of `entrada`. If the line has not fully arrived, it consumes
+    /// Processes at most one line of `input_entry`. If the line has not fully arrived, it consumes
     /// nothing: it must be called again with more bytes. The caller repeats while something is
     /// consumed and the conversation has not ended.
     ///
     /// # Errors
-    /// [`ErrorCable::BuferInsuficiente`] if the reply does not fit in `salida`. Nothing is consumed
+    /// [`ErrorCable::BufferInsufficient`] if the reply does not fit in `output_result`. Nothing is consumed
     /// and the state does not change: it can be retried with a buffer of
-    /// [`LARGO_SALIDA_AUTENTICACION`] bytes.
+    /// [`LONG_OUTPUT_AUTHENTICATION`] bytes.
     pub fn receive(
         &mut self,
         input_entry: &[u8],
@@ -323,7 +323,7 @@ fn is_guid(argument: &[u8]) -> bool {
 }
 
 fn copy_contents(text_line: &[u8], output_result: &mut [u8]) -> Result<usize, ErrorCable> {
-    let mut output_writer = Writer::new_item(output_result, OrderBytes::NATIVE);
+    let mut output_writer = Writer::new(output_result, OrderBytes::NATIVE);
     output_writer.emit_bytes(text_line)?;
     Ok(output_writer.item_position())
 }
@@ -344,7 +344,7 @@ mod test_suite {
     }
 
     fn started_with(uid: u32, negotiate: bool) -> ClientAuthentication {
-        let mut client = ClientAuthentication::new_item(uid, negotiate);
+        let mut client = ClientAuthentication::new(uid, negotiate);
         let mut output_result: Output = [0; LONG_OUTPUT_AUTHENTICATION];
         client.launch(&mut output_result).unwrap();
         client
@@ -352,7 +352,7 @@ mod test_suite {
 
     fn greeting_state(uid: u32) -> Vec<u8> {
         let mut output_result: Output = [0; LONG_OUTPUT_AUTHENTICATION];
-        let advance = ClientAuthentication::new_item(uid, false)
+        let advance = ClientAuthentication::new(uid, false)
             .launch(&mut output_result)
             .unwrap();
         assert_eq!(advance.current_status, StateAuthentication::WaitingOk);
@@ -392,7 +392,7 @@ mod test_suite {
 
     #[test]
     fn oversized_hello_can_be_retried() {
-        let mut client = ClientAuthentication::new_item(1000, false);
+        let mut client = ClientAuthentication::new(1000, false);
         let mut small_item = [0_u8; 4];
         assert!(matches!(
             client.launch(&mut small_item),
@@ -609,7 +609,7 @@ mod test_suite {
 
     #[test]
     fn does_not_process_input_before_start() {
-        let mut client = ClientAuthentication::new_item(1000, false);
+        let mut client = ClientAuthentication::new(1000, false);
         let (advance, _) = step(&mut client, b"OK abcd\r\n");
         assert_eq!(advance.consumed_values, 0);
         assert_eq!(advance.current_status, StateAuthentication::WithoutStart);

@@ -1,10 +1,9 @@
 //! Listens to notices that appear and queues them behind the current voice.
 
-use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt::Write as _;
 
-use domain::{ClassAnnouncement, Role, TextFixed, is_gnome_shell, say_if_cut};
+use domain::{ClassAnnouncement, ObjectAddress, Role, TextFixed, is_gnome_shell, say_if_cut};
 use infrastructure_atspi::input_event::{AtspiEvent, ReferenceObject};
 use infrastructure_atspi::mirror::table::option_flags;
 use infrastructure_atspi::service::{
@@ -14,64 +13,19 @@ use messages::language::SessionLanguage;
 use messages::screen_reader::sentence_cut;
 use messages::speak_focus::CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS;
 
-use super::super::{ReaderLoop, overview::name_application, relations::Destination};
-use super::unsaid::Scope;
+use super::super::{ReaderLoop, overview::name_application};
+use application_layer::desktop_notices::{NotificationHistory, WaitingNotices};
+use application_layer::waiting_speech::Scope;
 
 mod history;
 
 const MAXIMUM_REQUESTS: usize = 4;
-/// Notices that wait for a request, when several come at once.
-const MAXIMUM_WAITING: usize = 16;
 
 #[derive(Default)]
 pub(in super::super) struct Notifications {
     slots: [NotificationSlot; MAXIMUM_REQUESTS],
-    waiting: WaitingNotices,
-    /// How many notices have come, which gives each one its turn.
-    seen: u64,
-    history: history::NotificationHistory,
-}
-
-/// The notices that wait to be asked. The ones that are surely notices go before the objects of the
-/// desktop that nobody knows yet, and take their place if there is no other.
-#[derive(Default)]
-struct WaitingNotices(VecDeque<WaitingNotice>);
-
-struct WaitingNotice {
-    source: Destination,
-    notice: AccessibleNotice,
-    is_sure: bool,
-    turn: u64,
-}
-
-impl WaitingNotices {
-    fn has(&self, source: ReferenceObject<'_>) -> bool {
-        self.0
-            .iter()
-            .any(|waiting| waiting.source.reference() == source)
-    }
-
-    // Take the first one whose application can be asked. A busy one does not hold the others.
-    fn take(&mut self, mut has_room: impl FnMut(&str) -> bool) -> Option<WaitingNotice> {
-        let mut waiting = self.0.iter();
-        let place = waiting.position(|notice| has_room(notice.source.reference().sender))?;
-        self.0.remove(place)
-    }
-
-    // Keep a notice. Tells whether nothing was lost.
-    fn keep(&mut self, notice: WaitingNotice) -> bool {
-        let is_full = self.0.len() == MAXIMUM_WAITING;
-        let sure = self.0.iter().take_while(|waiting| waiting.is_sure).count();
-        if is_full && (!notice.is_sure || sure == self.0.len()) {
-            return false;
-        }
-        if is_full {
-            self.0.pop_back();
-        }
-        let place = if notice.is_sure { sure } else { self.0.len() };
-        self.0.insert(place, notice);
-        !is_full
-    }
+    waiting: WaitingNotices<AccessibleNotice>,
+    history: NotificationHistory,
 }
 
 struct NotificationSlot {
@@ -82,10 +36,18 @@ struct NotificationSlot {
 }
 
 impl NotificationSlot {
+    // Tell whether the notice is of the desktop, and not of the application in front.
+    const fn is_global(&self) -> bool {
+        matches!(
+            self.notice,
+            AccessibleNotice::DesktopNotification | AccessibleNotice::LegacyNotification
+        )
+    }
+
     // Say what is missing: that there is a notice, if none of its words came, or that it has more of them.
     fn tell_missing_words(&mut self, language: SessionLanguage, is_cut: bool) {
         if self.text.is_empty() {
-            if is_cut && self.notice == AccessibleNotice::DesktopNotification {
+            if is_cut && self.is_global() {
                 let _ = self.text.write_str(messages::notification_unread(language));
             }
             return;
@@ -101,8 +63,8 @@ impl Default for NotificationSlot {
     // Reserves the buffers before receiving events.
     fn default() -> Self {
         Self {
-            request: RequestNotification::new_item(),
-            text: TextFixed::new_item(),
+            request: RequestNotification::new(),
+            text: TextFixed::new(),
             notice: AccessibleNotice::default(),
             turn: 0,
         }
@@ -128,15 +90,9 @@ impl ReaderLoop {
             if is_known {
                 continue;
             }
-            if let Some(source) = Destination::desde(source) {
-                notifications.seen += 1;
-                let waiting = WaitingNotice {
-                    source,
-                    notice,
-                    is_sure,
-                    turn: notifications.seen,
-                };
-                self.counters.rejections_queue += u32::from(!notifications.waiting.keep(waiting));
+            if let Some(source) = ObjectAddress::from_reference(source) {
+                let is_kept = notifications.waiting.keep(source, notice, is_sure);
+                self.counters.rejections_queue += u32::from(!is_kept);
             }
         }
         self.request_waiting_notices();
@@ -151,13 +107,13 @@ impl ReaderLoop {
             let Some(next) = waiting.take(|bus| service.has_room_for_notices(bus)) else {
                 return;
             };
-            let (source, notice) = (next.source, next.notice);
+            let (source, notice) = (next.source, next.kind);
             slot.text.clear();
             slot.notice = notice;
             slot.turn = next.turn;
             let _ = self.live.service().start_notification(
                 &mut slot.request,
-                source.reference(),
+                source.as_reference(),
                 notice,
             );
         }
@@ -180,10 +136,7 @@ impl ReaderLoop {
             let is_cut = slot.request.is_cut();
             slot.tell_missing_words(self.voice.language(), is_cut);
             let text = slot.text;
-            let is_global = matches!(
-                slot.notice,
-                AccessibleNotice::DesktopNotification | AccessibleNotice::LegacyNotification
-            );
+            let is_global = slot.is_global();
             // What an application shows is not for the one where the user is now.
             if text.is_empty() || !is_global && !slot.request.is_from(self.bus.as_str()) {
                 continue;
@@ -215,7 +168,7 @@ impl ReaderLoop {
 
     /// Discards requests from the previous connection.
     pub(super) fn discard_notifications(&mut self) {
-        self.announcement.notifications.waiting.0.clear();
+        self.announcement.notifications.waiting.clear();
         let service = self.live.service();
         for slot in &mut self.announcement.notifications.slots {
             service.cancel_notification(&mut slot.request);
@@ -257,7 +210,7 @@ fn notice_of_object(
     let shell = is_gnome_shell(name_application(mirror, source.sender))
         .then_some(AccessibleNotice::DesktopNotification);
     let object = mirror
-        .id_de(source.sender, source.file_path)
+        .id_of(source.sender, source.file_path)
         .and_then(|id| mirror.accessible_object(id));
     match object {
         Some(view) if view.defunct() => None,
@@ -275,7 +228,7 @@ fn notice_of_object(
 fn has_known_role(service: &ServiceMirror, source: ReferenceObject<'_>) -> bool {
     let mirror = service.mirror();
     mirror
-        .id_de(source.sender, source.file_path)
+        .id_of(source.sender, source.file_path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some_and(|view| !view.obsolete(option_flags::OBSOLETE_ROLE) && !view.role.is_private())
 }
@@ -318,36 +271,23 @@ fn notice_of_role(
 mod tests {
     use super::*;
 
-    fn waiting(path: &str, is_sure: bool) -> WaitingNotice {
-        let source = ReferenceObject {
-            sender: ":1.1",
-            file_path: path,
-        };
-        WaitingNotice {
-            source: Destination::desde(source).unwrap(),
-            notice: AccessibleNotice::DesktopNotification,
-            is_sure,
-            turn: 0,
-        }
-    }
-
-    // The first notice waits for its busy application, and the one after it does not wait for it.
+    // Both kinds of notice of the desktop are told although their words did not come.
     #[test]
-    fn a_busy_application_does_not_hold_the_others() {
-        let mut notices = WaitingNotices::default();
-        let mut busy = waiting("/busy", true);
-        busy.source = Destination::desde(ReferenceObject {
-            sender: ":1.9",
-            file_path: "/busy",
-        })
-        .unwrap();
-        for notice in [busy, waiting("/free", true)] {
-            assert!(notices.keep(notice));
+    fn a_notice_without_words_is_told_if_it_is_of_the_desktop() {
+        for (notice, is_told) in [
+            (AccessibleNotice::DesktopNotification, true),
+            (AccessibleNotice::LegacyNotification, true),
+            (AccessibleNotice::Popup, false),
+        ] {
+            for is_cut in [true, false] {
+                let mut slot = NotificationSlot {
+                    notice,
+                    ..NotificationSlot::default()
+                };
+                slot.tell_missing_words(SessionLanguage::Spanish, is_cut);
+                assert_eq!(!slot.text.is_empty(), is_told && is_cut, "{notice:?}");
+            }
         }
-        let taken = notices.take(|bus| bus != ":1.9").unwrap();
-        assert_eq!(taken.source.reference().file_path, "/free");
-        assert!(notices.take(|bus| bus != ":1.9").is_none());
-        assert!(notices.take(|_| true).is_some());
     }
 
     // A notice that does not fit says that there is more, and never the first digits of a number.
@@ -366,31 +306,5 @@ mod tests {
             assert!(!fits || said.contains("123456"), "{said}");
             assert!(fits || said.ends_with("saldo. Hay más texto."), "{said}");
         }
-    }
-
-    // A desktop shows many unknown objects at once, and the only real notice comes the last.
-    #[test]
-    fn a_sure_notice_always_has_a_place() {
-        let mut notices = WaitingNotices::default();
-        for index in 0..MAXIMUM_WAITING {
-            assert!(notices.keep(waiting(&format!("/{index}"), false)));
-        }
-        assert!(!notices.keep(waiting("/unknown", false)));
-        for path in ["/first", "/second"] {
-            assert!(!notices.keep(waiting(path, true)));
-        }
-        let paths: Vec<_> = notices.0.iter().map(|notice| notice.source).collect();
-        let paths: Vec<_> = paths
-            .iter()
-            .map(|path| path.reference().file_path)
-            .collect();
-        assert_eq!(paths[..3], ["/first", "/second", "/0"]);
-        assert_eq!(paths.len(), MAXIMUM_WAITING);
-        // among sure ones the first that came stay
-        for index in 0..MAXIMUM_WAITING {
-            notices.keep(waiting(&format!("/sure{index}"), true));
-        }
-        assert!(notices.0.iter().all(|notice| notice.is_sure));
-        assert!(notices.has(waiting("/first", true).source.reference()));
     }
 }

@@ -181,7 +181,7 @@ impl ServiceMirror {
         scope: ReviewScope,
         extent: DocumentExtent,
     ) -> Option<RequestWindowReview> {
-        let anchor = self.mirror.id_de(origin.sender, origin.file_path)?;
+        let anchor = self.mirror.id_of(origin.sender, origin.file_path)?;
         let root = match scope {
             ReviewScope::Window => {
                 targets::review_root(&self.mirror, anchor, scope).unwrap_or(anchor)
@@ -326,7 +326,7 @@ impl ServiceMirror {
             if let Some((sender, file_path)) = self.mirror.reference(source.id) {
                 let object = ReferenceObject { sender, file_path };
                 let mut text = match request.scope {
-                    ReviewScope::Window => RequestReview::new_item(object),
+                    ReviewScope::Window => RequestReview::new(object),
                     ReviewScope::Document => RequestReview::new_document_lines(object),
                 };
                 text.awakening = request.awakening;

@@ -51,7 +51,7 @@ mod linux {
     }
 
     impl Shared {
-        fn new_item() -> Self {
+        fn new() -> Self {
             Self {
                 enabled: AtomicBool::new(false),
                 request_change: AtomicBool::new(false),
@@ -177,19 +177,18 @@ mod linux {
     }
 
     fn check_cycle(library: LibraryPipewire, cycle: u8) -> Result<(), Box<dyn Error>> {
-        let shared_value = Arc::new(Shared::new_item());
+        let shared_value = Arc::new(Shared::new());
         let (control_speech, mut producer_speech, processor_speech) =
             create_stream_audio::<256>(4096)?;
         let (control_sounds, mut producer_sounds, processor_sounds) =
             create_stream_audio::<256>(4096)?;
         prepare_source(&control_speech, &mut producer_speech, 0.0625)?;
         prepare_source(&control_sounds, &mut producer_sounds, 0.125)?;
-        let channel_speech = ChannelMix::new_item(1.0, -1.0).map_err(ErrorProcessorMix::from)?;
-        let channel_sounds = ChannelMix::new_item(1.0, 1.0).map_err(ErrorProcessorMix::from)?;
-        let channel_speech_inverted =
-            ChannelMix::new_item(1.0, 1.0).map_err(ErrorProcessorMix::from)?;
+        let channel_speech = ChannelMix::new(1.0, -1.0).map_err(ErrorProcessorMix::from)?;
+        let channel_sounds = ChannelMix::new(1.0, 1.0).map_err(ErrorProcessorMix::from)?;
+        let channel_speech_inverted = ChannelMix::new(1.0, 1.0).map_err(ErrorProcessorMix::from)?;
         let channel_sounds_inverted =
-            ChannelMix::new_item(1.0, -1.0).map_err(ErrorProcessorMix::from)?;
+            ChannelMix::new(1.0, -1.0).map_err(ErrorProcessorMix::from)?;
         let processor = ProcessorMix::new_stereo(
             processor_speech,
             processor_sounds,
@@ -208,7 +207,7 @@ mod linux {
         };
         let gates = prepare_gates(cycle)?;
         let configuration = ConfigurationOutput::stereo(48_000, 128 * u32::from(cycle), 4096)?;
-        let mut audio_stream = StreamOutput::new_item(&library, configuration, receiver)?;
+        let mut audio_stream = StreamOutput::new(&library, configuration, receiver)?;
         println!("salida preparada pid {} ciclo {cycle}", std::process::id());
         std::io::stdout().flush()?;
         wait_phases_and_end(&audio_stream, &gates, &shared_value)?;

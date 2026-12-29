@@ -20,8 +20,7 @@ fn presented_role(value: u32, attributes: Option<&[u8]>) -> Role {
     if role != Role::Section {
         return role;
     }
-    let xml_roles =
-        attributes.and_then(|bytes| Attributes::new_entries(bytes).retrieve_value("xml-roles"));
+    let xml_roles = attributes.and_then(|bytes| Attributes::new(bytes).retrieve_value("xml-roles"));
     match xml_roles.and_then(|roles| roles.split_ascii_whitespace().next()) {
         Some("suggestion") => Role::Suggestion,
         Some("insertion") => Role::TextInserted,

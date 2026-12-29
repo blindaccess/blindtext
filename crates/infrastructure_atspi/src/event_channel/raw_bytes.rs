@@ -122,7 +122,7 @@ impl EventRaw {
         self.bytes.get(..self.length).unwrap_or_default()
     }
 
-    /// The message, to pass to `decodificar_evento`.
+    /// The message, to pass to `decode_event`.
     ///
     /// # Errors
     /// The bytes do not form a valid message.
@@ -139,7 +139,7 @@ fn header_without_properties<'a>(original: &Header<'a>, member: &'a str) -> Opti
             original.data_fields.file_path?,
             original.data_fields.interface?.spoken_text().ok()?,
             member,
-            MethodSignature::new_instance(b"siiva{sv}").ok()?,
+            MethodSignature::new(b"siiva{sv}").ok()?,
         )
     })
 }
@@ -152,7 +152,7 @@ fn write_event(
 ) -> Result<(), ErrorCable> {
     if input_event.operating_system {
         // The page made this change, not the user.
-        let mut detail = TextFixed::<DETAIL_BYTES>::new_item();
+        let mut detail = TextFixed::<DETAIL_BYTES>::new();
         let _ = write!(detail, "{}{SUFFIX_SYSTEM}", input_event.detail);
         message_body.write_string(detail.as_str())?;
     } else {
@@ -161,17 +161,17 @@ fn write_event(
     message_body.write_i32(input_event.data1)?;
     message_body.write_i32(input_event.data2)?;
     write_value(message_body, text)?;
-    let properties = message_body.open_list(TypeUnique::new_item(b"(sv)")?)?;
+    let properties = message_body.open_list(TypeUnique::new(b"(sv)")?)?;
     message_body.close_list(properties)
 }
 
 // Write a text as the value of an event, or a number when there is none.
 fn write_value(message_body: &mut Writer<'_>, text: Option<&str>) -> Result<(), ErrorCable> {
     if let Some(text) = text {
-        message_body.open_variant(TypeUnique::new_item(b"s")?)?;
+        message_body.open_variant(TypeUnique::new(b"s")?)?;
         message_body.write_string(text)?;
     } else {
-        message_body.open_variant(TypeUnique::new_item(b"i")?)?;
+        message_body.open_variant(TypeUnique::new(b"i")?)?;
         message_body.write_i32(0)?;
     }
     message_body.close_variant();
@@ -180,7 +180,7 @@ fn write_value(message_body: &mut Writer<'_>, text: Option<&str>) -> Result<(), 
 
 // Join the start of a long text, which a page announces, with its end, which a terminal reads.
 fn both_ends(text: &str) -> TextFixed<BYTES_SHORTENED_TEXT> {
-    let mut ends = TextFixed::new_item();
+    let mut ends = TextFixed::new();
     if text.len() <= BYTES_SHORTENED_TEXT {
         let _ = ends.write_str(text);
         return ends;

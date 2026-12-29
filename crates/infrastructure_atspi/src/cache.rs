@@ -79,7 +79,7 @@ impl FormatCache {
     }
 }
 
-/// referencia a un objeto: nombre de bus y ruta, `(so)`.
+/// reference to an object: bus name and path, `(so)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReferenceObject<'a> {
     pub name_bus: &'a str,
@@ -250,7 +250,7 @@ impl<'a> ItemsCache<'a> {
         }
     }
 
-    /// formato detectado.
+    /// detected format.
     #[must_use]
     pub fn value_format(&self) -> FormatCache {
         self.value_format

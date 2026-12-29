@@ -114,7 +114,7 @@ mod linux {
             measurement: MeasurementCallback::default(),
         };
         let configuration = ConfigurationOutput::stereo(48_000, 128, 4096)?;
-        let mut audio_stream = StreamOutput::new_item(&library, configuration, receiver)?;
+        let mut audio_stream = StreamOutput::new(&library, configuration, receiver)?;
         println!("preparada pid {}", std::process::id());
         std::io::stdout().flush()?;
 

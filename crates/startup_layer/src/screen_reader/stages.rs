@@ -1,6 +1,6 @@
 //! The latency stages of a focus's path to the first audio, and the mark writer with its clock.
 //!
-//! The cause of each mark comes from the `origen` generator: the key or event that originated the
+//! The cause of each mark comes from the `origin_state` generator: the key or event that originated the
 //! phrase, and everything it causes carries it. The time is monotonic, in nanoseconds since the
 //! marker was created.
 
@@ -103,7 +103,7 @@ impl<R: RecordLatency> Marker<R> {
     /// `base` is the zero of all the run's times: whoever marks from another thread (the audio
     /// callback) uses the same one so the marks can be subtracted.
     #[must_use]
-    pub const fn new_item(registration: R, base: Instant) -> Self {
+    pub const fn new(registration: R, base: Instant) -> Self {
         Self { registration, base }
     }
 
@@ -121,7 +121,7 @@ impl<R: RecordLatency> Marker<R> {
 
     /// The nanoseconds of a monotonic time relative to the marker's zero.
     #[must_use]
-    pub fn nanos_de(&self, instant: Instant) -> u64 {
+    pub fn nanos_of(&self, instant: Instant) -> u64 {
         u64::try_from(instant.saturating_duration_since(self.base).as_nanos()).unwrap_or(u64::MAX)
     }
 

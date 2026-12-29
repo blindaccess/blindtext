@@ -104,14 +104,20 @@ pub struct RequestNotification {
     limit: Instant,
 }
 
+impl Default for RequestNotification {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestNotification {
     /// Reserves the storage of a request.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            request: RequestIndividual::new_item(),
-            sender: TextFixed::new_item(),
-            paths: vec![Path::new_item(); MAXIMUM_NODES].into_boxed_slice(),
+            request: RequestIndividual::new(),
+            sender: TextFixed::new(),
+            paths: vec![Path::new(); MAXIMUM_NODES].into_boxed_slice(),
             parts: vec![Part::default(); MAXIMUM_NODES].into_boxed_slice(),
             next: 0,
             length: 0,
@@ -346,7 +352,9 @@ impl ServiceMirror {
         match step {
             Step::Role => {
                 let root = (pending.next == 0).then(|| pending.notice.role());
-                self.advance_individual(&mut pending.request, |message| can_read(message, root))
+                let role = self
+                    .advance_individual(&mut pending.request, |message| can_read(message, root))?;
+                Ok(role.readable())
             }
             Step::Relations => {
                 let sender = pending.sender.as_str();
@@ -367,12 +375,12 @@ impl ServiceMirror {
                 reply
             }
             Step::Children => {
-                let mut paths = vec![Path::new_item(); MAXIMUM_CHILDREN];
+                let mut paths = vec![Path::new(); MAXIMUM_CHILDREN];
                 let sender = pending.sender.as_str();
                 let mut is_cut = false;
                 let result = self.advance_individual(&mut pending.request, |message| {
                     let copied = copy_children(message, sender, &mut paths);
-                    is_cut = copied != Some(false);
+                    is_cut = copied.is_none_or(|copied| !copied.is_whole());
                     copied.is_some()
                 })?;
                 pending.is_cut |= is_cut;
@@ -390,7 +398,7 @@ impl ServiceMirror {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
-    use super::super::individual_query::test_suite::response_relations;
+    use super::super::individual_query::test_suite::{answer, response_relations};
     use super::super::related_name::test_suite::response_name;
     use domain::Relation;
     use infrastructure_dbus::MessageText;
@@ -400,7 +408,7 @@ mod test_suite {
     // The name of each part is asked after its role, and nothing below a password is.
     #[test]
     fn a_part_that_cannot_be_read_is_left_out_with_its_children() {
-        let mut pending = RequestNotification::new_item();
+        let mut pending = RequestNotification::new();
         pending.notice = AccessibleNotice::LegacyNotification;
         for path in ["/alert", "/password", "/label"] {
             pending.add_path(path, 0);
@@ -429,6 +437,25 @@ mod test_suite {
         assert!(next_step(&mut pending, Step::Role, false).is_none());
     }
 
+    // A part whose role cannot be read is missing. One that is private only is left out.
+    #[test]
+    fn a_role_that_cannot_be_read_is_not_a_private_one() {
+        let read = |bytes: &[u8], root| {
+            answers::can_read(&MessageText::decode_message(bytes).unwrap(), root)
+        };
+        let text = answer("s", None, |body| body.write_string("29").unwrap());
+        assert_eq!(read(&text, None), None);
+        assert_eq!(read(&text, Some(Role::Alert)), None);
+        let of_role = |role: Role| {
+            answer("u", None, |body| {
+                body.write_u32(role.input_value()).unwrap();
+            })
+        };
+        assert_eq!(read(&of_role(Role::FieldOfPassword), None), Some(false));
+        assert_eq!(read(&of_role(Role::Caption), None), Some(true));
+        assert_eq!(read(&of_role(Role::Alert), Some(Role::Alert)), Some(true));
+    }
+
     // Only a notice that is one for sure is told when its words do not come in time.
     #[test]
     fn a_late_notice_is_told_once_it_is_confirmed() {
@@ -437,7 +464,7 @@ mod test_suite {
             (0, Step::Name, true),
             (1, Step::Role, true),
         ] {
-            let mut pending = RequestNotification::new_item();
+            let mut pending = RequestNotification::new();
             (pending.next, pending.step) = (next, step);
             let now = pending.deadline;
             assert!(!pending.has_run_out(now.checked_sub(Duration::from_millis(1)).unwrap()));
@@ -450,7 +477,7 @@ mod test_suite {
     // What a panel had inside goes with it, and what is next to it stays.
     #[test]
     fn a_private_part_takes_what_it_has_inside() {
-        let mut pending = RequestNotification::new_item();
+        let mut pending = RequestNotification::new();
         for (path, parent) in [
             ("/alert", 0),
             ("/panel", 0),
@@ -480,7 +507,7 @@ mod test_suite {
             (vec![2], "cierre"),
             (vec![], ""),
         ] {
-            let mut text = TextFixed::<64>::new_item();
+            let mut text = TextFixed::<64>::new();
             text.write_str("Aviso, clave1, cierre").unwrap();
             keep_names(&mut text, kept.iter().map(|&index: &usize| &names[index]));
             assert_eq!(text.as_str(), expected);
@@ -493,7 +520,7 @@ mod test_suite {
         let long = format!("Total {} 987654", "abcde ".repeat(9));
         let answer = response_name(&long);
         let message = MessageText::decode_message(&answer).unwrap();
-        let mut text = TextFixed::<64>::new_item();
+        let mut text = TextFixed::<64>::new();
         append_name(&message, &mut text);
         assert!(text.trimmed() && text.as_str().ends_with("abcde"));
         keep_names(&mut text, std::iter::once(&(0..5)));

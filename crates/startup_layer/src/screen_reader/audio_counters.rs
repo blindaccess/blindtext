@@ -42,7 +42,7 @@ pub struct SnapshotAudio {
 
 impl CountersAudio {
     #[must_use]
-    pub const fn new_entries() -> Self {
+    pub const fn new() -> Self {
         Self {
             callbacks: AtomicU64::new(0),
             copied_items: AtomicU64::new(0),
@@ -54,7 +54,7 @@ impl CountersAudio {
         }
     }
 
-    /// records a callback. `tras_datos` says whether the previous one copied samples; the callback
+    /// records a callback. `after_data` says whether the previous one copied samples; the callback
     /// carries it.
     pub fn note(&self, cycle: usize, summary: SummaryAudio, after_data: bool) {
         let cycle = u64::try_from(cycle).unwrap_or(u64::MAX);
@@ -106,7 +106,7 @@ mod test_suite {
 
     #[test]
     fn counts_cycles_copies_discards_and_partials() {
-        let counters = CountersAudio::new_entries();
+        let counters = CountersAudio::new();
         assert_eq!(counters.state_snapshot(), SnapshotAudio::default());
         counters.note(470, summary(470, 0), false);
         counters.note(480, summary(100, 128), true);

@@ -19,7 +19,7 @@
     )
 )]
 
-use std::fmt;
+pub use domain::{ChangeText, ReferenceObject};
 
 use infrastructure_dbus::{Alternative, Amount, Dictionary, ErrorCable, MessageText, TypeMessage};
 use thiserror::Error;
@@ -32,12 +32,6 @@ pub(crate) const REGISTRY_KEYBOARD: &str = "org.a11y.atspi.Keyboard";
 pub const SIGNATURE_EVENT: &[u8] = b"siiva{sv}";
 /// Suffix that gecko adds to the detail of some events.
 pub const SUFFIX_SYSTEM: &str = ":system";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChangeText {
-    Insertion,
-    Deletion,
-}
 
 pub(crate) fn changes_geometry_terminal(value_type: &str) -> bool {
     matches!(
@@ -66,22 +60,6 @@ pub enum ErrorEvent {
     Cable(#[from] ErrorCable),
 }
 
-/// Internal reference to an accessible object: who emitted it and its path. It is built from the
-/// message fields, without a single query to the bus.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReferenceObject<'a> {
-    /// Unique name of the application on the bus.
-    pub sender: &'a str,
-    /// Path of the object within the application.
-    pub file_path: &'a str,
-}
-
-impl fmt::Display for ReferenceObject<'_> {
-    fn fmt(&self, value_format: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(value_format, "{}{}", self.sender, self.file_path)
-    }
-}
-
 /// A decoded event. The texts are borrowed from the message.
 #[derive(Clone, Debug)]
 pub struct AtspiEvent<'a> {
@@ -97,7 +75,7 @@ pub struct AtspiEvent<'a> {
     pub operating_system: bool,
     /// First datum; in `StateChanged`, 1 if the state was switched on.
     pub data1: i32,
-    /// segundo dato.
+    /// second datum.
     pub data2: i32,
     /// Variant holding the event value, not decoded.
     pub input_value: Alternative<'a>,

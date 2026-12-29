@@ -1,4 +1,4 @@
-//! policy for `unsafe`: only `concurrencia` and the `ffi_*` crates, and each root with its
+//! policy for `unsafe`: only `concurrency` and the `ffi_*` crates, and each root with its
 //! attributes (decision d23).
 
 use crate::cleaner::clean_up;
@@ -21,7 +21,7 @@ impl AttributeInternal {
     }
 }
 
-/// `true` if the crate may contain `unsafe`: `concurrencia` and the `ffi_*` crates. A crate without
+/// `true` if the crate may contain `unsafe`: `concurrency` and the `ffi_*` crates. A crate without
 /// a layer is treated as safe.
 #[must_use]
 pub fn allows_unsafe(object_name: &str) -> bool {
@@ -40,7 +40,7 @@ pub fn lines_with_unsafe(tokens: &[Token]) -> Vec<usize> {
     line_count
 }
 
-/// reads the lints of `#![nivel( ... )]` from `tokens[inicio]`, right after the parenthesis.
+/// reads the lints of `#![nivel( ... )]` from `tokens[startup_state]`, right after the parenthesis.
 fn read_lints(tokens: &[Token], startup_state: usize) -> Vec<String> {
     let mut lints = Vec::new();
     let mut current_item = String::new();
@@ -102,7 +102,7 @@ fn end_of_attribute(tokens: &[Token], contents: usize) -> usize {
 fn attributes_required(
     object_name: &str,
 ) -> &'static [(AttributeRequired, &'static str, &'static str)] {
-    const CON_UNSAFE: [(AttributeRequired, &str, &str); 2] = [
+    const WITH_UNSAFE: [(AttributeRequired, &str, &str); 2] = [
         (AttributeRequired::AllowUnsafeCode, "allow", "unsafe_code"),
         (
             AttributeRequired::DenyUnsafeOpEnUnsafeFn,
@@ -113,7 +113,7 @@ fn attributes_required(
     const SAFE: [(AttributeRequired, &str, &str); 1] =
         [(AttributeRequired::ForbidUnsafeCode, "forbid", "unsafe_code")];
     if allows_unsafe(object_name) {
-        &CON_UNSAFE
+        &WITH_UNSAFE
     } else {
         &SAFE
     }
@@ -183,7 +183,7 @@ mod test_suite {
     }
 
     const SAFE: &str = "#![forbid(unsafe_code)]\npub fn f() {}\n";
-    const CON_UNSAFE: &str =
+    const WITH_UNSAFE: &str =
         "#![allow(unsafe_code)]\n#![deny(unsafe_op_in_unsafe_fn)]\npub fn f() {}\n";
 
     #[test]
@@ -196,7 +196,6 @@ mod test_suite {
             "messages",
             "application_layer",
             "infrastructure_dbus",
-            "presentation",
             "startup_layer",
             "keyboard_capture",
             "latency_benchmark",
@@ -269,12 +268,12 @@ mod test_suite {
         assert_eq!(
             messages(
                 "ffi_linux",
-                &[root(&format!("{CON_UNSAFE}// SAFETY: x\nunsafe {{}}\n"))]
+                &[root(&format!("{WITH_UNSAFE}// SAFETY: x\nunsafe {{}}\n"))]
             ),
             Vec::<String>::new()
         );
         assert_eq!(
-            messages("concurrency", &[root(CON_UNSAFE)]),
+            messages("concurrency", &[root(WITH_UNSAFE)]),
             Vec::<String>::new()
         );
     }

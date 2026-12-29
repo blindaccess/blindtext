@@ -7,7 +7,7 @@ use crate::batch::{Query, reference};
 use crate::input_event::ReferenceObject;
 use crate::service::{ErrorService, ServiceMirror};
 
-use super::individual_query::{EndIndividual, RequestIndividual};
+use super::individual_query::{EndIndividual, RequestIndividual, only_value};
 use super::logical_parent::group_relation;
 
 /// State of a flow link query.
@@ -25,12 +25,18 @@ pub struct RequestStream {
     bearing: DirectionStream,
 }
 
+impl Default for RequestStream {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestStream {
     /// Creates an empty request.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            individual: RequestIndividual::new_item(),
+            individual: RequestIndividual::new(),
             bearing: DirectionStream::Forward,
         }
     }
@@ -73,7 +79,7 @@ impl ServiceMirror {
         })
     }
 
-    /// Confirms that the queried object declares the origin among its `FlujoDesde` references.
+    /// Confirms that the queried object declares the origin among its `StreamFrom` references.
     ///
     /// # Errors
     /// The connection loop was closed.
@@ -93,7 +99,7 @@ impl ServiceMirror {
         })
     }
 
-    /// Confirms that the queried object declares `EtiquetaDe` toward the target.
+    /// Confirms that the queried object declares `LabelOf` toward the target.
     ///
     /// # Errors
     /// The connection loop was closed.
@@ -194,7 +200,7 @@ fn read_relation_with<'a>(
     {
         return None;
     }
-    let Amount::List(relations) = correspondence.input_values().next()?.ok()? else {
+    let Amount::List(relations) = only_value(correspondence)? else {
         return None;
     };
     for relation in relations {
@@ -305,8 +311,8 @@ mod test_suite {
     fn does_not_truncate_or_modify_output_when_too_small() {
         let bytes = response_relations(&[(10, &[(":1.123", "/a")])]);
         let correspondence = MessageText::decode_message(&bytes).unwrap();
-        let mut bus = TextFixed::<3>::new_item();
-        let mut file_path = TextFixed::<64>::new_item();
+        let mut bus = TextFixed::<3>::new();
+        let mut file_path = TextFixed::<64>::new();
         assert_eq!(
             copy_stream(
                 &correspondence,

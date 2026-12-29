@@ -10,7 +10,7 @@ use crate::espeak::{MessageText, SIZE_BLOCK};
 
 fn scenario(spoken_text: &str, operation_mode: SpellingMode) -> (OrderText, Shared) {
     let shared_value = Shared::capacity_limited(32).unwrap();
-    let order = OrderText::new_instance(
+    let order = OrderText::new(
         17,
         spoken_text,
         shared_value.epoch.current_item(),
@@ -37,7 +37,7 @@ fn check_end(pcm: &mut Consumer<MessageText>, order: &OrderText) {
 fn preserves_scalars_and_partials_between_chars_with_single_end() {
     let (order, shared_value) = scenario("aÑ\u{301}", SpellingMode::Ordinary);
     let (mut transmit_message, mut receive) = channels();
-    let output_result = OutputSynthesis::new_instance(
+    let output_result = OutputSynthesis::new(
         &order,
         &mut transmit_message,
         &shared_value,
@@ -83,10 +83,10 @@ fn phonetic_mode_emits_words_and_original_fallback_unchanged() {
         letter: 'a',
         object_name: "alfa",
     }];
-    let operation_mode = SpellingMode::Phonetic(AlphabetPhonetic::new_item(&NAMES).unwrap());
+    let operation_mode = SpellingMode::Phonetic(AlphabetPhonetic::new(&NAMES).unwrap());
     let (order, shared_value) = scenario("AaÁ!", operation_mode);
     let (mut transmit_message, mut receive) = channels();
-    let output_result = OutputSynthesis::new_instance(
+    let output_result = OutputSynthesis::new(
         &order,
         &mut transmit_message,
         &shared_value,
@@ -120,7 +120,7 @@ fn phonetic_mode_emits_words_and_original_fallback_unchanged() {
 fn cutoff_between_characters_emits_no_suffix_or_end() {
     let (order, shared_value) = scenario("abc", SpellingMode::Ordinary);
     let (mut transmit_message, mut receive) = channels();
-    let output_result = OutputSynthesis::new_instance(
+    let output_result = OutputSynthesis::new(
         &order,
         &mut transmit_message,
         &shared_value,
@@ -149,7 +149,7 @@ fn cutoff_between_characters_emits_no_suffix_or_end() {
 fn intermediate_failure_preserves_error_and_does_not_publish_end() {
     let (order, shared_value) = scenario("abc", SpellingMode::Ordinary);
     let (mut transmit_message, mut receive) = channels();
-    let output_result = OutputSynthesis::new_instance(
+    let output_result = OutputSynthesis::new(
         &order,
         &mut transmit_message,
         &shared_value,
@@ -183,7 +183,7 @@ fn intermediate_failure_preserves_error_and_does_not_publish_end() {
 fn stopped_receiver_does_not_process_more_characters() {
     let (order, shared_value) = scenario("abc", SpellingMode::Ordinary);
     let (mut transmit_message, mut receive) = channels();
-    let output_result = OutputSynthesis::new_instance(
+    let output_result = OutputSynthesis::new(
         &order,
         &mut transmit_message,
         &shared_value,
@@ -210,7 +210,7 @@ fn stopped_receiver_does_not_process_more_characters() {
 fn empty_input_publishes_only_end_and_final_cutoff_suppresses_it() {
     let (order, shared_value) = scenario("", SpellingMode::Ordinary);
     let (mut transmit_message, mut receive) = channels();
-    let output_result = OutputSynthesis::new_instance(
+    let output_result = OutputSynthesis::new(
         &order,
         &mut transmit_message,
         &shared_value,
@@ -226,7 +226,7 @@ fn empty_input_publishes_only_end_and_final_cutoff_suppresses_it() {
     .unwrap();
     check_end(&mut receive, &order);
     let (order, shared_value) = scenario("a", SpellingMode::Ordinary);
-    let output_result = OutputSynthesis::new_instance(
+    let output_result = OutputSynthesis::new(
         &order,
         &mut transmit_message,
         &shared_value,

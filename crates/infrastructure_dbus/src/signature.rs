@@ -26,7 +26,7 @@ impl<'a> MethodSignature<'a> {
     ///
     /// # Errors
     /// The [`ErrorCable`] variant that describes the first rule violated.
-    pub fn new_instance(bytes: &'a [u8]) -> Result<Self, ErrorCable> {
+    pub fn new(bytes: &'a [u8]) -> Result<Self, ErrorCable> {
         count_types(bytes)?;
         Ok(Self { bytes })
     }
@@ -71,9 +71,9 @@ impl<'a> TypeUnique<'a> {
     /// Validates `bytes` as exactly one complete type, as a variant requires.
     ///
     /// # Errors
-    /// The signature rule violated, or [`ErrorCable::FirmaNoUnitaria`] if there is not a single
+    /// The signature rule violated, or [`ErrorCable::SignatureNoUnitary`] if there is not a single
     /// type.
-    pub fn new_item(bytes: &'a [u8]) -> Result<Self, ErrorCable> {
+    pub fn new(bytes: &'a [u8]) -> Result<Self, ErrorCable> {
         match count_types(bytes)? {
             1 => Ok(Self { bytes }),
             quantity => Err(ErrorCable::SignatureNoUnitary { quantity }),
@@ -163,7 +163,7 @@ fn long_first_type(signature: &[u8]) -> usize {
     signature.len()
 }
 
-/// `true` if `codigo` is a basic type, the only kind that can be a dictionary key.
+/// `true` if `source_code` is a basic type, the only kind that can be a dictionary key.
 const fn is_basic(source_code: u8) -> bool {
     matches!(
         source_code,
@@ -188,7 +188,7 @@ struct Stack {
 }
 
 impl Stack {
-    fn new_instance() -> Self {
+    fn new() -> Self {
         Self {
             frames: [Border::List; DEPTH_MAXIMUM_TOTAL as usize],
             limit: 0,
@@ -285,7 +285,7 @@ fn count_types(bytes: &[u8]) -> Result<usize, ErrorCable> {
             length: bytes.len(),
         });
     }
-    let mut stack_frame = Stack::new_instance();
+    let mut stack_frame = Stack::new();
     let mut quantity = 0_usize;
     for &source_code in bytes {
         let first_level = match source_code {
@@ -330,11 +330,11 @@ mod test_suite {
     use proptest::prelude::*;
 
     fn validates(signature: &str) -> bool {
-        MethodSignature::new_instance(signature.as_bytes()).is_ok()
+        MethodSignature::new(signature.as_bytes()).is_ok()
     }
 
     fn error(signature: &str) -> ErrorCable {
-        MethodSignature::new_instance(signature.as_bytes()).unwrap_err()
+        MethodSignature::new(signature.as_bytes()).unwrap_err()
     }
 
     fn reiterate(spoken_text: &str, times: usize) -> String {
@@ -377,7 +377,7 @@ mod test_suite {
     fn rejects_reserved_codes_and_nul() {
         for source_code in *b"rem*?@&^\0 " {
             assert_eq!(
-                MethodSignature::new_instance(&[source_code]).unwrap_err(),
+                MethodSignature::new(&[source_code]).unwrap_err(),
                 ErrorCable::CodeTypeInvalid { source_code }
             );
         }
@@ -481,20 +481,20 @@ mod test_suite {
 
     #[test]
     fn single_type_requires_exactly_one() {
-        assert!(TypeUnique::new_item(b"a{sv}").is_ok());
+        assert!(TypeUnique::new(b"a{sv}").is_ok());
         assert_eq!(
-            TypeUnique::new_item(b"ii"),
+            TypeUnique::new(b"ii"),
             Err(ErrorCable::SignatureNoUnitary { quantity: 2 })
         );
         assert_eq!(
-            TypeUnique::new_item(b""),
+            TypeUnique::new(b""),
             Err(ErrorCable::SignatureNoUnitary { quantity: 0 })
         );
     }
 
     #[test]
     fn traverses_complete_types() {
-        let signature = MethodSignature::new_instance(b"siiva{sv}(i(ii))aai").unwrap();
+        let signature = MethodSignature::new(b"siiva{sv}(i(ii))aai").unwrap();
         let types: Vec<&[u8]> = signature.types().map(TypeUnique::bytes).collect();
         let expected_values: [&[u8]; 7] = [b"s", b"i", b"i", b"v", b"a{sv}", b"(i(ii))", b"aai"];
         assert_eq!(types, expected_values);
@@ -503,11 +503,8 @@ mod test_suite {
 
     #[test]
     fn type_alignment_comes_from_first_code() {
-        let alignment = |value_type: &str| {
-            TypeUnique::new_item(value_type.as_bytes())
-                .unwrap()
-                .alignment()
-        };
+        let alignment =
+            |value_type: &str| TypeUnique::new(value_type.as_bytes()).unwrap().alignment();
         assert_eq!(alignment("a(tt)"), Alignment::Four);
         assert_eq!(alignment("(yy)"), Alignment::Eight);
         assert_eq!(alignment("v"), Alignment::One);
@@ -515,7 +512,7 @@ mod test_suite {
 
     #[test]
     fn decomposes_lists_structures_and_entries() {
-        let listing = TypeUnique::new_item(b"a(si)").unwrap();
+        let listing = TypeUnique::new(b"a(si)").unwrap();
         let structure = listing.element().unwrap();
         assert_eq!(structure.bytes(), b"(si)");
         let data_fields: Vec<u8> = structure
@@ -526,7 +523,7 @@ mod test_suite {
         assert_eq!(data_fields, *b"si");
         assert_eq!(structure.element(), None);
 
-        let dictionary = TypeUnique::new_item(b"a{sv}").unwrap();
+        let dictionary = TypeUnique::new(b"a{sv}").unwrap();
         assert!(dictionary.is_dictionary());
         assert!(!listing.is_dictionary());
         let input_entry = dictionary.element().unwrap();
@@ -536,7 +533,7 @@ mod test_suite {
             .map(TypeUnique::source_code)
             .collect();
         assert_eq!(data_fields, *b"sv");
-        assert!(TypeUnique::new_item(b"i").unwrap().data_fields().is_none());
+        assert!(TypeUnique::new(b"i").unwrap().data_fields().is_none());
     }
 
     /// Simple recursive oracle: returns what remains after a complete type.
@@ -601,21 +598,21 @@ mod test_suite {
     proptest! {
         #[test]
         fn matches_with_the_oracle_recursive(signature in any_signature()) {
-            prop_assert_eq!(MethodSignature::new_instance(&signature).is_ok(), oracle(&signature));
+            prop_assert_eq!(MethodSignature::new(&signature).is_ok(), oracle(&signature));
         }
 
         #[test]
         fn bytes_to_the_random_never_break_the_validator(signature in prop::collection::vec(any::<u8>(), 0..300)) {
-            let _ = MethodSignature::new_instance(&signature);
-            let _ = TypeUnique::new_item(&signature);
+            let _ = MethodSignature::new(&signature);
+            let _ = TypeUnique::new(&signature);
         }
 
         #[test]
         fn the_types_of_a_signature_validates_the_reconstruct(signature in any_signature()) {
-            if let Ok(validates) = MethodSignature::new_instance(&signature) {
+            if let Ok(validates) = MethodSignature::new(&signature) {
                 let mut combined = Vec::new();
                 for value_type in validates.types() {
-                    prop_assert!(TypeUnique::new_item(value_type.bytes()).is_ok());
+                    prop_assert!(TypeUnique::new(value_type.bytes()).is_ok());
                     combined.extend_from_slice(value_type.bytes());
                 }
                 prop_assert_eq!(combined, signature);

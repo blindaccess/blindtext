@@ -49,7 +49,7 @@ pub struct FormatAudio {
 impl FormatAudio {
     /// Builds `SPA_PARAM_EnumFormat` for the given frequency.
     #[must_use]
-    pub fn new_item(frequency: u32) -> Self {
+    pub fn new(frequency: u32) -> Self {
         Self::with_channels(frequency, 1)
     }
 
@@ -436,7 +436,7 @@ mod test_suite {
     #[test]
     fn distinguishes_valid_format_from_malformed_pod() {
         use super::{ResultFormat, analyze_format};
-        let bytes = bytes_pod(&FormatAudio::new_item(48_000));
+        let bytes = bytes_pod(&FormatAudio::new(48_000));
         assert_eq!(analyze_format(&bytes, 48_000, 1), ResultFormat::Matches);
         assert_eq!(analyze_format(&bytes, 44_100, 1), ResultFormat::Unlike);
         assert_eq!(
@@ -550,7 +550,7 @@ mod test_suite {
     }
 
     fn format_with_positions(positions: &[u32], choice: bool) -> Vec<u8> {
-        let mut bytes = bytes_pod(&FormatAudio::new_item(48_000));
+        let mut bytes = bytes_pod(&FormatAudio::new(48_000));
         write_u32(&mut bytes, 128, u32::try_from(positions.len()).unwrap());
         let mut message_body = vec![4_u32, SPA_TYPE_ID];
         message_body.extend_from_slice(positions);
@@ -647,7 +647,7 @@ mod test_suite {
 
     #[test]
     fn builds_aligned_pod_enum_format_and_recognizes_configured_format() {
-        let value_format = FormatAudio::new_item(48_000);
+        let value_format = FormatAudio::new(48_000);
         assert_eq!((value_format.words().as_ptr() as usize) % 8, 0);
         assert_eq!(value_format.words().len(), 34);
         let enum_format = bytes_pod(&value_format);
@@ -661,7 +661,7 @@ mod test_suite {
 
     #[test]
     fn rejects_every_truncation_and_trailing_bytes() {
-        let bytes = as_param_format(bytes_pod(&FormatAudio::new_item(44_100)));
+        let bytes = as_param_format(bytes_pod(&FormatAudio::new(44_100)));
         for sequence_length in 0..bytes.len() {
             assert!(!matches_format(&bytes[..sequence_length], 44_100));
         }
@@ -672,14 +672,14 @@ mod test_suite {
 
     #[test]
     fn rejects_invalid_headers_types_values_and_sizes() {
-        let original = as_param_format(bytes_pod(&FormatAudio::new_item(48_000)));
+        let original = as_param_format(bytes_pod(&FormatAudio::new(48_000)));
         for (offset, input_value) in [(4, 4), (8, 0), (12, 99), (24, 3), (28, 4), (32, 4)] {
             let mut bytes = original.clone();
             write_u32(&mut bytes, offset, input_value);
             assert!(!matches_format(&bytes, 48_000));
         }
         assert!(matches_format(
-            &bytes_pod(&FormatAudio::new_item(48_000)),
+            &bytes_pod(&FormatAudio::new(48_000)),
             48_000
         ));
         let mut padding_no_zero = original;
@@ -689,7 +689,7 @@ mod test_suite {
 
     #[test]
     fn rejects_duplicate_required_fields_and_accepts_valid_unknown_property() {
-        let original = as_param_format(bytes_pod(&FormatAudio::new_item(48_000)));
+        let original = as_param_format(bytes_pod(&FormatAudio::new(48_000)));
         let mut duplicate_record = original.clone();
         let first_property = original[16..40].to_vec();
         duplicate_record.extend_from_slice(&first_property);
@@ -713,7 +713,7 @@ mod test_suite {
 
     #[test]
     fn frequency_must_be_representable_and_match() {
-        let bytes = bytes_pod(&FormatAudio::new_item(48_000));
+        let bytes = bytes_pod(&FormatAudio::new(48_000));
         let bytes = as_param_format(bytes);
         assert!(matches_format(&bytes, 48_000));
         assert!(!matches_format(&bytes, 44_100));
@@ -722,7 +722,7 @@ mod test_suite {
     }
     #[test]
     fn accepts_real_choice_none_and_rejects_unset_choice() {
-        let base = FormatAudio::new_item(48_000);
+        let base = FormatAudio::new(48_000);
         let mut words = vec![208_u32, 15, 0x40003, 3];
         for property in base.words()[4..].as_chunks::<6>().0 {
             words.extend_from_slice(&[
@@ -755,7 +755,7 @@ mod test_suite {
         assert!(matches_channels(&original, 48_000, 2));
         assert!(!matches_channels(&original, 48_000, 1));
         assert!(!matches_channels(
-            &bytes_pod(&FormatAudio::new_item(48_000)),
+            &bytes_pod(&FormatAudio::new(48_000)),
             48_000,
             2
         ));

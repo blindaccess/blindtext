@@ -328,10 +328,10 @@ fn carries_descriptor(decoded: &str) -> bool {
 // Builds a signal whose body holds random values of random types, written by this crate.
 fn random_signal(order: OrderBytes, signature: &str, values: &[Data]) -> Vec<u8> {
     let fields = DataFields::event_signal(
-        DirectoryPath::new_instance(b"/org/blindtext/random").unwrap(),
+        DirectoryPath::new(b"/org/blindtext/random").unwrap(),
         "org.blindtext.Random",
         "Values",
-        MethodSignature::new_instance(signature.as_bytes()).unwrap(),
+        MethodSignature::new(signature.as_bytes()).unwrap(),
     );
     let mut buffer = vec![0_u8; 1 << 20];
     let mut writer = WriterMessage::event_signal(&mut buffer, order, 9, &fields).unwrap();

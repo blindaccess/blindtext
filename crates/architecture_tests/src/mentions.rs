@@ -41,7 +41,7 @@ fn starts_name_in_use(tokens: &[Token], i: usize, groups: &[bool]) -> bool {
     }
 }
 
-/// `true` if `tokens[i]` is an intermediate segment of a path (`a::NOMBRE::b`), not its start.
+/// `true` if `tokens[i]` is an intermediate segment of a path (`a::NAME::b`), not its start.
 fn is_segment_intermediate(tokens: &[Token], i: usize) -> bool {
     if !token(tokens, i.checked_sub(1)).is_some_and(Token::is_two_points) {
         return false;
@@ -55,17 +55,17 @@ fn is_segment_intermediate(tokens: &[Token], i: usize) -> bool {
     }
 }
 
-/// searches for the crate names that `es_candidato` accepts, in the forms `use x`, `use x::...`,
+/// searches for the crate names that `is_candidate` accepts, in the forms `use x`, `use x::...`,
 /// `use { x, ... }`, `extern crate x` and the path `x::...`. It receives tokens of already clean
 /// code.
 pub fn mentions_of_crates(tokens: &[Token], is_candidate: impl Fn(&str) -> bool) -> Vec<Mention> {
     let mut mentions = Vec::new();
-    let mut en_use = false;
+    let mut in_use = false;
     let mut groups: Vec<bool> = Vec::new();
     for (i, current_item) in tokens.iter().enumerate() {
-        if en_use {
+        if in_use {
             match &current_item.element {
-                Element::Symbol(';') => en_use = false,
+                Element::Symbol(';') => in_use = false,
                 Element::Symbol('{') => {
                     let root = starts_name_in_use(tokens, i, &groups);
                     groups.push(root);
@@ -89,7 +89,7 @@ pub fn mentions_of_crates(tokens: &[Token], is_candidate: impl Fn(&str) -> bool)
             continue;
         };
         if current_item.is_keyword("use") {
-            en_use = true;
+            in_use = true;
             groups.clear();
             continue;
         }
@@ -114,7 +114,7 @@ pub fn mentions_of_crates(tokens: &[Token], is_candidate: impl Fn(&str) -> bool)
     mentions
 }
 
-/// checks the files of `origen`: each other own crate it names must be allowed. Test crates may
+/// checks the files of `origin_state`: each other own crate it names must be allowed. Test crates may
 /// name any crate, because in development they have no limit.
 #[must_use]
 pub fn check_mentions(
@@ -154,7 +154,7 @@ mod test_suite {
         "domain",
         "application_layer",
         "infrastructure_speech",
-        "presentation",
+        "startup_layer",
         "architecture_tests",
     ];
 
@@ -166,24 +166,24 @@ mod test_suite {
             .collect()
     }
 
-    fn una(text_line: usize, object_name: &str) -> Vec<(usize, String)> {
+    fn one(text_line: usize, object_name: &str) -> Vec<(usize, String)> {
         vec![(text_line, object_name.to_owned())]
     }
 
     #[test]
     fn detects_use_with_and_without_path() {
-        assert_eq!(names("use domain;"), una(1, "domain"));
-        assert_eq!(names("use domain::Rol;"), una(1, "domain"));
-        assert_eq!(names("use domain as d;"), una(1, "domain"));
-        assert_eq!(names("pub use domain::Rol;"), una(1, "domain"));
-        assert_eq!(names("pub(crate) use domain::Rol;"), una(1, "domain"));
-        assert_eq!(names("use ::domain::Rol;"), una(1, "domain"));
-        assert_eq!(names("use ::domain;"), una(1, "domain"));
+        assert_eq!(names("use domain;"), one(1, "domain"));
+        assert_eq!(names("use domain::Rol;"), one(1, "domain"));
+        assert_eq!(names("use domain as d;"), one(1, "domain"));
+        assert_eq!(names("pub use domain::Rol;"), one(1, "domain"));
+        assert_eq!(names("pub(crate) use domain::Rol;"), one(1, "domain"));
+        assert_eq!(names("use ::domain::Rol;"), one(1, "domain"));
+        assert_eq!(names("use ::domain;"), one(1, "domain"));
     }
 
     #[test]
     fn detects_use_statement_split_across_lines() {
-        assert_eq!(names("use\n    domain::Rol;"), una(2, "domain"));
+        assert_eq!(names("use\n    domain::Rol;"), one(2, "domain"));
     }
 
     #[test]
@@ -200,24 +200,24 @@ mod test_suite {
 
     #[test]
     fn detects_paths_in_message_body() {
-        assert_eq!(names("fn f() { domain::g(); }"), una(1, "domain"));
-        assert_eq!(names("let x: domain::Rol = y;"), una(1, "domain"));
-        assert_eq!(names("let x = ::domain::g();"), una(1, "domain"));
-        assert_eq!(names("let x = <domain::T as Otro>::f();"), una(1, "domain"));
+        assert_eq!(names("fn f() { domain::g(); }"), one(1, "domain"));
+        assert_eq!(names("let x: domain::Rol = y;"), one(1, "domain"));
+        assert_eq!(names("let x = ::domain::g();"), one(1, "domain"));
+        assert_eq!(names("let x = <domain::T as Otro>::f();"), one(1, "domain"));
     }
 
     #[test]
     fn detects_extern_crate() {
-        assert_eq!(names("extern crate domain;"), una(1, "domain"));
+        assert_eq!(names("extern crate domain;"), one(1, "domain"));
     }
 
     #[test]
     fn a_raw_identifier_is_not_the_keyword_it_spells() {
         let source = "let r#use = infrastructure_speech::f();";
-        assert_eq!(names(source), una(1, "infrastructure_speech"));
+        assert_eq!(names(source), one(1, "infrastructure_speech"));
         assert_eq!(
             names("use r#infrastructure_speech;"),
-            una(1, "infrastructure_speech")
+            one(1, "infrastructure_speech")
         );
     }
 
@@ -260,7 +260,7 @@ mod test_suite {
 
     #[test]
     fn ignores_same_named_internal_module_inside_use_tree() {
-        // `dominio` here is a submodule of `otra`, not the crate
+        // `domain` here is a submodule of `another_item`, not the crate
         assert_eq!(names("use otra::{self, domain::Rol};"), []);
         assert_eq!(names("use otra::domain;"), []);
         assert_eq!(names("use otra::{domain, application_layer};"), []);
@@ -270,7 +270,7 @@ mod test_suite {
     fn continues_path_search_after_use_statement() {
         assert_eq!(
             names("use otra::{self, domain::Rol};\nlet x = application_layer::f();"),
-            una(2, "application_layer")
+            one(2, "application_layer")
         );
     }
 
@@ -284,7 +284,7 @@ mod test_suite {
 
     fn file_item(contents_value: &str) -> FileSource {
         FileSource {
-            file_path: "crates/presentation/src/lib.rs".to_owned(),
+            file_path: "crates/application_layer/src/lib.rs".to_owned(),
             contents_value: contents_value.to_owned(),
             is_root: true,
         }
@@ -301,7 +301,7 @@ mod test_suite {
     fn naming_allowed_crate_is_valid() {
         assert_eq!(
             messages(
-                "presentation",
+                "startup_layer",
                 "use domain::Rol;\nuse application_layer::Caso;"
             ),
             Vec::<String>::new()
@@ -311,10 +311,10 @@ mod test_suite {
     #[test]
     fn forbidden_crate_reports_where_and_why() {
         assert_eq!(
-            messages("presentation", "// nada\nuse infrastructure_speech;"),
+            messages("application_layer", "// nada\nuse infrastructure_speech;"),
             [
-                "sobra la dependencia infrastructure_speech en presentation: la capa presentacion no \
-              puede depender de la capa infraestructura (nombrado en crates/presentation/src/lib.rs:2)"
+                "sobra la dependencia infrastructure_speech en application_layer: la capa aplicacion no \
+              puede depender de la capa infraestructura (nombrado en crates/application_layer/src/lib.rs:2)"
             ]
         );
     }

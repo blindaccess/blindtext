@@ -15,7 +15,7 @@ use proptest::prelude::*;
 
 const COMMANDS: [OrderBytes; 2] = [OrderBytes::Small, OrderBytes::Large];
 
-/// Writes `datos` as the body of a signal.
+/// Writes `project_data` as the body of a signal.
 fn assemble_message<'a>(
     buffer_data: &'a mut [u8],
     order: OrderBytes,
@@ -23,10 +23,10 @@ fn assemble_message<'a>(
     project_data: &[Data],
 ) -> Result<&'a [u8], ErrorCable> {
     let data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(b"/org/a11y/atspi/accessible/2")?,
+        DirectoryPath::new(b"/org/a11y/atspi/accessible/2")?,
         "org.a11y.atspi.Event.Object",
         "StateChanged",
-        MethodSignature::new_instance(signature.as_bytes())?,
+        MethodSignature::new(signature.as_bytes())?,
     );
     let mut correspondence = WriterMessage::event_signal(buffer_data, order, 1, &data_fields)?;
     for data_record in project_data {
@@ -130,7 +130,7 @@ proptest! {
     }
 
     #[test]
-    fn a_message_generated_and_corrompido_never_breaks(
+    fn a_generated_message_that_is_corrupt_never_breaks(
         (signature, project_data) in body_to_the_random(),
         item_position in any::<prop::sample::Index>(),
         input_value in any::<u8>(),
@@ -138,9 +138,9 @@ proptest! {
         let mut buffer_data = vec![0_u8; 1 << 20];
         for order in COMMANDS {
             let length = assemble_message(&mut buffer_data, order, &signature, &project_data).map_err(failure)?.len();
-            let mut corrompido = buffer_data[..length].to_vec();
-            corrompido[item_position.index(length)] = input_value;
-            if let Ok(correspondence) = MessageText::decode_message(&corrompido) {
+            let mut corrupt = buffer_data[..length].to_vec();
+            corrupt[item_position.index(length)] = input_value;
+            if let Ok(correspondence) = MessageText::decode_message(&corrupt) {
                 for fetched_value in correspondence.input_values() {
                     if let Ok(fetched_value) = fetched_value {
                         let _ = common::traversal::traverse(fetched_value);
@@ -178,17 +178,16 @@ fn written_state_changed_matches_manually_built_message() {
         let data_fields = DataFields {
             sender: Some(infrastructure_dbus::StringValue::of_text(":1.42")),
             ..DataFields::event_signal(
-                DirectoryPath::new_instance(common::PATH_OBJECT.as_bytes()).unwrap(),
+                DirectoryPath::new(common::PATH_OBJECT.as_bytes()).unwrap(),
                 "org.a11y.atspi.Event.Object",
                 "StateChanged",
-                MethodSignature::new_instance(common::SIGNATURE_EVENT).unwrap(),
+                MethodSignature::new(common::SIGNATURE_EVENT).unwrap(),
             )
         };
-        let mut correspondence = WriterMessage::new_item(
+        let mut correspondence = WriterMessage::new(
             &mut buffer_data,
             order,
-            TypeMessage::Signal,
-            Flags::WITHOUT_RESPONSE,
+            (TypeMessage::Signal, Flags::WITHOUT_RESPONSE),
             77,
             &data_fields,
         )
@@ -198,18 +197,18 @@ fn written_state_changed_matches_manually_built_message() {
         message_body.write_i32(1).unwrap();
         message_body.write_i32(0).unwrap();
         message_body
-            .open_variant(TypeUnique::new_item(b"i").unwrap())
+            .open_variant(TypeUnique::new(b"i").unwrap())
             .unwrap();
         message_body.write_i32(0).unwrap();
         message_body.close_variant();
-        let dictionary = TypeUnique::new_item(b"a{sv}").unwrap();
+        let dictionary = TypeUnique::new(b"a{sv}").unwrap();
         let listing = message_body
             .open_list(dictionary.element().unwrap())
             .unwrap();
         message_body.open_structure().unwrap();
         message_body.write_string("accessible-name").unwrap();
         message_body
-            .open_variant(TypeUnique::new_item(b"s").unwrap())
+            .open_variant(TypeUnique::new(b"s").unwrap())
             .unwrap();
         message_body.write_string("Aceptar").unwrap();
         message_body.close_variant();
@@ -217,7 +216,7 @@ fn written_state_changed_matches_manually_built_message() {
         message_body.open_structure().unwrap();
         message_body.write_string("accessible-role").unwrap();
         message_body
-            .open_variant(TypeUnique::new_item(b"u").unwrap())
+            .open_variant(TypeUnique::new(b"u").unwrap())
             .unwrap();
         message_body.write_u32(43).unwrap();
         message_body.close_variant();
@@ -238,7 +237,7 @@ fn reference(
 ) -> Result<(), ErrorCable> {
     message_body.open_structure()?;
     message_body.write_string(object_name)?;
-    message_body.write_path(DirectoryPath::new_instance(file_path.as_bytes())?)?;
+    message_body.write_path(DirectoryPath::new(file_path.as_bytes())?)?;
     message_body.close_structure();
     Ok(())
 }
@@ -258,7 +257,7 @@ fn node(
     }
     message_body.write_i32(numbers[0])?;
     message_body.write_i32(numbers[1])?;
-    let listing = message_body.open_list(TypeUnique::new_item(b"s")?)?;
+    let listing = message_body.open_list(TypeUnique::new(b"s")?)?;
     for interface in interfaces {
         message_body.write_string(interface)?;
     }
@@ -266,7 +265,7 @@ fn node(
     message_body.write_string(texts.0)?;
     message_body.write_u32(texts.1)?;
     message_body.write_string(texts.2)?;
-    let listing = message_body.open_list(TypeUnique::new_item(b"u")?)?;
+    let listing = message_body.open_list(TypeUnique::new(b"u")?)?;
     for current_status in states {
         message_body.write_u32(*current_status)?;
     }
@@ -284,20 +283,19 @@ fn written_get_items_matches_hand_built_message() {
             serial_response: Some(7),
             destination: Some(StringValue::of_text(":1.7")),
             sender: Some(StringValue::of_text(common::SENDER)),
-            signature: Some(MethodSignature::new_instance(common::SIGNATURE_GET_ITEMS).unwrap()),
+            signature: Some(MethodSignature::new(common::SIGNATURE_GET_ITEMS).unwrap()),
             ..DataFields::default()
         };
-        let mut correspondence = WriterMessage::new_item(
+        let mut correspondence = WriterMessage::new(
             &mut buffer_data,
             order,
-            TypeMessage::ReturnMethod,
-            Flags::WITHOUT_RESPONSE,
+            (TypeMessage::ReturnMethod, Flags::WITHOUT_RESPONSE),
             78,
             &data_fields,
         )
         .unwrap();
         let message_body = correspondence.message_body();
-        let element = MethodSignature::new_instance(common::SIGNATURE_GET_ITEMS)
+        let element = MethodSignature::new(common::SIGNATURE_GET_ITEMS)
             .unwrap()
             .types()
             .next()

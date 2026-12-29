@@ -23,13 +23,13 @@ pub(super) struct ConfigurationJson {
     #[serde(rename = "phoneme_type", default = "type_default")]
     type_phoneme: String,
     #[serde(rename = "num_speakers")]
-    pub(super) amount_hablantes: u32,
+    pub(super) amount_speakers: u32,
     #[serde(rename = "num_symbols")]
     pub(super) amount_symbols: i64,
     #[serde(rename = "phoneme_map", default)]
     conversion_phonemes: BTreeMap<String, serde_json::Value>,
     #[serde(rename = "speaker_id_map", default)]
-    pub(super) hablantes: BTreeMap<String, i64>,
+    pub(super) speakers: BTreeMap<String, i64>,
     #[serde(rename = "default_speaker_id", default)]
     speaker_default: u32,
     #[serde(rename = "vowel_clusters")]
@@ -41,10 +41,10 @@ pub(super) struct ConfigurationJson {
 impl ConfigurationJson {
     pub(super) fn validate_schema(&self) -> Result<(), ErrorConfigurationPiper> {
         if !ESPEAK_PHONEME_TYPES.contains(&self.type_phoneme.as_str())
-            || self.speaker_default >= self.amount_hablantes
+            || self.speaker_default >= self.amount_speakers
             || !self.conversion_phonemes.is_empty()
         {
-            return Err(ErrorConfigurationPiper::SchemaNoSoportado);
+            return Err(ErrorConfigurationPiper::UnsupportedSchema);
         }
         Ok(())
     }
@@ -170,7 +170,7 @@ mod test_suite {
     #[test]
     fn accepts_both_names_of_the_espeak_phonemes() {
         for phoneme_type in ["espeak", "PhonemeType.ESPEAK"] {
-            ConfigurationPiper::desde_json(voice_with(phoneme_type).as_bytes()).unwrap();
+            ConfigurationPiper::from_json(voice_with(phoneme_type).as_bytes()).unwrap();
         }
     }
 
@@ -178,8 +178,8 @@ mod test_suite {
     fn rejects_other_phoneme_types() {
         for phoneme_type in ["text", "PhonemeType.TEXT", "PhonemeType.PINYIN", ""] {
             assert!(matches!(
-                ConfigurationPiper::desde_json(voice_with(phoneme_type).as_bytes()),
-                Err(ErrorConfigurationPiper::SchemaNoSoportado)
+                ConfigurationPiper::from_json(voice_with(phoneme_type).as_bytes()),
+                Err(ErrorConfigurationPiper::UnsupportedSchema)
             ));
         }
     }

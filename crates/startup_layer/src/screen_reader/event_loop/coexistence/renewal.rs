@@ -10,8 +10,8 @@ use std::time::Instant;
 use infrastructure_wayland::coexistence::{ReaderOwnershipError, Watcher};
 
 use super::ReaderLoop;
-use super::retry::KeyboardRetry;
 use crate::screen_reader::reader_start::{SessionLink, connect};
+use application_layer::keyboard_retry::KeyboardRetry;
 
 /// How an attempt ended.
 enum Attempt {

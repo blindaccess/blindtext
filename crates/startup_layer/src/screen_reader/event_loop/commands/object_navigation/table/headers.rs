@@ -3,13 +3,13 @@
 use std::error::Error;
 use std::fmt::Write as _;
 
-use domain::TablePosition;
+use domain::{ObjectAddress, TablePosition};
 use infrastructure_atspi::service::{HeaderSources, RequestTableHeaders};
 use messages::screen_reader::{
     DynamicHeadersNotice, text_cut, write_dynamic_headers, write_table_headers,
 };
 
-use super::{Destination, ReaderLoop};
+use super::ReaderLoop;
 
 #[derive(Clone, Copy)]
 pub(super) enum FixedKind {
@@ -18,13 +18,13 @@ pub(super) enum FixedKind {
 }
 
 pub(super) struct FixedHeaders {
-    table: Destination,
+    table: ObjectAddress,
     sources: HeaderSources,
 }
 
 pub(super) struct HeaderVisit {
     request: RequestTableHeaders,
-    table: Destination,
+    table: ObjectAddress,
     cause: u32,
 }
 
@@ -32,15 +32,18 @@ impl ReaderLoop {
     // Starts the search for the two headers of the current position.
     pub(super) fn start_header_visit(
         &mut self,
-        table: &Destination,
+        table: &ObjectAddress,
         position: TablePosition,
         cause: u32,
     ) {
-        let mut request = RequestTableHeaders::new_item();
+        let mut request = RequestTableHeaders::new();
         let sources = self.fixed_headers(table);
-        self.live
-            .service()
-            .start_table_headers(&mut request, table.reference(), position, sources);
+        self.live.service().start_table_headers(
+            &mut request,
+            table.as_reference(),
+            position,
+            sources,
+        );
         self.commands.navigation.table.headers = Some(Box::new(HeaderVisit {
             request,
             table: *table,
@@ -56,7 +59,7 @@ impl ReaderLoop {
         if !self
             .live
             .service()
-            .advance_table_headers(&mut visit.request, visit.table.reference())
+            .advance_table_headers(&mut visit.request, visit.table.as_reference())
         {
             self.commands.navigation.table.headers = Some(visit);
             return Ok(());
@@ -75,7 +78,7 @@ impl ReaderLoop {
     }
 
     // Returns the headers pinned only for the same table.
-    fn fixed_headers(&self, table: &Destination) -> HeaderSources {
+    fn fixed_headers(&self, table: &ObjectAddress) -> HeaderSources {
         self.commands
             .navigation
             .table
@@ -88,7 +91,7 @@ impl ReaderLoop {
     // Pins the cell's row or column; repeating on the same one removes it.
     pub(super) fn fix_headers(
         &mut self,
-        table: &Destination,
+        table: &ObjectAddress,
         position: TablePosition,
         kind: FixedKind,
         cause: u32,

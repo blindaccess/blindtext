@@ -30,7 +30,7 @@ pub(super) struct Inventory<D, I> {
 }
 
 impl<D, I: Eq> Inventory<D, I> {
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
             familiar: Vec::new(),
             last_generation: 0,

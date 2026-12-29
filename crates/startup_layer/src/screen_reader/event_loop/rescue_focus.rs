@@ -4,98 +4,63 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use domain::{State, TextFixed, is_gnome_shell, object_current};
-use infrastructure_atspi::input_event::ReferenceObject;
+use application_layer::focus_confirmation::{ConfirmationTurn, FocusConfirmation, FocusMoment};
+use application_layer::waiting_speech::Scope;
+use domain::{ObjectAddress, ReferenceObject, State, is_gnome_shell, object_current};
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::service::{RequestFocusRescued, ServiceMirror, StateFocusRescued};
 use messages::command_notice::CommandNotice;
 
-use super::source_items::unsaid::Scope;
 use super::{
-    CAPACITY_REFERENCE, ReaderLoop, descendant::DescendantActive, focus_recheck::FocusRecheck,
+    ReaderLoop, descendant::DescendantActive, focus_recheck::FocusRecheck,
     overview::name_application,
 };
 
-/// How long the reader insists on confirming a focus before it says that nobody can.
-const LONGEST_CONFIRMATION: Duration = Duration::from_secs(6);
-/// Pause before asking again an application that had no room for the question, or gave no answer.
-const PAUSE_TO_ASK: Duration = Duration::from_millis(50);
 /// What the start of the reader waits for one answer. A slow one comes later to the loop.
 const PATIENCE_AT_START: Duration = Duration::from_millis(250);
 
-#[derive(Clone, Copy)]
-struct MomentOfRescue {
-    delivered_value: u64,
-    time_bus: Instant,
-}
-
-/// Keeps the request reference until the current state of that object is received.
+/// The question for a focus that has to be confirmed, and what decides when to ask it.
 pub(super) struct RescueFocus {
     request: RequestFocusRescued,
-    bus: TextFixed<CAPACITY_REFERENCE>,
-    file_path: TextFixed<CAPACITY_REFERENCE>,
-    pending: Option<MomentOfRescue>,
-    /// When the confirmation began, and when to ask again if there is no question on its way.
-    since: Instant,
-    ask_at: Option<Instant>,
+    confirmation: FocusConfirmation,
     pub(super) recheck: FocusRecheck,
 }
 
 impl RescueFocus {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            request: RequestFocusRescued::new_item(),
-            bus: TextFixed::new_item(),
-            file_path: TextFixed::new_item(),
-            pending: None,
-            since: Instant::now(),
-            ask_at: None,
+            request: RequestFocusRescued::new(),
+            confirmation: FocusConfirmation::default(),
             recheck: FocusRecheck::new(),
         }
     }
 
-    fn accessible_object(&self) -> ReferenceObject<'_> {
-        ReferenceObject {
-            sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
-        }
+    pub(super) fn in_progress(&self) -> bool {
+        self.confirmation.candidate().is_some()
     }
 
-    fn store_value(&mut self, accessible_object: ReferenceObject<'_>) -> bool {
-        self.bus.clear();
-        self.file_path.clear();
-        let _ = self.bus.write_str(accessible_object.sender);
-        let _ = self.file_path.write_str(accessible_object.file_path);
-        !self.bus.trimmed() && !self.file_path.trimmed()
-    }
-
-    pub(super) const fn in_progress(&self) -> bool {
-        self.pending.is_some()
-    }
-
-    // Revalidate the stored reference before making it the reader's focus.
-    fn confirm_stored(&mut self, service: &mut ServiceMirror, moment: Option<MomentOfRescue>) {
+    // Take an object to confirm before making it the reader's focus, and ask for its state.
+    fn confirm(
+        &mut self,
+        service: &mut ServiceMirror,
+        object: ReferenceObject<'_>,
+        moment: FocusMoment,
+    ) {
         service.cancel_focus_rescued(&mut self.request);
-        self.pending = moment;
-        self.since = Instant::now();
+        self.confirmation.begin(object, moment, Instant::now());
         self.ask(service);
     }
 
-    // Ask for the state of the stored object, now or a bit later if there is no room.
+    // Ask for the state of the object, or leave it for a bit later if there is no room.
     fn ask(&mut self, service: &mut ServiceMirror) {
-        self.ask_at = None;
-        if self.pending.is_none() {
+        let Some((object, _)) = self.confirmation.candidate() else {
             return;
-        }
-        let object = ReferenceObject {
-            sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
         };
-        if service
-            .start_focus_rescued(&mut self.request, object)
-            .is_err()
-        {
-            self.ask_at = Some(Instant::now() + PAUSE_TO_ASK);
+        let sent = service.start_focus_rescued(&mut self.request, object.as_reference());
+        if sent.is_ok() {
+            self.confirmation.note_sent();
+        } else {
+            self.confirmation.ask_later(Instant::now());
         }
     }
 }
@@ -131,24 +96,28 @@ impl ReaderLoop {
             self.search_startup_focus();
             return;
         };
-        let rescue = &mut self.announcement.rescue_focus;
-        let moment = rescue.store_value(focus).then(|| MomentOfRescue {
-            delivered_value: self.indicator.now_ns(),
+        let moment = FocusMoment {
+            delivered_ns: self.indicator.now_ns(),
             time_bus: Instant::now(),
-        });
-        rescue.confirm_stored(service, moment);
+        };
+        // the mirror that names the object is also the one that asks for it
+        let Some(focus) = ObjectAddress::from_reference(focus) else {
+            self.leave_rescued_focus();
+            return;
+        };
+        let rescue = &mut self.announcement.rescue_focus;
+        rescue.confirm(service, focus.as_reference(), moment);
     }
 
     // Confirm a focus located by a search instead of an event.
     pub(super) fn confirm_found_focus(&mut self, sender: &str, file_path: &str) {
+        let moment = FocusMoment {
+            delivered_ns: self.indicator.now_ns(),
+            time_bus: Instant::now(),
+        };
+        let object = ReferenceObject { sender, file_path };
         let rescue = &mut self.announcement.rescue_focus;
-        let moment = rescue
-            .store_value(ReferenceObject { sender, file_path })
-            .then(|| MomentOfRescue {
-                delivered_value: self.indicator.now_ns(),
-                time_bus: Instant::now(),
-            });
-        rescue.confirm_stored(self.live.service(), moment);
+        rescue.confirm(self.live.service(), object, moment);
     }
 
     // Confirm and announce the focus before opening the event loop after a fault.
@@ -156,10 +125,10 @@ impl ReaderLoop {
         &mut self,
     ) -> Result<bool, Box<dyn Error>> {
         self.recover_startup_focus();
-        while self.announcement.rescue_focus.pending.is_some() {
+        while self.announcement.rescue_focus.in_progress() {
             self.advance_rescue_of_focus()?;
             let rescue = &self.announcement.rescue_focus;
-            if rescue.pending.is_some()
+            if rescue.in_progress()
                 && !self
                     .live
                     .service()
@@ -180,7 +149,7 @@ impl ReaderLoop {
         let sender = self.bus.as_str();
         let file_path = self.file_path.as_str();
         let Some(view) = mirror
-            .id_de(sender, file_path)
+            .id_of(sender, file_path)
             .and_then(|id| mirror.accessible_object(id))
         else {
             return;
@@ -194,21 +163,20 @@ impl ReaderLoop {
         {
             return;
         }
+        let moment = FocusMoment {
+            delivered_ns: delivered_value,
+            time_bus: Instant::now(),
+        };
+        let object = ReferenceObject { sender, file_path };
         let rescue = &mut self.announcement.rescue_focus;
-        let moment = rescue
-            .store_value(ReferenceObject { sender, file_path })
-            .then(|| MomentOfRescue {
-                delivered_value,
-                time_bus: Instant::now(),
-            });
-        rescue.confirm_stored(service, moment);
+        rescue.confirm(service, object, moment);
     }
 
     pub(super) fn handle_rescue_of_focus(&mut self, delivered_value: u64, change_of_focus: bool) {
-        let previous = &self.announcement.rescue_focus;
-        let there_was_handoff = previous.pending.is_some_and(|pending| {
+        let previous = self.announcement.rescue_focus.confirmation.candidate();
+        let there_was_handoff = previous.is_some_and(|(object, moment)| {
             self.verification_batch
-                .handoff_focus_after(previous.accessible_object(), pending.time_bus)
+                .handoff_focus_after(object.as_reference(), moment.time_bus)
         });
         if change_of_focus || there_was_handoff {
             self.discard_rescue_of_focus();
@@ -232,41 +200,50 @@ impl ReaderLoop {
         if was_taken {
             return;
         }
-        let rescue_event = &mut self.announcement.rescue_focus;
-        let service = self.live.service();
-        let moment = rescue_event
-            .store_value(accessible_object)
-            .then_some(MomentOfRescue {
-                delivered_value,
-                time_bus,
-            });
-        rescue_event.confirm_stored(service, moment);
+        let moment = FocusMoment {
+            delivered_ns: delivered_value,
+            time_bus,
+        };
+        let rescue = &mut self.announcement.rescue_focus;
+        rescue.confirm(self.live.service(), accessible_object, moment);
     }
 
     pub(super) fn advance_rescue_of_focus(&mut self) -> Result<(), Box<dyn Error>> {
-        if self.announcement.rescue_focus.pending.is_none() {
+        if !self.announcement.rescue_focus.in_progress() {
             self.advance_focus_recheck()?;
         }
-        let rescue_event = &mut self.announcement.rescue_focus;
-        let Some(pending) = rescue_event.pending else {
+        let rescue = &mut self.announcement.rescue_focus;
+        let service = self.live.service();
+        let turn = rescue.confirmation.turn(Instant::now(), |object| {
+            service.mirror().application_layer(object.sender).is_none()
+        });
+        match turn {
+            ConfirmationTurn::Nothing => {}
+            ConfirmationTurn::Ask => rescue.ask(service),
+            ConfirmationTurn::Collect => return self.collect_rescued_focus(),
+            ConfirmationTurn::Leave => self.leave_rescued_focus(),
+            ConfirmationTurn::GiveUp => {
+                self.leave_rescued_focus();
+                let notice = CommandNotice::UnknownFocus.text(self.voice.language());
+                return self.queue_notice(Scope::of_application(self.bus.as_str()), notice);
+            }
+        }
+        Ok(())
+    }
+
+    // Read the answer about the candidate, and make it the reader's focus if it has it.
+    fn collect_rescued_focus(&mut self) -> Result<(), Box<dyn Error>> {
+        let rescue = &mut self.announcement.rescue_focus;
+        let Some((object, moment)) = rescue.confirmation.candidate() else {
             return Ok(());
         };
-        if let Some(when) = rescue_event.ask_at {
-            return self.ask_rescued_focus_again(when);
-        }
-        let accessible_object = ReferenceObject {
-            sender: rescue_event.bus.as_str(),
-            file_path: rescue_event.file_path.as_str(),
-        };
-        match self
-            .live
-            .service()
-            .advance_focus_rescued(&mut rescue_event.request, accessible_object)
-        {
+        let object = object.as_reference();
+        let service = self.live.service();
+        match service.advance_focus_rescued(&mut rescue.request, object) {
             Ok(StateFocusRescued::InProgress) => return Ok(()),
             Ok(StateFocusRescued::ConfirmedItem) => {}
             Ok(StateFocusRescued::Unanswered) => {
-                rescue_event.ask_at = Some(Instant::now() + PAUSE_TO_ASK);
+                rescue.confirmation.ask_later(Instant::now());
                 return Ok(());
             }
             Ok(StateFocusRescued::Discarded) | Err(_) => {
@@ -274,41 +251,17 @@ impl ReaderLoop {
                 return Ok(());
             }
         }
-        rescue_event.pending = None;
+        rescue.confirmation.finish();
         self.announcement.descendant = DescendantActive::default();
         self.bus.clear();
         self.file_path.clear();
-        let _ = self.bus.write_str(accessible_object.sender);
-        let _ = self.file_path.write_str(accessible_object.file_path);
+        let _ = self.bus.write_str(object.sender);
+        let _ = self.file_path.write_str(object.file_path);
         // nothing is left to ask of the focus before
         self.discard_focus_recheck();
         let filtered = self.indicator.now_ns();
         // The time since the event includes the answer of the application, which is not a delay.
-        self.speak(pending.delivered_value, filtered, None)
-    }
-
-    // Insist on a focus that nobody has confirmed nor denied, and say it if it cannot be known.
-    fn ask_rescued_focus_again(&mut self, when: Instant) -> Result<(), Box<dyn Error>> {
-        let rescue = &mut self.announcement.rescue_focus;
-        let service = self.live.service();
-        if Instant::now() < when {
-            return Ok(());
-        }
-        // an application that has gone leaves no focus
-        let is_gone = service
-            .mirror()
-            .application_layer(rescue.bus.as_str())
-            .is_none();
-        if !is_gone && rescue.since.elapsed() < LONGEST_CONFIRMATION {
-            rescue.ask(service);
-            return Ok(());
-        }
-        self.leave_rescued_focus();
-        if is_gone {
-            return Ok(());
-        }
-        let notice = CommandNotice::UnknownFocus.text(self.voice.language());
-        self.queue_notice(Scope::of_application(self.bus.as_str()), notice)
+        self.speak(moment.delivered_ns, filtered, None)
     }
 
     pub(super) fn discard_rescue_of_focus(&mut self) {
@@ -318,11 +271,10 @@ impl ReaderLoop {
 
     // Leave a focus that was not real. What was going to be asked of the one before goes on.
     fn leave_rescued_focus(&mut self) {
-        let rescue_event = &mut self.announcement.rescue_focus;
-        if rescue_event.pending.take().is_some() {
-            self.live
-                .service()
-                .cancel_focus_rescued(&mut rescue_event.request);
+        let rescue = &mut self.announcement.rescue_focus;
+        if rescue.confirmation.finish() {
+            let service = self.live.service();
+            service.cancel_focus_rescued(&mut rescue.request);
         }
     }
 }

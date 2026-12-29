@@ -50,7 +50,7 @@ mod test_suite {
     use crate::violations::{Provenance, ReasonProhibition};
 
     fn graph_valid() -> GraphCrates {
-        GraphCrates::new_item()
+        GraphCrates::new()
             .with_own("domain")
             .with_own("application_layer")
             .with_own("infrastructure_speech")
@@ -71,7 +71,7 @@ mod test_suite {
 
     #[test]
     fn error_is_one_line_without_trailing_newline() {
-        let object_graph = GraphCrates::new_item()
+        let object_graph = GraphCrates::new()
             .with_own("domain")
             .with_own("infrastructure_speech")
             .with_dependency("domain", "infrastructure_speech", Normal);

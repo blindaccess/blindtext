@@ -24,7 +24,7 @@ pub(super) struct WordCache {
 
 impl WordCache {
     // Reserve the entire cache before processing requests.
-    pub(super) fn new_instance() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             entries: Vec::with_capacity(ENTRIES),
             following: 0,
@@ -79,8 +79,8 @@ impl WordCache {
     // Only complete words and complete IPA reach this bounded store.
     fn remember(&mut self, word: &str, ipa: &str) {
         let mut entry = Entry {
-            word: TextFixed::new_item(),
-            ipa: TextFixed::new_item(),
+            word: TextFixed::new(),
+            ipa: TextFixed::new(),
         };
         let _ = entry.word.write_str(word);
         let _ = entry.ipa.write_str(ipa);
@@ -100,7 +100,7 @@ mod test_suite {
     // Count native calls while checking each returned byte.
     #[test]
     fn reuses_only_exact_words() {
-        let mut cache = WordCache::new_instance();
+        let mut cache = WordCache::new();
         let mut calls = 0;
         let mut destination = [0; 12];
         for word in [
@@ -128,7 +128,7 @@ mod test_suite {
     // A cancelled result, an error or a long pronunciation must never be reused.
     #[test]
     fn skips_incomplete_pronunciations() {
-        let mut cache = WordCache::new_instance();
+        let mut cache = WordCache::new();
         let mut destination = [b'x'; IPA_MAX + 1];
         let _ = cache.phonemize(c"uno", &mut destination, &mut || false, |_, _| Ok(1));
         let _ = cache.phonemize(c"dos", &mut destination, &mut || true, |_, _| {
@@ -143,7 +143,7 @@ mod test_suite {
     // Replacement must preserve the most recent distinct words.
     #[test]
     fn bounds_word_storage() {
-        let mut cache = WordCache::new_instance();
+        let mut cache = WordCache::new();
         cache.remember("first", "a");
         for index in 1..=ENTRIES {
             cache.remember(&index.to_string(), "b");

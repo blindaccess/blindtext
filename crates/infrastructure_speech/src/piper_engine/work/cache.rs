@@ -39,7 +39,7 @@ impl Capture {
 }
 
 impl Cache {
-    pub(super) fn new_instance() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             entries: std::array::from_fn(|_| Input {
                 spoken_text: [0; TEXT_MAX],
@@ -138,7 +138,7 @@ mod test_suite {
     use concurrency::CounterGeneration;
 
     fn order(spoken_text: &str) -> Order {
-        let mut order = Order::blank(1, CounterGeneration::new_item().current_item());
+        let mut order = Order::blank(1, CounterGeneration::new().current_item());
         order.length = spoken_text.len();
         order.spoken_text[..order.length].copy_from_slice(spoken_text.as_bytes());
         order
@@ -146,7 +146,7 @@ mod test_suite {
 
     #[test]
     fn saves_only_complete_bounded_captures() {
-        let mut cache = Cache::new_instance();
+        let mut cache = Cache::new();
         let order = order("hola");
         cache.begin_operation(&order).unwrap().add_to_end(&[1.0]);
         cache.complete(&order, false);
@@ -172,7 +172,7 @@ mod test_suite {
 
     #[test]
     fn a_word_without_sound_is_asked_again() {
-        let mut cache = Cache::new_instance();
+        let mut cache = Cache::new();
         let order = order("sí");
         for (samples, is_kept) in [([0.0, 0.0], false), ([0.0, 0.2], true)] {
             cache.begin_operation(&order).unwrap().add_to_end(&samples);
@@ -183,7 +183,7 @@ mod test_suite {
 
     #[test]
     fn replaces_in_fifo_order_and_compares_exact_bytes() {
-        let mut cache = Cache::new_instance();
+        let mut cache = Cache::new();
         for spoken_text in ["uno", "dos", "tres", "cuatro", "cinco"] {
             let order = order(spoken_text);
             cache.begin_operation(&order).unwrap().add_to_end(&[3.0]);

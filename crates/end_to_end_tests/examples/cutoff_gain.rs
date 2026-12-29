@@ -155,7 +155,7 @@ mod linux {
     // Type once and time both cuts of every press.
     pub(super) fn measure(presses: usize) -> Outcome<()> {
         let codes: Vec<u16> = (1..=127).collect();
-        let configuration = ConfigurationKeyboardVirtual::new_instance("cutoff-gain", &codes)?;
+        let configuration = ConfigurationKeyboardVirtual::new("cutoff-gain", &codes)?;
         let keyboard = KeyboardVirtual::make(&configuration)?;
         let index = event_index(&keyboard)?;
         let passive = ConfigurationCutoffPassive::activated(index, AnyKeystroke, &[29, 97])?;

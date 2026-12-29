@@ -6,7 +6,7 @@ use domain::{LivePoliteness, ObjectId};
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::service::{RequestText, ServiceMirror, StateText};
 
-use super::super::source::{Address, EMBEDDED, Phrase, allows_text};
+use super::super::source::{EMBEDDED, Phrase, address_of, allows_text};
 use super::embedded::Embedded;
 use super::{Outcome, Step, embedded_outcome};
 
@@ -27,7 +27,7 @@ pub(super) fn read_object(
     if !view.interfaces.has("org.a11y.atspi.Text") {
         return name_text(mirror, object, politeness);
     }
-    let Some(address) = Address::of(mirror, object) else {
+    let Some(address) = address_of(mirror, object) else {
         return Outcome::Discard;
     };
     if !service.has_room_for_notices(address.as_reference().sender) {
@@ -49,14 +49,14 @@ pub(super) fn finish_text(
     object: ObjectId,
     politeness: LivePoliteness,
 ) -> Outcome {
-    let mut text = Phrase::new_item();
+    let mut text = Phrase::new();
     match service.advance_text(request, &mut text) {
         Ok(StateText::InProgress) => Outcome::Pending,
         Ok(StateText::Completed) if text.as_str().trim().is_empty() => {
             name_text(service.mirror(), object, politeness)
         }
         Ok(StateText::Completed) if text.as_str().contains(EMBEDDED) => {
-            let Some(address) = Address::of(service.mirror(), object) else {
+            let Some(address) = address_of(service.mirror(), object) else {
                 return Outcome::Discard;
             };
             let progress = embedded.start(service, &address, &text);
@@ -73,7 +73,7 @@ pub(super) fn finish_text(
 // Use the name of the object when it has no text of its own. It may also be a fixed one, which says
 // nothing about the change.
 pub(super) fn name_text(mirror: &Mirror, object: ObjectId, politeness: LivePoliteness) -> Outcome {
-    let mut text = Phrase::new_item();
+    let mut text = Phrase::new();
     let Some(name) = mirror
         .accessible_object(object)
         .and_then(|view| view.as_domain().object_name)

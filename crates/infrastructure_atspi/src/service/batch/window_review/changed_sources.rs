@@ -16,7 +16,7 @@ impl RequestWindowReview {
         if event.accessible_object.sender != self.origin.sender {
             return false;
         }
-        let id = mirror.id_de(
+        let id = mirror.id_of(
             event.accessible_object.sender,
             event.accessible_object.file_path,
         );

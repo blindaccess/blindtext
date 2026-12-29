@@ -1,10 +1,10 @@
-//! Texts for `blindtext diagnostico latencia`: percentiles per stage from the raw marks.
+//! Texts for `blindtext diagnostics latency`: percentiles per stage from the raw marks.
 
 /// Output line types: the cause summary, a span between stages, and the total.
 pub const TYPE_LATENCY: &str = "latencia";
 pub const TYPE_LATENCY_STAGE: &str = "etapa";
 pub const TYPE_LATENCY_TOTAL: &str = "punta_a_punta";
-/// The audio cuts and late callbacks reported by `hablar-foco`.
+/// The audio cuts and late callbacks reported by `speak-focus`.
 pub const TYPE_CUTS_AUDIO: &str = "cortes_audio";
 /// The effective scheduling policy of the audio callback thread.
 pub const TYPE_POLICY_AUDIO: &str = "politica_audio";
@@ -12,7 +12,7 @@ pub const TYPE_POLICY_AUDIO: &str = "politica_audio";
 pub const TYPE_OVERLOAD: &str = "sobrecarga";
 
 /// The total hits of the mirror across all toolkits (f06.037); each toolkit goes in an
-/// `aciertos_espejo` line, which `hablar-foco` prints and this command sums and completes with the
+/// `aciertos_espejo` line, which `speak-focus` prints and this command sums and completes with the
 /// rate.
 pub const TYPE_HITS_MIRROR_TOTAL: &str = "aciertos_espejo_total";
 

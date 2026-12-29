@@ -44,7 +44,7 @@ class TestsGateNormalization(unittest.TestCase):
     def execute(self, routes, line_base=verification_gate.LINE_BASE, widened=False, only_e4=False):
         call_arguments = ["comparar", "--linea-base", str(line_base)]
         if widened:
-            call_arguments.append("--ampliado")
+            call_arguments.append("--extended")
         if only_e4:
             call_arguments.append("--solo-e4")
         call_arguments.extend(map(str, routes))

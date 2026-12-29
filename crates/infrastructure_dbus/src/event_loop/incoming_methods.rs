@@ -80,7 +80,7 @@ fn write_refusal(
         ..DataFields::default()
     };
     let (kind, flags) = (TypeMessage::Error, Flags::default());
-    WriterMessage::new_item(output, OrderBytes::Small, kind, flags, serial, &fields)?
+    WriterMessage::new(output, OrderBytes::Small, (kind, flags), serial, &fields)?
         .complete()
         .map(<[u8]>::len)
 }
@@ -107,7 +107,7 @@ impl LoopDbus {
         signals: impl FnMut(&MessageText<'_>) + Send + 'static,
         responder: impl MethodResponder + 'static,
     ) -> Result<(ThreadLoop, ClientLoop), ErrorLoop> {
-        let (mut event_loop, client) = Self::new_item(configuration, connection, input_entry)?;
+        let (mut event_loop, client) = Self::new(configuration, connection, input_entry)?;
         event_loop.methods = Some(IncomingMethods::new(responder));
         Ok((event_loop.start(signals, || (None, false))?, client))
     }

@@ -3,21 +3,14 @@
 use std::error::Error;
 use std::time::Instant;
 
-use super::{Disambiguation, MAXIMUM_CHARACTERS, Pending, disambiguation::typed_through};
+use application_layer::selection_watch::{
+    Pending, SelectedRanges, SelectionChange, SelectionNotice,
+};
 use domain::{ChangeSelectionText, ObjectId};
 use infrastructure_atspi::service::{QuerySelectionText, SelectionDifference};
 
 use super::super::ReaderLoop;
-
-/// What is said of a change of the selection.
-#[derive(Clone, Copy)]
-pub(super) enum Notice {
-    Change(ChangeSelectionText),
-    Fragments(u32),
-    DocumentText(u32),
-    /// Something was selected, and the application does not give what.
-    Unread,
-}
+use super::MAXIMUM_CHARACTERS;
 
 impl ReaderLoop {
     // The selection of a deleted text is gone, also when the new one comes in a later batch.
@@ -35,7 +28,7 @@ impl ReaderLoop {
             .any(|(input_event, _, _)| {
                 (input_event.class_kind, input_event.value_type) == ("Object", "TextChanged")
                     && input_event.detail.starts_with("delete")
-                    && mirror.id_de(
+                    && mirror.id_of(
                         input_event.accessible_object.sender,
                         input_event.accessible_object.file_path,
                     ) == Some(navigation_target)
@@ -45,54 +38,47 @@ impl ReaderLoop {
     // Find what changed since the last selection, and ask for the text that was added.
     pub(super) fn resolve_selection(
         &mut self,
-        current_item: Disambiguation,
+        current_item: SelectedRanges,
         pending: Pending,
     ) -> Result<(), Box<dyn Error>> {
         let hour = pending.hour;
         let selection = &mut self.announcement.selection;
-        let before = std::mem::replace(&mut selection.current_state, current_item);
-        // too many questions took the place of the text of a change, so it is said without it
-        let without_text = selection.unsaid.take();
-        let mut previous = without_text.unwrap_or(before);
-        if selection.request.is_inside() {
-            return self.resolve_objects(current_item, pending);
-        }
-        if previous == current_item {
-            selection.settle_change();
-            selection.note_unchanged(pending, Instant::now());
-            return Ok(());
-        }
-        if !selection.is_move && typed_through(previous, current_item) {
-            // typing over an inline completion: say what it still proposes
-            previous = Disambiguation::NoSelection;
-        }
-        if matches!(previous, Disambiguation::Various(_))
-            || matches!(current_item, Disambiguation::Various(_))
-        {
-            return self.say_selection(hour, Notice::Fragments(current_item.quantity()));
-        }
-        let change_event =
-            ChangeSelectionText::entre(previous.range_extent(), current_item.range_extent());
+        let is_inside = selection.request.is_inside();
+        let (change, previous, before) = match selection.memory.receive(current_item, is_inside) {
+            SelectionChange::InObjects => return self.resolve_objects(current_item, pending),
+            SelectionChange::Same => {
+                selection.questions.note_unchanged(pending, Instant::now());
+                return Ok(());
+            }
+            SelectionChange::Several(quantity) => {
+                return self.say_selection(hour, SelectionNotice::Fragments(quantity));
+            }
+            SelectionChange::Range {
+                change,
+                previous,
+                before,
+            } => (change, previous, before),
+        };
         selection.spoken_text.clear();
-        selection.request.compare_with(previous.range_extent());
-        if without_text.is_none()
-            && let Some(search_query) = self.text_to_ask(current_item, change_event)
-            && self.request_selection(search_query, pending.with_change(change_event))
+        selection.request.compare_with(previous);
+        if let Some(before) = before
+            && let Some(search_query) = self.text_to_ask(current_item, change)
+            && self.request_selection(search_query, pending.with_change(change))
         {
-            self.announcement.selection.unsaid = Some(before);
+            self.announcement.selection.memory.await_text(before);
             return Ok(());
         }
-        self.announcement.selection.settle_change();
-        self.say_selection(hour, Notice::Change(change_event))
+        self.announcement.selection.memory.settle();
+        self.say_selection(hour, SelectionNotice::Change(change))
     }
 
     // A short addition is read. A long one is only counted, but it may have objects to count.
     fn text_to_ask(
         &self,
-        current_item: Disambiguation,
+        current_item: SelectedRanges,
         change_event: ChangeSelectionText,
     ) -> Option<QuerySelectionText> {
-        let whole = current_item.range_extent()?;
+        let whole = current_item.range()?;
         match change_event.fragment_added {
             Some(asked) if asked.sequence_length() <= MAXIMUM_CHARACTERS => {
                 Some(QuerySelectionText::Selected { asked, whole })
@@ -109,10 +95,10 @@ impl ReaderLoop {
     // The objects of the last selection may have changed, although the range of the focus did not.
     fn resolve_objects(
         &mut self,
-        current_item: Disambiguation,
+        current_item: SelectedRanges,
         pending: Pending,
     ) -> Result<(), Box<dyn Error>> {
-        if let Disambiguation::ValueRange(range) = current_item {
+        if let SelectedRanges::One(range) = current_item {
             let pending = pending.with_change(ChangeSelectionText::default());
             if self.request_selection(QuerySelectionText::Objects(range), pending) {
                 return Ok(());
@@ -121,21 +107,10 @@ impl ReaderLoop {
         let request = &mut self.announcement.selection.request;
         let total = request.known_total();
         request.forget();
-        if current_item == Disambiguation::NoSelection && total == Some(0) {
-            // Nothing had been said of a selection whose objects were still empty.
-            self.announcement
-                .selection
-                .note_unchanged(pending, Instant::now());
+        let Some(notice) = SelectionNotice::of_objects(current_item, total) else {
+            let questions = &mut self.announcement.selection.questions;
+            questions.note_unchanged(pending, Instant::now());
             return Ok(());
-        }
-        let notice = match (current_item, total) {
-            (Disambiguation::NoSelection, Some(withdrawn)) => Notice::Change(ChangeSelectionText {
-                withdrawn,
-                ..ChangeSelectionText::default()
-            }),
-            (Disambiguation::NoSelection, None) => Notice::DocumentText(0),
-            (Disambiguation::ValueRange(_), _) => Notice::DocumentText(1),
-            (Disambiguation::Various(quantity), _) => Notice::Fragments(quantity),
         };
         self.say_selection(pending.hour, notice)
     }
@@ -146,10 +121,10 @@ impl ReaderLoop {
             return Ok(());
         };
         let selection = &mut self.announcement.selection;
-        selection.settle_change();
+        selection.memory.settle();
         if selection.request.difference().is_some() && selection.request.is_short() {
             selection.request.remember();
-            return self.say_selection(pending.hour, Notice::DocumentText(1));
+            return self.say_selection(pending.hour, SelectionNotice::InDocument(1));
         }
         match selection.request.difference() {
             Some(SelectionDifference::Characters { added, withdrawn }) => {
@@ -165,14 +140,14 @@ impl ReaderLoop {
             }
             Some(SelectionDifference::TooLong) => {
                 selection.request.remember();
-                return self.say_selection(pending.hour, Notice::DocumentText(1));
+                return self.say_selection(pending.hour, SelectionNotice::InDocument(1));
             }
             None => {}
         }
         if change_event.addition_items == 0 && change_event.withdrawn == 0 {
-            selection.note_unchanged(pending, Instant::now());
+            selection.questions.note_unchanged(pending, Instant::now());
             return Ok(());
         }
-        self.say_selection(pending.hour, Notice::Change(change_event))
+        self.say_selection(pending.hour, SelectionNotice::Change(change_event))
     }
 }

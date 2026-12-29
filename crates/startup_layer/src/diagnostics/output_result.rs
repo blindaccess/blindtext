@@ -18,7 +18,7 @@ pub struct Output<'a> {
 
 impl<'a> Output<'a> {
     /// output over the locked standard input.
-    pub const fn new_instance(destination: StdoutLock<'a>, value_format: Format) -> Self {
+    pub const fn new(destination: StdoutLock<'a>, value_format: Format) -> Self {
         Self {
             destination,
             value_format,

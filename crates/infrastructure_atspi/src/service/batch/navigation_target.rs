@@ -76,8 +76,8 @@ impl ServiceMirror {
     }
 
     /// Builds the focus batch for the object and sends the first round without waiting for replies.
-    /// The batch advances with [`avanzar_lote_foco`](Self::advance_batch_focus), which does not
-    /// block, and can be cancelled with [`cancelar_lote_foco`](Self::cancel_batch_focus).
+    /// The batch advances with [`advance_batch_focus`](Self::advance_batch_focus), which does not
+    /// block, and can be cancelled with [`cancel_batch_focus`](Self::cancel_batch_focus).
     ///
     /// # Errors
     /// The application is not registered, or the first send failed.
@@ -86,7 +86,7 @@ impl ServiceMirror {
         bus: &str,
         file_path: &str,
     ) -> Result<BatchFocus, ErrorService> {
-        let mut batch = BatchFocus::new_item();
+        let mut batch = BatchFocus::new();
         self.restart_batch_focus(&mut batch, bus, file_path)?;
         Ok(batch)
     }
@@ -200,7 +200,7 @@ impl ServiceMirror {
         }
         // The record mode comes from the toolkit of the batch's application (decision 0067): Qt and
         // unknown-toolkit ones are not sent `GetAll`.
-        let operation_mode = ModeToken::de_toolkit(toolkit);
+        let operation_mode = ModeToken::of_toolkit(toolkit);
         let (quantity, rises) = plan_round(
             &self.mirror,
             &mut batch.current_bus,

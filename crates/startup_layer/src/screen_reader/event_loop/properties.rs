@@ -22,7 +22,7 @@ const TOKEN: u16 = option_flags::OBSOLETE_NAME
     | option_flags::OBSOLETE_ROLE
     | option_flags::OBSOLETE_PARENT;
 
-pub(super) struct ChangesToken {
+pub(super) struct CardChanges {
     stated_value: TokenSaid,
     pending: Option<ChangeToken>,
     refresh_cycle: Option<BatchFocus>,
@@ -44,11 +44,11 @@ struct TokenSaid {
 }
 
 impl TokenSaid {
-    fn new_instance() -> Self {
+    fn new() -> Self {
         Self {
             accessible_object: None,
-            object_name: TextFixed::new_item(),
-            details: TextFixed::new_item(),
+            object_name: TextFixed::new(),
+            details: TextFixed::new(),
             role: Role::Invalid,
             parent_node: None,
         }
@@ -177,10 +177,10 @@ fn field_of(detail: &str) -> u16 {
     }
 }
 
-impl ChangesToken {
-    pub(super) fn new_entries() -> Self {
+impl CardChanges {
+    pub(super) fn new() -> Self {
         Self {
-            stated_value: TokenSaid::new_instance(),
+            stated_value: TokenSaid::new(),
             pending: None,
             refresh_cycle: None,
         }
@@ -195,11 +195,11 @@ impl ReaderLoop {
     pub(super) fn remember_token_of_focus(&mut self) {
         let mirror = self.live.service_ref().mirror();
         let view = mirror
-            .id_de(self.bus.as_str(), self.file_path.as_str())
+            .id_of(self.bus.as_str(), self.file_path.as_str())
             .and_then(|id| mirror.accessible_object(id));
         let index_card = &mut self.announcement.index_card;
         if index_card.stated_value.accessible_object != view.as_ref().map(|view| view.id) {
-            index_card.stated_value = TokenSaid::new_instance();
+            index_card.stated_value = TokenSaid::new();
         }
         if let Some(view) = view {
             index_card.stated_value.remember(&view, TOKEN);
@@ -243,8 +243,8 @@ impl ReaderLoop {
         self.announcement.index_card.pending = None;
         if let Some(mut batch) = self.announcement.index_card.refresh_cycle.take() {
             self.live.service().cancel_batch_focus(&mut batch);
-            if self.batch_free.is_none() {
-                self.batch_free = Some(batch);
+            if self.details.free.is_none() {
+                self.details.free = Some(batch);
             }
         }
     }
@@ -257,7 +257,7 @@ impl ReaderLoop {
             self.discard_changes_token();
             return Ok(());
         }
-        if self.batch.is_some() || self.retry.pending().is_some() {
+        if self.details.pending.is_some() || self.retry.pending().is_some() {
             return Ok(());
         }
         if !self.refresh_of_token_ready(&mut change_event) || self.voice.active() {
@@ -298,8 +298,8 @@ impl ReaderLoop {
             return false;
         }
         service.cancel_batch_focus(&mut batch);
-        if self.batch_free.is_none() {
-            self.batch_free = Some(batch);
+        if self.details.free.is_none() {
+            self.details.free = Some(batch);
         }
         true
     }
@@ -312,7 +312,7 @@ impl ReaderLoop {
         self.phrase.clear();
         let index_card = &mut self.announcement.index_card.stated_value;
         if index_card.accessible_object != Some(view.id) {
-            *index_card = TokenSaid::new_instance();
+            *index_card = TokenSaid::new();
         }
         index_card.author(
             change_event,
@@ -339,14 +339,14 @@ impl ReaderLoop {
     }
 
     pub(super) fn enqueue_change_focus(&mut self) -> Result<bool, Box<dyn Error>> {
-        let cause = self.origin_state.new_instance();
+        let cause = self.origin_state.new_cause();
         self.voice.assign_cause(cause);
         match self.voice.keep_going(self.phrase.as_str()) {
             Ok(()) => {
                 self.journal.note(cause, self.phrase.as_str());
                 self.indicator.stamp(Stage::OrderTOSpeech, cause);
-                self.waiting_pcm = Some(cause);
-                self.last_order = Instant::now();
+                self.awaited.await_first(cause);
+                self.awaited.note_order(Instant::now());
             }
             Err(ErrorEngineSpeech::QueueFull) => return Ok(false),
             Err(ErrorEngineSpeech::TextLong | ErrorEngineSpeech::TextWithNul) => {}

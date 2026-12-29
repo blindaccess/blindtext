@@ -24,7 +24,7 @@ impl Output {
     /// A volume axis is not copied, because no desktop listens to it: the volume keys are keys.
     pub(super) fn create() -> Result<Self, ErrorKeyboardSet> {
         let codes: Vec<u16> = (1..=LAST_CODE).filter(|code| is_key(*code)).collect();
-        let configuration = ConfigurationKeyboardVirtual::new_instance(NAME, &codes)?.with_wheels();
+        let configuration = ConfigurationKeyboardVirtual::new(NAME, &codes)?.with_wheels();
         Ok(Self {
             keyboard: KeyboardVirtual::make(&configuration)?,
         })

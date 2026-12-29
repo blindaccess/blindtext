@@ -14,7 +14,7 @@ struct StateThread {
 }
 
 impl StateThread {
-    const fn new_item() -> Self {
+    const fn new() -> Self {
         Self {
             measuring: Cell::new(false),
             reservations: Cell::new(0),
@@ -25,7 +25,7 @@ impl StateThread {
 }
 
 std::thread_local! {
-    static STATE_THREAD: StateThread = const { StateThread::new_item() };
+    static STATE_THREAD: StateThread = const { StateThread::new() };
 }
 
 /// allocator that delegates to `System` and counts the reserves of the measured thread.
@@ -35,7 +35,7 @@ pub struct AllocatorCounter;
 // layout, or null, and that `dealloc` and `realloc` receive live blocks of this same allocator with
 // their original layout. this type does not manage its own memory: each method returns exactly what
 // `System` returns for the same arguments, so it inherits those guarantees. the only thing it adds
-// is `registrar_reserva`, which touches `Cell` cells of a `thread_local` with `const`
+// is `register_reserve`, which touches `Cell` cells of a `thread_local` with `const`
 // initialization and no destructor; for that reason it does not reserve memory nor re-enter this
 // allocator.
 unsafe impl GlobalAlloc for AllocatorCounter {
@@ -77,8 +77,8 @@ unsafe impl GlobalAlloc for AllocatorCounter {
     // the internal block.
     unsafe fn realloc(&self, pointer: *mut u8, design: Layout, new_size: usize) -> *mut u8 {
         // SAFETY: `GlobalAlloc::realloc` requires the caller to pass a live block from this
-        // allocator with its original layout, a `nuevo_tamano` greater than zero, and such that,
-        // rounded up to a multiple of `diseno.align()`, it does not exceed `isize::MAX`. These are
+        // allocator with its original layout, a `new_size` greater than zero, and such that,
+        // rounded up to a multiple of `design.align()`, it does not exceed `isize::MAX`. These are
         // the same conditions as `System.realloc`, and the three arguments arrive unchanged.
         let new_pointer = unsafe { System.realloc(pointer, design, new_size) };
         if !new_pointer.is_null() {
@@ -167,7 +167,7 @@ pub fn start_count_thread() -> Option<GuardCountThread> {
 /// Runs an operation and returns its result along with the successful reservations of the current
 /// thread.
 ///
-/// The binary must install [`AsignadorContador`] with `#[global_allocator]` to observe them. Nested
+/// The binary must install [`AllocatorCounter`] with `#[global_allocator]` to observe them. Nested
 /// calls return the delta of their own scope and also add to the total of the outer scope. Work on
 /// other threads is not counted.
 #[must_use]
@@ -247,12 +247,12 @@ mod test_suite {
         let allocator = super::AllocatorCounter;
         let ((), reservations) = count_reservations(|| {
             let design_initial = Layout::new::<u64>();
-            // SAFETY: `diseno_inicial` measures 8 bytes, nonzero, and the allocation is freed with
+            // SAFETY: `design_initial` measures 8 bytes, nonzero, and the allocation is freed with
             // this allocator.
             let pointer = unsafe { allocator.alloc_zeroed(design_initial) };
             assert!(!pointer.is_null());
 
-            // SAFETY: the pointer is live and comes from this allocator with `diseno_inicial`; the
+            // SAFETY: the pointer is live and comes from this allocator with `design_initial`; the
             // new size is 16, greater than zero and well below `isize::MAX` after rounding to 8.
             let pointer_new = unsafe {
                 allocator.realloc(pointer, design_initial, std::mem::size_of::<[u64; 2]>())

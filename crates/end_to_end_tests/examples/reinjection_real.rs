@@ -44,7 +44,7 @@ mod linux {
         let capture = open_monotonic(index_source)?.capture_record()?;
         let descriptor_capture = capture.as_fd().as_raw_fd();
         let descriptor_output = output_result.as_fd().as_raw_fd();
-        let policy = PolicyReinjection::new_instance(&[30])?;
+        let policy = PolicyReinjection::new(&[30])?;
         let mut reinjector =
             ReinjectorKeyboard::from_source_in_idle(capture, output_result, policy)?;
 
@@ -145,7 +145,7 @@ mod linux {
             let descriptor_output = output_result.as_fd().as_raw_fd();
             let capture = open_monotonic(index_source)?.capture_record()?;
             let descriptor_capture = capture.as_fd().as_raw_fd();
-            let policy = PolicyReinjection::new_instance(&[30])?;
+            let policy = PolicyReinjection::new(&[30])?;
             let outcome = ReinjectorKeyboard::from_source_in_idle(capture, output_result, policy);
             let anticipated = if pending {
                 ErrorReinjection::OutputWithDataPending
@@ -197,7 +197,7 @@ mod linux {
             let mut engine = ReinjectorKeyboard::from_source_in_idle(
                 capture,
                 output_result,
-                PolicyReinjection::new_instance(&[])?,
+                PolicyReinjection::new(&[])?,
             )?;
             transmit_message(source_object, 48, StateKeyVirtual::PressedKey)?;
             exhaust(&mut engine)?;
@@ -248,7 +248,7 @@ mod linux {
         let mut engine = ReinjectorKeyboard::from_source_in_idle(
             capture,
             output_result,
-            PolicyReinjection::new_instance(&[])?,
+            PolicyReinjection::new(&[])?,
         )?;
         transmit_message(&mut source_object, 48, StateKeyVirtual::PressedKey)?;
         exhaust(&mut engine)?;

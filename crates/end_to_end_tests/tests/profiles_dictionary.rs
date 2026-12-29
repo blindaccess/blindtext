@@ -29,7 +29,7 @@ struct Files {
 }
 
 impl Files {
-    fn new_entries() -> Self {
+    fn new() -> Self {
         let seal = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -89,8 +89,8 @@ impl Drop for Files {
 
 fn key_codes() -> [ApplicationDictionaryKey; 2] {
     [
-        ApplicationDictionaryKey::new_item("editor").unwrap(),
-        ApplicationDictionaryKey::new_item("navegador").unwrap(),
+        ApplicationDictionaryKey::new("editor").unwrap(),
+        ApplicationDictionaryKey::new("navegador").unwrap(),
     ]
 }
 
@@ -102,7 +102,7 @@ fn item_index(project_data: &DataDictionary) -> PronunciationDictionary<'_> {
             pronunciation,
         })
         .collect();
-    PronunciationDictionary::new_item(&entries)
+    PronunciationDictionary::new(&entries)
 }
 
 fn registration(loading: &LoadsDictionaries) -> RecordDictionaries<'_> {
@@ -113,14 +113,14 @@ fn registration(loading: &LoadsDictionaries) -> RecordDictionaries<'_> {
             dictionary: item_index(user_profile.project_data),
         })
         .collect();
-    RecordDictionaries::new_item(item_index(loading.global()), profiles).unwrap()
+    RecordDictionaries::new(item_index(loading.global()), profiles).unwrap()
 }
 
 #[test]
 fn alternates_selection_from_real_tsv_without_caller_reservations() {
-    let files = Files::new_entries();
+    let files = Files::new();
     let key_codes = key_codes();
-    let unrecognized = ApplicationDictionaryKey::new_item("Editor").unwrap();
+    let unrecognized = ApplicationDictionaryKey::new("Editor").unwrap();
     let loading = files.load_data(&key_codes);
     let registration = registration(&loading);
     let cases = [
@@ -158,7 +158,7 @@ fn alternates_selection_from_real_tsv_without_caller_reservations() {
 
 #[test]
 fn failed_candidate_preserves_old_data_and_requires_explicit_refresh() {
-    let files = Files::new_entries();
+    let files = Files::new();
     let key_codes = key_codes();
     let previous = files.load_data(&key_codes);
     let record_previous = registration(&previous);
@@ -185,7 +185,7 @@ fn failed_candidate_preserves_old_data_and_requires_explicit_refresh() {
 
 #[test]
 fn removing_profile_from_new_candidate_restores_global_without_contaminating_others() {
-    let files = Files::new_entries();
+    let files = Files::new();
     let key_codes = key_codes();
     let previous = files.load_data(&key_codes);
     let routes = files.routes(&key_codes);

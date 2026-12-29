@@ -197,7 +197,7 @@ fn present_change<F: AccessibleSource, V: SpeechEngine, A: AudioOutput>(
         .accessible_object(id)
         .map_err(PresentationError::SourceState)?
         .ok_or(PresentationError::ObjectNoAvailable(id))?;
-    let mut spoken_text = BoundedText::new_item(space);
+    let mut spoken_text = BoundedText::new(space);
     accessible_object.states = filter_state_selected(
         accessible_object.states,
         change_event.selection_continues_focus,

@@ -84,7 +84,7 @@ mod test_suite {
     // Checks that the loss of events invalidates the box and the pending reply.
     #[test]
     fn event_loss_expires_extents_and_pending_replies() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(":1.1").unwrap();
         let id = register_object(&mut mirror, "/text");
         let extents = Extents {

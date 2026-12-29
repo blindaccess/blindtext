@@ -20,7 +20,7 @@ pub struct Segmenter<'a> {
 }
 
 impl<'a> Segmenter<'a> {
-    fn new_item(spoken_text: &'a str, value_type: TypeSegmentation) -> Self {
+    fn new(spoken_text: &'a str, value_type: TypeSegmentation) -> Self {
         Self {
             spoken_text,
             following: 0,
@@ -139,13 +139,13 @@ impl CacheToken {
 /// in names like `main.rs` and `google.com` do not cut.
 #[must_use]
 pub fn sentences(spoken_text: &str) -> Segmenter<'_> {
-    Segmenter::new_item(spoken_text, TypeSegmentation::Sentences)
+    Segmenter::new(spoken_text, TypeSegmentation::Sentences)
 }
 
 /// Returns an iterator over sentence boundaries and at `,`, `;` and `:`.
 #[must_use]
 pub fn clauses(spoken_text: &str) -> Segmenter<'_> {
-    Segmenter::new_item(spoken_text, TypeSegmentation::Clauses)
+    Segmenter::new(spoken_text, TypeSegmentation::Clauses)
 }
 
 fn is_separator(character: char, value_type: TypeSegmentation) -> bool {

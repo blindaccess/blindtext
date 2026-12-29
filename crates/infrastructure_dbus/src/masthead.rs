@@ -47,8 +47,8 @@ impl TypeMessage {
     /// Interprets the second byte of the message.
     ///
     /// # Errors
-    /// [`ErrorCable::TipoMensajeInvalido`] si es 0.
-    pub const fn desde_byte(byte: u8) -> Result<Self, ErrorCable> {
+    /// [`ErrorCable::TypeMessageInvalid`] si es 0.
+    pub const fn from_byte(byte: u8) -> Result<Self, ErrorCable> {
         match byte {
             0 => Err(ErrorCable::TypeMessageInvalid),
             1 => Ok(Self::CallMethod),
@@ -84,7 +84,7 @@ impl Flags {
     /// `ALLOW_INTERACTIVE_AUTHORIZATION`.
     pub const AUTHORIZATION_INTERACTIVE: Self = Self(0x4);
 
-    /// `true` if all the flags in `otras` are set.
+    /// `true` if all the flags in `other_items` are set.
     #[must_use]
     pub const fn includes(self, other_items: Self) -> bool {
         self.0 & other_items.0 == other_items.0
@@ -110,7 +110,7 @@ impl HeaderFixed {
     /// more are needed.
     ///
     /// # Errors
-    /// [`ErrorCable::MensajeIncompleto`] with fewer than 16 bytes, or the violated rule.
+    /// [`ErrorCable::MessageIncomplete`] with fewer than 16 bytes, or the violated rule.
     pub fn read_from(project_data: &[u8]) -> Result<Self, ErrorCable> {
         let fixed = project_data
             .get(..LONG_HEADER_FIXED)
@@ -120,7 +120,7 @@ impl HeaderFixed {
             })?;
         let mut reader = Reader::of_message(fixed)?;
         reader.read_byte()?;
-        let value_type = TypeMessage::desde_byte(reader.read_byte()?)?;
+        let value_type = TypeMessage::from_byte(reader.read_byte()?)?;
         let option_flags = Flags(reader.read_byte()?);
         let version = reader.read_byte()?;
         if version != VERSION_PROTOCOL {
@@ -397,11 +397,11 @@ pub struct Header<'a> {
 }
 
 impl<'a> Header<'a> {
-    /// Reads the header. `datos` must start at the first byte of the message, and it is enough for
+    /// Reads the header. `project_data` must start at the first byte of the message, and it is enough for
     /// it to reach the start of the body.
     ///
     /// # Errors
-    /// [`ErrorCable::MensajeIncompleto`], or any violation of the header format.
+    /// [`ErrorCable::MessageIncomplete`], or any violation of the header format.
     pub fn decode_message(project_data: &'a [u8]) -> Result<Self, ErrorCable> {
         let fixed = HeaderFixed::read_from(project_data)?;
         let block_segment =
@@ -411,7 +411,7 @@ impl<'a> Header<'a> {
                     necessary: fixed.start_body,
                     available_item: project_data.len(),
                 })?;
-        let mut reader = Reader::new_item(block_segment, fixed.order);
+        let mut reader = Reader::new(block_segment, fixed.order);
         reader.record(POSITION_LONG_FIELDS)?;
         let data_fields = DataFields::read_from(reader.enter_list(TypeUnique::FIELD_HEADER)?)?;
         reader.line_up(Alignment::Eight)?;
@@ -433,11 +433,11 @@ pub struct MessageText<'a> {
 }
 
 impl<'a> MessageText<'a> {
-    /// Takes the first message of `datos`. What follows in the buffer belongs to the next message:
-    /// [`EncabezadoFijo::largo_total`] says where it starts.
+    /// Takes the first message of `project_data`. What follows in the buffer belongs to the next message:
+    /// [`HeaderFixed::long_total`] says where it starts.
     ///
     /// # Errors
-    /// [`ErrorCable::MensajeIncompleto`], or any violation of the header format.
+    /// [`ErrorCable::MessageIncomplete`], or any violation of the header format.
     pub fn decode_message(project_data: &'a [u8]) -> Result<Self, ErrorCable> {
         let masthead = Header::decode_message(project_data)?;
         let necessary = masthead.fixed.long_total;
@@ -468,8 +468,8 @@ impl<'a> MessageText<'a> {
     /// Cursor at the start of the body, to read with types known in advance.
     #[must_use]
     pub fn message_body(&self) -> Reader<'a> {
-        let mut reader = Reader::new_item(self.project_data, self.masthead.fixed.order);
-        // The length was checked when decoding, so `inicio_cuerpo` always fits.
+        let mut reader = Reader::new(self.project_data, self.masthead.fixed.order);
+        // The length was checked when decoding, so `start_body` always fits.
         let _ = reader.record(self.masthead.fixed.start_body);
         reader
     }
@@ -679,7 +679,7 @@ mod test_suite {
         );
     }
 
-    /// Applies `cambio` to a valid message and decodes it.
+    /// Applies `change_event` to a valid message and decodes it.
     fn with_change(change_event: impl FnOnce(&mut Vec<u8>)) -> Result<(), ErrorCable> {
         let mut project_data = correspondence(4, &fields_of_signal(), &[]);
         change_event(&mut project_data);
@@ -954,7 +954,7 @@ mod test_suite {
     #[test]
     fn maps_types_and_flags() {
         for byte in 1..=255 {
-            assert_eq!(TypeMessage::desde_byte(byte).unwrap().byte(), byte);
+            assert_eq!(TypeMessage::from_byte(byte).unwrap().byte(), byte);
         }
         let option_flags = Flags(0x1 | 0x4 | 0x80);
         assert!(option_flags.includes(Flags::WITHOUT_RESPONSE));

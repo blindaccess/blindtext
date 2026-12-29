@@ -78,7 +78,7 @@ mod linux {
 
     pub(super) fn execute() -> Result<(), Box<dyn Error>> {
         let configuration = ConfigurationEspeak::default();
-        let mut engine = Espeak::make(PreparationEspeak::new_instance()?, configuration)?;
+        let mut engine = Espeak::make(PreparationEspeak::new()?, configuration)?;
         let call_arguments: Vec<_> = std::env::args().skip(1).collect();
         let [requested_item, sequence_set] = call_arguments.as_slice() else {
             return Err(io::Error::other("se necesita un caso y un número de serie").into());

@@ -65,7 +65,7 @@ fn count_page_roles(mirror: &Mirror, request: &RequestPageSummary) -> PageSummar
     let objects = request
         .discovery
         .paths()
-        .filter_map(|path| mirror.id_de(&request.sender, path));
+        .filter_map(|path| mirror.id_of(&request.sender, path));
     for object in objects.filter(|&object| web_document(mirror, object) == Some(request.document)) {
         let Some(view) = mirror.accessible_object(object).filter(|view| {
             !view.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES)

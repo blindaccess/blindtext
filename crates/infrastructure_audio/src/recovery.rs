@@ -48,7 +48,7 @@ fn error_failure(cause: FailureOutput) -> ErrorStream {
     }
 }
 
-/// An error notification may be transient: always check `estado`. In terminal state, later calls do
+/// An error notification may be transient: always check `current_status`. In terminal state, later calls do
 /// not repeat the error nor rebuild.
 #[derive(Debug)]
 pub struct UpdateRecovery {
@@ -67,7 +67,7 @@ pub struct PolicyRecovery {
 impl PolicyRecovery {
     /// # Errors
     /// Rejects zero durations or a maximum of zero attempts.
-    pub fn new_instance(
+    pub fn new(
         spacing_interval: Duration,
         timeout_total: Duration,
         timeout_connection: Duration,
@@ -105,7 +105,7 @@ struct Pane {
 }
 
 impl Pane {
-    fn new_instance(currently: Instant, policy: PolicyRecovery) -> Result<Self, ErrorRecovery> {
+    fn new(currently: Instant, policy: PolicyRecovery) -> Result<Self, ErrorRecovery> {
         Ok(Self {
             expires: currently
                 .checked_add(policy.timeout_total)
@@ -166,7 +166,7 @@ impl Pane {
 }
 
 /// Keeps the same consumer and its queue between attempts, never two callbacks with `P`.
-/// `accion_al_perder` runs once per episode, after recovering `P` with a barrier. It must
+/// `action_to_the_lose` runs once per episode, after recovering `P` with a barrier. It must
 /// invalidate work/dsp according to the owner's contract and must not panic. This owner must not be
 /// moved or destroyed from the audio callback.
 pub struct OutputRecoverable<P: ProcessAudio> {
@@ -185,7 +185,7 @@ pub struct OutputRecoverable<P: ProcessAudio> {
 impl<P: ProcessAudio> OutputRecoverable<P> {
     /// Parks the processor. The first update starts the window and the first attempt.
     #[must_use]
-    pub fn new_instance(
+    pub fn new(
         library: LibraryPipewire,
         configuration: ConfigurationOutput,
         policy: PolicyRecovery,
@@ -295,7 +295,7 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
 
     fn open_window(&mut self, currently: Instant) -> Result<(), ErrorRecovery> {
         if self.pane.is_none() {
-            self.pane = Some(Pane::new_instance(currently, self.policy)?);
+            self.pane = Some(Pane::new(currently, self.policy)?);
         }
         Ok(())
     }
@@ -304,7 +304,7 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
     fn observe_progress(&mut self, provided: u64, currently: Instant) {
         if provided > 0 {
             self.failures_without_progress = 0;
-            self.pane = Pane::new_instance(currently, self.policy).ok();
+            self.pane = Pane::new(currently, self.policy).ok();
         }
     }
 
@@ -412,7 +412,7 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
     }
 
     /// Polls from control, with an injected monotonic clock. Makes at most one attempt; transient
-    /// errors return `Esperando` and the error of the failed attempt. `Pausado` without a sink is
+    /// errors return `Waiting` and the error of the failed attempt. `Paused` without a sink is
     /// also available: it never rebuilds for lack of callbacks.
     pub fn refresh_configuration(&mut self, currently: Instant) -> UpdateRecovery {
         if self.current_status == StateRecovery::Terminal {
@@ -517,10 +517,10 @@ mod test_suite {
     fn spacing_and_maximum_do_not_reset_on_probes() {
         let startup_state = Instant::now();
         let p = policy();
-        let mut v = Pane::new_instance(startup_state, p).unwrap();
+        let mut v = Pane::new(startup_state, p).unwrap();
         assert_eq!(v.step(startup_state, p).unwrap(), Step::Attempt);
         v.start_attempt(startup_state, p).unwrap();
-        v.connection = None; // constructor rechazado sin consumir P.
+        v.connection = None; // the constructor is refused without consuming P.
         for ms_count in [0, 100, 500, 1999] {
             assert_eq!(
                 v.step(startup_state + Duration::from_millis(ms_count), p)
@@ -543,7 +543,7 @@ mod test_suite {
     fn pending_connection_has_timeout_and_no_retry() {
         let startup_state = Instant::now();
         let p = policy();
-        let mut v = Pane::new_instance(startup_state, p).unwrap();
+        let mut v = Pane::new(startup_state, p).unwrap();
         v.start_attempt(startup_state, p).unwrap();
         assert_eq!(
             v.step(startup_state + Duration::from_millis(2999), p)
@@ -555,7 +555,7 @@ mod test_suite {
             Step::ExpireConnection
         );
         assert_eq!(v.attempts, 1);
-        v.connection = None; // solo después de cierre y recuperación seguros.
+        v.connection = None; // only after a safe closing and recovery.
         assert_eq!(
             v.step(startup_state + Duration::from_secs(3), p).unwrap(),
             Step::Attempt
@@ -566,7 +566,7 @@ mod test_suite {
     fn total_timeout_wins_even_with_pending_connection() {
         let startup_state = Instant::now();
         let p = policy();
-        let mut v = Pane::new_instance(startup_state, p).unwrap();
+        let mut v = Pane::new(startup_state, p).unwrap();
         v.start_attempt(startup_state + Duration::from_secs(10), p)
             .unwrap();
         assert_eq!(
@@ -612,7 +612,7 @@ mod test_suite {
             assert!(!allows_retry(&error));
         }
         assert!(
-            PolicyRecovery::new_instance(
+            PolicyRecovery::new(
                 Duration::ZERO,
                 Duration::from_secs(1),
                 Duration::from_secs(1),
@@ -661,15 +661,10 @@ mod test_suite {
     #[test]
     fn park_uses_window_and_discards_once_per_episode() {
         let library = LibraryPipewire::load_data().unwrap();
-        let configuration = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let configuration = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, count_value) = create_owner();
-        let mut output_result = OutputRecoverable::new_instance(
-            library,
-            configuration,
-            policy(),
-            processor,
-            count_loss,
-        );
+        let mut output_result =
+            OutputRecoverable::new(library, configuration, policy(), processor, count_loss);
         let startup_state = Instant::now();
         assert_eq!(
             output_result
@@ -698,10 +693,10 @@ mod test_suite {
     #[test]
     fn remote_failure_uses_real_path_and_keeps_error() {
         let library = LibraryPipewire::load_data().unwrap();
-        let config = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let config = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, count_value) = create_owner();
         let mut output_result =
-            OutputRecoverable::new_instance(library, config, policy(), processor, count_loss);
+            OutputRecoverable::new(library, config, policy(), processor, count_loss);
         let startup_state = Instant::now();
         let newness =
             output_result.handle_loss(Some(FailureOutput::Queue(-32)), true, startup_state);
@@ -721,10 +716,10 @@ mod test_suite {
     #[test]
     fn terminal_internal_failure_does_not_reconnect() {
         let library = LibraryPipewire::load_data().unwrap();
-        let config = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let config = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, count_value) = create_owner();
         let mut output_result =
-            OutputRecoverable::new_instance(library, config, policy(), processor, count_loss);
+            OutputRecoverable::new(library, config, policy(), processor, count_loss);
         let newness = output_result.handle_loss(
             Some(FailureOutput::Processor { faults: 2 }),
             true,
@@ -742,10 +737,10 @@ mod test_suite {
     #[test]
     fn repeated_no_progress_failure_uses_budget_even_when_pause_is_available() {
         let library = LibraryPipewire::load_data().unwrap();
-        let config = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let config = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, count_value) = create_owner();
         let mut output_result =
-            OutputRecoverable::new_instance(library, config, policy(), processor, count_loss);
+            OutputRecoverable::new(library, config, policy(), processor, count_loss);
         let startup_state = Instant::now();
         for step in 0..2 {
             let newness = output_result.handle_loss(
@@ -774,10 +769,10 @@ mod test_suite {
     #[test]
     fn pausing_without_delivery_does_not_advance_attempts_or_renew_deadline() {
         let library = LibraryPipewire::load_data().unwrap();
-        let config = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let config = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, count_value) = create_owner();
         let mut output_result =
-            OutputRecoverable::new_instance(library, config, policy(), processor, count_loss);
+            OutputRecoverable::new(library, config, policy(), processor, count_loss);
         let startup_state = Instant::now();
         output_result.open_window(startup_state).unwrap();
         output_result
@@ -840,10 +835,10 @@ mod test_suite {
     #[test]
     fn repeated_pause_and_close_exhaust_budget_on_real_path() {
         let library = LibraryPipewire::load_data().unwrap();
-        let config = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let config = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, count_value) = create_owner();
         let mut output_result =
-            OutputRecoverable::new_instance(library, config, policy(), processor, count_loss);
+            OutputRecoverable::new(library, config, policy(), processor, count_loss);
         let startup_state = Instant::now();
         for attempt in 0..3 {
             let currently = startup_state + Duration::from_secs(attempt);
@@ -871,10 +866,10 @@ mod test_suite {
     #[test]
     fn repeated_pause_and_connection_timeout_exhaust_refresh_budget() {
         let library = LibraryPipewire::load_data().unwrap();
-        let config = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let config = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, _) = create_owner();
         let mut output_result =
-            OutputRecoverable::new_instance(library, config, policy(), processor, without_action);
+            OutputRecoverable::new(library, config, policy(), processor, without_action);
         let startup_state = Instant::now();
         for attempt in 0..3 {
             let currently = startup_state + Duration::from_secs(attempt * 4);
@@ -885,7 +880,7 @@ mod test_suite {
                     .current_status,
                 StateRecovery::AvailableStatus
             );
-            let mut pane = Pane::new_instance(currently, policy()).unwrap();
+            let mut pane = Pane::new(currently, policy()).unwrap();
             pane.start_attempt(currently, policy()).unwrap();
             output_result.pane = Some(pane);
             output_result.current_status = StateRecovery::Connecting;
@@ -910,10 +905,10 @@ mod test_suite {
     #[test]
     fn shutdown_after_progress_starts_new_budget() {
         let library = LibraryPipewire::load_data().unwrap();
-        let config = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let config = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, _) = create_owner();
         let mut output_result =
-            OutputRecoverable::new_instance(library, config, policy(), processor, without_action);
+            OutputRecoverable::new(library, config, policy(), processor, without_action);
         let currently = Instant::now();
         output_result.failures_without_progress = policy().maximum_attempts;
         assert_eq!(
@@ -936,13 +931,13 @@ mod test_suite {
     #[test]
     fn progress_and_shutdown_between_probes_reset_budget() {
         let library = LibraryPipewire::load_data().unwrap();
-        let config = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let config = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, _) = create_owner();
         let mut output_result =
-            OutputRecoverable::new_instance(library, config, policy(), processor, without_action);
+            OutputRecoverable::new(library, config, policy(), processor, without_action);
         output_result.failures_without_progress = policy().maximum_attempts;
         let now = Instant::now();
-        let mut spent = Pane::new_instance(now, policy()).unwrap();
+        let mut spent = Pane::new(now, policy()).unwrap();
         spent.attempts = policy().maximum_attempts;
         spent.action_executed = true;
         output_result.pane = Some(spent);
@@ -961,10 +956,10 @@ mod test_suite {
     #[test]
     fn process_buffer_alone_resets_budget() {
         let library = LibraryPipewire::load_data().unwrap();
-        let config = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let config = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, _) = create_owner();
         let mut output_result =
-            OutputRecoverable::new_instance(library, config, policy(), processor, without_action);
+            OutputRecoverable::new(library, config, policy(), processor, without_action);
         output_result.failures_without_progress = 2;
         output_result.observe_progress(0, Instant::now());
         assert_eq!(output_result.failures_without_progress, 2);
@@ -1008,13 +1003,8 @@ mod test_suite {
         let library = LibraryPipewire::load_data().unwrap();
         let configuration = ConfigurationOutput::stereo(48_000, 128, 4096).unwrap();
         let (processor, destructions) = create_owner();
-        let mut output_result = OutputRecoverable::new_instance(
-            library,
-            configuration,
-            policy(),
-            processor,
-            without_action,
-        );
+        let mut output_result =
+            OutputRecoverable::new(library, configuration, policy(), processor, without_action);
         let startup_state = Instant::now();
 
         let first_element = output_result.refresh_configuration(startup_state);
@@ -1040,15 +1030,10 @@ mod test_suite {
     #[test]
     fn callback_error_reports_count_instead_of_generic_unavailability() {
         let library = LibraryPipewire::load_data().unwrap();
-        let configuration = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let configuration = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, destructions) = create_owner();
-        let mut output_result = OutputRecoverable::new_instance(
-            library,
-            configuration,
-            policy(),
-            processor,
-            without_action,
-        );
+        let mut output_result =
+            OutputRecoverable::new(library, configuration, policy(), processor, without_action);
         let newness = output_result.finish_per_error_output(2);
         assert_eq!(newness.current_status, StateRecovery::Terminal);
         assert!(matches!(
@@ -1069,15 +1054,10 @@ mod test_suite {
     #[test]
     fn backward_clock_is_terminal_and_preserves_processor() {
         let library = LibraryPipewire::load_data().unwrap();
-        let configuration = ConfigurationOutput::new_instance(48_000, 128, 4096).unwrap();
+        let configuration = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
         let (processor, destructions) = create_owner();
-        let mut output_result = OutputRecoverable::new_instance(
-            library,
-            configuration,
-            policy(),
-            processor,
-            without_action,
-        );
+        let mut output_result =
+            OutputRecoverable::new(library, configuration, policy(), processor, without_action);
         let last_item = Instant::now();
         // Prepares the temporary state to activate the public invalid-clock branch.
         output_result.last_update = Some(last_item);

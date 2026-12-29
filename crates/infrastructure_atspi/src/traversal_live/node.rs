@@ -25,7 +25,7 @@ const AMOUNT_PROPERTIES: usize = 4;
 
 /// reads card, role and states; queries children only if the states allow it. a request that
 /// expired gives [`Reading::WithoutResponse`]; one with a remote or unreadable error leaves the
-/// datum at `None` and marks `con_error`.
+/// datum at `None` and marks `with_error`.
 ///
 /// # Errors
 /// the bus loop closed or a request could not be built.
@@ -139,7 +139,7 @@ fn request<'a>(
     }
 }
 
-/// stores the `posicion` reply of the batch in the card. `false` if it could not be read.
+/// stores the `item_position` reply of the batch in the card. `false` if it could not be read.
 fn apply(
     item_position: usize,
     correspondence: &MessageText<'_>,

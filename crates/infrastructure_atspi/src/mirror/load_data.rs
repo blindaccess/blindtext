@@ -13,7 +13,7 @@ use crate::cache::{ElementCache, ErrorCache, ItemsCache};
 /// What happened when loading a `GetItems` reply.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SummaryLoad {
-    /// objetos guardados.
+    /// stored objects.
     pub imported: usize,
     /// Objects of another bus name, which are not stored in this application's table.
     pub foreign: usize,
@@ -130,7 +130,7 @@ impl Mirror {
                 | when(r.states & BIT_DEFUNCT != 0, option_flags::DEFUNCT),
         );
         r.usage_text.set(true);
-        ObjectId::new_item(r.id).ok_or(ErrorMirror::WithoutSpace)
+        ObjectId::new(r.id).ok_or(ErrorMirror::WithoutSpace)
     }
 
     /// Loads a whole `GetItems` reply from application `bus`. Objects of another bus name are
@@ -169,6 +169,6 @@ impl Mirror {
         let (table, comp) = self.table_and_shared(application_layer)?;
         let slot_index = table.look_up(file_path)?;
         let id = table.remove_from(slot_index, comp)?;
-        ObjectId::new_item(id)
+        ObjectId::new(id)
     }
 }

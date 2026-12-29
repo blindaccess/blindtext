@@ -19,7 +19,7 @@ const FILL: Duration = Duration::from_millis(3);
 
 #[test]
 fn cutting_hundreds_of_long_lines_does_not_silence_the_voice() {
-    let preparation = PreparationEspeak::new_instance().unwrap();
+    let preparation = PreparationEspeak::new().unwrap();
     let mut engine = Espeak::make(preparation, ConfigurationEspeak::default()).unwrap();
     let control = engine.control();
     for line in 1..=LINES {

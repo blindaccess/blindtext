@@ -1,3 +1,4 @@
+use application_layer::continuous_reading::EndOfWait;
 use infrastructure_audio::MarkAudio;
 
 /// What the voice tells about its orders, which it says in the order it received them.
@@ -7,17 +8,6 @@ pub(in crate::screen_reader) enum EventOrderSpeech {
     Failure(u64),
     /// The voice has nothing else to say, and its last order had no sound.
     Silence(u64),
-}
-
-/// What became of the phrase that a reading waits for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::screen_reader) enum EndOfWait {
-    /// It started or had no sound, so the reading goes on.
-    Finished,
-    /// The voice could not say it.
-    Failed,
-    /// A notice took its place, so it is said again.
-    LeftOut,
 }
 
 pub(in crate::screen_reader) struct OrderOfReading {
@@ -54,7 +44,9 @@ impl OrderOfReading {
 
 #[cfg(test)]
 mod test_suite {
-    use super::{EndOfWait, EventOrderSpeech, OrderOfReading};
+    use application_layer::continuous_reading::EndOfWait;
+
+    use super::{EventOrderSpeech, OrderOfReading};
     use infrastructure_audio::create_stream_audio;
 
     #[test]

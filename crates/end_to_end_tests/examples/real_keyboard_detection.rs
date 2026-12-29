@@ -138,7 +138,7 @@ mod linux {
             vec![272]
         };
         let configuration =
-            ConfigurationKeyboardVirtual::new_instance(&format!("{name_prefix}-{suffix}"), &codes)?;
+            ConfigurationKeyboardVirtual::new(&format!("{name_prefix}-{suffix}"), &codes)?;
         Ok(KeyboardVirtual::make(&configuration)?)
     }
 

@@ -11,9 +11,9 @@ use infrastructure_dbus::{
 use super::{BYTES_AUTHENTICATION, ErrorSession, OptionsSession, SessionBus};
 
 impl SessionBus {
-    /// connects to `direcciones`, authenticates, starts the loop and greets with `Hello`.
+    /// connects to `addresses`, authenticates, starts the loop and greets with `Hello`.
     ///
-    /// `senales` receives each signal on the loop's thread and cannot block or reserve memory.
+    /// `signals` receives each signal on the loop's thread and cannot block or reserve memory.
     ///
     /// # Errors
     /// any failure of connection, authentication, loop or greeting.
@@ -28,7 +28,7 @@ impl SessionBus {
         Self::open_with(addresses, deadline, OptionsSession::bus(), signals)
     }
 
-    /// same as [`abrir`](Self::open_resource), with the loop sizes and the greeting at choice.
+    /// same as [`open_resource`](Self::open_resource), with the loop sizes and the greeting at choice.
     ///
     /// # Errors
     /// any failure of connection, authentication, loop or greeting.
@@ -82,10 +82,10 @@ impl SessionBus {
             .uid();
         let mut connection = ConnectionUnix::establish_connection(addresses, upper_bound)?;
         let mut storage = vec![0_u8; BYTES_AUTHENTICATION];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         let descriptors =
             authenticate_connection(&mut connection, uid, true, &mut reception, upper_bound)?;
-        let input_entry = InputConnection::new_instance(reception, descriptors);
+        let input_entry = InputConnection::new(reception, descriptors);
         let (threadlet, client) =
             LoopDbus::fire(options.event_loop, connection, &input_entry, signals)?;
         // the owner of the client is this thread: if it sleeps with `park_timeout`, results wake it

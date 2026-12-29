@@ -29,7 +29,7 @@ pub(super) fn print_batch(
         Ok(batch) => {
             let mirror = service.mirror();
             let view = mirror
-                .id_de(bus, file_path)
+                .id_of(bus, file_path)
                 .and_then(|id| mirror.accessible_object(id));
             let role = view.map_or(-1, |view| i64::from(view.role.input_value()));
             let name = view.and_then(|view| view.object_name).unwrap_or("");

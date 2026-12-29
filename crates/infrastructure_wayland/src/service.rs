@@ -1,5 +1,5 @@
 //! Passive worker: cuts at input and publishes frames without turning them into commands.
-#![allow(clippy::result_large_err)] // Conserva errores completos sin box en el camino de entrada.
+#![allow(clippy::result_large_err)] // Keeps whole errors without a box in the path of the input.
 
 use std::any::Any;
 use std::io;
@@ -127,13 +127,13 @@ struct Shared {
 }
 
 impl Shared {
-    fn new_item() -> io::Result<Self> {
+    fn new() -> io::Result<Self> {
         Ok(Self {
             stoppage: AtomicBool::new(false),
             capture: navigation::CaptureRequests::default(),
             current_status: AtomicU8::new(0),
-            notice_stop: Alarm::new_item().map_err(io::Error::from)?,
-            exit_notice: NoticeOutput::new_item()?,
+            notice_stop: Alarm::new().map_err(io::Error::from)?,
+            exit_notice: NoticeOutput::new()?,
         })
     }
 
@@ -244,7 +244,7 @@ struct EndWork<V, A> {
 }
 
 impl<V, A> EndWork<V, A> {
-    fn new_item(reason_code: ReasonEndInput) -> Self {
+    fn new(reason_code: ReasonEndInput) -> Self {
         Self {
             reason_code,
             detail: None,
@@ -376,8 +376,8 @@ where
 
 fn prepare_start_service<E>(buffer_capacity: usize) -> Result<StartService<E>, ErrorStartInput> {
     let (output_result, events) = create_ring(buffer_capacity)?;
-    let shared_value = Arc::new(Shared::new_item()?);
-    let notice_monitor = Arc::new(Alarm::new_item().map_err(io::Error::from)?);
+    let shared_value = Arc::new(Shared::new()?);
+    let notice_monitor = Arc::new(Alarm::new().map_err(io::Error::from)?);
     Ok(StartService {
         output_result,
         events,
@@ -435,7 +435,7 @@ where
         shared_value: Arc::clone(&startup_state.shared_value),
     };
     Ok((
-        ThreadInput::new_item(threadlet, startup_state.shared_value, connection, end_point),
+        ThreadInput::new(threadlet, startup_state.shared_value, connection, end_point),
         client,
     ))
 }
@@ -452,7 +452,7 @@ fn execute_worker<V: CutoffImmediate, A: CutoffImmediate>(
     });
     let (end_point, crash) = match protected {
         Ok(end_point) => (end_point, None),
-        Err(payload) => (EndWork::new_item(ReasonEndInput::Panic), Some(payload)),
+        Err(payload) => (EndWork::new(ReasonEndInput::Panic), Some(payload)),
     };
     let request_shutdown = resources.monitor.request_shutdown_service();
     shared_value
@@ -482,7 +482,7 @@ fn iteration_loop<V: CutoffImmediate, A: CutoffImmediate>(
     policy: PolicyCutoffKeyboard,
 ) -> EndWork<V::Error, A::Error> {
     let prepare = || -> io::Result<WaitEpoll> {
-        let wait_period = WaitEpoll::new_item()?;
+        let wait_period = WaitEpoll::new()?;
         wait_period.add_to_end(notice, 1, false)?;
         wait_period.add_to_end(resources.monitor.descriptor_results_control(), 2, false)?;
         wait_period.add_to_end(&shared_value.notice_stop, CONTROL_WAKE, false)?;
@@ -495,7 +495,7 @@ fn iteration_loop<V: CutoffImmediate, A: CutoffImmediate>(
     shared_value.current_status.store(1, Ordering::Release);
     loop {
         if shared_value.stoppage.load(Ordering::Acquire) {
-            return EndWork::new_item(ReasonEndInput::Stop);
+            return EndWork::new(ReasonEndInput::Stop);
         }
         if let Err(error) = notice.consume() {
             return failure_system(ReasonEndInput::Notice, error.into());
@@ -515,7 +515,7 @@ fn iteration_loop<V: CutoffImmediate, A: CutoffImmediate>(
             return end_point;
         }
         if shared_value.stoppage.load(Ordering::Acquire) {
-            return EndWork::new_item(ReasonEndInput::Stop);
+            return EndWork::new(ReasonEndInput::Stop);
         }
         if let Err(error) = wait_for_input(&mut wait_period, shared_value, next_wait(resources)) {
             return failure_system(ReasonEndInput::WaitState, error);
@@ -531,7 +531,7 @@ fn publish_received<V: CutoffImmediate, A: CutoffImmediate>(
 ) -> Result<(), EndWork<V::Error, A::Error>> {
     loop {
         if shared_value.stoppage.load(Ordering::Acquire) {
-            return Err(EndWork::new_item(ReasonEndInput::Stop));
+            return Err(EndWork::new(ReasonEndInput::Stop));
         }
         let received = resources.monitor.next_received();
         let Some(key) = received.map_err(|error| EndWork {
@@ -906,7 +906,7 @@ mod test_suite {
                     error: error_speech,
                 };
                 let (mut producer, mut consumer) = create_ring(1).unwrap();
-                let notice = NoticeOutput::new_item().unwrap();
+                let notice = NoticeOutput::new().unwrap();
                 assert!(
                     cut_and_publish(
                         input_event(),
@@ -950,7 +950,7 @@ mod test_suite {
 
     #[test]
     fn getter_drains_fifo_before_terminal_without_cutting_again() {
-        let shared_value = Arc::new(Shared::new_item().unwrap());
+        let shared_value = Arc::new(Shared::new().unwrap());
         let (mut producer, consumer) = create_ring::<EventWithCutoff<u8, u8>>(1).unwrap();
         producer
             .transmit_message(EventWithCutoff {
@@ -977,7 +977,7 @@ mod test_suite {
 
     #[test]
     fn client_drop_wakes_real_wait_without_requesting_stop_from_handle() {
-        let shared_value = Arc::new(Shared::new_item().unwrap());
+        let shared_value = Arc::new(Shared::new().unwrap());
         let (_producer, consumer) = create_ring::<EventWithCutoff<u8, u8>>(1).unwrap();
         let client = ClientInput {
             events: consumer,
@@ -985,7 +985,7 @@ mod test_suite {
         };
         let work = Arc::clone(&shared_value);
         let threadlet = thread::spawn(move || {
-            let mut wait_period = WaitEpoll::new_item().unwrap();
+            let mut wait_period = WaitEpoll::new().unwrap();
             wait_period.add_to_end(&work.notice_stop, 3, false).unwrap();
             // the notice stays, so it does not matter which one of both comes first
             let limit = Some(Duration::from_secs(2));
@@ -1055,7 +1055,7 @@ mod test_suite {
         let (mut producer, consumer) = create_ring(1).unwrap();
         let screen_reader = RefCell::new(consumer);
         let observer = Observer(&screen_reader);
-        let notice = NoticeOutput::new_item().unwrap();
+        let notice = NoticeOutput::new().unwrap();
         assert!(
             cut_and_publish(
                 input_event(),

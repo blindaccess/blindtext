@@ -8,7 +8,7 @@ use crate::batch::reference;
 use crate::input_event::ReferenceObject;
 use crate::service::{ErrorService, ServiceMirror};
 
-use super::individual_query::{EndIndividual, RequestIndividual};
+use super::individual_query::{EndIndividual, RequestIndividual, only_value};
 
 /// State of a logical parent request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,11 +22,17 @@ pub enum StateParentLogical {
 /// Reusable storage for an individual logical parent request.
 pub struct RequestParentLogical(RequestIndividual);
 
+impl Default for RequestParentLogical {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestParentLogical {
     /// Creates an empty request.
     #[must_use]
-    pub fn new_item() -> Self {
-        Self(RequestIndividual::new_item())
+    pub fn new() -> Self {
+        Self(RequestIndividual::new())
     }
 }
 
@@ -110,7 +116,7 @@ fn read_parent<'a>(correspondence: &'a MessageText<'_>) -> Option<ParentRead<'a>
     {
         return None;
     }
-    let Amount::List(relations) = correspondence.input_values().next()?.ok()? else {
+    let Amount::List(relations) = only_value(correspondence)? else {
         return None;
     };
     let mut parent_node = None;
@@ -159,8 +165,8 @@ mod test_suite {
     ) -> (StateParentLogical, TextFixed<16>, TextFixed<64>) {
         let bytes = response_relations(groups);
         let correspondence = MessageText::decode_message(&bytes).unwrap();
-        let mut bus = TextFixed::new_item();
-        let mut file_path = TextFixed::new_item();
+        let mut bus = TextFixed::new();
+        let mut file_path = TextFixed::new();
         (
             copy_parent(&correspondence, &mut bus, &mut file_path),
             bus,
@@ -204,8 +210,8 @@ mod test_suite {
     fn rejects_reference_that_does_not_fit() {
         let bytes = response_relations(&[(7, &[(":1.123", "/padre")])]);
         let correspondence = MessageText::decode_message(&bytes).unwrap();
-        let mut bus = TextFixed::<3>::new_item();
-        let mut file_path = TextFixed::<64>::new_item();
+        let mut bus = TextFixed::<3>::new();
+        let mut file_path = TextFixed::<64>::new();
         assert_eq!(
             copy_parent(&correspondence, &mut bus, &mut file_path),
             StateParentLogical::Unsuccessful

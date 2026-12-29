@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fmt::Write as _;
 
-use domain::{ObjectId, default_activation_index};
+use domain::{ObjectAddress, ObjectId, default_activation_index};
 use infrastructure_atspi::generated::constants::INTERFACE_ORG_A11Y_ATSPI_ACTION;
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{
@@ -12,12 +12,12 @@ use infrastructure_atspi::service::{
 use messages::action_list::{ActionNotice, write_action_notice};
 use messages::screen_reader::object_activated;
 
-use super::super::super::{ReaderLoop, relations::Destination};
+use super::super::super::ReaderLoop;
 use super::safe_view;
 
 pub(in super::super) struct ObjectActivation {
     target: ObjectId,
-    destination: Destination,
+    destination: ObjectAddress,
     cause: u32,
     request: RequestActions,
     actions: ObjectActions,
@@ -45,11 +45,11 @@ impl ReaderLoop {
         let Some(destination) = self.available_activation_target(id) else {
             return self.finish_object_activation(cause, false);
         };
-        let mut request = RequestActions::new_item();
+        let mut request = RequestActions::new();
         if self
             .live
             .service()
-            .start_actions(&mut request, destination.reference())
+            .start_actions(&mut request, destination.as_reference())
             .is_err()
         {
             return self.finish_object_activation(cause, false);
@@ -59,7 +59,7 @@ impl ReaderLoop {
             destination,
             cause,
             request,
-            actions: ObjectActions::new_item(),
+            actions: ObjectActions::new(),
             stage: ActivationStage::Lookup,
             is_superseded: false,
         }));
@@ -67,7 +67,7 @@ impl ReaderLoop {
     }
 
     // Avoids starting actions on a deleted entry or one with an obsolete interface.
-    fn available_activation_target(&self, id: ObjectId) -> Option<Destination> {
+    fn available_activation_target(&self, id: ObjectId) -> Option<ObjectAddress> {
         let mirror = self.live.service_ref().mirror();
         let object = mirror.accessible_object(id).filter(safe_view)?;
         if object.obsolete(infrastructure_atspi::mirror::table::option_flags::OBSOLETE_INTERFACES)
@@ -76,7 +76,7 @@ impl ReaderLoop {
             return None;
         }
         let (sender, file_path) = mirror.reference(id)?;
-        Destination::desde(ReferenceObject { sender, file_path })
+        ObjectAddress::from_reference(ReferenceObject { sender, file_path })
     }
 
     // Collects the query and runs only if it still points to the same object.
@@ -88,7 +88,7 @@ impl ReaderLoop {
         let outcome = match operation.stage {
             ActivationStage::Lookup => service.advance_actions(
                 &mut operation.request,
-                operation.destination.reference(),
+                operation.destination.as_reference(),
                 &mut operation.actions,
             ),
             ActivationStage::Executing => service.advance_action_execution(&mut operation.request),
@@ -121,7 +121,7 @@ impl ReaderLoop {
             return self.finish_object_activation(operation.cause, false);
         };
         if self.activation_point() != Some(operation.target)
-            || current.reference() != operation.destination.reference()
+            || current.as_reference() != operation.destination.as_reference()
         {
             return self.finish_object_activation(operation.cause, false);
         }
@@ -137,7 +137,7 @@ impl ReaderLoop {
         if self
             .live
             .service()
-            .start_action_execution(&mut operation.request, current.reference(), action)
+            .start_action_execution(&mut operation.request, current.as_reference(), action)
             .is_err()
         {
             return self.finish_object_activation(operation.cause, false);

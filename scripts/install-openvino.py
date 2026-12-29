@@ -78,7 +78,8 @@ def main(call_arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("wheel", type=Path, help="Ruta a la rueda oficial fijada.", metavar="rueda")
     parser.add_argument(
         "--libraries",
-        type=Path,
+        # the record is read from any folder
+        type=lambda text: Path(text).absolute(),
         default=Path.home() / ".local/lib/blindtext",
         help="Carpeta de bibliotecas de BlindText.",
         metavar="CARPETA",

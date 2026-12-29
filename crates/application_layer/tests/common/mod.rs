@@ -19,7 +19,7 @@ pub enum Failure {
 }
 
 pub fn id(input_value: u32) -> ObjectId {
-    ObjectId::new_item(input_value).unwrap()
+    ObjectId::new(input_value).unwrap()
 }
 
 pub fn accessible_object(id: ObjectId, object_name: &str, role: Role) -> AccessibleObject<'_> {
@@ -40,7 +40,7 @@ pub fn accessible_object(id: ObjectId, object_name: &str, role: Role) -> Accessi
 pub fn user_profile(language: &str) -> Profile<'_> {
     Profile {
         object_name: "pruebas",
-        language: Language::new_item(language).unwrap(),
+        language: Language::new(language).unwrap(),
         verbosity: Verbosity::Brief,
         level_score: PunctuationLevel::NothingSelected,
         style_uppercase: StyleUppercase::Nothing,
@@ -286,7 +286,7 @@ impl ConverterMathematics for DoubleMathematics {
 
 pub struct DoublePreferences<'a> {
     pub user_profile: Profile<'a>,
-    pub guardados: usize,
+    pub saved: usize,
 }
 impl StoragePreferences for DoublePreferences<'_> {
     type Error = Failure;
@@ -297,7 +297,7 @@ impl StoragePreferences for DoublePreferences<'_> {
         if user_profile != self.user_profile {
             return Err(Failure::Capacity);
         }
-        self.guardados += 1;
+        self.saved += 1;
         Ok(())
     }
 }

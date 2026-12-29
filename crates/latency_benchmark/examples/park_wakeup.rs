@@ -7,18 +7,18 @@
 //! waits a random pause (by default 200 to 2000 µs), so that the sleeping thread is really blocked
 //! and so that the same cache and scheduler state is not always measured.
 //!
-//! uso: `cargo run --release -p latency_benchmark --example park_wakeup -- [opciones]`
+//! Usage: `cargo run --release -p latency_benchmark --example park_wakeup -- [options]`
 //!
-//! - `--repeticiones N` (10,000 by default).
-//! - `--giro-us N`: the sleeper spins up to N µs watching the signal before sleeping (0 by
+//! - `--repetitions N` (10,000 by default).
+//! - `--spin-us N`: the sleeper spins up to N µs watching the signal before sleeping (0 by
 //!   default).
 //! - `--cpus D E`: pins the sleeping thread to CPU D and the waker to E (equal: same CPU).
-//! - `--pausa MIN MAX`: the waker's pause between repetitions, in µs.
-//! - `--trabajo-us N`: after the `unpark`, the waker stays busy for N µs without yielding the CPU,
+//! - `--pause MIN MAX`: the waker's pause between repetitions, in µs.
+//! - `--work-us N`: after the `unpark`, the waker stays busy for N µs without yielding the CPU,
 //!   like the voice worker that keeps synthesizing.
-//! - `--ocupante`: with `--cpus`, a third thread spins without stopping on the sleeper's CPU, like
+//! - `--occupant`: with `--cpus`, a third thread spins without stopping on the sleeper's CPU, like
 //!   another process occupying it (the application, the compositor).
-//! - `--porcion-us N`: the sleeping thread requests a CPU slice of N µs (`sched_setattr`), to evict
+//! - `--slice-us N`: the sleeping thread requests a CPU slice of N µs (`sched_setattr`), to evict
 //!   the occupant on waking.
 //!
 //! Prints p50, p95, p99 and maximum in microseconds, how many wake-ups fell during the spin, and
@@ -128,7 +128,7 @@ fn read_options(
     }
     // Without a chosen CPU nobody would compete, and the summary would say the opposite.
     if options.occupant && options.cpus.is_none() {
-        return Err("--ocupante necesita --cpus".into());
+        return Err("--occupant necesita --cpus".into());
     }
     Ok(options)
 }
@@ -140,15 +140,15 @@ fn apply(
     input_values: &[u64],
 ) -> Result<(), String> {
     match (selection_option, input_values) {
-        ("--repeticiones", [number]) => {
+        ("--repetitions", [number]) => {
             let count = usize::try_from(*number).ok();
             options.repetitions = count
                 .filter(|count| *count <= MAXIMUM_REPETITIONS)
                 .ok_or_else(|| format!("no se pueden medir {number} repeticiones"))?;
         }
-        ("--giro-us", [number]) => options.rotation = Duration::from_micros(*number),
+        ("--spin-us", [number]) => options.rotation = Duration::from_micros(*number),
         ("--cpus", [sleeping, alarm]) => options.cpus = Some((*sleeping, *alarm)),
-        ("--pausa", [minimum_state, maximum_limit]) => {
+        ("--pause", [minimum_state, maximum_limit]) => {
             if minimum_state > maximum_limit {
                 return Err(format!(
                     "la pausa mínima {minimum_state} supera a la máxima {maximum_limit}"
@@ -156,9 +156,9 @@ fn apply(
             }
             options.pause_us = (*minimum_state, *maximum_limit);
         }
-        ("--trabajo-us", [number]) => options.work = Duration::from_micros(*number),
-        ("--ocupante", []) => options.occupant = true,
-        ("--porcion-us", [number]) => options.time_slice = Some(Duration::from_micros(*number)),
+        ("--work-us", [number]) => options.work = Duration::from_micros(*number),
+        ("--occupant", []) => options.occupant = true,
+        ("--slice-us", [number]) => options.time_slice = Some(Duration::from_micros(*number)),
         _ => {
             return Err(format!(
                 "opción desconocida o mal formada: {selection_option} {input_values:?}"
@@ -168,7 +168,7 @@ fn apply(
     Ok(())
 }
 
-/// A thread that spins without stopping on the sleeper's CPU, if `--ocupante` was requested.
+/// A thread that spins without stopping on the sleeper's CPU, if `--occupant` was requested.
 struct Occupant {
     stop_operation: Arc<AtomicBool>,
     threadlet: Option<thread::JoinHandle<()>>,
@@ -219,7 +219,7 @@ fn request_portion(time_slice: Duration) -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-/// Outside Linux there is no own slice: `--porcion-us` fails.
+/// Outside Linux there is no own slice: `--slice-us` fails.
 #[cfg(not(target_os = "linux"))]
 fn request_portion(_portion: Duration) -> Result<(), Box<dyn std::error::Error>> {
     Err("la porción propia solo se mide en linux".into())
@@ -329,7 +329,7 @@ fn sleep_thread(
     Ok(metric)
 }
 
-/// Spins until `giro`, watching the signal; `true` if the signal arrived while spinning.
+/// Spins until `rotation`, watching the signal; `true` if the signal arrived while spinning.
 fn rotate(quotation: &Quote, rotation: Duration) -> bool {
     if rotation.is_zero() {
         return false;

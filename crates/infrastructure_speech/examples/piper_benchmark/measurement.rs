@@ -69,7 +69,7 @@ struct ReceiverPcm {
 }
 
 impl<'model> MeterPiper<'model> {
-    pub(super) fn new_item(
+    pub(super) fn new(
         environment: &'model EnvironmentOnnx<'_>,
         (model_encoder, model_decoder): (&'model ModelProbe, &'model ModelProbe),
         configuration: &'model ConfigurationPiper,
@@ -94,7 +94,7 @@ impl<'model> MeterPiper<'model> {
         let (duration, ceiling) = (user_profile.duration, user_profile.ceiling);
         let mut space_decoding = vec![0.0; message_decoder.capacity_area(ceiling)?];
         let mut ids = vec![0; CAPACITY_IDS];
-        let mut area = AreaEncodingPiper::new_instance(&mut ids);
+        let mut area = AreaEncodingPiper::new(&mut ids);
         let cost = warm_daniela(
             &serializer,
             &message_decoder,
@@ -106,8 +106,8 @@ impl<'model> MeterPiper<'model> {
             message_decoder,
             configuration,
             duration,
-            pace: PacePiper::new_item(configuration.frequency_hz(), duration, ceiling, cost),
-            generations: CounterGeneration::new_item(),
+            pace: PacePiper::new(configuration.frequency_hz(), duration, ceiling, cost),
+            generations: CounterGeneration::new(),
             ids,
             space_decoding,
         })
@@ -116,12 +116,12 @@ impl<'model> MeterPiper<'model> {
     pub(super) fn measure(&mut self, phonemes: &str) -> Result<MeasurementPiper, ErrorMeasurement> {
         let validity = ValidityPiper::of_order(&self.generations, self.generations.current_item());
         let frequency_hz = self.configuration.frequency_hz();
-        let mut receiver = ReceiverPcm::new_item(frequency_hz, self.duration);
-        let mut area = AreaEncodingPiper::new_instance(&mut self.ids);
+        let mut receiver = ReceiverPcm::new(frequency_hz, self.duration);
+        let mut area = AreaEncodingPiper::new(&mut self.ids);
 
         let startup_state = Instant::now();
         let latent = self.serializer.serialize(phonemes, &mut area)?;
-        let (mut audio_stream, _cancellation) = StreamSegmentsPiper::new_item(
+        let (mut audio_stream, _cancellation) = StreamSegmentsPiper::new(
             &self.message_decoder,
             &latent,
             self.pace,
@@ -145,7 +145,7 @@ impl<'model> MeterPiper<'model> {
 }
 
 impl ReceiverPcm {
-    const fn new_item(frequency_hz: u32, duration: DanielaDuration) -> Self {
+    const fn new(frequency_hz: u32, duration: DanielaDuration) -> Self {
         Self {
             frequency_hz,
             duration,
@@ -201,7 +201,7 @@ mod test_suite {
     #[test]
     fn elapsed_time_starts_at_first_delivery_and_stops_without_audio() {
         let startup_state = Instant::now();
-        let mut receiver = ReceiverPcm::new_item(1_000, DanielaDuration::default());
+        let mut receiver = ReceiverPcm::new(1_000, DanielaDuration::default());
         for (clock_ms, pending_ms) in [(20, 100), (70, 150), (370, 100), (370, 200)] {
             let clock = startup_state + Duration::from_millis(clock_ms);
             assert_eq!(
@@ -225,7 +225,7 @@ mod test_suite {
     #[test]
     fn a_silent_phrase_is_not_measured() {
         let start = Instant::now();
-        let mut receiver = ReceiverPcm::new_item(1_000, DanielaDuration::default());
+        let mut receiver = ReceiverPcm::new(1_000, DanielaDuration::default());
         receiver.approve(start, &[0.0; 256]);
         receiver.approve(start, &[0.001; 256]);
         assert!(receiver.outcome(start, Duration::ZERO).is_err());

@@ -94,10 +94,7 @@ fn engine(
         input_entry: InputTest(Rc::clone(&registration)),
     };
     (
-        Engine::new_item(
-            resources,
-            PolicyReinjection::new_instance(screen_reader).unwrap(),
-        ),
+        Engine::new(resources, PolicyReinjection::new(screen_reader).unwrap()),
         registration,
     )
 }
@@ -114,12 +111,12 @@ fn until_without_data(engine: &mut Engine<InputTest, OutputTest>) {
 fn policy_rejects_zero_out_of_range_values_and_duplicates() {
     for codes in [&[0][..], &[768][..], &[30, 30][..]] {
         assert!(matches!(
-            PolicyReinjection::new_instance(codes),
+            PolicyReinjection::new(codes),
             Err(ErrorReinjection::CodePolicyInvalid { .. })
         ));
     }
-    assert!(PolicyReinjection::new_instance(&[]).is_ok());
-    assert!(PolicyReinjection::new_instance(&[1, 767]).is_ok());
+    assert!(PolicyReinjection::new(&[]).is_ok());
+    assert!(PolicyReinjection::new(&[1, 767]).is_ok());
 }
 
 #[test]

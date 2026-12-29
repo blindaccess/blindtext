@@ -1,24 +1,26 @@
 //! Looks for a known label and confirms its link to the focus.
 
-use domain::{AccessibleObject, DirectionStream, ObjectId, Role, sources_spoken_iter};
+use domain::{
+    AccessibleObject, DirectionStream, ObjectAddress, ObjectId, Role, sources_spoken_iter,
+};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::{Mirror, sibling_previous, table::option_flags};
 use infrastructure_atspi::service::{RequestStream, ServiceMirror, StateStream};
 use messages::language::SessionLanguage;
 
-use super::relations::{Destination, RelationsSpoken};
+use super::relations::RelationsSpoken;
 
 pub(super) struct LabelInverse {
     request: RequestStream,
-    candidate_option: Option<Destination>,
+    candidate_option: Option<ObjectAddress>,
     /// The object whose label before it is of another one.
     denied: Option<ObjectId>,
 }
 
 impl LabelInverse {
-    pub(super) fn new_instance() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            request: RequestStream::new_item(),
+            request: RequestStream::new(),
             candidate_option: None,
             denied: None,
         }
@@ -27,7 +29,7 @@ impl LabelInverse {
     pub(super) fn launch(
         &mut self,
         service: &mut ServiceMirror,
-        candidate_option: Option<&Destination>,
+        candidate_option: Option<&ObjectAddress>,
     ) {
         let Some(candidate_option) = candidate_option else {
             return;
@@ -35,7 +37,7 @@ impl LabelInverse {
         if service
             .start_stream(
                 &mut self.request,
-                candidate_option.reference(),
+                candidate_option.as_reference(),
                 DirectionStream::Forward,
             )
             .is_ok()
@@ -48,13 +50,13 @@ impl LabelInverse {
         &mut self,
         service: &mut ServiceMirror,
         origin_state: Option<ObjectId>,
-    ) -> Option<Destination> {
+    ) -> Option<ObjectAddress> {
         self.candidate_option.as_ref()?;
         let source_copied = origin_state
             .and_then(|origin_state| reference(service.mirror(), origin_state))
-            .and_then(Destination::desde);
+            .and_then(ObjectAddress::from_reference);
         let response = source_copied.as_ref().map(|origin_state| {
-            service.confirm_label_of(&mut self.request, origin_state.reference())
+            service.confirm_label_of(&mut self.request, origin_state.as_reference())
         });
         match response {
             Some(Ok(StateStream::InProgress)) => None,
@@ -96,13 +98,13 @@ fn reference(mirror: &Mirror, id: ObjectId) -> Option<ReferenceObject<'_>> {
     Some(ReferenceObject { sender, file_path })
 }
 
-pub(super) fn label_previous(mirror: &Mirror, id: ObjectId) -> Option<Destination> {
+pub(super) fn label_previous(mirror: &Mirror, id: ObjectId) -> Option<ObjectAddress> {
     let accessible_label = sibling_previous(mirror, id)?;
     let view = mirror.accessible_object(accessible_label)?;
     if view.role != Role::Caption || view.obsolete(option_flags::OBSOLETE_ROLE) {
         return None;
     }
-    Destination::desde(reference(mirror, accessible_label)?)
+    ObjectAddress::from_reference(reference(mirror, accessible_label)?)
 }
 
 /// the name that «where am I» says: the object's, or, if it has none, its labels'.
@@ -125,7 +127,7 @@ pub(super) fn spoken_name<'a>(
 fn label_in_mirror(mirror: &Mirror, id: ObjectId, is_foreign: bool) -> Option<&str> {
     let named = |bus: &str, file_path: &str| {
         mirror
-            .id_de(bus, file_path)
+            .id_of(bus, file_path)
             .and_then(|label| mirror.accessible_object(label))
             .and_then(|view| view.lent_name())
             .filter(|name| !name.trim().is_empty())
@@ -144,5 +146,5 @@ fn label_in_mirror(mirror: &Mirror, id: ObjectId, is_foreign: bool) -> Option<&s
         return named(relation.bus, relation.file_path);
     }
     let previous = (!is_foreign).then(|| label_previous(mirror, id)).flatten();
-    previous.and_then(|label| named(label.bus.as_str(), label.file_path.as_str()))
+    previous.and_then(|label| named(label.as_reference().sender, label.as_reference().file_path))
 }

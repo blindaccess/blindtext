@@ -215,6 +215,28 @@ class Helper(unittest.TestCase):
             self.assertEqual(self.run_action(home, "restore"), 0)
             self.assertEqual(read_jsonc(other)[helper.SETTINGS_KEY], "on")
 
+    # The link leads now to a file that has the same setting, put there by the user with some more.
+    def test_a_link_to_another_file_changes_nothing(self) -> None:
+        for existed in (False, True):
+            with self.subTest(existed=existed), tempfile.TemporaryDirectory() as folder:
+                home = Path(folder)
+                real, other = home / "first.json", home / "other.json"
+                settings = home / ".config" / "Code" / "User" / "settings.json"
+                settings.parent.mkdir(parents=True)
+                settings.symlink_to(real)
+                if existed:
+                    real.write_text('{"a": 1}\n', encoding="utf-8")
+                self.assertEqual(self.run_action(home, "enable"), 0)
+                own = f'{{"{helper.SETTINGS_KEY}": "on", "mine": 2}}\n'
+                other.write_text(own, encoding="utf-8")
+                settings.unlink()
+                settings.symlink_to(other)
+                self.assertEqual(self.run_action(home, "restore"), 0)
+                self.assertEqual(other.read_text(encoding="utf-8"), own)
+                # the copy of the first file is still there
+                saved = home / ".config/blindtext/vscode-before/.config/Code/User/settings.json"
+                self.assertEqual(saved.exists(), existed)
+
     # The editor and its settings are gone, but the file that it shared stays with its old value.
     def test_an_editor_that_was_removed_gets_its_file_back(self):
         with tempfile.TemporaryDirectory() as folder:

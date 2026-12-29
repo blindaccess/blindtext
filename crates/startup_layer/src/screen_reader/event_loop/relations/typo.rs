@@ -1,9 +1,7 @@
 //! The misspelled word of the spelling window of Thunderbird, asked for when the mirror lacks it.
 
-use domain::TextFixed;
+use domain::{ObjectAddress, TextFixed};
 use infrastructure_atspi::service::{RelatedNameState, RequestLabelAt, ServiceMirror};
-
-use super::Destination;
 
 /// The place of the word among the controls of its window.
 pub(in super::super) const PLACE_OF_WORD: u32 = 1;
@@ -16,10 +14,10 @@ pub(super) struct Typo {
 }
 
 impl Typo {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            request: RequestLabelAt::new_item(),
-            word: TextFixed::new_item(),
+            request: RequestLabelAt::new(),
+            word: TextFixed::new(),
             pending: false,
         }
     }
@@ -28,10 +26,10 @@ impl Typo {
         self.word.clear();
     }
 
-    pub(super) fn launch(&mut self, service: &mut ServiceMirror, window: &Destination) {
+    pub(super) fn launch(&mut self, service: &mut ServiceMirror, window: &ObjectAddress) {
         self.pending = i32::try_from(PLACE_OF_WORD).is_ok_and(|place| {
             service
-                .start_label_at(&mut self.request, window.reference(), place)
+                .start_label_at(&mut self.request, window.as_reference(), place)
                 .is_ok()
         });
     }

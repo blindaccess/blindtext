@@ -11,7 +11,7 @@ use infrastructure_speech::{ConfigurationEspeak, Espeak, SettingEspeak, hits_cac
 
 #[test]
 fn preserves_pcm_and_respects_mode_settings_and_cutoff() {
-    let preparation = PreparationEspeak::new_instance().unwrap();
+    let preparation = PreparationEspeak::new().unwrap();
     let mut engine = Espeak::make(preparation, ConfigurationEspeak::default()).unwrap();
     check_repetition_and_mode(&mut engine);
     check_change_of_volume(&mut engine);

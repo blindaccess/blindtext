@@ -5,8 +5,8 @@
 use std::sync::atomic::AtomicBool;
 
 #[path = "support/parameters.rs"]
-mod soporte_parameters;
-use soporte_parameters::parameters_current;
+mod support_parameters;
+use support_parameters::parameters_current;
 
 use ffi_espeak::{
     EngineEspeak, ParametersCurrentEspeak, PreparationEspeak, ResultSynthesis, query_parameters,
@@ -15,7 +15,7 @@ use ffi_espeak::{
 
 #[test]
 fn real_parameters_survive_recovery_and_shutdown() {
-    let mut preparation = PreparationEspeak::new_instance().unwrap();
+    let mut preparation = PreparationEspeak::new().unwrap();
     let initial_items = query_parameters_preparation(&mut preparation).unwrap();
     assert_eq!(input_values(initial_items), [175, 50, 100]);
     assert_eq!(input_values(initial_items), parameters_current());

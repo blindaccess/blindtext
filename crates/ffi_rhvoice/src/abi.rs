@@ -30,7 +30,7 @@ pub(super) struct Notifications {
 }
 
 impl Notifications {
-    pub fn new_entries(frequency: Frequency, audio: Audio) -> Self {
+    pub fn new(frequency: Frequency, audio: Audio) -> Self {
         Self {
             frequency,
             audio,

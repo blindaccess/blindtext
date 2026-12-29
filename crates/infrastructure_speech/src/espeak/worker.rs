@@ -39,7 +39,7 @@ pub(super) struct OutputsWorker {
 }
 
 impl OutputsWorker {
-    pub(super) fn new_instance(
+    pub(super) fn new(
         pcm: Producer<MessageText>,
         failures: Producer<FailureOrder>,
         config: ConfigurationEspeak,
@@ -52,11 +52,11 @@ impl OutputsWorker {
             trim_silence_initial: config.trim_silence_initial,
             trim_final: trim_final_of(config, frequency),
             cache: if matches!(engine, EngineNative::Espeak(_)) {
-                CacheEspeak::new_instance()
+                CacheEspeak::new()
             } else {
                 None
             },
-            word_cache: WordCache::new_instance(),
+            word_cache: WordCache::new(),
             dump_data: Dump::from_environment(),
         }
     }
@@ -205,7 +205,7 @@ fn process_text(
         return StepWork::Proceed;
     }
     let clipping = TrimSilenceInitial::according_to(outputs.trim_silence_initial);
-    let output_result = OutputSynthesis::new_instance(
+    let output_result = OutputSynthesis::new(
         order,
         &mut outputs.pcm,
         shared_value,

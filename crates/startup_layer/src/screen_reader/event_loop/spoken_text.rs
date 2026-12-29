@@ -4,8 +4,9 @@
 use std::error::Error;
 use std::time::Instant;
 
+use application_layer::spoken_focus::AncestorChain;
 use domain::{
-    ObjectId, Role, State, TextFixed, ancestors_new, carries_amount_of_children, is_role_window,
+    ObjectAddress, ObjectId, Role, State, TextFixed, carries_amount_of_children, is_role_window,
     must_announce_ancestor,
 };
 use infrastructure_atspi::mirror::Mirror;
@@ -18,8 +19,8 @@ use messages::speak_focus::{
 };
 
 use super::pane::PendingWindow;
-use super::relations::{Destination, tells_its_row};
-use super::{CAPACITY_TEXT, MAXIMUM_ANCESTORS, ReaderLoop};
+use super::relations::tells_its_row;
+use super::{CAPACITY_TEXT, ReaderLoop};
 use crate::screen_reader::stages::Stage;
 
 /// What is known of a focus before its first part is written.
@@ -34,6 +35,10 @@ impl ReaderLoop {
     /// retries the text the engine rejected. the voice worker wakes the loop when it processes an
     /// order; this pass takes advantage to request room again, with no short wait and no polling.
     pub(super) fn retry_text(&mut self) -> Result<(), Box<dyn Error>> {
+        // the value or the selection that waits may be the one of a password by now
+        if self.retry.is_guarded() && !self.is_focus_public() {
+            self.retry.drop_guarded();
+        }
         let Some(pending) = self.retry.pending() else {
             return Ok(());
         };
@@ -48,14 +53,14 @@ impl ReaderLoop {
                 self.retry.approve();
                 self.counters.retries_ok += 1;
                 if pending.second_item() {
-                    self.counters.seconds_sayings += 1;
+                    self.counters.seconds_said += 1;
                 }
                 if !pending.annotated() {
                     self.indicator.stamp(Stage::OrderTOSpeech, pending.cause());
                     self.journal.note(pending.cause(), self.retry.phrase());
-                    self.waiting_pcm = Some(pending.cause());
+                    self.awaited.await_first(pending.cause());
                 }
-                self.last_order = Instant::now();
+                self.awaited.note_order(Instant::now());
             }
             // remains pending; the rejection is not counted again
             Err(ErrorEngineSpeech::QueueFull) => {}
@@ -86,55 +91,42 @@ impl ReaderLoop {
         ) else {
             return (false, false);
         };
-        let length = ancestors_in(mirror, accessible_object.id, &mut self.ancestors_current);
-        if let Some(context) = self.context_of_the_title(length) {
-            (self.ancestors_previous, self.ancestors_previous_long) = context;
+        let chain = AncestorChain::read(|ids| ancestors_in(mirror, accessible_object.id, ids));
+        let ancestors = &mut self.announcement.last_focus.ancestors;
+        // the window that was said by its title, once it is known where it is
+        if let Some(window) = self.announcement.titled.as_ref()
+            && let window = window.as_reference()
+            && let Some(window) = mirror.id_of(window.sender, window.file_path)
+            && ancestors.know_title(&chain, window)
+        {
             self.announcement.titled = None;
         }
-        let new_entries = ancestors_new(
-            &self.ancestors_previous[..self.ancestors_previous_long],
-            &self.ancestors_current[..length],
-        );
-        let panel =
-            super::overview::panel_en(mirror, &self.ancestors_current[..length], self.bus.as_str());
+        let ids = chain.as_slice();
+        let panel = super::overview::panel_in(mirror, ids, self.bus.as_str());
         let presentation = AncestorPresentation::of(panel, self.announcement.overview.announced());
         let language = self.voice.language();
-        if !is_role_window(accessible_object.role)
-            && let chain = &self.ancestors_current[..length]
+        let is_window = is_role_window(accessible_object.role);
+        if !is_window
             && let Some(said) =
-                write_window_title(&mut self.phrase, focus.window, chain, mirror, language)
+                write_window_title(&mut self.phrase, focus.window, ids, mirror, language)
         {
             self.announcement.titled = Some(said);
         }
-        let phrase = &mut self.phrase;
-        write_ancestors(phrase, new_entries, mirror, presentation, language);
-        // A compositor frame must not replace the last control's context.
-        if !is_role_window(accessible_object.role) {
-            self.ancestors_previous = self.ancestors_current;
-            self.ancestors_previous_long = length;
-        }
-        self.ancestors_current_long = length;
+        let ancestors = &mut self.announcement.last_focus.ancestors;
+        let new_entries = ancestors.new_in(&chain);
+        write_ancestors(
+            &mut self.phrase,
+            new_entries,
+            mirror,
+            presentation,
+            language,
+        );
+        ancestors.enter(chain, is_window);
         let name = super::overview::name_of_focus(panel, &accessible_object, language);
         let service = self.live.service_ref();
         let by_row = tells_its_row(service, self.bus.as_str(), &accessible_object);
         let object = (&accessible_object, focus.same_text, by_row);
         write_name_and_role(&mut self.phrase, name, object, language)
-    }
-
-    // The ancestors that were said when only the title of their window was known.
-    fn context_of_the_title(
-        &self,
-        length: usize,
-    ) -> Option<([ObjectId; MAXIMUM_ANCESTORS], usize)> {
-        let window = self.announcement.titled.as_ref()?.reference();
-        let mirror = self.live.service_ref().mirror();
-        let window = mirror.id_de(window.sender, window.file_path)?;
-        let chain = &self.ancestors_current[..length];
-        let inside = chain.iter().position(|ancestor| *ancestor == window)? + 1;
-        let previous = &self.ancestors_previous[..self.ancestors_previous_long];
-        let said = |ancestor: &&ObjectId| previous.contains(ancestor);
-        let length = inside + chain[inside..].iter().take_while(said).count();
-        Some((self.ancestors_current, length))
     }
 }
 
@@ -163,7 +155,7 @@ fn focus_to_announce<'a>(
     file_path: &str,
 ) -> Option<domain::AccessibleObject<'a>> {
     let mirror = service.mirror();
-    let id = mirror.id_de(bus, file_path)?;
+    let id = mirror.id_of(bus, file_path)?;
     let object = mirror.accessible_object(id)?.as_domain();
     if object.states.includes(State::Transient)
         || super::overview::is_focus_placeholder(service, bus, &object)
@@ -180,7 +172,7 @@ pub(super) fn write_window_title(
     ancestors: &[ObjectId],
     mirror: &Mirror,
     language: SessionLanguage,
-) -> Option<Destination> {
+) -> Option<ObjectAddress> {
     let window = window.filter(|_| {
         !ancestors.iter().any(|id| {
             mirror
@@ -213,7 +205,7 @@ impl AncestorPresentation {
 }
 
 /// writes the new ancestors that the domain rule says to announce, each with its name and role, and
-/// with the child count when the role carries it and `con_cantidad` asks for it (the new focus, not
+/// with the child count when the role carries it and `include_child_count` asks for it (the new focus, not
 /// «where am I», which already states the position). it always leaves room for the object's phrase:
 /// if one more ancestor does not fit, it skips it. since the chain goes from root to parent, what
 /// is lost is what is closest to the object, never the window.

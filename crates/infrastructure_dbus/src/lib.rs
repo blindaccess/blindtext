@@ -14,7 +14,7 @@
         clippy::arithmetic_side_effects,
         clippy::panic,
         clippy::unreachable,
-        clippy::todo,
+        clippy::all,
         clippy::unimplemented
     )
 )]
@@ -42,8 +42,7 @@ pub use authentication::{
     Progress, ReasonFails, StateAuthentication,
 };
 pub use direction_value::{
-    AddressesUnix, DirectionUnix, ErrorDirection, TransportUnix, interpretar_addresses,
-    interpretar_direction,
+    AddressesUnix, DirectionUnix, ErrorDirection, TransportUnix, parse_addresses, parse_direction,
 };
 pub use faults::ErrorCable;
 pub use input_value::{Alternative, Amount, Dictionary, List, Values};

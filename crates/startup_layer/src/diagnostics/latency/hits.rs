@@ -1,5 +1,5 @@
-//! the mirror hit rate per toolkit, read from the `aciertos_espejo` lines that `diagnostico
-//! hablar-foco` prints (f06.037): focus events resolved with zero bus round trips over the total.
+//! the mirror hit rate per toolkit, read from the `aciertos_espejo` lines that `diagnostics
+//! speak-focus` prints (f06.037): focus events resolved with zero bus round trips over the total.
 
 use std::collections::BTreeMap;
 

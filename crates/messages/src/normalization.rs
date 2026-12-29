@@ -411,7 +411,7 @@ mod test_suite {
             original: "1ª",
             pronunciation: "primera personalizada",
         }];
-        let dictionary = PronunciationDictionary::new_item(&entries);
+        let dictionary = PronunciationDictionary::new(&entries);
         assert_eq!(
             spoken_text(
                 "1ª (1ª)",
@@ -535,7 +535,7 @@ mod test_suite {
 
     #[test]
     fn dictionary_and_explicit_contexts_precede_amounts() {
-        let dictionary = PronunciationDictionary::new_item(&[DictionaryEntry {
+        let dictionary = PronunciationDictionary::new(&[DictionaryEntry {
             original: "USD1",
             pronunciation: "importe del usuario",
         }]);
@@ -721,8 +721,8 @@ mod test_suite {
                 pronunciation: "",
             },
         ];
-        let global = PronunciationDictionary::new_item(&global);
-        let application_layer = PronunciationDictionary::new_item(&application_layer);
+        let global = PronunciationDictionary::new(&global);
+        let application_layer = PronunciationDictionary::new(&application_layer);
         let options = NormalizationOptions {
             dictionary_global: &global,
             dictionary_application: &application_layer,
@@ -736,7 +736,7 @@ mod test_suite {
 
     #[test]
     fn index_prefers_full_token_and_respects_explicit_silence() {
-        let global = PronunciationDictionary::new_item(&[
+        let global = PronunciationDictionary::new(&[
             DictionaryEntry {
                 original: "hola!",
                 pronunciation: "global completo",
@@ -746,7 +746,7 @@ mod test_suite {
                 pronunciation: "global núcleo",
             },
         ]);
-        let application_layer = PronunciationDictionary::new_item(&[
+        let application_layer = PronunciationDictionary::new(&[
             DictionaryEntry {
                 original: "hola",
                 pronunciation: "aplicación núcleo",
@@ -954,8 +954,8 @@ mod test_suite {
             original: "hola",
             pronunciation: "aplicación",
         }];
-        let global = PronunciationDictionary::new_item(&global);
-        let application_layer = PronunciationDictionary::new_item(&application_layer);
+        let global = PronunciationDictionary::new(&global);
+        let application_layer = PronunciationDictionary::new(&application_layer);
         let options = NormalizationOptions {
             dictionary_global: &global,
             dictionary_application: &application_layer,
@@ -995,7 +995,7 @@ mod test_suite {
             original: "ñññ",
             pronunciation: "especial",
         }];
-        let dictionary = PronunciationDictionary::new_item(&dictionary);
+        let dictionary = PronunciationDictionary::new(&dictionary);
         assert_eq!(
             spoken_text(
                 "ñññ",

@@ -45,7 +45,7 @@ impl ViewGeneral {
         }
         let bus = input_event.accessible_object.sender;
         let Some(view) = mirror
-            .id_de(bus, input_event.accessible_object.file_path)
+            .id_of(bus, input_event.accessible_object.file_path)
             .and_then(|id| mirror.accessible_object(id))
             .filter(|view| !view.defunct())
             .map(|view| view.as_domain())
@@ -112,7 +112,7 @@ impl ReaderLoop {
 
 pub(super) fn name_application<'a>(mirror: &'a Mirror, bus: &str) -> Option<&'a str> {
     let root = mirror
-        .accessible_object(mirror.id_de(bus, PATH_ROOT)?)?
+        .accessible_object(mirror.id_of(bus, PATH_ROOT)?)?
         .as_domain();
     (root.role == Role::ApplicationInstance)
         .then_some(root.object_name)
@@ -133,7 +133,7 @@ pub(super) fn is_internal_focus(input_event: &AtspiEvent<'_>, service: &ServiceM
     let bus = input_event.accessible_object.sender;
     let mirror = service.mirror();
     mirror
-        .id_de(bus, input_event.accessible_object.file_path)
+        .id_of(bus, input_event.accessible_object.file_path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some_and(|view| is_focus_placeholder(service, bus, &view.as_domain()))
 }
@@ -198,7 +198,7 @@ pub(super) fn is_frame(accessible_object: &AccessibleObject<'_>) -> bool {
     is_role_window(accessible_object.role) && accessible_object.object_name == Some("Main stage")
 }
 
-pub(super) fn panel_en(
+pub(super) fn panel_in(
     mirror: &Mirror,
     ancestor_nodes: &[ObjectId],
     bus: &str,
@@ -240,7 +240,7 @@ mod test_suite {
 
     #[test]
     fn each_opening_is_announced_and_discarded_if_panel_hides() {
-        let panel = ObjectId::new_item(1).unwrap();
+        let panel = ObjectId::new(1).unwrap();
         let currently = Instant::now();
         let mut view = ViewGeneral::default();
         view.update_visibility(panel, true, currently);
@@ -261,7 +261,7 @@ mod test_suite {
     }
 
     fn mirror_of_shell(bus: &str) -> Mirror {
-        let mut mirror = Mirror::new_item(infrastructure_atspi::mirror::LimitsMirror {
+        let mut mirror = Mirror::new(infrastructure_atspi::mirror::LimitsMirror {
             applications: 1,
             objects_per_application: 4,
             bytes_arena: 4096,
@@ -352,7 +352,7 @@ mod test_suite {
         data_field.interfaces(infrastructure_atspi::mirror::interfaces::Interfaces::default());
         let id = data_field.id().unwrap();
         let data_field = mirror.accessible_object(id).unwrap().as_domain();
-        let context = panel_en(&mirror, &[panel], bus);
+        let context = panel_in(&mirror, &[panel], bus);
         assert_eq!(context, Some(panel));
         assert_eq!(
             name_of_focus(context, &data_field, SessionLanguage::Spanish),
@@ -362,8 +362,8 @@ mod test_suite {
             name_of_focus(None, &data_field, SessionLanguage::Spanish),
             None
         );
-        assert_eq!(panel_en(&mirror, &[], bus), None);
-        assert_eq!(panel_en(&mirror, &[panel], ":1.6"), None);
+        assert_eq!(panel_in(&mirror, &[], bus), None);
+        assert_eq!(panel_in(&mirror, &[panel], ":1.6"), None);
         let mut data_field = data_field;
         data_field.object_name = Some("Buscar aplicaciones");
         assert_eq!(

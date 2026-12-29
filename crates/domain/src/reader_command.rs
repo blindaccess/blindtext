@@ -28,7 +28,7 @@ pub enum StructuralElement {
     LinkNoVisited,
     LinkVisited,
     ObjectLarge,
-    ElementClicable,
+    ClickableElement,
     FrameInternal,
     Annotation,
     Equation,
@@ -56,7 +56,7 @@ pub enum LiveRegionNavigation {
 /// reader action invocable by keyboard or other control.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ReaderCommand {
-    /// corresponde a f32.001; nombre heredado: `show_actions_list`.
+    /// corresponds to f32.001; inherited name: `show_actions_list`.
     ShowTheListOfActionsOfObject,
     /// Reads the previous action of the open list.
     SelectPreviousObjectAction,
@@ -64,315 +64,315 @@ pub enum ReaderCommand {
     SelectNextObjectAction,
     /// Executes the selected action.
     ExecuteSelectedObjectAction,
-    /// corresponde a f32.002; nombre heredado: `panBrailleLeftHandler`.
+    /// corresponds to f32.002; inherited name: `panBrailleLeftHandler`.
     ScrollTheLineBrailleTOTheLeft,
-    /// corresponde a f32.003; nombre heredado: `panBrailleRightHandler`.
+    /// corresponds to f32.003; inherited name: `panBrailleRightHandler`.
     ScrollTheLineBrailleTOTheRight,
-    /// corresponde a f32.004; nombre heredado: `contractedBrailleHandler`.
+    /// corresponds to f32.004; inherited name: `contractedBrailleHandler`.
     ToggleBrailleCollapsed,
-    /// corresponde a f32.005; nombre heredado: `toggle_braille_monitor`.
+    /// corresponds to f32.005; inherited name: `toggle_braille_monitor`.
     ToggleTheMonitorBraille,
-    /// corresponde a f32.006; nombre heredado: `toggle_enabled`.
+    /// corresponds to f32.006; inherited name: `toggle_enabled`.
     ToggleTheNavigationWithCursor,
-    /// corresponde a f32.007; nombre heredado: `next_character`.
+    /// corresponds to f32.007; inherited name: `next_character`.
     GoToTheCharacterNext,
-    /// corresponde a f32.008; nombre heredado: `previous_character`.
+    /// corresponds to f32.008; inherited name: `previous_character`.
     GoToTheCharacterPrevious,
-    /// corresponde a f32.009; nombre heredado: `next_word`.
+    /// corresponds to f32.009; inherited name: `next_word`.
     GoTOTheWordNext,
-    /// corresponde a f32.010; nombre heredado: `previous_word`.
+    /// corresponds to f32.010; inherited name: `previous_word`.
     GoTOTheWordPrevious,
-    /// corresponde a f32.011; nombre heredado: `next_line`.
+    /// corresponds to f32.011; inherited name: `next_line`.
     GoTOTheLineNext,
-    /// corresponde a f32.012; nombre heredado: `previous_line`.
+    /// corresponds to f32.012; inherited name: `previous_line`.
     GoTOTheLinePrevious,
-    /// corresponde a f32.013; nombre heredado: `start_of_file`.
+    /// corresponds to f32.013; inherited name: `start_of_file`.
     GoToTheStartOfDocument,
-    /// corresponde a f32.014; nombre heredado: `end_of_file`.
+    /// corresponds to f32.014; inherited name: `end_of_file`.
     GoToTheFinalOfDocument,
-    /// corresponde a f32.015; nombre heredado: `start_of_line`.
+    /// corresponds to f32.015; inherited name: `start_of_line`.
     GoToTheStartOfTheLine,
-    /// corresponde a f32.016; nombre heredado: `end_of_line`.
+    /// corresponds to f32.016; inherited name: `end_of_line`.
     GoToTheFinalOfTheLine,
-    /// corresponde a f32.017; nombre heredado: `toggle_layout_mode`.
+    /// corresponds to f32.017; inherited name: `toggle_layout_mode`.
     ToggleTheModeOfDesign,
-    /// corresponde a f32.018; nombre heredado: `select_next_character`.
+    /// corresponds to f32.018; inherited name: `select_next_character`.
     SelectTheCharacterNext,
-    /// corresponde a f32.019; nombre heredado: `select_previous_character`.
+    /// corresponds to f32.019; inherited name: `select_previous_character`.
     SelectTheCharacterPrevious,
-    /// corresponde a f32.020; nombre heredado: `select_next_word`.
+    /// corresponds to f32.020; inherited name: `select_next_word`.
     SelectTheWordNext,
-    /// corresponde a f32.021; nombre heredado: `select_previous_word`.
+    /// corresponds to f32.021; inherited name: `select_previous_word`.
     SelectTheWordPrevious,
-    /// corresponde a f32.022; nombre heredado: `select_next_line`.
+    /// corresponds to f32.022; inherited name: `select_next_line`.
     SelectTheLineNext,
-    /// corresponde a f32.023; nombre heredado: `select_previous_line`.
+    /// corresponds to f32.023; inherited name: `select_previous_line`.
     SelectTheLinePrevious,
-    /// corresponde a f32.024; nombre heredado: `select_start_of_file`.
+    /// corresponds to f32.024; inherited name: `select_start_of_file`.
     SelectUntilTheStartOfDocument,
-    /// corresponde a f32.025; nombre heredado: `select_end_of_file`.
+    /// corresponds to f32.025; inherited name: `select_end_of_file`.
     SelectUntilTheFinalOfDocument,
-    /// corresponde a f32.026; nombre heredado: `select_start_of_line`.
+    /// corresponds to f32.026; inherited name: `select_start_of_line`.
     SelectUntilTheStartOfTheLine,
-    /// corresponde a f32.027; nombre heredado: `select_end_of_line`.
+    /// corresponds to f32.027; inherited name: `select_end_of_line`.
     SelectUntilTheFinalOfTheLine,
-    /// corresponde a f32.028; nombre heredado: `chat_toggle_room_name_prefix`.
+    /// corresponds to f32.028; inherited name: `chat_toggle_room_name_prefix`.
     ToggleTheNameOfRoomBeforeOfEachMessage,
-    /// corresponde a f32.029; nombre heredado: `chat_toggle_buddy_typing`.
+    /// corresponds to f32.029; inherited name: `chat_toggle_buddy_typing`.
     ToggleTheNoticeOfThatSomeoneWrites,
-    /// corresponde a f32.030; nombre heredado: `chat_toggle_message_histories`.
+    /// corresponds to f32.030; inherited name: `chat_toggle_message_histories`.
     ToggleHistoriesPerRoom,
-    /// corresponde a f32.031; nombre heredado: `chat_previous_message`.
+    /// corresponds to f32.031; inherited name: `chat_previous_message`.
     ReadTheMessageOfChatPrevious,
-    /// corresponde a f32.032; nombre heredado: `chat_next_message`.
+    /// corresponds to f32.032; inherited name: `chat_next_message`.
     ReadTheMessageOfChatNext,
-    /// corresponde a f32.033; nombre heredado: `present_clipboard_contents`.
+    /// corresponds to f32.033; inherited name: `present_clipboard_contents`.
     ReadTheContentOfClipboard,
-    /// corresponde a f32.034; nombre heredado: `toggle_keyboard_layout`.
+    /// corresponds to f32.034; inherited name: `toggle_keyboard_layout`.
     ToggleDistributionOfDesktopANDOfLaptop,
-    /// corresponde a f32.035; nombre heredado: `cycleDebugLevelHandler`.
+    /// corresponds to f32.035; inherited name: `cycleDebugLevelHandler`.
     ChangeTheLevelOfDebugging,
-    /// corresponde a f32.036; nombre heredado: `clear_atspi_app_cache`.
+    /// corresponds to f32.036; inherited name: `clear_atspi_app_cache`.
     EmptyTheCacheOfTheApplication,
-    /// corresponde a f32.037; nombre heredado: `toggle_presentation_mode`.
+    /// corresponds to f32.037; inherited name: `toggle_presentation_mode`.
     ToggleModeNavigationANDModeFocus,
-    /// corresponde a f32.038; nombre heredado: `enable_sticky_focus_mode`.
+    /// corresponds to f32.038; inherited name: `enable_sticky_focus_mode`.
     SetTheModeFocus,
-    /// corresponde a f32.039; nombre heredado: `enable_sticky_browse_mode`.
+    /// corresponds to f32.039; inherited name: `enable_sticky_browse_mode`.
     SetTheModeNavigation,
-    /// corresponde a f32.040; nombre heredado: `findHandler`.
+    /// corresponds to f32.040; inherited name: `findHandler`.
     OpenTheSearch,
-    /// corresponde a f32.041; nombre heredado: `findNextHandler`.
+    /// corresponds to f32.041; inherited name: `findNextHandler`.
     SearchNext,
-    /// corresponde a f32.042; nombre heredado: `findPreviousHandler`.
+    /// corresponds to f32.042; inherited name: `findPreviousHandler`.
     SearchPrevious,
     SearchReviewClipboard,
     SearchReviewNext,
     SearchReviewPrevious,
-    /// corresponde a f32.043; nombre heredado: `toggleFlatReviewModeHandler`.
+    /// corresponds to f32.043; inherited name: `toggleFlatReviewModeHandler`.
     ToggleTheReviewFlat,
-    /// corresponde a f32.044; nombre heredado: `reviewHomeHandler`.
+    /// corresponds to f32.044; inherited name: `reviewHomeHandler`.
     GoUpTOTheLeft,
-    /// corresponde a f32.045; nombre heredado: `reviewEndHandler`.
+    /// corresponds to f32.045; inherited name: `reviewEndHandler`.
     GoDownTOTheRight,
-    /// corresponde a f32.046; nombre heredado: `reviewBottomLeftHandler`.
+    /// corresponds to f32.046; inherited name: `reviewBottomLeftHandler`.
     GoDownTOTheLeft,
-    /// corresponde a f32.047; nombre heredado: `reviewPreviousLineHandler`.
+    /// corresponds to f32.047; inherited name: `reviewPreviousLineHandler`.
     LinePrevious,
-    /// corresponde a f32.048; nombre heredado: `reviewCurrentLineHandler`.
+    /// corresponds to f32.048; inherited name: `reviewCurrentLineHandler`.
     ReadLineCurrent,
-    /// corresponde a f32.049; nombre heredado: `reviewNextLineHandler`.
+    /// corresponds to f32.049; inherited name: `reviewNextLineHandler`.
     LineNext,
-    /// corresponde a f32.050; nombre heredado: `reviewSpellCurrentLineHandler`.
+    /// corresponds to f32.050; inherited name: `reviewSpellCurrentLineHandler`.
     SpellTheLine,
-    /// corresponde a f32.051; nombre heredado: `reviewPhoneticCurrentLineHandler`.
+    /// corresponds to f32.051; inherited name: `reviewPhoneticCurrentLineHandler`.
     SpellTheLineWithAlphabetPhonetic,
-    /// corresponde a f32.052; nombre heredado: `reviewEndOfLineHandler`.
+    /// corresponds to f32.052; inherited name: `reviewEndOfLineHandler`.
     GoToTheFinalOfTheLineOfReview,
-    /// corresponde a f32.053; nombre heredado: `reviewPreviousItemHandler`.
+    /// corresponds to f32.053; inherited name: `reviewPreviousItemHandler`.
     WordPrevious,
-    /// corresponde a f32.054; nombre heredado: `reviewCurrentItemHandler`.
+    /// corresponds to f32.054; inherited name: `reviewCurrentItemHandler`.
     ReadWordCurrent,
-    /// corresponde a f32.055; nombre heredado: `reviewNextItemHandler`.
+    /// corresponds to f32.055; inherited name: `reviewNextItemHandler`.
     WordNext,
-    /// corresponde a f32.056; nombre heredado: `reviewSpellCurrentItemHandler`.
+    /// corresponds to f32.056; inherited name: `reviewSpellCurrentItemHandler`.
     SpellTheWord,
-    /// corresponde a f32.057; nombre heredado: `reviewPhoneticCurrentItemHandler`.
+    /// corresponds to f32.057; inherited name: `reviewPhoneticCurrentItemHandler`.
     SpellTheWordWithAlphabetPhonetic,
-    /// corresponde a f32.058; nombre heredado: `reviewPreviousCharacterHandler`.
+    /// corresponds to f32.058; inherited name: `reviewPreviousCharacterHandler`.
     CharacterPrevious,
-    /// corresponde a f32.059; nombre heredado: `reviewCurrentCharacterHandler`.
+    /// corresponds to f32.059; inherited name: `reviewCurrentCharacterHandler`.
     ReadCharacterCurrent,
-    /// corresponde a f32.060; nombre heredado: `reviewSpellCurrentCharacterHandler`.
+    /// corresponds to f32.060; inherited name: `reviewSpellCurrentCharacterHandler`.
     ReadTheCharacterWithAlphabetPhonetic,
-    /// corresponde a f32.061; nombre heredado: `reviewUnicodeCurrentCharacterHandler`.
+    /// corresponds to f32.061; inherited name: `reviewUnicodeCurrentCharacterHandler`.
     SayTheValueUnicodeOfCharacter,
-    /// corresponde a f32.062; nombre heredado: `reviewNextCharacterHandler`.
+    /// corresponds to f32.062; inherited name: `reviewNextCharacterHandler`.
     CharacterNext,
-    /// corresponde a f32.063; nombre heredado: `reviewCurrentAccessibleHandler`.
+    /// corresponds to f32.063; inherited name: `reviewCurrentAccessibleHandler`.
     ReadTheObjectCurrent,
-    /// corresponde a f32.064; nombre heredado: `reviewAboveHandler`.
+    /// corresponds to f32.064; inherited name: `reviewAboveHandler`.
     ObjectOfUp,
-    /// corresponde a f32.065; nombre heredado: `reviewBelowHandler`.
+    /// corresponds to f32.065; inherited name: `reviewBelowHandler`.
     ObjectOfDown,
-    /// corresponde a f32.066; nombre heredado: `showContentsHandler`.
+    /// corresponds to f32.066; inherited name: `showContentsHandler`.
     ShowTheContentComplete,
-    /// corresponde a f32.067; nombre heredado: `flatReviewCopyHandler`.
+    /// corresponds to f32.067; inherited name: `flatReviewCopyHandler`.
     CopyItReviewed,
-    /// corresponde a f32.068; nombre heredado: `flatReviewAppendHandler`.
+    /// corresponds to f32.068; inherited name: `flatReviewAppendHandler`.
     AppendItReviewedToTheClipboard,
-    /// corresponde a f32.069; nombre heredado: `flatReviewSayAllHandler`.
+    /// corresponds to f32.069; inherited name: `flatReviewSayAllHandler`.
     SayAllFromThePosition,
-    /// corresponde a f32.070; nombre heredado: `flatReviewToggleRestrictHandler`.
+    /// corresponds to f32.070; inherited name: `flatReviewToggleRestrictHandler`.
     LimitToTheObjectCurrent,
-    /// corresponde a f32.071; nombre heredado: `move_review_to_focus`.
+    /// corresponds to f32.071; inherited name: `move_review_to_focus`.
     CarryTheReviewToTheFocus,
-    /// corresponde a f32.072; nombre heredado: `move_focus_to_review`.
+    /// corresponds to f32.072; inherited name: `move_focus_to_review`.
     CarryTheFocusTOTheReview,
-    /// corresponde a f32.073; nombre heredado: `enterLearnModeHandler`.
+    /// corresponds to f32.073; inherited name: `enterLearnModeHandler`.
     EnterToTheModeLearning,
-    /// corresponde a f32.074; nombre heredado: `toggle_live_region_support`.
+    /// corresponds to f32.074; inherited name: `toggle_live_region_support`.
     ToggleRegionsLive,
-    /// corresponde a f32.075; nombre heredado: `present_previous_live_region_message`.
+    /// corresponds to f32.075; inherited name: `present_previous_live_region_message`.
     ReadTheMessageLivePrevious,
-    /// corresponde a f32.076; nombre heredado: `advance_live_politeness`.
+    /// corresponds to f32.076; inherited name: `advance_live_politeness`.
     ChangeTheCourtesyOfTheRegionCurrent,
-    /// corresponde a f32.077; nombre heredado: `toggle_live_region_presentation`.
+    /// corresponds to f32.077; inherited name: `toggle_live_region_presentation`.
     SilenceRegionsLive,
-    /// corresponde a f32.078; nombre heredado: `present_next_live_region_message`.
+    /// corresponds to f32.078; inherited name: `present_next_live_region_message`.
     ReadTheMessageLiveNext,
-    /// corresponde a f32.079; nombre heredado: `math_enter`.
+    /// corresponds to f32.079; inherited name: `math_enter`.
     EnterTOTheNavigationMathematics,
-    /// corresponde a f32.080; nombre heredado: `toggleMouseReviewHandler`.
+    /// corresponds to f32.080; inherited name: `toggleMouseReviewHandler`.
     ToggleReviewWithMouse,
-    /// corresponde a f32.081; nombre heredado: `routePointerToItemHandler`.
+    /// corresponds to f32.081; inherited name: `routePointerToItemHandler`.
     CarryThePointerToTheObjectCurrent,
-    /// corresponde a f32.082; nombre heredado: `leftClickReviewItemHandler`.
+    /// corresponds to f32.082; inherited name: `leftClickReviewItemHandler`.
     ClickLeftInTheObjectCurrent,
-    /// corresponde a f32.083; nombre heredado: `rightClickReviewItemHandler`.
+    /// corresponds to f32.083; inherited name: `rightClickReviewItemHandler`.
     ClickRightInTheObjectCurrent,
-    /// corresponde a f32.084; nombre heredado: `present_last_notification`.
+    /// corresponds to f32.084; inherited name: `present_last_notification`.
     ReadTheLastNotification,
-    /// corresponde a f32.085; nombre heredado: `present_next_notification`.
+    /// corresponds to f32.085; inherited name: `present_next_notification`.
     ReadTheNotificationNext,
-    /// corresponde a f32.086; nombre heredado: `present_previous_notification`.
+    /// corresponds to f32.086; inherited name: `present_previous_notification`.
     ReadTheNotificationPrevious,
-    /// corresponde a f32.087; nombre heredado: `show_notification_list`.
+    /// corresponds to f32.087; inherited name: `show_notification_list`.
     ShowTheListOfNotifications,
-    /// corresponde a f32.088; nombre heredado: `object_navigator_up`.
+    /// corresponds to f32.088; inherited name: `object_navigator_up`.
     RaiseToTheParent,
-    /// corresponde a f32.089; nombre heredado: `object_navigator_down`.
+    /// corresponds to f32.089; inherited name: `object_navigator_down`.
     LowerToTheFirstChild,
-    /// corresponde a f32.090; nombre heredado: `object_navigator_next`.
+    /// corresponds to f32.090; inherited name: `object_navigator_next`.
     SiblingNext,
-    /// corresponde a f32.091; nombre heredado: `object_navigator_previous`.
+    /// corresponds to f32.091; inherited name: `object_navigator_previous`.
     SiblingPrevious,
-    /// corresponde a f32.092; nombre heredado: `object_navigator_perform_action`.
+    /// corresponds to f32.092; inherited name: `object_navigator_perform_action`.
     Activate,
-    /// corresponde a f32.093; nombre heredado: `object_navigator_toggle_simplify`.
+    /// corresponds to f32.093; inherited name: `object_navigator_toggle_simplify`.
     ToggleTreeSimplified,
-    /// corresponde a f32.094; nombre heredado: `cycleSettingsProfileHandler`.
+    /// corresponds to f32.094; inherited name: `cycleSettingsProfileHandler`.
     ChangeOfProfile,
-    /// corresponde a f32.095; nombre heredado: `presentCurrentProfileHandler`.
+    /// corresponds to f32.095; inherited name: `presentCurrentProfileHandler`.
     SayTheProfileCurrent,
-    /// corresponde a f32.096; nombre heredado: `sayAllHandler`.
+    /// corresponds to f32.096; inherited name: `sayAllHandler`.
     SayAll,
     /// corresponds to f20.010: during «decir todo», jump to the next sentence.
     SayAllForward,
     /// corresponds to f20.010: during «decir todo», go back to the previous sentence.
     SayAllBackward,
-    /// corresponde a f32.097; nombre heredado: `shutdownHandler`.
+    /// corresponds to f32.097; inherited name: `shutdownHandler`.
     ExitOfReader,
-    /// corresponde a f32.098; nombre heredado: `preferencesSettingsHandler`.
+    /// corresponds to f32.098; inherited name: `preferencesSettingsHandler`.
     OpenPreferences,
-    /// corresponde a f32.099; nombre heredado: `appPreferencesSettingsHandler`.
+    /// corresponds to f32.099; inherited name: `appPreferencesSettingsHandler`.
     OpenPreferencesOfTheApplication,
-    /// corresponde a f32.100; nombre heredado: `cycleCapitalizationStyleHandler`.
+    /// corresponds to f32.100; inherited name: `cycleCapitalizationStyleHandler`.
     ChangeTheStyleOfUppercase,
-    /// corresponde a f32.101; nombre heredado: `cycleSpeakingPunctuationLevelHandler`.
+    /// corresponds to f32.101; inherited name: `cycleSpeakingPunctuationLevelHandler`.
     ChangeTheLevelOfScore,
-    /// corresponde a f32.102; nombre heredado: `cycleSynthesizerHandler`.
+    /// corresponds to f32.102; inherited name: `cycleSynthesizerHandler`.
     ChangeOfEngineOfSpeech,
-    /// corresponde a f32.103; nombre heredado: `cycleVoiceSetHandler`.
+    /// corresponds to f32.103; inherited name: `cycleVoiceSetHandler`.
     ChangeOfVoice,
-    /// corresponde a f32.104; nombre heredado: `toggleSilenceSpeechHandler`.
+    /// corresponds to f32.104; inherited name: `toggleSilenceSpeechHandler`.
     SilenceTheSpeech,
-    /// corresponde a f32.105; nombre heredado: `decreaseSpeechRateHandler`.
+    /// corresponds to f32.105; inherited name: `decreaseSpeechRateHandler`.
     LowerTheSpeed,
-    /// corresponde a f32.106; nombre heredado: `increaseSpeechRateHandler`.
+    /// corresponds to f32.106; inherited name: `increaseSpeechRateHandler`.
     RaiseTheSpeed,
-    /// corresponde a f32.107; nombre heredado: `decreaseSpeechPitchHandler`.
+    /// corresponds to f32.107; inherited name: `decreaseSpeechPitchHandler`.
     LowerTheTone,
-    /// corresponde a f32.108; nombre heredado: `increaseSpeechPitchHandler`.
+    /// corresponds to f32.108; inherited name: `increaseSpeechPitchHandler`.
     RaiseTheTone,
-    /// corresponde a f32.109; nombre heredado: `decreaseSpeechInflectionHandler`.
+    /// corresponds to f32.109; inherited name: `decreaseSpeechInflectionHandler`.
     LowerTheInflection,
-    /// corresponde a f32.110; nombre heredado: `increaseSpeechInflectionHandler`.
+    /// corresponds to f32.110; inherited name: `increaseSpeechInflectionHandler`.
     RaiseTheInflection,
-    /// corresponde a f32.111; nombre heredado: `decreaseSpeechVolumeHandler`.
+    /// corresponds to f32.111; inherited name: `decreaseSpeechVolumeHandler`.
     LowerTheVolume,
-    /// corresponde a f32.112; nombre heredado: `increaseSpeechVolumeHandler`.
+    /// corresponds to f32.112; inherited name: `increaseSpeechVolumeHandler`.
     RaiseTheVolume,
-    /// corresponde a f32.113; nombre heredado: `changeNumberStyleHandler`.
+    /// corresponds to f32.113; inherited name: `changeNumberStyleHandler`.
     ChangeTheReadingOfNumbers,
-    /// corresponde a f32.114; nombre heredado: `toggleSpeechVerbosityHandler`.
+    /// corresponds to f32.114; inherited name: `toggleSpeechVerbosityHandler`.
     ToggleVerbosityBriefANDDetailed,
-    /// corresponde a f32.115; nombre heredado: `toggleSpeakingIndentationHandler`.
+    /// corresponds to f32.115; inherited name: `toggleSpeakingIndentationHandler`.
     ToggleReadingOfIndentation,
-    /// corresponde a f32.116; nombre heredado: `toggleTableCellReadModeHandler`.
+    /// corresponds to f32.116; inherited name: `toggleTableCellReadModeHandler`.
     ToggleReadCellORRow,
-    /// corresponde a f32.117; nombre heredado: `toggle_speech_monitor`.
+    /// corresponds to f32.117; inherited name: `toggle_speech_monitor`.
     ToggleTheMonitorOfSpeech,
-    /// corresponde a f32.118; nombre heredado: `cycle_text_attribute_change_mode`.
+    /// corresponds to f32.118; inherited name: `cycle_text_attribute_change_mode`.
     ChangeAsAnnounceAttributesOfText,
-    /// corresponde a f32.119; nombre heredado: `structural_navigator_mode_cycle`.
+    /// corresponds to f32.119; inherited name: `structural_navigator_mode_cycle`.
     ChangeTheModeOfNavigationStructural,
-    /// corresponde a f32.120; nombre heredado: `presentTimeHandler`.
+    /// corresponds to f32.120; inherited name: `presentTimeHandler`.
     SayTheTime,
-    /// corresponde a f32.121; nombre heredado: `presentDateHandler`.
+    /// corresponds to f32.121; inherited name: `presentDateHandler`.
     SayTheDate,
-    /// corresponde a f32.122; nombre heredado: `present_battery_status`.
+    /// corresponds to f32.122; inherited name: `present_battery_status`.
     SayTheStateOfTheBattery,
-    /// corresponde a f32.123; nombre heredado: `present_cpu_and_memory_usage`.
+    /// corresponds to f32.123; inherited name: `present_cpu_and_memory_usage`.
     SayUseOfCpuANDMemory,
-    /// corresponde a f32.124; nombre heredado: `present_modifier_keys_state`.
+    /// corresponds to f32.124; inherited name: `present_modifier_keys_state`.
     SayTheStateOfTheModifiers,
-    /// corresponde a f32.125; nombre heredado: `table_navigator_toggle_enabled`.
+    /// corresponds to f32.125; inherited name: `table_navigator_toggle_enabled`.
     ToggleTheNavigationOfTables,
     ReadTableHeaders,
     SetColumnHeadersRow,
     SetRowHeadersColumn,
-    /// corresponde a f32.126; nombre heredado: `table_cell_left`.
+    /// corresponds to f32.126; inherited name: `table_cell_left`.
     CellOfTheLeft,
-    /// corresponde a f32.127; nombre heredado: `table_cell_right`.
+    /// corresponds to f32.127; inherited name: `table_cell_right`.
     CellOfTheRight,
-    /// corresponde a f32.128; nombre heredado: `table_cell_up`.
+    /// corresponds to f32.128; inherited name: `table_cell_up`.
     CellOfUp,
-    /// corresponde a f32.129; nombre heredado: `table_cell_down`.
+    /// corresponds to f32.129; inherited name: `table_cell_down`.
     CellOfDown,
-    /// corresponde a f32.130; nombre heredado: `table_cell_first`.
+    /// corresponds to f32.130; inherited name: `table_cell_first`.
     FirstCellOfTheTable,
-    /// corresponde a f32.131; nombre heredado: `table_cell_last`.
+    /// corresponds to f32.131; inherited name: `table_cell_last`.
     LastCellOfTheTable,
-    /// corresponde a f32.132; nombre heredado: `table_cell_beginning_of_row`.
+    /// corresponds to f32.132; inherited name: `table_cell_beginning_of_row`.
     StartOfTheRow,
-    /// corresponde a f32.133; nombre heredado: `table_cell_end_of_row`.
+    /// corresponds to f32.133; inherited name: `table_cell_end_of_row`.
     FinalOfTheRow,
-    /// corresponde a f32.134; nombre heredado: `table_cell_top_of_column`.
+    /// corresponds to f32.134; inherited name: `table_cell_top_of_column`.
     UpOfTheColumn,
-    /// corresponde a f32.135; nombre heredado: `table_cell_bottom_of_column`.
+    /// corresponds to f32.135; inherited name: `table_cell_bottom_of_column`.
     DownOfTheColumn,
-    /// corresponde a f32.136; nombre heredado: `set_dynamic_column_headers_row`.
+    /// corresponds to f32.136; inherited name: `set_dynamic_column_headers_row`.
     SetRowOfHeaders,
-    /// corresponde a f32.137; nombre heredado: `clear_dynamic_column_headers_row`.
+    /// corresponds to f32.137; inherited name: `clear_dynamic_column_headers_row`.
     RemoveRowOfHeaders,
-    /// corresponde a f32.138; nombre heredado: `set_dynamic_row_headers_column`.
+    /// corresponds to f32.138; inherited name: `set_dynamic_row_headers_column`.
     SetColumnOfHeaders,
-    /// corresponde a f32.139; nombre heredado: `clear_dynamic_row_headers_column`.
+    /// corresponds to f32.139; inherited name: `clear_dynamic_row_headers_column`.
     RemoveColumnOfHeaders,
-    /// corresponde a f32.140; nombre heredado: `cycleKeyEchoHandler`.
+    /// corresponds to f32.140; inherited name: `cycleKeyEchoHandler`.
     ChangeTheEchoOfKeys,
-    /// corresponde a f32.141; nombre heredado: `readCharAttributesHandler`.
+    /// corresponds to f32.141; inherited name: `readCharAttributesHandler`.
     ReadAttributesOfCharacter,
-    /// corresponde a f32.142; nombre heredado: `show_character_attributes`.
+    /// corresponds to f32.142; inherited name: `show_character_attributes`.
     ShowAttributesOfCharacter,
-    /// corresponde a f32.143; nombre heredado: `presentSizeAndPositionHandler`.
+    /// corresponds to f32.143; inherited name: `presentSizeAndPositionHandler`.
     SaySizeANDPosition,
-    /// corresponde a f32.144; nombre heredado: `getTitleHandler`.
+    /// corresponds to f32.144; inherited name: `getTitleHandler`.
     ReadTheTitle,
-    /// corresponde a f32.145; nombre heredado: `getStatusBarHandler`.
+    /// corresponds to f32.145; inherited name: `getStatusBarHandler`.
     ReadTheBarOfState,
-    /// corresponde a f32.146; nombre heredado: `present_default_button`.
+    /// corresponds to f32.146; inherited name: `present_default_button`.
     ReadTheButtonPerDefault,
-    /// corresponde a f32.147; nombre heredado: `present_cell_formula`.
+    /// corresponds to f32.147; inherited name: `present_cell_formula`.
     ReadTheFormulaOfTheCell,
-    /// corresponde a f32.148; nombre heredado: `whereAmIBasicHandler`.
+    /// corresponds to f32.148; inherited name: `whereAmIBasicHandler`.
     WhereIAmBasic,
-    /// corresponde a f32.149; nombre heredado: `whereAmIDetailedHandler`.
+    /// corresponds to f32.149; inherited name: `whereAmIDetailedHandler`.
     WhereIAmDetailed,
-    /// corresponde a f32.150; nombre heredado: `whereAmILinkHandler`.
+    /// corresponds to f32.150; inherited name: `whereAmILinkHandler`.
     ReadTheLinkCurrent,
-    /// corresponde a f32.151; nombre heredado: `whereAmISelectionHandler`.
+    /// corresponds to f32.151; inherited name: `whereAmISelectionHandler`.
     ReadTheSelectionCurrent,
     /// Send the next key to the focused application.
     PassNextKey,
@@ -384,17 +384,17 @@ pub enum ReaderCommand {
         element: StructuralElement,
         direction_value: NavigationDirection,
     },
-    /// corresponde a f32.156, f32.159, f32.162, f32.165, f32.168, f32.171, f32.174, f32.177, f32.180, f32.183, f32.186, f32.189, f32.192, f32.195, f32.198, f32.201, f32.204, f32.207, f32.210, f32.213, f32.216 y f32.219.
+    /// corresponds to f32.156, f32.159, f32.162, f32.165, f32.168, f32.171, f32.174, f32.177, f32.180, f32.183, f32.186, f32.189, f32.192, f32.195, f32.198, f32.201, f32.204, f32.207, f32.210, f32.213, f32.216 and f32.219.
     ShowListStructural(StructuralElement),
-    /// corresponde a f32.220.
+    /// corresponds to f32.220.
     NavigateSeparator(NavigationDirection),
-    /// corresponde a f32.221; agrupa los nombres heredados `previous_live_region`, `next_live_region` y `last_live_region`.
+    /// corresponds to f32.221; groups the inherited names `previous_live_region`, `next_live_region` and `last_live_region`.
     MovePerRegionsLive(LiveRegionNavigation),
     /// corresponds to f32.222–f32.227; the level selects one of the six legacy commands per level.
     NavigateTitlePerLevel {
         tier: HeadingLevel,
         direction_value: NavigationDirection,
     },
-    /// corresponde a f32.222–f32.227.
+    /// corresponds to f32.222–f32.227.
     ShowListOfTitlesPerLevel(HeadingLevel),
 }

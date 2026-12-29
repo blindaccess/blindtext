@@ -1,6 +1,6 @@
 //! What the reader's run reports to whoever composes it: on starting and on closing.
 //!
-//! The real reader prints nothing: it uses [`GanchoLector`], which only says "Lector activo". The
+//! The real reader prints nothing: it uses [`HookReader`], which only says "Lector activo". The
 //! diagnostic uses its own hook to print the lines and the report on closing.
 
 use std::borrow::Cow;
@@ -152,7 +152,7 @@ impl Hook for HookReader {
         // monotonic time of each phrase, to compare it with the steps of the test.
         if let Some(file_path) = std::env::var_os("BLINDTEXT_REGISTRAR_DICHOS") {
             use std::io::Write as _;
-            let mut sayings = Vec::new();
+            let mut spoken = Vec::new();
             let mut times = Vec::new();
             let (now, now_ns) = (Instant::now(), ffi_linux::monotonic_micros() * 1_000);
             let ns_of = |at: Instant| {
@@ -160,12 +160,12 @@ impl Hook for HookReader {
                 now_ns - i128::try_from(before).unwrap_or(0)
             };
             if let Some((at, phrase)) = &self.about_voice {
-                writeln!(sayings, "0\t{phrase}")?;
+                writeln!(spoken, "0\t{phrase}")?;
                 writeln!(times, "{}\t{phrase}", ns_of(*at))?;
             }
-            for declared_value in project_data.journal.sayings() {
+            for declared_value in project_data.journal.spoken() {
                 writeln!(
-                    sayings,
+                    spoken,
                     "{}\t{}",
                     declared_value.cause, declared_value.phrase
                 )?;
@@ -177,7 +177,7 @@ impl Hook for HookReader {
                 )?;
             }
             // Whatever is in its place, the end of the reader never waits for it.
-            ffi_linux::replace_private(std::path::Path::new(&file_path), &sayings)?;
+            ffi_linux::replace_private(std::path::Path::new(&file_path), &spoken)?;
             let mut beside = file_path;
             beside.push(".times");
             ffi_linux::replace_private(std::path::Path::new(&beside), &times)?;

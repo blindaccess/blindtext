@@ -106,7 +106,7 @@ impl Mirror {
         else {
             return Effect::ApplicationUnknown;
         };
-        let Some(action_event) = ActionEvent::de(input_event) else {
+        let Some(action_event) = ActionEvent::of(input_event) else {
             return Effect::Ignored;
         };
         #[cfg(target_os = "linux")]
@@ -148,7 +148,7 @@ impl Mirror {
         input_event: &AtspiEvent<'_>,
     ) -> Effect {
         let slot = table.slot_index(slot_index);
-        let Some(id) = slot.and_then(|slot| ObjectId::new_item(slot.id)) else {
+        let Some(id) = slot.and_then(|slot| ObjectId::new(slot.id)) else {
             return Effect::ObjectUnknown;
         };
         match action_event {

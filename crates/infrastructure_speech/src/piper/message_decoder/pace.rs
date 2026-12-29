@@ -33,7 +33,7 @@ pub struct CostPiper([Duration; 3]);
 impl CostPiper {
     /// Starts from a single window.
     #[must_use]
-    pub fn new_item(inference: Duration, width: usize) -> Self {
+    pub fn new(inference: Duration, width: usize) -> Self {
         Self([per_frame(inference, width); 3])
     }
 
@@ -63,7 +63,7 @@ pub struct PacePiper {
 impl PacePiper {
     /// Takes the duration that the audio has after the model, and the longest segment.
     #[must_use]
-    pub fn new_item(
+    pub fn new(
         frequency_hz: u32,
         duration: DanielaDuration,
         ceiling: NonZeroUsize,
@@ -101,7 +101,7 @@ pub struct RatePiper {
 impl RatePiper {
     /// Starts a phrase while some audio of the previous ones may still be pending.
     #[must_use]
-    pub const fn new_item(
+    pub const fn new(
         pace: PacePiper,
         total_frames: usize,
         margin: usize,

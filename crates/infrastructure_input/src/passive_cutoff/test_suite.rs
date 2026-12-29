@@ -52,7 +52,7 @@ fn engine(
     };
     input_entry.events[..events.len()].copy_from_slice(events);
     (
-        Engine::new_item(input_entry, options(policy, codes)),
+        Engine::new(input_entry, options(policy, codes)),
         witness,
         calls,
     )

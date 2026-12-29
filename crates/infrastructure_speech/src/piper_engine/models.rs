@@ -45,7 +45,7 @@ pub struct ModelsDaniela {
     pub library: PathBuf,
     pub json: CardVoice,
     pub parts: PartsModel,
-    /// Intra-operator threads for ONNX; zero uses [`HILOS_POR_OMISION`].
+    /// Intra-operator threads for ONNX; zero uses [`THREADS_PER_OMISSION`].
     pub threads: u8,
     /// Percentage of Daniela's fundamental frequency.
     pub tone: domain::DanielaPitch,

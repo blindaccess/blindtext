@@ -3,19 +3,17 @@
 use std::error::Error;
 use std::time::Instant;
 
-use domain::{DirectionStream, Role, State};
+use application_layer::continuous_reading::NextStep;
+use domain::{DirectionStream, ObjectAddress, Role, State, TextFixed, TextGranularity};
 use infrastructure_atspi::generated::constants::INTERFACE_ORG_A11Y_ATSPI_TEXT;
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::{Mirror, sibling_next, table::option_flags};
-use infrastructure_atspi::service::{
-    BatchFocus, RequestText, StateBatchFocus, StateStream, TextGranularity,
-};
+use infrastructure_atspi::service::{BatchFocus, StateBatchFocus, StateStream};
 use infrastructure_speech::ErrorEngineSpeech;
 
-use super::super::speech_output::{EndOfWait, EventOrderSpeech, OrderOfReading, TurnOfReading};
-use super::ReaderLoop;
-use super::commands::{AT_CURSOR, FirstPart, SayAll};
-use super::relations::Destination;
+use super::super::speech_output::{EventOrderSpeech, OrderOfReading, TurnOfReading};
+use super::commands::FirstPart;
+use super::{CAPACITY_REFERENCE, ReaderLoop};
 
 mod web_say_all;
 
@@ -23,18 +21,8 @@ pub(super) use web_say_all::WebSayAll;
 
 // Keep one unresolved reading destination until its role arrives.
 pub(super) struct StreamLookup {
-    destination: Destination,
+    destination: ObjectAddress,
     batch: BatchFocus,
-}
-
-impl SayAll {
-    // Where the text that has just arrived was asked.
-    pub(super) const fn place(&self, request: &RequestText) -> i32 {
-        match self.following {
-            AT_CURSOR => request.offset(),
-            following => following,
-        }
-    }
 }
 
 impl ReaderLoop {
@@ -71,13 +59,13 @@ impl ReaderLoop {
         }
         if let Some(end) = event.and_then(|event| order.end_of_wait(event)) {
             say.waiting_order = None;
-            let granularity = say.granularity;
             if self.repeats_part(end)? {
-                self.repeat_left_out();
+                self.request_line_say_all();
                 return Ok(());
             }
+            let is_single_line = self.has_read_the_line();
             self.restore_reading_granularity();
-            self.request_after_of(granularity);
+            self.request_after(is_single_line);
         }
         Ok(())
     }
@@ -86,7 +74,7 @@ impl ReaderLoop {
     pub(super) fn programming_say_all(&self) -> bool {
         self.programming_text()
             && self.commands.say_all.as_ref().is_some_and(|say| {
-                let source = say.traversal.current_item().reference();
+                let source = say.course.object().as_reference();
                 source.sender == self.bus.as_str() && source.file_path == self.file_path.as_str()
             })
     }
@@ -95,11 +83,11 @@ impl ReaderLoop {
     pub(super) fn restore_reading_granularity(&mut self) {
         let programming = self.programming_say_all();
         if let Some(say) = self.commands.say_all.as_mut() {
-            say.granularity = if programming {
+            say.course.text.read_by(if programming {
                 TextGranularity::Line
             } else {
                 TextGranularity::Sentence
-            };
+            });
         }
     }
 
@@ -113,7 +101,7 @@ impl ReaderLoop {
             Ok(turn) => {
                 if matches!(turn, TurnOfReading::Taken(_)) {
                     self.journal.note(cause, self.phrase.as_str());
-                    self.last_order = Instant::now();
+                    self.awaited.note_order(Instant::now());
                 }
                 Ok(turn)
             }
@@ -125,36 +113,44 @@ impl ReaderLoop {
         }
     }
 
-    /// Goes on after a text that was not said, or that was said by parts.
-    pub(super) fn request_after_of_text(&mut self) {
-        let granularity = self.commands.say_all.as_ref().map(|say| say.granularity);
-        self.request_after_of(granularity.unwrap_or(TextGranularity::Sentence));
+    /// Does what the reading needs next.
+    pub(super) fn take_reading_step(&mut self, step: NextStep) {
+        match step {
+            NextStep::Ask(granularity) => self.request_text_say_all(granularity),
+            NextStep::AfterText => self.request_after_of_text(),
+            NextStep::NextObject => self.request_next_object(),
+            NextStep::Break => self.break_say_all(),
+        }
     }
 
-    /// A single current line already exhausts the object even if the provider has not answered EOF.
-    /// A sentence does not, because the line may have more.
-    fn request_after_of(&mut self, granularity: TextGranularity) {
-        let a_line = granularity == TextGranularity::Line
-            && self.commands.say_all.as_ref().is_some_and(|say| {
-                if say.rest.is_some() {
-                    return false;
-                }
-                let mirror = self.live.service_ref().mirror();
-                let current_item = say.traversal.current_item().reference();
-                mirror
-                    .id_de(current_item.sender, current_item.file_path)
-                    .and_then(|id| mirror.accessible_object(id))
-                    .is_some_and(|view| {
-                        !view.defunct()
-                            && !view.obsolete(option_flags::OBSOLETE_STATES)
-                            && view.states.includes(State::ALine)
-                    })
-            });
-        if a_line {
+    /// Goes on after a text that was not said, or that was said by parts.
+    pub(super) fn request_after_of_text(&mut self) {
+        let is_single_line = self.has_read_the_line();
+        self.request_after(is_single_line);
+    }
+
+    // The next text of the object, or the next object after its only line.
+    fn request_after(&mut self, is_single_line: bool) {
+        if is_single_line {
             self.request_next_object();
         } else {
             self.request_line_say_all();
         }
+    }
+
+    // A single current line already exhausts the object even if the provider has not answered EOF.
+    fn has_read_the_line(&self) -> bool {
+        let mirror = self.live.service_ref().mirror();
+        let say = self.commands.say_all.as_ref();
+        say.filter(|say| say.course.text.is_after_a_line())
+            .map(|say| say.course.object().as_reference())
+            .and_then(|object| mirror.id_of(object.sender, object.file_path))
+            .and_then(|id| mirror.accessible_object(id))
+            .is_some_and(|view| {
+                !view.defunct()
+                    && !view.obsolete(option_flags::OBSOLETE_STATES)
+                    && view.states.includes(State::ALine)
+            })
     }
 
     /// Requests the continuation of the last object without moving the real focus.
@@ -164,7 +160,7 @@ impl ReaderLoop {
         };
         let outcome = self.live.service().start_stream(
             &mut self.commands.query_stream,
-            say.traversal.current_item().reference(),
+            say.course.object().as_reference(),
             DirectionStream::Forward,
         );
         self.commands.stream_pending = outcome.is_ok();
@@ -182,15 +178,23 @@ impl ReaderLoop {
             self.advance_from();
             return;
         }
-        let mut destination = Destination::new_item();
+        let mut bus = TextFixed::<CAPACITY_REFERENCE>::new();
+        let mut path = TextFixed::<CAPACITY_REFERENCE>::new();
         let current_status = self.live.service().advance_stream(
             &mut self.commands.query_stream,
-            &mut destination.bus,
-            &mut destination.file_path,
+            &mut bus,
+            &mut path,
         );
+        let destination = ObjectAddress::from_reference(ReferenceObject {
+            sender: bus.as_str(),
+            file_path: path.as_str(),
+        });
         match current_status {
             Ok(StateStream::InProgress) => {}
-            Ok(StateStream::Found) => self.read_destination(&destination),
+            Ok(StateStream::Found) => match destination {
+                Some(destination) => self.read_destination(&destination),
+                None => self.break_say_all(),
+            },
             Ok(StateStream::WithoutStream) => self.request_from(),
             Ok(StateStream::Unsuccessful) | Err(_) => self.break_say_all(),
         }
@@ -200,7 +204,7 @@ impl ReaderLoop {
         let candidate = self.commands.say_all.as_ref().and_then(|say| {
             object_next(
                 self.live.service_ref().mirror(),
-                say.traversal.current_item().reference(),
+                say.course.object().as_reference(),
             )
         });
         let Some(candidate) = candidate else {
@@ -209,7 +213,7 @@ impl ReaderLoop {
         };
         let outcome = self.live.service().start_stream(
             &mut self.commands.query_stream,
-            candidate.reference(),
+            candidate.as_reference(),
             DirectionStream::Back,
         );
         if outcome.is_ok() {
@@ -226,7 +230,7 @@ impl ReaderLoop {
         };
         let current_status = self.live.service().confirm_stream_from(
             &mut self.commands.query_stream,
-            say.traversal.current_item().reference(),
+            say.course.object().as_reference(),
         );
         match current_status {
             Ok(StateStream::InProgress) => {}
@@ -242,7 +246,7 @@ impl ReaderLoop {
         let current_state = self.commands.say_all.as_ref().and_then(|say| {
             object_next(
                 self.live.service_ref().mirror(),
-                say.traversal.current_item().reference(),
+                say.course.object().as_reference(),
             )
         });
         if let Some(destination) = self.commands.candidate_reverse.take()
@@ -255,11 +259,11 @@ impl ReaderLoop {
     }
 
     // Load a missing role before following a provider relation.
-    fn read_destination(&mut self, destination: &Destination) {
-        let reference = destination.reference();
+    fn read_destination(&mut self, destination: &ObjectAddress) {
+        let reference = destination.as_reference();
         let mirror = self.live.service_ref().mirror();
         if mirror
-            .id_de(reference.sender, reference.file_path)
+            .id_of(reference.sender, reference.file_path)
             .and_then(|id| mirror.accessible_object(id))
             .is_some_and(|view| !view.obsolete(option_flags::OBSOLETE_ROLE))
         {
@@ -292,18 +296,17 @@ impl ReaderLoop {
     }
 
     // Continue only after checking the destination type.
-    fn read_resolved_destination(&mut self, destination: &Destination) {
+    fn read_resolved_destination(&mut self, destination: &ObjectAddress) {
         self.commands.stream_pending = false;
         let destination_type =
-            classify_destination(self.live.service_ref().mirror(), destination.reference());
+            classify_destination(self.live.service_ref().mirror(), destination.as_reference());
         let Some(say) = self.commands.say_all.as_mut() else {
             return;
         };
-        if !say.traversal.approve(*destination) {
+        if !say.course.enter(*destination) {
             self.end_say_all();
             return;
         }
-        say.following = 0;
         match destination_type {
             DestinationReading::Animation => self.request_next_object(),
             DestinationReading::TextContent => self.request_line_say_all(),
@@ -353,7 +356,7 @@ enum DestinationReading {
 
 fn classify_destination(mirror: &Mirror, reference: ReferenceObject<'_>) -> DestinationReading {
     let view = mirror
-        .id_de(reference.sender, reference.file_path)
+        .id_of(reference.sender, reference.file_path)
         .and_then(|id| mirror.accessible_object(id));
     let Some(view) = view else {
         return DestinationReading::TextContent;
@@ -376,9 +379,9 @@ fn classify_destination(mirror: &Mirror, reference: ReferenceObject<'_>) -> Dest
     }
 }
 
-fn object_next(mirror: &Mirror, origin_state: ReferenceObject<'_>) -> Option<Destination> {
-    let id = mirror.id_de(origin_state.sender, origin_state.file_path)?;
+fn object_next(mirror: &Mirror, origin_state: ReferenceObject<'_>) -> Option<ObjectAddress> {
+    let id = mirror.id_of(origin_state.sender, origin_state.file_path)?;
     let sibling = sibling_next(mirror, id)?;
     let (sender, file_path) = mirror.reference(sibling)?;
-    Destination::desde(ReferenceObject { sender, file_path })
+    ObjectAddress::from_reference(ReferenceObject { sender, file_path })
 }

@@ -32,7 +32,7 @@ mod linux {
             .write(true)
             .create_new(true)
             .open(file_path)?;
-        let preparation = PreparationEspeak::new_instance()?;
+        let preparation = PreparationEspeak::new()?;
         let threadlet = std::thread::Builder::new()
             .name("hilo_fonemas_medir".into())
             .spawn(move || capture_record(&mut preparation.adopt()))?;

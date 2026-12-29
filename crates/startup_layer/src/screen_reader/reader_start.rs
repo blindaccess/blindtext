@@ -50,7 +50,7 @@ pub(super) fn with_coexistence(
         orca: initial.orca,
     };
     let (link, has_name) = (initial.link, initial.has_name);
-    let coexistence = Coexistence::new_instance(link, has_name, keyboard, current_status, priority);
+    let coexistence = Coexistence::new(link, has_name, keyboard, current_status, priority);
     // only a diagnostic has no name in the bus
     event_loop
         .with_coexistence(coexistence)

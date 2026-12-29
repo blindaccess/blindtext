@@ -15,7 +15,7 @@ use infrastructure_atspi::service::{RelatedNameState, ServiceMirror};
 use super::super::{ReaderLoop, overview::name_application};
 use messages::screen_reader::name_cut;
 
-use super::unsaid::Scope;
+use application_layer::waiting_speech::Scope;
 
 mod choice;
 use choice::{Choice, ChoiceStep, SelectionScope};
@@ -47,7 +47,7 @@ impl SelectionChange {
     // Leave what this owner had chosen before, also if nobody knew yet what it was.
     fn leave_choice_of(&mut self, service: &mut ServiceMirror, owner: ReferenceObject<'_>) {
         for slot in &mut self.choices {
-            if let Some(mut old) = slot.take_if(|choice| choice.owner.reference() == owner) {
+            if let Some(mut old) = slot.take_if(|choice| choice.owner.as_reference() == owner) {
                 old.cancel(service);
             }
         }
@@ -62,7 +62,7 @@ impl SelectionChange {
 
 // Tell whether an object is known to be in another window than the focus.
 fn is_in_another_window(mirror: &Mirror, focus: (&str, &str), owner: (&str, &str)) -> bool {
-    let window_of = |(bus, path)| desktop_window(mirror, mirror.id_de(bus, path)?);
+    let window_of = |(bus, path)| desktop_window(mirror, mirror.id_of(bus, path)?);
     window_of(focus)
         .zip(window_of(owner))
         .is_some_and(|(focused, other)| focused != other)
@@ -105,7 +105,9 @@ impl ReaderLoop {
             if let Some(scope) = selection_scope(mirror, focus, &ancestors, from) {
                 if matches!(scope, SelectionScope::Local) {
                     // the title that waits for the voice is of the choice before
-                    self.announcement.unsaid.leave_choices();
+                    self.announcement
+                        .unsaid
+                        .leave_if(|scope| matches!(scope, Scope::Choice(_)));
                 }
                 let place = usize::from(matches!(scope, SelectionScope::Asked(_)));
                 arrived = arrived.wrapping_add(1);
@@ -146,9 +148,9 @@ impl ReaderLoop {
     // Take a choice a step further, and give it back if it is not finished.
     fn advance_choice(&mut self, mut choice: Choice) -> Result<Option<Choice>, Box<dyn Error>> {
         let focus = (self.bus.as_str(), self.file_path.as_str());
-        let asked_from = choice.focus.reference();
+        let asked_from = choice.focus.as_reference();
         let is_same_focus = (asked_from.sender, asked_from.file_path) == focus;
-        let owner = choice.owner.reference();
+        let owner = choice.owner.as_reference();
         let service = self.live.service();
         // The window of the owner may only be known by now.
         let is_elsewhere =
@@ -167,10 +169,12 @@ impl ReaderLoop {
         if choice.is_found() && !was_found {
             let selection = &mut self.announcement.selection_change;
             selection.supersede(service, choice.order);
-            self.announcement.unsaid.leave_choices();
+            self.announcement
+                .unsaid
+                .leave_if(|scope| matches!(scope, Scope::Choice(_)));
         }
         if let ChoiceStep::Name { request, chromium } = &mut choice.step {
-            let mut name = TextFixed::<NAME_BYTES>::new_item();
+            let mut name = TextFixed::<NAME_BYTES>::new();
             match service.advance_name_related(request, &mut name) {
                 Ok(RelatedNameState::InProgress) => {}
                 Ok(RelatedNameState::Completed) => {
@@ -238,7 +242,7 @@ fn selection_scope(
         return None;
     }
     let role = mirror
-        .id_de(from.sender, from.file_path)
+        .id_of(from.sender, from.file_path)
         .and_then(|id| mirror.accessible_object(id))
         .map(|view| view.as_domain().role);
     // the name of the application may not be known yet
@@ -302,7 +306,7 @@ mod test_suite {
     #[test]
     fn only_the_tabs_of_the_focused_window_are_said() {
         const BUS: &str = ":1.7";
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(BUS).unwrap();
         for (path, role, parent) in [
             ("/root", Role::ApplicationInstance, "/registry"),

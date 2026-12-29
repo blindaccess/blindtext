@@ -22,23 +22,23 @@ fn limits() -> LimitsMirror {
 
 /// root, a frame with two children and a named button, already loaded.
 fn mirror_loaded(former: bool) -> Mirror {
-    let mut mirror = Mirror::new_item(limits()).unwrap();
+    let mut mirror = Mirror::new(limits()).unwrap();
     mirror.register_application(BUS).unwrap();
-    let mut root = EntryRecord::new_instance(ROOT, armed::NULL);
+    let mut root = EntryRecord::new(ROOT, armed::NULL);
     root.bus_parent = "org.a11y.atspi.Registry";
     root.role = 75;
     root.children = 1;
     root.interfaces = &["org.a11y.atspi.Accessible", "org.a11y.atspi.Application"];
-    let mut window_frame = EntryRecord::new_instance("/marco", ROOT);
+    let mut window_frame = EntryRecord::new("/marco", ROOT);
     window_frame.role = 23;
     window_frame.children = 2;
     window_frame.object_name = "ventana principal";
-    let mut button = EntryRecord::new_instance("/boton", "/marco");
+    let mut button = EntryRecord::new("/boton", "/marco");
     button.item_index = 0;
     button.object_name = "Aceptar";
     button.details = "acepta";
     button.interfaces = &["org.a11y.atspi.Accessible", "org.a11y.atspi.Action"];
-    // enfocable (11) y habilitado (8)
+    // focusable (11) and enabled (8)
     button.states = [(1 << 11) | (1 << 8), 0];
     let correspondence = armed::items(&[root, window_frame, button], former);
     let correspondence = MessageText::decode_message(&correspondence).unwrap();
@@ -53,7 +53,7 @@ fn mirror_loaded(former: bool) -> Mirror {
 }
 
 fn id(mirror: &Mirror, file_path: &str) -> ObjectId {
-    mirror.id_de(BUS, file_path).unwrap()
+    mirror.id_of(BUS, file_path).unwrap()
 }
 
 fn apply(mirror: &mut Mirror, bytes: &[u8]) -> Effect {
@@ -96,7 +96,7 @@ fn minimize_maximize_restore_update_only_the_selected_window() {
     ] {
         let notice = armed::input_event(
             &EventTest::accessible_object("/marco", "Window", value_type, "")
-                .con(0, ValueEvent::TextContent("ventana principal")),
+                .with(0, ValueEvent::TextContent("ventana principal")),
         );
         assert_eq!(apply(&mut mirror, &notice), Effect::Updated(window_frame));
         let pane = mirror.accessible_object(window_frame).unwrap();
@@ -118,7 +118,7 @@ fn changing_window_property_updates_its_name() {
     let window_frame = id(&mirror, "/marco");
     let change_event =
         EventTest::accessible_object("/marco", "Window", "PropertyChange", "accessible-name")
-            .con(0, ValueEvent::TextContent("Ventana renovada"));
+            .with(0, ValueEvent::TextContent("Ventana renovada"));
     assert_eq!(
         apply(&mut mirror, &armed::input_event(&change_event)),
         Effect::Updated(window_frame)
@@ -152,13 +152,13 @@ fn reparenting_window_changes_parent_and_invalidates_index() {
     let mut mirror = mirror_loaded(false);
     let window_frame = id(&mirror, "/marco");
     let change_event = EventTest::accessible_object("/marco", "Window", "Reparent", "")
-        .con(0, ValueEvent::Reference(BUS, "/nuevo_padre"));
+        .with(0, ValueEvent::Reference(BUS, "/nuevo_padre"));
     assert_eq!(
         apply(&mut mirror, &armed::input_event(&change_event)),
         Effect::Updated(window_frame)
     );
     let view = mirror.accessible_object(window_frame).unwrap();
-    assert_eq!(view.parent_node, mirror.id_de(BUS, "/nuevo_padre"));
+    assert_eq!(view.parent_node, mirror.id_of(BUS, "/nuevo_padre"));
     assert!(view.obsolete(option_flags::OBSOLETE_INDEX));
 
     let notice = EventTest::accessible_object("/marco", "Window", "Reparent", "");
@@ -229,7 +229,7 @@ fn content_change_preserves_handle_and_reload_requests_renewal() {
 fn ending_or_cancelling_load_only_clears_document_busy_state() {
     for value_type in ["LoadComplete", "LoadStopped"] {
         let mut mirror = mirror_loaded(false);
-        let states = StateSet::desde_bits((1 << State::Busy as u8) | (1 << State::Visible as u8));
+        let states = StateSet::from_bits((1 << State::Busy as u8) | (1 << State::Visible as u8));
         for file_path in ["/marco", "/boton"] {
             mirror.edit(BUS, file_path).unwrap().states(states);
         }
@@ -256,7 +256,7 @@ fn ending_or_cancelling_load_only_clears_document_busy_state() {
 fn confirmed_marker_focus_preserves_its_states() {
     let mut mirror = mirror_loaded(false);
     let file_path = "/todavia_sin_ficha";
-    let states = StateSet::desde_bits(1_u64 << State::Focused as u8);
+    let states = StateSet::from_bits(1_u64 << State::Focused as u8);
     assert!(mirror.plan_query(BUS, file_path, true).states);
     mirror.edit(BUS, file_path).unwrap().states(states);
     let plan = mirror.plan_query(BUS, file_path, true);
@@ -292,10 +292,10 @@ fn load_preserves_role_states_text_parent_index_and_interfaces() {
 
 #[test]
 fn parent_named_before_arrival_keeps_its_identifier() {
-    let mut mirror = Mirror::new_item(limits()).unwrap();
+    let mut mirror = Mirror::new(limits()).unwrap();
     mirror.register_application(BUS).unwrap();
     // the child arrives before the parent
-    let child = EntryRecord::new_instance("/hijo", "/padre");
+    let child = EntryRecord::new("/hijo", "/padre");
     let correspondence = armed::items(&[child], false);
     let correspondence = MessageText::decode_message(&correspondence).unwrap();
     mirror
@@ -313,7 +313,7 @@ fn parent_named_before_arrival_keeps_its_identifier() {
             .parent_node,
         Some(id_parent)
     );
-    let mut parent_node = EntryRecord::new_instance("/padre", ROOT);
+    let mut parent_node = EntryRecord::new("/padre", ROOT);
     parent_node.object_name = "padre";
     let effect = apply(&mut mirror, &armed::add_to_end(&parent_node));
     assert_eq!(effect, Effect::Updated(id_parent));
@@ -326,24 +326,24 @@ fn parent_named_before_arrival_keeps_its_identifier() {
 
 #[test]
 fn objects_from_other_bus_are_excluded_from_table() {
-    let mut mirror = Mirror::new_item(limits()).unwrap();
+    let mut mirror = Mirror::new(limits()).unwrap();
     mirror.register_application(BUS).unwrap();
-    let mut unrelated = EntryRecord::new_instance("/ajeno", ROOT);
+    let mut unrelated = EntryRecord::new("/ajeno", ROOT);
     unrelated.bus = ":1.99";
-    let own = EntryRecord::new_instance("/propio", ROOT);
+    let own = EntryRecord::new("/propio", ROOT);
     let correspondence = armed::items(&[unrelated, own], false);
     let correspondence = MessageText::decode_message(&correspondence).unwrap();
     let summary = mirror
         .load_items(BUS, ItemsCache::from_message(&correspondence).unwrap())
         .unwrap();
     assert_eq!((summary.imported, summary.foreign), (1, 1));
-    assert!(mirror.id_de(":1.99", "/ajeno").is_none());
+    assert!(mirror.id_of(":1.99", "/ajeno").is_none());
 }
 
 #[test]
 fn add_and_remove_accessible_update_mirror() {
     let mut mirror = mirror_loaded(false);
-    let mut new_item = EntryRecord::new_instance("/etiqueta", "/marco");
+    let mut new_item = EntryRecord::new("/etiqueta", "/marco");
     new_item.object_name = "texto";
     let effect = apply(&mut mirror, &armed::add_to_end(&new_item));
     let id_new = id(&mirror, "/etiqueta");
@@ -355,7 +355,7 @@ fn add_and_remove_accessible_update_mirror() {
     let effect = apply(&mut mirror, &armed::remove_from(BUS, "/etiqueta"));
     assert_eq!(effect, Effect::DestroyedObject(id_new));
     assert!(mirror.accessible_object(id_new).is_none());
-    assert!(mirror.id_de(BUS, "/etiqueta").is_none());
+    assert!(mirror.id_of(BUS, "/etiqueta").is_none());
     assert_eq!(
         apply(&mut mirror, &armed::remove_from(BUS, "/etiqueta")),
         Effect::ObjectUnknown
@@ -363,7 +363,7 @@ fn add_and_remove_accessible_update_mirror() {
     assert_eq!(apply(&mut mirror, &armed::listing(BUS)), Effect::CacheList);
     let unrelated_entry = EntryRecord {
         bus: ":1.77",
-        ..EntryRecord::new_instance("/x", ROOT)
+        ..EntryRecord::new("/x", ROOT)
     };
     assert_eq!(
         apply(&mut mirror, &armed::add_to_end(&unrelated_entry)),
@@ -374,7 +374,7 @@ fn add_and_remove_accessible_update_mirror() {
 fn event_state(file_path: &str, detail: &str, active_state: bool) -> Vec<u8> {
     armed::input_event(
         &EventTest::accessible_object(file_path, "Object", "StateChanged", detail)
-            .con(i32::from(active_state), ValueEvent::Integer(0)),
+            .with(i32::from(active_state), ValueEvent::Integer(0)),
     )
 }
 
@@ -428,7 +428,7 @@ fn an_answer_does_not_undo_a_newer_event() {
         EventTest::accessible_object("/boton", "Object", "PropertyChange", "accessible-name");
     apply(
         &mut mirror,
-        &armed::input_event(&renamed.con(0, ValueEvent::TextContent("Listo"))),
+        &armed::input_event(&renamed.with(0, ValueEvent::TextContent("Listo"))),
     );
     // another question about the same object does not forget what came after the first
     let second = ask(&mut mirror, "/boton");
@@ -480,7 +480,7 @@ fn an_index_is_as_old_as_its_question() {
     let mut mirror = mirror_loaded(false);
     let question = ask(&mut mirror, "/boton");
     let addition = EventTest::accessible_object("/marco", "Object", "ChildrenChanged", "add")
-        .con(0, ValueEvent::Reference(BUS, "/nuevo"));
+        .with(0, ValueEvent::Reference(BUS, "/nuevo"));
     apply(&mut mirror, &armed::input_event(&addition));
     let answer = |mirror: &mut Mirror, question, index| {
         let editor = mirror.edit(BUS, "/boton").unwrap();
@@ -501,7 +501,7 @@ fn a_new_object_keeps_the_changes_that_come_before_its_card() {
     assert_eq!(effect, Effect::ObjectUnknown);
     let editor = mirror.edit(BUS, "/casilla").unwrap();
     let mut editor = editor.of_question(question);
-    editor.states(StateSet::desde_bits(1 << State::Focused as u32));
+    editor.states(StateSet::from_bits(1 << State::Focused as u32));
     editor.role(7);
     editor.index_card("Recordar", "", 0, Some((BUS, "/marco")));
     editor.interfaces(infrastructure_atspi::mirror::interfaces::Interfaces::default());
@@ -539,7 +539,7 @@ fn property_change_updates_name_description_and_parent() {
     let change_value = |detail, input_value| {
         armed::input_event(
             &EventTest::accessible_object("/boton", "Object", "PropertyChange", detail)
-                .con(0, input_value),
+                .with(0, input_value),
         )
     };
     let effect = apply(
@@ -586,7 +586,7 @@ fn property_change_requests_role_via_atspi() {
     let change_value = |detail, input_value| {
         armed::input_event(
             &EventTest::accessible_object("/boton", "Object", "PropertyChange", detail)
-                .con(0, input_value),
+                .with(0, input_value),
         )
     };
     for input_value in [ValueEvent::Natural(42), ValueEvent::Integer(44)] {
@@ -609,7 +609,7 @@ fn wrong_property_change_type_marks_only_missing_data_stale() {
     let twisted_shape = |detail, input_value| {
         armed::input_event(
             &EventTest::accessible_object("/boton", "Object", "PropertyChange", detail)
-                .con(0, input_value),
+                .with(0, input_value),
         )
     };
     let effect = apply(
@@ -662,7 +662,7 @@ fn children_changed_updates_count_and_marks_indices() {
     let change_event = |detail, item_index, path_child| {
         armed::input_event(
             &EventTest::accessible_object("/marco", "Object", "ChildrenChanged", detail)
-                .con(item_index, ValueEvent::Reference(BUS, path_child)),
+                .with(item_index, ValueEvent::Reference(BUS, path_child)),
         )
     };
     // A child that the cache already had only gets its index.
@@ -707,7 +707,7 @@ fn children_changed_updates_count_and_marks_indices() {
     // an odd detail leaves the list stale without touching the count
     let rare = armed::input_event(
         &EventTest::accessible_object("/marco", "Object", "ChildrenChanged", "otra-cosa")
-            .con(0, ValueEvent::Integer(0)),
+            .with(0, ValueEvent::Integer(0)),
     );
     assert_eq!(apply(&mut mirror, &rare), Effect::Stale(window_frame));
     assert_eq!(
@@ -754,7 +754,7 @@ fn removing_application_releases_its_identifiers() {
     let new_item = id(&turnaround, "/boton");
     assert!(turnaround.remove_application(BUS));
     turnaround.register_application(BUS).unwrap();
-    let mut index_card = EntryRecord::new_instance("/boton", ROOT);
+    let mut index_card = EntryRecord::new("/boton", ROOT);
     index_card.object_name = "otra vez";
     let correspondence = armed::items(&[index_card], false);
     let correspondence = MessageText::decode_message(&correspondence).unwrap();
@@ -767,10 +767,10 @@ fn removing_application_releases_its_identifiers() {
 
 #[test]
 fn identifiers_are_global_across_applications() {
-    let mut mirror = Mirror::new_item(limits()).unwrap();
+    let mut mirror = Mirror::new(limits()).unwrap();
     for bus in [":1.5", ":1.6"] {
         mirror.register_application(bus).unwrap();
-        let mut index_card = EntryRecord::new_instance("/mismo", ROOT);
+        let mut index_card = EntryRecord::new("/mismo", ROOT);
         index_card.bus = bus;
         index_card.bus_parent = bus;
         index_card.object_name = bus;
@@ -780,8 +780,8 @@ fn identifiers_are_global_across_applications() {
             .load_items(bus, ItemsCache::from_message(&correspondence).unwrap())
             .unwrap();
     }
-    let a = mirror.id_de(":1.5", "/mismo").unwrap();
-    let b = mirror.id_de(":1.6", "/mismo").unwrap();
+    let a = mirror.id_of(":1.5", "/mismo").unwrap();
+    let b = mirror.id_of(":1.6", "/mismo").unwrap();
     assert_ne!(a, b);
     assert_eq!(
         mirror.accessible_object(a).unwrap().object_name,
@@ -797,12 +797,12 @@ fn identifiers_are_global_across_applications() {
 
 #[test]
 fn objects_managing_descendants_are_not_queried() {
-    let mut mirror = Mirror::new_item(limits()).unwrap();
+    let mut mirror = Mirror::new(limits()).unwrap();
     mirror.register_application(BUS).unwrap();
-    let mut table = EntryRecord::new_instance("/tabla", ROOT);
+    let mut table = EntryRecord::new("/tabla", ROOT);
     table.states = [1 << 31, 0];
     table.children = 100_000;
-    let normal = EntryRecord::new_instance("/normal", ROOT);
+    let normal = EntryRecord::new("/normal", ROOT);
     let correspondence = armed::items(&[table, normal], false);
     let correspondence = MessageText::decode_message(&correspondence).unwrap();
     mirror
@@ -814,7 +814,7 @@ fn objects_managing_descendants_are_not_queried() {
 
 #[test]
 fn limit_evicts_least_used_entry_and_keeps_rest_consistent() {
-    let mut mirror = Mirror::new_item(LimitsMirror {
+    let mut mirror = Mirror::new(LimitsMirror {
         applications: 1,
         objects_per_application: 16,
         bytes_arena: 4096,
@@ -823,7 +823,7 @@ fn limit_evicts_least_used_entry_and_keeps_rest_consistent() {
     let application_layer = mirror.register_application(BUS).unwrap();
     let routes: Vec<String> = (0..200).map(|n| format!("/o{n}")).collect();
     for file_path in &routes {
-        let mut index_card = EntryRecord::new_instance(file_path, ROOT);
+        let mut index_card = EntryRecord::new(file_path, ROOT);
         index_card.object_name = "nombre";
         let correspondence = armed::items(&[index_card], false);
         let correspondence = MessageText::decode_message(&correspondence).unwrap();
@@ -831,7 +831,7 @@ fn limit_evicts_least_used_entry_and_keeps_rest_consistent() {
             .load_items(BUS, ItemsCache::from_message(&correspondence).unwrap())
             .unwrap();
         // the last thing looked at is not expelled
-        let id_path = mirror.id_de(BUS, file_path).unwrap();
+        let id_path = mirror.id_of(BUS, file_path).unwrap();
         assert!(mirror.accessible_object(id_path).is_some());
     }
     let table = mirror.table(application_layer).unwrap();
@@ -847,9 +847,9 @@ fn limit_evicts_least_used_entry_and_keeps_rest_consistent() {
     // what follows in the path index is the same as in the global index and in the table
     let living = routes
         .iter()
-        .filter_map(|file_path| mirror.id_de(BUS, file_path))
+        .filter_map(|file_path| mirror.id_of(BUS, file_path))
         .count();
-    let indicator = usize::from(mirror.id_de(BUS, ROOT).is_some());
+    let indicator = usize::from(mirror.id_of(BUS, ROOT).is_some());
     assert_eq!(living + indicator, table.occupied_items());
     assert_eq!(mirror.objects(), table.occupied_items());
 }
@@ -874,13 +874,13 @@ fn rejects_invalid_limits() {
             ..limits()
         },
     ] {
-        assert!(Mirror::new_item(limits).is_err());
+        assert!(Mirror::new(limits).is_err());
     }
 }
 
 #[test]
 fn extra_application_is_rejected_without_affecting_others() {
-    let mut mirror = Mirror::new_item(LimitsMirror {
+    let mut mirror = Mirror::new(LimitsMirror {
         applications: 2,
         ..limits()
     })

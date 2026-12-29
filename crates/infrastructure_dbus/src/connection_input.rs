@@ -1,13 +1,13 @@
 //! Reads messages from a unix connection, with the descriptors that accompany them.
 //!
-//! Each read is a `recvmsg` that writes directly into the free queue of the [`Recepcion`] and
+//! Each read is a `recvmsg` that writes directly into the free queue of the [`Reception`] and
 //! collects the `SCM_RIGHTS` descriptors into a fixed queue, without allocating memory. When a
 //! message is delivered, its header's `UNIX_FDS` field is checked against the received descriptors:
 //! the message claims the first `UNIX_FDS` of the queue, in order.
 //!
 //! If the kernel or the limits force closing descriptors (more than 64 in one read, or the queue
 //! full), the bytes are kept and the stream stays synchronized: only the message that carried them
-//! is discarded, and it is reported with [`ErrorEntrada::DescriptoresPerdidos`].
+//! is discarded, and it is reported with [`ErrorInput::DescriptorsLost`].
 
 use std::io;
 use std::os::fd::OwnedFd;
@@ -77,7 +77,7 @@ pub enum Reading {
 
 /// Fixed queue of received descriptors that no message has claimed yet.
 struct QueueDescriptors {
-    /// The first `cantidad` are `Some`, in arrival order; the rest are `None`.
+    /// The first `quantity` are `Some`, in arrival order; the rest are `None`.
     slots: [Option<OwnedFd>; MAX_DESCRIPTORS_RECEIVED],
     quantity: usize,
     /// Reads that closed descriptors and have not yet been attributed to a message.
@@ -88,7 +88,7 @@ struct QueueDescriptors {
 }
 
 impl QueueDescriptors {
-    fn new_instance() -> Self {
+    fn new() -> Self {
         Self {
             slots: std::array::from_fn(|_| None),
             quantity: 0,
@@ -116,7 +116,7 @@ impl QueueDescriptors {
         }
     }
 
-    /// Delivers to `salida` the descriptors the message declares, or says why it cannot.
+    /// Delivers to `output_result` the descriptors the message declares, or says why it cannot.
     fn claim(
         &mut self,
         declared: u32,
@@ -225,13 +225,13 @@ pub struct InputConnection<'a> {
 
 impl<'a> InputConnection<'a> {
     /// Takes a reception, which may carry the bytes left over from authentication.
-    /// `descriptores_negociados` is the result of `autenticar_conexion`: without it, a message that
+    /// `descriptors_negotiated` is the result of `authenticate_connection`: without it, a message that
     /// declares descriptors is a violation.
     #[must_use]
-    pub fn new_instance(reception: Reception<'a>, descriptors_negotiated: bool) -> Self {
+    pub fn new(reception: Reception<'a>, descriptors_negotiated: bool) -> Self {
         Self {
             reception,
-            descriptors: QueueDescriptors::new_instance(),
+            descriptors: QueueDescriptors::new(),
             negotiated: descriptors_negotiated,
         }
     }
@@ -257,12 +257,12 @@ impl<'a> InputConnection<'a> {
     /// Does a single read with `recvmsg` directly into the free queue of the buffer.
     ///
     /// Does not read more than needed: it requests at most what fits. With the buffer full it fails
-    /// with `BuferLleno`, because an empty buffer would make the socket answer zero, as if it had
+    /// with `BufferFull`, because an empty buffer would make the socket answer zero, as if it had
     /// closed.
     ///
     /// # Errors
-    /// Socket errors, fixed header errors, or `BuferLleno`. `EAGAIN` is not an error: it is
-    /// [`Lectura::SinDatos`], and `EINTR` is retried.
+    /// Socket errors, fixed header errors, or `BufferFull`. `EAGAIN` is not an error: it is
+    /// [`Reading::WithoutData`], and `EINTR` is retried.
     pub fn read_from(&mut self, connection: &ConnectionUnix) -> Result<Reading, ErrorInput> {
         let free = self.reception.space_free();
         if free.is_empty() {
@@ -307,12 +307,12 @@ impl<'a> InputConnection<'a> {
     }
 
     /// If the first message is larger than the whole reception buffer and its header has already
-    /// arrived, it passes that header to `procesar`, discards the descriptors it carries, and skips
+    /// arrived, it passes that header to `execute_processing`, discards the descriptors it carries, and skips
     /// the message: bytes that have already arrived are forgotten, and those still missing are read
     /// and thrown away without being stored or allocating memory. The connection stays synchronized
     /// for the next message. Returns `None` if the first message fits or if part of its header is
     /// missing. A header that is itself larger than the buffer never arrives whole, so nobody can
-    /// tell whose the message was, and `procesar` receives nothing.
+    /// tell whose the message was, and `execute_processing` receives nothing.
     ///
     /// # Errors
     /// Header or descriptor errors, which force cutting the connection. Descriptors that may be of a
@@ -338,11 +338,11 @@ impl<'a> InputConnection<'a> {
         Ok(Some(outcome))
     }
 
-    /// Delivers the first complete message to `procesar`, together with its descriptors in
-    /// `salida`, and consumes it. Returns `None` if there is not yet a complete message.
+    /// Delivers the first complete message to `execute_processing`, together with its descriptors in
+    /// `output_result`, and consumes it. Returns `None` if there is not yet a complete message.
     ///
-    /// The message claims the first `UNIX_FDS` descriptors of the queue. `salida` needs at least
-    /// that many empty slots, and `procesar` becomes their owner on return.
+    /// The message claims the first `UNIX_FDS` descriptors of the queue. `output_result` needs at least
+    /// that many empty slots, and `execute_processing` becomes their owner on return.
     ///
     /// # Errors
     /// `DescriptorsLost` if the message carried descriptors that were closed, and
@@ -423,23 +423,22 @@ mod test_suite {
         Ok((connection, peer))
     }
 
-    /// Method call without a reply that declares `descriptores` and carries `indices` as `h`.
+    /// Method call without a reply that declares `descriptors` and carries `indices` as `h`.
     fn correspondence(serial: u32, descriptors: Option<u32>, indices: &[u32]) -> Vec<u8> {
         let mut buffer_data = [0_u8; 512];
         let signature = "h".repeat(indices.len());
         let mut data_fields = DataFields::call_method(
             Some("org.blindtext.Destination"),
-            crate::string::DirectoryPath::new_instance(b"/org/blindtext").unwrap(),
+            crate::string::DirectoryPath::new(b"/org/blindtext").unwrap(),
             "org.blindtext.Interface",
             "Pasar",
-            MethodSignature::new_instance(signature.as_bytes()).unwrap(),
+            MethodSignature::new(signature.as_bytes()).unwrap(),
         );
         data_fields.descriptors = descriptors;
-        let mut output_writer = WriterMessage::new_item(
+        let mut output_writer = WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            TypeMessage::CallMethod,
-            Flags::WITHOUT_RESPONSE,
+            (TypeMessage::CallMethod, Flags::WITHOUT_RESPONSE),
             serial,
             &data_fields,
         )
@@ -454,7 +453,7 @@ mod test_suite {
     }
 
     /// A pipe: what is written to the write end is read through the received descriptor.
-    fn cano() -> (std::io::PipeReader, std::io::PipeWriter) {
+    fn pipe() -> (std::io::PipeReader, std::io::PipeWriter) {
         std::io::pipe().unwrap()
     }
 
@@ -493,7 +492,7 @@ mod test_suite {
     // Send a message that cannot be read, and give what arrives by the descriptor of the next one.
     fn text_after(unreadable: &[u8], joined: bool) -> Result<String, Box<dyn Error>> {
         let (connection, peer) = couple()?;
-        let (mut reader, writer) = cano();
+        let (mut reader, writer) = pipe();
         let next = correspondence(2, Some(1), &[0]);
         if joined {
             send_with_descriptors(&peer, &[unreadable, &next].concat(), &[writer.as_fd()])?;
@@ -503,7 +502,7 @@ mod test_suite {
         }
         drop(writer);
         let mut storage = [0_u8; 1024];
-        let mut input = InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input = InputConnection::new(Reception::new(&mut storage), true);
         let mut output: [Option<OwnedFd>; 1] = [None];
         let left_out = following(&mut input, &connection, &mut output, |_| ());
         assert!(left_out.is_err_and(|error| error.only_discard_a_message()));
@@ -556,7 +555,7 @@ mod test_suite {
         let path = format!("/{}", "a".repeat(5000));
         let mut large = vec![0_u8; 8192];
         let fields = DataFields::event_signal(
-            crate::string::DirectoryPath::new_instance(path.as_bytes())?,
+            crate::string::DirectoryPath::new(path.as_bytes())?,
             "org.blindtext.Interface",
             "Pasar",
             MethodSignature::EMPTIES,
@@ -565,7 +564,7 @@ mod test_suite {
         let large = writer.complete()?.to_vec();
         peer.write_all(&[small(1), large[..16].to_vec()].concat())?;
         let mut storage = [0_u8; 1024];
-        let mut input = InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input = InputConnection::new(Reception::new(&mut storage), true);
         let serial = |message: &crate::masthead::MessageText<'_>| message.masthead().fixed.serial;
         assert_eq!(following(&mut input, &connection, &mut [], serial)?, 1);
         assert!(input.with_first_message(&mut [], serial)?.is_none());
@@ -608,10 +607,10 @@ mod test_suite {
         // Feed the same frame with and without room for its body.
         for size in [bytes.len(), bytes.len() - 4] {
             let mut storage = vec![0; size];
-            let mut reception = Reception::new_instance(&mut storage);
+            let mut reception = Reception::new(&mut storage);
             reception.space_free().copy_from_slice(&bytes[..size]);
             reception.confirm(size)?;
-            let mut input_entry = InputConnection::new_instance(reception, false);
+            let mut input_entry = InputConnection::new(reception, false);
             let outcome = if size == bytes.len() {
                 input_entry.with_first_message(&mut [], |_| ())
             } else {
@@ -628,15 +627,14 @@ mod test_suite {
     #[test]
     fn delivers_message_with_a_working_descriptor() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
-        let (mut reader, output_writer) = cano();
+        let (mut reader, output_writer) = pipe();
         send_with_descriptors(
             &peer,
             &correspondence(1, Some(1), &[0]),
             &[output_writer.as_fd()],
         )?;
         let mut storage = [0_u8; 512];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
         let mut output_result: [Option<OwnedFd>; 2] = [None, None];
 
         let serial = following(
@@ -665,8 +663,8 @@ mod test_suite {
     #[test]
     fn each_message_claims_its_descriptors_in_order() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
-        let (mut reader_one, writer_one) = cano();
-        let (mut reader_two, writer_two) = cano();
+        let (mut reader_one, writer_one) = pipe();
+        let (mut reader_two, writer_two) = pipe();
         send_with_descriptors(
             &peer,
             &correspondence(1, Some(1), &[0]),
@@ -678,8 +676,7 @@ mod test_suite {
             &[writer_two.as_fd()],
         )?;
         let mut storage = [0_u8; 512];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
 
         for (serial, destination) in [(1, "uno"), (2, "dos")] {
             let mut output_result: [Option<OwnedFd>; 1] = [None];
@@ -706,8 +703,7 @@ mod test_suite {
         let (connection, mut peer) = couple()?;
         let bytes = correspondence(5, None, &[]);
         let mut storage = [0_u8; 512];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
         peer.write_all(&bytes[..10])?;
         assert_eq!(input_entry.read_from(&connection)?, Reading::Bytes(10));
         assert!(input_entry.with_first_message(&mut [], |_| ())?.is_none());
@@ -723,8 +719,7 @@ mod test_suite {
     fn reports_peer_no_data_and_shutdown() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
         let mut storage = [0_u8; 64];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
         assert_eq!(input_entry.read_from(&connection)?, Reading::WithoutData);
         drop(peer);
         assert_eq!(input_entry.read_from(&connection)?, Reading::ClosedState);
@@ -734,15 +729,14 @@ mod test_suite {
     #[test]
     fn declaring_more_descriptors_than_received_is_a_violation() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
-        let (_reader, output_writer) = cano();
+        let (_reader, output_writer) = pipe();
         send_with_descriptors(
             &peer,
             &correspondence(1, Some(2), &[0, 1]),
             &[output_writer.as_fd()],
         )?;
         let mut storage = [0_u8; 512];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
         let mut output_result: [Option<OwnedFd>; 2] = [None, None];
 
         let error =
@@ -763,15 +757,14 @@ mod test_suite {
     #[test]
     fn undeclared_message_descriptors_are_a_protocol_violation() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
-        let (_reader, output_writer) = cano();
+        let (_reader, output_writer) = pipe();
         send_with_descriptors(
             &peer,
             &correspondence(1, None, &[]),
             &[output_writer.as_fd()],
         )?;
         let mut storage = [0_u8; 512];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
 
         let error = following(&mut input_entry, &connection, &mut [], |_| ()).unwrap_err();
 
@@ -787,15 +780,14 @@ mod test_suite {
     #[test]
     fn declaring_descriptors_without_negotiation_is_a_violation() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
-        let (_reader, output_writer) = cano();
+        let (_reader, output_writer) = pipe();
         send_with_descriptors(
             &peer,
             &correspondence(1, Some(1), &[0]),
             &[output_writer.as_fd()],
         )?;
         let mut storage = [0_u8; 512];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let mut output_result: [Option<OwnedFd>; 1] = [None];
 
         let error =
@@ -811,15 +803,14 @@ mod test_suite {
     #[test]
     fn no_space_for_output_preserves_descriptors() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
-        let (_reader, output_writer) = cano();
+        let (_reader, output_writer) = pipe();
         send_with_descriptors(
             &peer,
             &correspondence(1, Some(1), &[0]),
             &[output_writer.as_fd()],
         )?;
         let mut storage = [0_u8; 512];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
 
         let error = following(&mut input_entry, &connection, &mut [], |_| ()).unwrap_err();
         assert!(matches!(
@@ -849,15 +840,14 @@ mod test_suite {
         // Regression: an application that sent 70 descriptors cut the connection and left the
         // reader mute.
         let (connection, peer) = couple()?;
-        let (_reader, output_writer) = cano();
+        let (_reader, output_writer) = pipe();
         let seventy: Vec<std::os::fd::BorrowedFd<'_>> =
             (0..70).map(|_| output_writer.as_fd()).collect();
         let indices: Vec<u32> = (0..70).collect();
         send_with_descriptors(&peer, &correspondence(1, Some(70), &indices), &seventy)?;
         send_with_descriptors(&peer, &correspondence(2, None, &[]), &[])?;
         let mut storage = [0_u8; 1024];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
         let mut output_result: Vec<Option<OwnedFd>> = (0..70).map(|_| None).collect();
 
         let error =
@@ -876,7 +866,7 @@ mod test_suite {
     #[test]
     fn an_unreadable_body_discards_only_its_message() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
-        let (_reader, output_writer) = cano();
+        let (_reader, output_writer) = pipe();
         send_with_descriptors(
             &peer,
             &correspondence(1, Some(1), &[7]),
@@ -884,8 +874,7 @@ mod test_suite {
         )?;
         send_with_descriptors(&peer, &correspondence(2, None, &[]), &[])?;
         let mut storage = [0_u8; 512];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
         let mut output_result: [Option<OwnedFd>; 1] = [None];
 
         let error =
@@ -903,13 +892,12 @@ mod test_suite {
     #[test]
     fn loss_is_attributed_to_affected_message_not_the_previous_one() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
-        let (mut reader, output_writer) = cano();
+        let (mut reader, output_writer) = pipe();
         let seventy: Vec<std::os::fd::BorrowedFd<'_>> =
             (0..70).map(|_| output_writer.as_fd()).collect();
         let indices: Vec<u32> = (0..70).collect();
         let mut storage = [0_u8; 2048];
-        let mut input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), true);
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
         // The first arrives fine and is left undelivered; the second loses its descriptors.
         send_with_descriptors(
             &peer,

@@ -190,7 +190,7 @@ fn nonempty_dictionary_disables_fast_path() {
         original: "árbol",
         pronunciation: "otro",
     }];
-    let dictionary = PronunciationDictionary::new_item(&entries);
+    let dictionary = PronunciationDictionary::new(&entries);
     for options in [
         NormalizationOptions {
             dictionary_global: &dictionary,

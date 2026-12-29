@@ -1,6 +1,6 @@
 //! Adds the current attributes of the focus that belongs to a web document.
 
-use domain::{AriaInvalid, ObjectId, Role, State, TextFixed, WebMetadata};
+use domain::{AriaInvalid, ObjectAddress, ObjectId, Role, State, TextFixed, WebMetadata};
 use infrastructure_atspi::{
     input_event::ReferenceObject,
     mirror::{Mirror, table::option_flags},
@@ -8,7 +8,7 @@ use infrastructure_atspi::{
 };
 use messages::{language::SessionLanguage, web::append_web_metadata};
 
-use super::super::relations::{Destination, PLACE_OF_WORD};
+use super::super::relations::PLACE_OF_WORD;
 
 // Interprets the attributes already read by the batch, without another round trip.
 pub(in super::super) fn append<const N: usize>(
@@ -76,13 +76,13 @@ fn is_replacement(mirror: &Mirror, view: &infrastructure_atspi::mirror::ViewObje
 pub(in super::super) fn window_without_word(
     mirror: &Mirror,
     entry: ObjectId,
-) -> Option<Destination> {
+) -> Option<ObjectAddress> {
     let view = mirror.accessible_object(entry)?;
     if !is_replacement(mirror, &view) || spelling_word(mirror, entry).is_some() {
         return None;
     }
     let (sender, file_path) = mirror.reference(view.parent_node?)?;
-    Destination::desde(ReferenceObject { sender, file_path })
+    ObjectAddress::from_reference(ReferenceObject { sender, file_path })
 }
 
 // Only the focused replacement field can request the typo.

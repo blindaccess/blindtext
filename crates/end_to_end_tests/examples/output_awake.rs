@@ -117,9 +117,9 @@ mod linux {
             positive: cycle == 1,
             measurement: MeasurementCallback::default(),
         };
-        let config = ConfigurationOutput::new_instance(48_000, 128 * u32::from(cycle), 4096)?
+        let config = ConfigurationOutput::new(48_000, 128 * u32::from(cycle), 4096)?
             .with_maintain_awake(active);
-        let mut audio_stream = StreamOutput::new_item(&library, config, receiver)?;
+        let mut audio_stream = StreamOutput::new(&library, config, receiver)?;
         println!("salida preparada pid {} ciclo {cycle}", std::process::id());
         std::io::stdout().flush()?;
 

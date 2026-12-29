@@ -19,7 +19,7 @@ struct State {
     streak: usize,
     /// The previous character was from a token; the first of each token does not count for
     /// uppercase.
-    en_token: bool,
+    as_token: bool,
 }
 
 /// `true` if the text and the options allow copying the input without normalizing it.
@@ -30,7 +30,7 @@ pub(super) fn is_text_simple(spoken_text: &str, options: &NormalizationOptions<'
     let mut current_status = State {
         previous: None,
         streak: 0,
-        en_token: false,
+        as_token: false,
     };
     for character in spoken_text.chars() {
         if !allows_character(character)
@@ -40,7 +40,7 @@ pub(super) fn is_text_simple(spoken_text: &str, options: &NormalizationOptions<'
         {
             return false;
         }
-        current_status.en_token = !character.is_whitespace();
+        current_status.as_token = !character.is_whitespace();
     }
     true
 }
@@ -69,7 +69,7 @@ fn is_named_symbol(character: char, score: PunctuationLevel) -> bool {
 /// With identifier splitting active, an uppercase letter after a token's first character would
 /// split it; the first character may be uppercase without a problem.
 fn breaks_identifier(character: char, current_status: &State, separate: bool) -> bool {
-    separate && current_status.en_token && character.is_uppercase()
+    separate && current_status.as_token && character.is_uppercase()
 }
 
 /// Updates the character's run and says whether it reached the threshold, which only counts from

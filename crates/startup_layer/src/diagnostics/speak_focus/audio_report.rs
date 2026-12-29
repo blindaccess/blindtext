@@ -1,4 +1,4 @@
-//! what `hablar-foco` prints about the audio on close: what the callback counted, its defects, and
+//! what `speak-focus` prints about the audio on close: what the callback counted, its defects, and
 //! the quantum that pipewire says the graph has.
 //!
 //! the effective quantum comes from `pw_stream_get_time`: `size` is the size of the buffer that
@@ -28,7 +28,7 @@ pub struct ReportAudio {
     pub cuts: CutsAudio,
     /// the callback thread's policy, if it managed to publish it.
     pub policy: Option<PolicyCallback>,
-    /// the latency requested from pipewire, as `(cuadros, base)`.
+    /// the latency requested from pipewire, as `(pictures, base)`.
     pub requested_entry: (u32, u32),
     /// the stream time query, made before closing the stream.
     pub time_elapsed: Result<TimeOutput, ErrorStream>,

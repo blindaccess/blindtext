@@ -13,10 +13,10 @@ const JUMP: usize = 256;
 
 // Short segments of a device that keeps up with the voice.
 fn short_segments(configuration: &ConfigurationPiper) -> PacePiper {
-    let cost = CostPiper::new_item(Duration::from_millis(3), 1);
+    let cost = CostPiper::new(Duration::from_millis(3), 1);
     let ceiling = NonZeroUsize::MIN.saturating_add(15);
     let duration = DanielaDuration::default();
-    PacePiper::new_item(configuration.frequency_hz(), duration, ceiling, cost)
+    PacePiper::new(configuration.frequency_hz(), duration, ceiling, cost)
 }
 
 pub(super) fn inspect_state(
@@ -26,21 +26,21 @@ pub(super) fn inspect_state(
     area: &mut [f32],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let pace = short_segments(configuration);
-    let generations = CounterGeneration::new_item();
+    let generations = CounterGeneration::new();
     let validity = ValidityPiper::of_order(&generations, generations.current_item());
     let (mut audio_stream, mut cancel) =
-        StreamSegmentsPiper::new_item(message_decoder, latent, pace, Duration::ZERO, validity)?;
+        StreamSegmentsPiper::new(message_decoder, latent, pace, Duration::ZERO, validity)?;
     accept_first_segment(&mut audio_stream, area, &generations)?;
     assert!(generations.move_ahead().is_some());
     check_stale(&mut audio_stream)?;
 
     let validity = ValidityPiper::of_order(&generations, generations.current_item());
     let (mut new_instance, _command_new) =
-        StreamSegmentsPiper::new_item(message_decoder, latent, pace, Duration::ZERO, validity)?;
+        StreamSegmentsPiper::new(message_decoder, latent, pace, Duration::ZERO, validity)?;
     cancel.cancel()?;
     accept_first_segment(&mut new_instance, area, &generations)?;
     let (mut cut_operation, mut cutoff) =
-        StreamSegmentsPiper::new_item(message_decoder, latent, pace, Duration::ZERO, validity)?;
+        StreamSegmentsPiper::new(message_decoder, latent, pace, Duration::ZERO, validity)?;
     cutoff.cancel()?;
     check_cutoff(&mut cut_operation, area);
     println!("Piper Daniela: reintento, descarte por generación y corte de Run comprobados");
@@ -101,10 +101,10 @@ pub(super) fn check_continuity(
     complete_item: &[f32],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let pace = short_segments(configuration);
-    let generations = CounterGeneration::new_item();
+    let generations = CounterGeneration::new();
     let validity = ValidityPiper::of_order(&generations, generations.current_item());
     let (mut audio_stream, _cancel) =
-        StreamSegmentsPiper::new_item(message_decoder, latent, pace, Duration::ZERO, validity)?;
+        StreamSegmentsPiper::new(message_decoder, latent, pace, Duration::ZERO, validity)?;
     let mut heard = Vec::with_capacity(complete_item.len());
     loop {
         let current_status = audio_stream.emit_next(area, |pcm, _| {

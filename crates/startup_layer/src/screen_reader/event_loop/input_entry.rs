@@ -159,7 +159,8 @@ impl ReaderLoop {
             return reader_command;
         }
         self.note_web_link_activation(input_event.input_event.symbol, reader_command.is_some());
-        self.confirmed_echo
+        self.writing
+            .confirmed
             .dead_key
             .observe(input_event.input_event, reader_command.is_some());
         self.cancel_read_clipboard();

@@ -31,7 +31,7 @@ pub struct Signal {
 
 /// Access permission of a property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Accesso {
+pub enum Access {
     Reading,
     Writing,
     ReadingWriting,
@@ -41,7 +41,7 @@ pub enum Accesso {
 pub struct Property {
     pub object_name: String,
     pub signature: String,
-    pub access_path: Accesso,
+    pub access_path: Access,
     pub details: Option<String>,
 }
 

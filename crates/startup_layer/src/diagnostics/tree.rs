@@ -1,4 +1,4 @@
-//! `blindtext diagnostico arbol`: builds the local mirror of each application's tree with
+//! `blindtext diagnostics tree`: builds the local mirror of each application's tree with
 //! `Cache.GetItems`, keeps it up to date with the events, and dumps it.
 //!
 //! used to test f06 against a real session: how much each toolkit's cache carries, whether there is
@@ -101,7 +101,7 @@ mod linux {
 
     pub(super) fn execute(options: &TreeOptions) -> Outcome {
         let standard_form = std::io::stdout();
-        let mut output_result = Output::new_instance(
+        let mut output_result = Output::new(
             standard_form.lock(),
             if options.json {
                 Format::Json
@@ -226,7 +226,7 @@ mod linux {
     }
 
     /// counts the live tree's objects against the mirror's. the difference is only valid as a test
-    /// if the walk was complete (`valido`): a truncated one always sees fewer.
+    /// if the walk was complete (`valid_state`): a truncated one always sees fewer.
     fn print_comparison(
         output_result: &mut Output<'_>,
         service: &ServiceMirror,
@@ -241,7 +241,7 @@ mod linux {
             .collect();
         let only_live = living
             .iter()
-            .filter(|(b, r)| mirror.id_de(b, r).is_none())
+            .filter(|(b, r)| mirror.id_of(b, r).is_none())
             .count();
         let (in_mirror, only_mirror) =
             mirror
@@ -319,7 +319,7 @@ mod linux {
     fn print_application(output_result: &mut Output<'_>, summary: &SummaryApplication) -> Outcome {
         let (straight, detail) = match &summary.straight {
             StateDirect::Open => ("abierta", String::new()),
-            StateDirect::Sin(reason_code) => ("sin", reason_code.to_string()),
+            StateDirect::Without(reason_code) => ("sin", reason_code.to_string()),
             StateDirect::Failure(reason_code) => ("fallo", reason_code.clone()),
             StateDirect::WithoutResponse(reason_code) => ("sin_respuesta", reason_code.clone()),
         };

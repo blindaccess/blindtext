@@ -47,25 +47,22 @@ impl SettingEspeak {
     /// # Errors
     /// returns the parameter error if the value is outside the supported range.
     pub fn speed(input_value: i32) -> Result<Self, ErrorEspeak> {
-        Self::new_item(ParameterEspeak::Speed, input_value)
+        Self::new(ParameterEspeak::Speed, input_value)
     }
 
     /// # Errors
     /// returns the parameter error if the value is outside the supported range.
     pub fn tone(input_value: i32) -> Result<Self, ErrorEspeak> {
-        Self::new_item(ParameterEspeak::Tone, input_value)
+        Self::new(ParameterEspeak::Tone, input_value)
     }
 
     /// # Errors
     /// returns the parameter error if the value is outside the supported range.
     pub fn volume(input_value: i32) -> Result<Self, ErrorEspeak> {
-        Self::new_item(ParameterEspeak::Volume, input_value)
+        Self::new(ParameterEspeak::Volume, input_value)
     }
 
-    pub(super) fn new_item(
-        parameter: ParameterEspeak,
-        input_value: i32,
-    ) -> Result<Self, ErrorEspeak> {
+    pub(super) fn new(parameter: ParameterEspeak, input_value: i32) -> Result<Self, ErrorEspeak> {
         let (object_name, _, minimum, greatest) = parameter.limits();
         if !(minimum..=greatest).contains(&input_value) {
             return Err(ErrorEspeak::Parameter {
@@ -109,14 +106,14 @@ impl ParametersCurrentEspeak {
 /// Queries real values between syntheses, on the thread that owns the engine. Do not reuse the
 /// partial engine after a fatal recovery error.
 /// # Errors
-/// Returns `Reentrada` if called during a callback.
+/// Returns `Reentry` if called during a callback.
 pub fn query_parameters(engine: &mut EngineEspeak) -> Result<ParametersCurrentEspeak, ErrorEspeak> {
     query_state(engine.current_status.api)
 }
 
 /// Queries real values of the preparation, outside a callback.
 /// # Errors
-/// Returns `Reentrada` if called during a callback.
+/// Returns `Reentry` if called during a callback.
 pub fn query_parameters_preparation(
     preparation: &mut PreparationEspeak,
 ) -> Result<ParametersCurrentEspeak, ErrorEspeak> {

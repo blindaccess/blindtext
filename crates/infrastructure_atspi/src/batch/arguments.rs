@@ -14,7 +14,7 @@ pub enum ArgumentsBatch<'a> {
     TwoTexts(&'a str, &'a str),
     /// Accessibility event and the common properties requested from the registry.
     RegisterEvent(&'a str),
-    /// A signed and an unsigned integer, like `Text.GetStringAtOffset(offset, granularidad)`.
+    /// A signed and an unsigned integer, like `Text.GetStringAtOffset(offset, granularity)`.
     TwoIntegers(i32, u32),
     RangeText(i32, i32),
     Integer(i32),

@@ -20,16 +20,16 @@ use infrastructure_dbus::MessageText;
 static ALLOCATOR: AllocatorCounter = AllocatorCounter;
 
 fn mirror_loaded() -> Mirror {
-    let mut mirror = Mirror::new_item(LimitsMirror {
+    let mut mirror = Mirror::new(LimitsMirror {
         applications: 2,
         objects_per_application: 64,
         bytes_arena: 64 * 1024,
     })
     .unwrap();
     mirror.register_application(BUS).unwrap();
-    let mut window_frame = EntryRecord::new_instance("/marco", ROOT);
+    let mut window_frame = EntryRecord::new("/marco", ROOT);
     window_frame.children = 1;
-    let mut button = EntryRecord::new_instance("/boton", "/marco");
+    let mut button = EntryRecord::new("/boton", "/marco");
     button.object_name = "Aceptar y continuar";
     button.details = "descripcion larga";
     let correspondence = armed::items(&[window_frame, button], false);
@@ -46,19 +46,19 @@ fn applying_known_events_does_not_reserve() {
     let current_status = |detail, active_state: i32| {
         armed::input_event(
             &EventTest::accessible_object("/boton", "Object", "StateChanged", detail)
-                .con(active_state, ValueEvent::Integer(0)),
+                .with(active_state, ValueEvent::Integer(0)),
         )
     };
     let property = |detail, input_value| {
         armed::input_event(
             &EventTest::accessible_object("/boton", "Object", "PropertyChange", detail)
-                .con(0, input_value),
+                .with(0, input_value),
         )
     };
     let children = |detail| {
         armed::input_event(
             &EventTest::accessible_object("/marco", "Object", "ChildrenChanged", detail)
-                .con(0, ValueEvent::Reference(BUS, "/boton")),
+                .with(0, ValueEvent::Reference(BUS, "/boton")),
         )
     };
     let messages_of_test = [
@@ -111,7 +111,7 @@ fn applying_known_events_does_not_reserve() {
 #[test]
 fn accessible_add_remove_does_not_allocate() {
     let mut mirror = mirror_loaded();
-    let mut button = EntryRecord::new_instance("/boton", "/marco");
+    let mut button = EntryRecord::new("/boton", "/marco");
     button.object_name = "Aceptar";
     let add_to_end = armed::add_to_end(&button);
     let remove_from = armed::remove_from(BUS, "/boton");
@@ -129,7 +129,7 @@ fn accessible_add_remove_does_not_allocate() {
 #[test]
 fn new_object_in_free_slot_reserves_only_arena() {
     let mut mirror = mirror_loaded();
-    let mut new_item = EntryRecord::new_instance("/nuevo", "/marco");
+    let mut new_item = EntryRecord::new("/nuevo", "/marco");
     new_item.object_name = "texto nuevo";
     let add_to_end = armed::add_to_end(&new_item);
     // The arena has already reserved 64 KiB: a new text fits without requesting memory.

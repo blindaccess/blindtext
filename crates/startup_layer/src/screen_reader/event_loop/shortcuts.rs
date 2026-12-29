@@ -48,8 +48,8 @@ pub(crate) fn processor_for(
     key_button: ReaderKey,
 ) -> Result<ProcessorShortcuts<'static>, Box<dyn Error>> {
     let preparation = prepare_key_of_reader(key_button)?;
-    let table = TableShortcuts::new_instance(&ASSOCIATIONS)?;
-    Ok(ProcessorShortcuts::new_item(
+    let table = TableShortcuts::new(&ASSOCIATIONS)?;
+    Ok(ProcessorShortcuts::new(
         table,
         preparation,
         OperatingMode::Focus,

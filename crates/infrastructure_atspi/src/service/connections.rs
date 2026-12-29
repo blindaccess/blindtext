@@ -18,7 +18,7 @@ pub(super) struct DirectConnection {
 }
 
 impl DirectConnection {
-    pub(super) fn new_instance(bus: &str, session: SessionBus) -> Self {
+    pub(super) fn new(bus: &str, session: SessionBus) -> Self {
         Self {
             id: DirectConnectionId(NEXT_ID.fetch_add(1, Ordering::Relaxed)),
             bus_application: bus.to_owned(),
@@ -42,8 +42,7 @@ impl ServiceMirror {
             return;
         }
         self.close_direct(bus);
-        self.direct_routes
-            .push(DirectConnection::new_instance(bus, session));
+        self.direct_routes.push(DirectConnection::new(bus, session));
         self.summary_statistics.direct_open += 1;
     }
 
@@ -88,13 +87,13 @@ mod tests {
     // goes away.
     #[test]
     fn an_application_has_one_direct_connection() {
-        let (bus, mut peer) = (BusPrivate::new_item(), BusPrivate::new_item());
+        let (bus, mut peer) = (BusPrivate::new(), BusPrivate::new());
         let limits = LimitsMirror {
             applications: 4,
             objects_per_application: 64,
             bytes_arena: 64 * 1024,
         };
-        let mut service = ServiceMirror::new_item(
+        let mut service = ServiceMirror::new(
             open(&bus.direction_value, OptionsSession::bus()),
             bus.direction_value.clone(),
             limits,
@@ -117,7 +116,7 @@ mod tests {
             assert!(Instant::now() < deadline, "the closed route is still open");
             std::thread::sleep(Duration::from_millis(5));
         }
-        let peer = BusPrivate::new_item();
+        let peer = BusPrivate::new();
         service.keep_direct(APPLICATION, direct(&peer));
         assert!(
             service

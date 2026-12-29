@@ -41,8 +41,8 @@ impl FactorSpeedPiper {
     ///
     /// # Errors
     ///
-    /// Rechaza factores no positivos o no finitos.
-    pub fn new_item(factor: f32) -> Result<Self, ErrorEncoderPiper> {
+    /// Rejects factors that are not positive or not finite.
+    pub fn new(factor: f32) -> Result<Self, ErrorEncoderPiper> {
         if !positive_finite(factor) {
             return Err(ErrorEncoderPiper::SpeedInvalidates);
         }
@@ -72,7 +72,7 @@ pub struct AreaEncodingPiper<'ids> {
 impl<'ids> AreaEncodingPiper<'ids> {
     /// Uses the caller's identifier buffer and keeps the other two tensors next to it.
     #[must_use]
-    pub fn new_instance(ids: &'ids mut [i64]) -> Self {
+    pub fn new(ids: &'ids mut [i64]) -> Self {
         Self {
             ids,
             sequence_length: [0],
@@ -161,7 +161,7 @@ impl<'model> EncoderPiper<'model> {
     /// # Errors
     ///
     /// Propagates encoding and inference errors. Requires an f32 latent on CPU of shape `[1,
-    /// canales, cuadros]` with positive dimensions.
+    /// channels, frames]` with positive dimensions.
     pub fn serialize<'order>(
         &'order self,
         phonemes: &str,
@@ -180,7 +180,7 @@ impl<'model> EncoderPiper<'model> {
     /// # Errors
     ///
     /// Rejects a resulting scale that is not positive or not finite before writing to the area.
-    /// Propagates the encoding and inference errors of [`Self::codificar`].
+    /// Propagates the encoding and inference errors of [`Self::serialize`].
     pub fn encode_with_speed<'order>(
         &'order self,
         phonemes: &str,
@@ -236,7 +236,7 @@ impl<'model> EncoderPiper<'model> {
             (c"input_lengths", sequence_length),
             (c"scales", scales),
         ])?;
-        let form = FormLatentPiper::desde_onnx(tensor.view_f32()?.form)?;
+        let form = FormLatentPiper::from_onnx(tensor.view_f32()?.form)?;
         Ok(LatentPiper { tensor, form })
     }
 }
@@ -265,7 +265,7 @@ impl<'session> OrderEncodingPiper<'session> {
 }
 
 impl FormLatentPiper {
-    fn desde_onnx(axes: &[i64]) -> Result<Self, ErrorEncoderPiper> {
+    fn from_onnx(axes: &[i64]) -> Result<Self, ErrorEncoderPiper> {
         let [1, channels, pictures] = *axes else {
             return Err(ErrorEncoderPiper::FormLatent);
         };
@@ -313,7 +313,7 @@ mod test_suite {
     fn rejects_nonpositive_and_nonfinite_factors() {
         for factor in [0.0, -0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             assert!(matches!(
-                FactorSpeedPiper::new_item(factor),
+                FactorSpeedPiper::new(factor),
                 Err(ErrorEncoderPiper::SpeedInvalidates)
             ));
         }
@@ -323,7 +323,7 @@ mod test_suite {
     fn voice_scale_is_divided_and_value_is_preserved_at_normal_speed() {
         let scale_base: f32 = 1.5;
         for (speed, expected_item) in [(0.5_f32, 3.0_f32), (2.0, 0.75)] {
-            let factor = FactorSpeedPiper::new_item(speed).unwrap();
+            let factor = FactorSpeedPiper::new(speed).unwrap();
             let scale_extent = factor.adjust_duration(scale_base).unwrap();
             assert_eq!(scale_extent.to_bits(), expected_item.to_bits());
         }
@@ -339,7 +339,7 @@ mod test_suite {
     #[test]
     fn rejects_quotients_that_overflow_or_round_to_zero() {
         for (speed, scale_extent) in [(f32::MIN_POSITIVE, 8.0), (f32::MAX, f32::MIN_POSITIVE)] {
-            let factor = FactorSpeedPiper::new_item(speed).unwrap();
+            let factor = FactorSpeedPiper::new(speed).unwrap();
             assert!(matches!(
                 factor.adjust_duration(scale_extent),
                 Err(ErrorEncoderPiper::ScaleDurationInvalidates)
@@ -350,7 +350,7 @@ mod test_suite {
     #[test]
     fn accepts_batch_of_channels_and_positive_frames() {
         assert!(matches!(
-            FormLatentPiper::desde_onnx(&[1, 192, 43]),
+            FormLatentPiper::from_onnx(&[1, 192, 43]),
             Ok(FormLatentPiper {
                 channels: 192,
                 pictures: 43,
@@ -362,7 +362,7 @@ mod test_suite {
     fn rejects_other_batches_ranges_and_nonpositive_axes() {
         for axes in [&[2, 192, 43][..], &[1, 43], &[1, 0, 43], &[1, 192, -1]] {
             assert!(matches!(
-                FormLatentPiper::desde_onnx(axes),
+                FormLatentPiper::from_onnx(axes),
                 Err(ErrorEncoderPiper::FormLatent)
             ));
         }

@@ -33,12 +33,18 @@ pub struct RequestReviewFocus {
     call: ReviewFocusCall,
 }
 
+impl Default for RequestReviewFocus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestReviewFocus {
     /// Creates a request with no target and no connection in use.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            request: RequestIndividual::new_item(),
+            request: RequestIndividual::new(),
             call: ReviewFocusCall::ReadCaret,
         }
     }

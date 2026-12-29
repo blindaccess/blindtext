@@ -18,7 +18,7 @@ impl ConfigurationOutput {
     /// Validates frequency, latency and maximum size before creating resources.
     /// # Errors
     /// Rejects null frequency or latency and a limit outside 1 to 8192.
-    pub fn new_instance(
+    pub fn new(
         frequency: u32,
         latency_frames: u32,
         maximum_frames: usize,
@@ -28,7 +28,7 @@ impl ConfigurationOutput {
 
     /// Configures interleaved stereo output, left followed by right.
     /// # Errors
-    /// Rejects the same values as `nueva`.
+    /// Rejects the same values as `new`.
     pub fn stereo(
         frequency: u32,
         latency_frames: u32,
@@ -110,13 +110,13 @@ mod test_suite {
 
     #[test]
     fn latency_defaults_to_stream_rate() {
-        let config = ConfigurationOutput::new_instance(22_050, 128, 4096).unwrap();
+        let config = ConfigurationOutput::new(22_050, 128, 4096).unwrap();
         assert_eq!(config.latency_requested(), (128, 22_050));
     }
 
     #[test]
     fn latency_can_be_requested_at_another_rate() {
-        let config = ConfigurationOutput::new_instance(22_050, 256, 4096)
+        let config = ConfigurationOutput::new(22_050, 256, 4096)
             .unwrap()
             .with_latency_in(48_000)
             .unwrap();
@@ -125,7 +125,7 @@ mod test_suite {
 
     #[test]
     fn rejects_invalid_base() {
-        let config = ConfigurationOutput::new_instance(22_050, 256, 4096).unwrap();
+        let config = ConfigurationOutput::new(22_050, 256, 4096).unwrap();
         assert!(config.with_latency_in(0).is_err());
         assert!(config.with_latency_in(u32::MAX).is_err());
     }

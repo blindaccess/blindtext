@@ -7,7 +7,7 @@
 //!
 //! the core ([`traverse`]) is portable and knows nothing of d-bus: it receives a function that
 //! reads a node. the Linux part ([`read_node`]) builds that read with a batch of two batches per
-//! node when appropriate and respects the application's health (`salud.rs`): an omitted application
+//! node when appropriate and respects the application's health (`health.rs`): an omitted application
 //! is not traversed, and one that does not answer cuts the traversal and is marked.
 //!
 //! everything is bounded: depth, number of nodes and total time. a tree with cycles or with
@@ -162,7 +162,7 @@ impl Traversal {
     }
 }
 
-/// traverses the tree from `raiz` depth-first, reading each node with `leer`.
+/// traverses the tree from `root` depth-first, reading each node with `read_from`.
 pub fn traverse(
     root: ReferenceLive,
     limits: LimitsTraversal,
@@ -279,7 +279,7 @@ mod linux {
         let mut replied = false;
         let mut closed_item = false;
         // Qt and those of unknown toolkit are not sent `GetAll` (decision 0067)
-        let operation_mode = ModeToken::de_toolkit(
+        let operation_mode = ModeToken::of_toolkit(
             service
                 .label_of(bus)
                 .and_then(|accessible_label| accessible_label.toolkit()),
@@ -496,7 +496,7 @@ mod test_suite {
         let mut destination = [Query::TableIndex; QUERIES_OF_PLAN];
         // Qt and unlabelled: four `Properties.Get`, without `GetAll` (decision 0067)
         for toolkit in [Some("Qt6"), Some("qt"), None] {
-            let quantity = queries_of_node(ModeToken::de_toolkit(toolkit), &mut destination);
+            let quantity = queries_of_node(ModeToken::of_toolkit(toolkit), &mut destination);
             assert_eq!(quantity, 6, "{toolkit:?}");
             assert_eq!(
                 destination[..4],
@@ -512,7 +512,7 @@ mod test_suite {
             assert_eq!(destination[5], Query::States);
         }
         // the rest continues with a single `GetAll`
-        let quantity = queries_of_node(ModeToken::de_toolkit(Some("gtk")), &mut destination);
+        let quantity = queries_of_node(ModeToken::of_toolkit(Some("gtk")), &mut destination);
         assert_eq!(quantity, 3);
         assert_eq!(
             destination[..3],

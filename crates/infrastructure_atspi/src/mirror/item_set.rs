@@ -21,7 +21,7 @@ pub const PATH_ROOT: &str = "/org/a11y/atspi/accessible/root";
 /// Mirror sizes. Everything is reserved when each application is registered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LimitsMirror {
-    /// aplicaciones a la vez.
+    /// applications at once.
     pub applications: usize,
     /// Objects per application. When one arrives, the least used is evicted.
     pub objects_per_application: usize,
@@ -54,7 +54,7 @@ impl Mirror {
     ///
     /// # Errors
     /// Limits at zero or that do not fit in 32 bits, or out of memory.
-    pub fn new_item(limits: LimitsMirror) -> Result<Self, ErrorMirror> {
+    pub fn new(limits: LimitsMirror) -> Result<Self, ErrorMirror> {
         let total = limits
             .applications
             .checked_mul(limits.objects_per_application)
@@ -73,11 +73,11 @@ impl Mirror {
             .map_err(|_| ErrorMirror::WithoutMemory)?;
         Ok(Self {
             #[cfg(target_os = "linux")]
-            document_collection: DocumentCollection::new_item(limits.applications)?,
+            document_collection: DocumentCollection::new(limits.applications)?,
             limits,
             shared_value: Shared {
                 next_id: 1,
-                global: IndexGlobal::new_item(limits.objects_per_application)?,
+                global: IndexGlobal::new(limits.objects_per_application)?,
                 departures: Departures::default(),
             },
             tables,
@@ -179,8 +179,7 @@ impl Mirror {
             .checked_mul(buffer_capacity)
             .and_then(|base| u32::try_from(base).ok())
             .ok_or(ErrorMirror::LimitsInvalid)?;
-        let table =
-            TableApplication::new_instance(bus, buffer_capacity, self.limits.bytes_arena, base)?;
+        let table = TableApplication::new(bus, buffer_capacity, self.limits.bytes_arena, base)?;
         let id = u16::try_from(item_position).map_err(|_| ErrorMirror::TooManyApplications)?;
         match self.tables.get_mut(item_position) {
             Some(grid_cell) => *grid_cell = Some(table),
@@ -189,7 +188,7 @@ impl Mirror {
         Ok(ApplicationId(id))
     }
 
-    /// The global index must reach for `vivas` full applications.
+    /// The global index must reach for `active_regions` full applications.
     fn ensure_global(&mut self, active_regions: usize) -> Result<(), ErrorMirror> {
         let necessary_entries = active_regions.saturating_mul(self.limits.objects_per_application);
         if self.shared_value.global.buffer_capacity() >= necessary_entries {
@@ -204,7 +203,7 @@ impl Mirror {
                     .saturating_mul(self.limits.objects_per_application),
             )
             .max(necessary_entries);
-        let mut new_item = IndexGlobal::new_item(entries)?;
+        let mut new_item = IndexGlobal::new(entries)?;
         for table in self.tables.iter().flatten() {
             for (item_position, slot_index) in table.slots().filter(|(_, r)| r.occupied()) {
                 if !new_item.insert_item(slot_index.id, table.destination_global(item_position)) {
@@ -244,10 +243,10 @@ impl Mirror {
 
     /// The identifier of an object by its bus name and its path.
     #[must_use]
-    pub fn id_de(&self, bus: &str, file_path: &str) -> Option<ObjectId> {
+    pub fn id_of(&self, bus: &str, file_path: &str) -> Option<ObjectId> {
         let table = self.table(self.application_layer(bus)?)?;
         let slot_index = table.look_up(file_path)?;
-        ObjectId::new_item(table.slot_index(slot_index)?.id)
+        ObjectId::new(table.slot_index(slot_index)?.id)
     }
 
     /// Where an object is: its application and its slot.
@@ -298,17 +297,17 @@ impl Mirror {
             id,
             application_layer,
             role: web_role::role_in(table, item_position, r),
-            states: StateSet::desde_bits(r.states),
+            states: StateSet::from_bits(r.states),
             object_name: table.arena().spoken_text(r.object_name),
             details: table.arena().spoken_text(r.details),
-            parent_node: ObjectId::new_item(r.parent_node),
+            parent_node: ObjectId::new(r.parent_node),
             amount_children: u32::try_from(r.children)
                 .ok()
                 .filter(|_| r.children != UNKNOWN),
             index_in_parent: u32::try_from(r.item_index)
                 .ok()
                 .filter(|_| r.item_index != UNKNOWN),
-            interfaces: Interfaces::desde_bits(r.interfaces),
+            interfaces: Interfaces::from_bits(r.interfaces),
             option_flags: r.option_flags | outdated,
         })
     }
@@ -325,7 +324,7 @@ impl Mirror {
                     .slots()
                     .filter(|(_, slot_index)| slot_index.occupied())
                     .filter_map(move |(_, slot_index)| {
-                        self.accessible_object(ObjectId::new_item(slot_index.id)?)
+                        self.accessible_object(ObjectId::new(slot_index.id)?)
                     })
             })
     }
@@ -336,7 +335,7 @@ impl Mirror {
         let (_, table, slot_index) = self.locate(id)?;
         table
             .bytes(slot_index, Field::Attributes)
-            .map(Attributes::new_entries)
+            .map(Attributes::new)
     }
 
     /// Relations of the object, if they were already requested.
@@ -345,7 +344,7 @@ impl Mirror {
         let (_, table, slot_index) = self.locate(id)?;
         table
             .bytes(slot_index, Field::Relations)
-            .map(Relations::new_items)
+            .map(Relations::new)
     }
 }
 
@@ -381,5 +380,5 @@ fn sibling_in_direction(mirror: &Mirror, id: ObjectId, difference: i32) -> Optio
     if mirror.known_index(sibling).is_none() || candidates.next().is_some() {
         return None;
     }
-    ObjectId::new_item(sibling.id)
+    ObjectId::new(sibling.id)
 }

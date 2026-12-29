@@ -32,15 +32,15 @@ impl RequestReview {
         let kept = if is_whole { text } else { whole_words(text) };
         let end = rest.startup_state() + places(kept);
         let (Ok(range_extent), Ok(remaining)) = (
-            RangeText::new_item(rest.startup_state(), end, rest.end_point()),
-            RangeText::new_item(end, rest.end_point(), rest.end_point()),
+            RangeText::new(rest.startup_state(), end, rest.end_point()),
+            RangeText::new(end, rest.end_point(), rest.end_point()),
         ) else {
             self.incomplete();
             return;
         };
         // The break at the end of the line is not a line of its own.
         if !kept.trim().is_empty() {
-            let mut spoken_text = TextFixed::new_item();
+            let mut spoken_text = TextFixed::new();
             let _ = spoken_text.write_str(kept);
             self.fragments.push(FragmentReview {
                 range_extent,
@@ -77,7 +77,7 @@ impl ServiceMirror {
             let range = place(rest.startup_state())..place(end);
             self.start_text_range(&mut request.text_line, source, range)?;
         }
-        let mut text = TextFixed::<BYTES_FRAGMENT>::new_item();
+        let mut text = TextFixed::<BYTES_FRAGMENT>::new();
         match self.advance_text(&mut request.text_line, &mut text)? {
             StateText::InProgress => {}
             StateText::Completed => {
@@ -114,7 +114,7 @@ mod test_suite {
     }
 
     fn range(start: usize, end: usize) -> RangeText {
-        RangeText::new_item(start, end, end).unwrap()
+        RangeText::new(start, end, end).unwrap()
     }
 
     // Every word of a long line is in one part, and the reading goes on in the next line.
@@ -125,7 +125,7 @@ mod test_suite {
         let mut request = request(i32::try_from(length + 5).unwrap());
         let mut rest = range(0, length);
         loop {
-            let mut text = TextFixed::<BYTES_FRAGMENT>::new_item();
+            let mut text = TextFixed::<BYTES_FRAGMENT>::new();
             let asked: String = line
                 .chars()
                 .skip(rest.startup_state())
@@ -180,7 +180,7 @@ mod test_suite {
     fn a_divided_line_goes_on_after_its_break() {
         let mut request = request(1_204);
         let text = |length: usize| {
-            let mut text = TextFixed::new_item();
+            let mut text = TextFixed::new();
             let _ = text.write_str(&"a".repeat(length));
             text
         };

@@ -32,7 +32,7 @@ impl Watch {
         let upper_bound = Instant::now()
             .checked_add(Duration::from_secs(self.seconds))
             .unwrap_or_else(Instant::now);
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         loop {
             // One batch in each turn: an application that never stops talking hides neither the end
             // nor the loss of the bus.
@@ -81,7 +81,7 @@ impl Watch {
         if !(self.focus && won_focus) {
             let mirror = service.mirror();
             let unknown = mirror.application_layer(object.sender).is_some()
-                && mirror.id_de(object.sender, object.file_path).is_none();
+                && mirror.id_of(object.sender, object.file_path).is_none();
             if *batches_of_unknowns == 0 || !unknown {
                 return Ok(());
             }

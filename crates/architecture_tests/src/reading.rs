@@ -24,7 +24,7 @@ pub enum ErrorCargoMetadata {
     OutputNoUtf8,
     JsonInvalid(String),
     FieldInvalid(String),
-    SinResolve,
+    Unresolved,
     PackageUnknown(String),
 }
 
@@ -50,7 +50,7 @@ impl fmt::Display for ErrorCargoMetadata {
                 f,
                 "la salida de cargo metadata no tiene el campo `{data_field}` o tiene un tipo inesperado"
             ),
-            Self::SinResolve => write!(
+            Self::Unresolved => write!(
                 f,
                 "la salida de cargo metadata no trae `resolve`: no se puede leer el grafo de dependencias"
             ),
@@ -64,7 +64,7 @@ impl fmt::Display for ErrorCargoMetadata {
 
 impl std::error::Error for ErrorCargoMetadata {}
 
-/// runs `cargo metadata --format-version 1 --locked --all-features` from `raiz` and returns its
+/// runs `cargo metadata --format-version 1 --locked --all-features` from `root` and returns its
 /// output.
 ///
 /// # Errors
@@ -98,7 +98,7 @@ pub fn execute_cargo_metadata(cargo: &OsStr, root: &Path) -> Result<String, Erro
 ///
 /// # Errors
 ///
-/// those of [`ejecutar_cargo_metadata`] and [`decodificar_metadata`].
+/// those of [`execute_cargo_metadata`] and [`decode_metadata`].
 pub fn read_graph(cargo: &OsStr, root: &Path) -> Result<GraphCrates, ErrorCargoMetadata> {
     decode_metadata(&execute_cargo_metadata(cargo, root)?)
 }
@@ -174,7 +174,7 @@ pub fn decode_metadata(text_json: &str) -> Result<GraphCrates, ErrorCargoMetadat
         })
         .collect::<Result<_, _>>()?;
 
-    let mut object_graph = GraphCrates::new_item();
+    let mut object_graph = GraphCrates::new();
     let mut names_per_id = std::collections::BTreeMap::new();
     for (item_index, bundle) in listing(&root, "packages", "")?.iter().enumerate() {
         let file_path = format!("packages[{item_index}].");
@@ -199,7 +199,7 @@ pub fn decode_metadata(text_json: &str) -> Result<GraphCrates, ErrorCargoMetadat
     }
 
     let resolve = match root.get("resolve") {
-        None | Some(Value::Null) => return Err(ErrorCargoMetadata::SinResolve),
+        None | Some(Value::Null) => return Err(ErrorCargoMetadata::Unresolved),
         Some(resolve) => resolve,
     };
     for (item_index, node) in listing(resolve, "nodes", "resolve.")?.iter().enumerate() {
@@ -335,7 +335,7 @@ mod test_suite {
         let mut metadata: Value = serde_json::from_str(EXAMPLE).expect("json válido");
         metadata["packages"][0]["dependencies"] = serde_json::json!([
             {"name": "tokio", "kind": null, "optional": true},
-            {"name": "presentation", "kind": "build", "optional": true}
+            {"name": "messages", "kind": "build", "optional": true}
         ]);
         let object_graph = decode_metadata(&metadata.to_string()).expect("metadata válida");
         assert!(
@@ -344,7 +344,7 @@ mod test_suite {
                 .any(|d| d.destination == "tokio" && d.value_type == TypeDependency::Normal)
         );
         assert!(object_graph.requirements("domain").any(
-            |d| d.destination == "presentation" && d.value_type == TypeDependency::Compilation
+            |d| d.destination == "messages" && d.value_type == TypeDependency::Compilation
         ));
     }
 
@@ -363,7 +363,7 @@ mod test_suite {
     fn null_resolve_returns_clear_error() {
         let json = r#"{"packages": [], "workspace_members": [], "resolve": null}"#;
         let error = decode_metadata(json).expect_err("debe fallar");
-        assert!(matches!(error, ErrorCargoMetadata::SinResolve));
+        assert!(matches!(error, ErrorCargoMetadata::Unresolved));
         assert!(error.to_string().contains("no trae `resolve`"));
     }
 

@@ -2,13 +2,13 @@
 //! client's commands (`eventfd`) and the nearest deadline (`timerfd`).
 //!
 //! The loop thread is the only owner of the request table, the socket and the buffers. The client
-//! ([`ClienteLazo`]) shares no state with it: it leaves commands (send, cancel, close) in a
+//! ([`ClientLoop`]) shares no state with it: it leaves commands (send, cancel, close) in a
 //! single-producer, single-consumer ring, and the loop returns the results through another. Nobody
 //! takes locks or allocates memory per request: the table, each request's buffers, the output queue
 //! and the rings are created once, with fixed capacity.
 //!
 //! The loop sends what is pending (with `EPOLLOUT` if the socket does not accept everything), reads
-//! with [`EntradaConexion`], matches the replies with the table, and delivers signals to a function
+//! with [`InputConnection`], matches the replies with the table, and delivers signals to a function
 //! of the caller, on its own thread, without copying them and before decoding their body.
 
 use std::collections::VecDeque;
@@ -105,7 +105,7 @@ pub struct ConfigurationLoop {
     pub orders: usize,
     /// Bytes of each request's buffer: the limit for the call and for the reply.
     pub bytes_message: usize,
-    /// Bytes of calls pending to send. It cannot be smaller than `bytes_mensaje`.
+    /// Bytes of calls pending to send. It cannot be smaller than `bytes_message`.
     pub bytes_output: usize,
     /// Bytes of the receive buffer: the limit for what accumulates from the socket.
     pub bytes_reception: usize,
@@ -141,7 +141,7 @@ impl ConfigurationLoop {
 /// Why the loop ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReasonEnd {
-    /// Someone stopped it: a close command, [`HiloLazo::detener`], or the client being dropped.
+    /// Someone stopped it: a close command, [`ThreadLoop::halt`], or the client being dropped.
     Stopped,
     /// The other end closed the socket.
     ConnectionClosed,
@@ -159,8 +159,8 @@ enum Output {
     ClosedState,
 }
 
-/// The loop, ready to run with [`ejecutar`](Self::ejecutar) on the current thread, or on its own
-/// thread with [`lanzar`](Self::lanzar).
+/// The loop, ready to run with [`execute`](Self::ejecutar) on the current thread, or on its own
+/// thread with [`fire`](Self::lanzar).
 pub struct LoopDbus {
     connection: ConnectionUnix,
     /// Receive buffer; the loop lends it to the reception when it runs.
@@ -173,7 +173,7 @@ pub struct LoopDbus {
     /// Lower bound of the nearest expiry: it may be earlier than the real one, never later. It
     /// avoids walking the table on every cycle.
     next_timeout: Option<Instant>,
-    /// Calls written and still unsent: they occupy `salida[..listo]`.
+    /// Calls written and still unsent: they occupy `output_result[..ready_state]`.
     output_result: Box<[u8]>,
     ready_state: usize,
     outgoing: outgoing::Outgoing,
@@ -194,12 +194,12 @@ impl LoopDbus {
     /// Creates everything the loop needs, with its fixed capacity, and the client that handles it.
     /// It is the only memory allocation of its lifetime.
     ///
-    /// `conexion` must be authenticated. `entrada` is the reception from that authentication: it
+    /// `connection` must be authenticated. `input_entry` is the reception from that authentication: it
     /// may carry leftover bytes, which the loop delivers first.
     ///
     /// # Errors
     /// Invalid configuration, insufficient memory, or a system error when creating the descriptors.
-    pub fn new_item(
+    pub fn new(
         configuration: ConfigurationLoop,
         connection: ConnectionUnix,
         input_entry: &InputConnection<'_>,
@@ -213,8 +213,8 @@ impl LoopDbus {
         // there is at most one result per request in flight.
         let (producer_commands, consumer_commands) = create_ring(configuration.orders)?;
         let (producer_results, consumer_results) = create_ring(configuration.requests)?;
-        let shared_value = Arc::new(Shared::new_item()?);
-        let client = ClientLoop::new_item(
+        let shared_value = Arc::new(Shared::new()?);
+        let client = ClientLoop::new(
             &configuration,
             producer_commands,
             consumer_results,
@@ -225,8 +225,8 @@ impl LoopDbus {
             storage: vec![0_u8; configuration.bytes_reception].into_boxed_slice(),
             extra_data,
             descriptors_negotiated: input_entry.descriptors_negotiated(),
-            clock: ClockTimeout::new_item()?,
-            table: TableRequests::new_instance(configuration.requests)?,
+            clock: ClockTimeout::new()?,
+            table: TableRequests::new(configuration.requests)?,
             next_timeout: None,
             output_result: vec![0_u8; configuration.bytes_output].into_boxed_slice(),
             ready_state: 0,
@@ -245,7 +245,7 @@ impl LoopDbus {
     /// Creates the loop and runs it on its own thread, `hilo_bus`. Returns the thread, to stop and
     /// join it, and the client that handles it.
     ///
-    /// `senales` receives each incoming signal borrowed from the receive buffer, without copying
+    /// `signals` receives each incoming signal borrowed from the receive buffer, without copying
     /// and with its body already validated, on the loop thread. **It must not block or wait**:
     /// while it runs, the loop does not send, does not read and does not complete requests. It must
     /// not panic either: the thread would end and the pending requests would be closed. If it needs
@@ -253,7 +253,7 @@ impl LoopDbus {
     /// descriptors they carry, are discarded.
     ///
     /// # Errors
-    /// The errors of [`nuevo`](Self::nuevo), failure to create the thread, or a system error
+    /// The errors of [`new`](Self::nuevo), failure to create the thread, or a system error
     /// preparing its `epoll`.
     pub fn fire<F>(
         configuration: ConfigurationLoop,
@@ -272,9 +272,9 @@ impl LoopDbus {
     /// Runs a watchdog on the loop thread. Returns its next monotonic deadline; it is invoked again
     /// when that deadline expires. The bool requests stopping and closing the connection. It must
     /// be bounded, without allocating or blocking. Whoever changes the deadline must wake the loop
-    /// with `ClienteLazo::despertar_guardia`.
+    /// with `ClientLoop::wake_guard`.
     /// # Errors
-    /// The same errors as `lanzar`.
+    /// The same errors as `fire`.
     pub fn launch_with_guard<F, G>(
         configuration: ConfigurationLoop,
         connection: ConnectionUnix,
@@ -286,13 +286,13 @@ impl LoopDbus {
         F: FnMut(&MessageText<'_>) + Send + 'static,
         G: FnMut() -> (Option<Instant>, bool) + Send + 'static,
     {
-        let (event_loop, client) = Self::new_item(configuration, connection, input_entry)?;
+        let (event_loop, client) = Self::new(configuration, connection, input_entry)?;
         Ok((event_loop.start(signals, guard)?, client))
     }
 
     /// Runs the loop on the current thread until it stops or the connection is closed. The usual
-    /// choice is [`lanzar`](Self::lanzar); this is for when the caller already has the thread, and
-    /// for measuring. `senales` has the same rules as in `lanzar`: it must not block.
+    /// choice is [`fire`](Self::lanzar); this is for when the caller already has the thread, and
+    /// for measuring. `signals` has the same rules as in `fire`: it must not block.
     ///
     /// On return, with success or error, all pending requests have already ended with
     /// `EndRequest::ClosedState`, and new ones fail with `ErrorLoop::ClosedState`. One that entered
@@ -341,7 +341,7 @@ impl LoopDbus {
 
     /// Creates the `epoll` on the thread that will use it and registers the three descriptors.
     fn prepare_wait(&self) -> Result<WaitEpoll, Errno> {
-        let wait_period = WaitEpoll::new_item()?;
+        let wait_period = WaitEpoll::new()?;
         wait_period.add_to_end(self.connection.as_fd(), TOKEN_SOCKET, false)?;
         wait_period.add_to_end(&self.shared_value.alarm_loop, TOKEN_COMMANDS, false)?;
         wait_period.add_to_end(&self.clock, TOKEN_TIMEOUT, false)?;
@@ -356,11 +356,11 @@ impl LoopDbus {
     ) -> Result<ReasonEnd, ErrorLoop> {
         // The buffer is lent to the reception while the loop runs.
         let mut storage = std::mem::take(&mut self.storage);
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         reception
             .attach(&self.extra_data)
             .map_err(ErrorInput::from)?;
-        let mut input_entry = InputConnection::new_instance(reception, self.descriptors_negotiated);
+        let mut input_entry = InputConnection::new(reception, self.descriptors_negotiated);
         self.iteration_loop(&mut wait_period, &mut input_entry, signals, guard)
     }
 
@@ -662,7 +662,7 @@ impl LoopDbus {
     }
 
     /// On finishing: every request the loop knows, in the table, in the order ring or advanced,
-    /// ends with `Cerrada` and returns its buffer.
+    /// ends with `ClosedState` and returns its buffer.
     fn close_all(&mut self) {
         self.take_commands();
         while let Reading::Element(order) = self.orders.receive() {
@@ -699,7 +699,7 @@ pub struct ThreadLoop {
 
 impl ThreadLoop {
     /// Asks the loop to finish, without waiting for it. Pending requests end with
-    /// [`FinPedido::Cerrada`]. It works even if the order ring is full.
+    /// [`EndRequest::ClosedState`]. It works even if the order ring is full.
     ///
     /// # Errors
     /// System error when waking the loop.
@@ -709,10 +709,10 @@ impl ThreadLoop {
     }
 
     /// Waits for the loop to finish and returns why. It does not stop it: for that, use
-    /// [`detener`](Self::detener) or `ClienteLazo::cerrar`.
+    /// [`halt`](Self::halt) or `ClientLoop::shut`.
     ///
     /// # Errors
-    /// The error that ended the loop, or `HiloCaido` if it panicked.
+    /// The error that ended the loop, or `ThreadFallen` if it panicked.
     pub fn wait_until_ready(mut self) -> Result<ReasonEnd, ErrorLoop> {
         match self.threadlet.take() {
             Some(threadlet) => threadlet.join().map_err(|_| ErrorLoop::ThreadFallen)?,
@@ -723,7 +723,7 @@ impl ThreadLoop {
     /// Stops the loop and waits for it.
     ///
     /// # Errors
-    /// The ones of [`detener`](Self::detener) and [`esperar`](Self::esperar).
+    /// The ones of [`halt`](Self::halt) and [`wait_until_ready`](Self::wait_until_ready).
     pub fn stop_and_wait(self) -> Result<ReasonEnd, ErrorLoop> {
         self.halt()?;
         self.wait_until_ready()

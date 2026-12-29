@@ -7,7 +7,7 @@ use ffi_linux::{Errno, ErrorChangesInput};
 
 /// Bound on the descriptors retained by an inventory.
 pub const MAX_KEYBOARDS_DETECTED: usize = 256;
-/// Cota de entradas examinadas, incluidos nombres ajenos a `eventN`.
+/// Limit of entries examined, also the names that are not `eventN`.
 pub const MAX_ENTRIES_EXPLORED: usize = 4096;
 
 /// Identity local to this monitor; the index alone never identifies a keyboard.
@@ -55,13 +55,13 @@ pub struct ProblemDetectionKeyboards {
 pub enum StateExplorationKeyboards {
     NoRequested,
     CompleteState,
-    /// Hay nodos inciertos: llamar a `reintentar_exploracion` al decidir hacerlo.
+    /// There are uncertain nodes: call `retry_exploration` once it is decided.
     Unsure,
 }
 
 /// Confirmed changes and problems of a control operation.
 ///
-/// `perdida_cambios` reports an inotify overflow: the additions and removals describe observable
+/// `loss_changes` reports an inotify overflow: the additions and removals describe observable
 /// survivors, not every transient device that was lost. The lists own their elements and may
 /// reserve memory outside the hot path.
 #[must_use]

@@ -93,10 +93,10 @@ mod test_suite {
     ) -> Vec<u8> {
         let mut buffer_data = [0_u8; 256];
         let mut data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(path_bytes).unwrap(),
+            DirectoryPath::new(path_bytes).unwrap(),
             "org.freedesktop.DBus",
             "NameOwnerChanged",
-            MethodSignature::new_instance(signature).unwrap(),
+            MethodSignature::new(signature).unwrap(),
         );
         data_fields.sender = Some(StringValue::of_text(sender));
         let mut correspondence =
@@ -111,7 +111,7 @@ mod test_suite {
     fn signal_foreign() -> Vec<u8> {
         let mut buffer_data = [0_u8; 128];
         let data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(b"/org/example/Bus").unwrap(),
+            DirectoryPath::new(b"/org/example/Bus").unwrap(),
             "org.example.Bus",
             "NameOwnerChanged",
             MethodSignature::EMPTIES,
@@ -127,10 +127,10 @@ mod test_suite {
         let mut buffer_data = [0_u8; 256];
         let data_fields = DataFields::call_method(
             Some("org.freedesktop.DBus"),
-            DirectoryPath::new_instance(b"/org/freedesktop/DBus").unwrap(),
+            DirectoryPath::new(b"/org/freedesktop/DBus").unwrap(),
             "org.freedesktop.DBus",
             "NameOwnerChanged",
-            MethodSignature::new_instance(b"sss").unwrap(),
+            MethodSignature::new(b"sss").unwrap(),
         );
         let mut correspondence =
             WriterMessage::call_method(&mut buffer_data, OrderBytes::Small, 1, &data_fields)

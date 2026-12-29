@@ -39,8 +39,8 @@ impl RequestBus<'_> {
         serial: u32,
     ) -> Result<&'a [u8], ErrorCable> {
         let (member, signature_bytes, string, option_flags) = self.call_arguments();
-        let file_path = DirectoryPath::new_instance(PATH_BUS)?;
-        let signature = MethodSignature::new_instance(signature_bytes)?;
+        let file_path = DirectoryPath::new(PATH_BUS)?;
+        let signature = MethodSignature::new(signature_bytes)?;
         let data_fields = DataFields::call_method(
             Some(DESTINATION_BUS),
             file_path,

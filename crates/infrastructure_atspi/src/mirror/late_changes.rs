@@ -265,7 +265,7 @@ impl Mirror {
     }
 
     pub(super) fn slot_of(&self, bus: &str, file_path: &str) -> Option<&Slot> {
-        let (_, table, position) = self.locate(self.id_de(bus, file_path)?)?;
+        let (_, table, position) = self.locate(self.id_of(bus, file_path)?)?;
         table.slot_index(position)
     }
 
@@ -351,7 +351,7 @@ mod tests {
         let changes = [Change::BeforeCard, Change::AfterCard, Change::Lost];
         let cases = changes.map(|change| [(change, true), (change, false)]);
         for (change, old_goes_first) in cases.into_iter().flatten() {
-            let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+            let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
             mirror.register_application(BUS).unwrap();
             let ask = |mirror: &mut Mirror| {
                 let question = mirror.new_question();
@@ -378,13 +378,13 @@ mod tests {
             for (question, bundle) in answers {
                 let mut text = mirror.edit(BUS, "/text").unwrap().of_question(question);
                 text.attributes(&bundle);
-                let id = mirror.id_de(BUS, "/text").unwrap();
+                let id = mirror.id_of(BUS, "/text").unwrap();
                 let view = mirror.accessible_object(id).unwrap();
                 let is_old = view.obsolete(option_flags::OBSOLETE_ATTRIBUTES);
                 // only the answer to the last question is the last word
                 assert_eq!(is_old, old_goes_first && question == old);
             }
-            let id = mirror.id_de(BUS, "/text").unwrap();
+            let id = mirror.id_of(BUS, "/text").unwrap();
             let attributes = mirror.attributes(id).unwrap();
             assert_eq!(attributes.retrieve_value("live"), Some("polite"));
         }
@@ -393,7 +393,7 @@ mod tests {
     // Without room for its new parent, an object keeps its place and asks for the parent later.
     #[test]
     fn a_parent_that_does_not_fit_leaves_its_child() {
-        let mut mirror = Mirror::new_item(LimitsMirror {
+        let mut mirror = Mirror::new(LimitsMirror {
             applications: 1,
             objects_per_application: 2,
             bytes_arena: 4,
@@ -402,7 +402,7 @@ mod tests {
         mirror.register_application(BUS).unwrap();
         let mut card = mirror.edit(BUS, "/a").unwrap();
         card.parent_node(Some((":1.9", "/elsewhere")));
-        let child = mirror.id_de(BUS, "/a").unwrap();
+        let child = mirror.id_of(BUS, "/a").unwrap();
         let bytes = input_event(
             "Object",
             BUS,
@@ -416,8 +416,8 @@ mod tests {
         assert!(!known.has(option_flags::OBSOLETE_PARENT));
         let message = MessageText::decode_message(&bytes).unwrap();
         mirror.apply_event(&decode_event(&message).unwrap());
-        assert_eq!(mirror.id_de(BUS, "/a"), Some(child));
-        assert_eq!(mirror.id_de(BUS, "/bb"), None);
+        assert_eq!(mirror.id_of(BUS, "/a"), Some(child));
+        assert_eq!(mirror.id_of(BUS, "/bb"), None);
         let slot = mirror.slot_of(BUS, "/a").unwrap();
         assert!(slot.has(option_flags::OBSOLETE_PARENT));
     }
@@ -425,7 +425,7 @@ mod tests {
     // A role that changes after its question is known, also for an object without a card.
     #[test]
     fn a_role_that_changes_after_its_question_is_noted() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(BUS).unwrap();
         let question = mirror.new_question();
         assert!(mirror.may_be_protected(question, BUS, "/field"));
@@ -454,25 +454,25 @@ mod tests {
             ("Document", "LoadStopped", ""),
             ("Object", "StateChanged", "busy"),
         ] {
-            let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+            let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
             mirror.register_application(BUS).unwrap();
             let mut page = mirror.edit(BUS, "/page").unwrap();
             page.index_card("", "", 0, Some((BUS, "/window")));
             page.role(domain::Role::DocumentWeb.input_value());
-            page.states(StateSet::desde_bits(loading));
+            page.states(StateSet::from_bits(loading));
             page.interfaces(crate::mirror::interfaces::Interfaces::default());
             let question = mirror.new_question();
             mirror.expect_answers(question, BUS, "/page");
             let bytes = input_event(class, BUS, "/page", value_type, detail, 0, None);
             let message = MessageText::decode_message(&bytes).unwrap();
             mirror.apply_event(&decode_event(&message).unwrap());
-            let late = StateSet::desde_bits(loading);
+            let late = StateSet::from_bits(loading);
             mirror
                 .edit(BUS, "/page")
                 .unwrap()
                 .of_question(question)
                 .states(late);
-            let id = mirror.id_de(BUS, "/page").unwrap();
+            let id = mirror.id_of(BUS, "/page").unwrap();
             let states = mirror.accessible_object(id).unwrap().states;
             assert!(domain::object_current(states), "{value_type}");
             assert!(states.includes(State::Visible) && !states.includes(State::Busy));
@@ -482,9 +482,9 @@ mod tests {
     // The event that took the focus away may be among those that were lost.
     #[test]
     fn a_focus_from_before_a_loss_is_not_trusted() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(BUS).unwrap();
-        let focused = StateSet::desde_bits(1 << State::Focused as u8 | 1 << State::Visible as u8);
+        let focused = StateSet::from_bits(1 << State::Focused as u8 | 1 << State::Visible as u8);
         let ask = |mirror: &mut Mirror| {
             let question = mirror.new_question();
             mirror.expect_answers(question, BUS, "/field");
@@ -508,7 +508,7 @@ mod tests {
     fn a_role_that_was_private_between_two_losses_is_remembered() {
         use domain::Role;
         for middle in [Some(Role::FieldOfPassword), None] {
-            let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+            let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
             mirror.register_application(BUS).unwrap();
             let ask = |mirror: &mut Mirror, role: Role| {
                 let question = mirror.new_question();
@@ -540,7 +540,7 @@ mod tests {
     // A role that an answer gives as private is remembered too, without any loss.
     #[test]
     fn an_answer_with_a_private_role_is_remembered() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(BUS).unwrap();
         let mut questions = Vec::new();
         for role in [
@@ -561,7 +561,7 @@ mod tests {
     // The event of another role may be among those that were lost.
     #[test]
     fn a_loss_leaves_the_role_in_doubt_until_it_is_asked_again() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(BUS).unwrap();
         let question = mirror.new_question();
         mirror.expect_answers(question, BUS, "/field");

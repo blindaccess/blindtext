@@ -2,7 +2,7 @@ use std::error::Error;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
-use domain::{MAXIMUM_ANCESTORS, ObjectId, TextFixed, object_current};
+use domain::{MAXIMUM_ANCESTORS, ObjectAddress, ObjectId, TextFixed, object_current};
 use infrastructure_atspi::input_event::{AtspiEvent, ReferenceObject};
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::mirror::arena::MAXIMUM_TEXT;
@@ -10,7 +10,6 @@ use infrastructure_atspi::service::{ErrorService, IndexLink, RequestLink, StateL
 use messages::screen_reader::write_link_selected;
 
 use super::ReaderLoop;
-use super::relations::Destination;
 
 /// The wait for a question that does not fit among those in flight.
 const PAUSE_WITHOUT_ROOM: Duration = Duration::from_millis(20);
@@ -67,11 +66,11 @@ pub(super) struct SelectionOfLink {
 }
 
 impl SelectionOfLink {
-    pub(super) fn new_instance() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            request: RequestLink::new_item(),
+            request: RequestLink::new(),
             notice: None,
-            object_name: TextFixed::new_item(),
+            object_name: TextFixed::new(),
             late: 0,
             declared_value: None,
         }
@@ -125,8 +124,8 @@ fn selection_in_focus(
     navigation_target: ObjectId,
     input_event: &AtspiEvent<'_>,
 ) -> Option<Disambiguation> {
-    let item_index = IndexLink::new_item(input_event.data1)?;
-    let hypertext = mirror.id_de(
+    let item_index = IndexLink::new(input_event.data1)?;
+    let hypertext = mirror.id_of(
         input_event.accessible_object.sender,
         input_event.accessible_object.file_path,
     )?;
@@ -149,7 +148,7 @@ impl ReaderLoop {
                 input_event.class_kind == "Object"
                     && input_event.value_type == "LinkSelected"
                     && input_event.accessible_object.sender == self.bus.as_str()
-                    && focus_from.is_none_or(|desde| *hour >= desde)
+                    && focus_from.is_none_or(|from| *hour >= from)
             })
             .peekable();
         if events.peek().is_none() {
@@ -178,13 +177,13 @@ impl ReaderLoop {
         let service = self.live.service();
         let hypertext = service.mirror().reference(selection.hypertext);
         let hypertext = hypertext.and_then(|(sender, file_path)| {
-            Destination::desde(ReferenceObject { sender, file_path })
+            ObjectAddress::from_reference(ReferenceObject { sender, file_path })
         });
         let hyperlink = &mut self.announcement.hyperlink;
         hyperlink.notice = hypertext.and_then(|hypertext| {
             let sent = service.start_link(
                 &mut hyperlink.request,
-                hypertext.reference(),
+                hypertext.as_reference(),
                 selection.item_index,
             );
             Notice::after_question(selection, sent.as_ref().err(), Instant::now())
@@ -229,7 +228,7 @@ impl ReaderLoop {
     }
 
     fn enqueue_link(&mut self, selection: Disambiguation) -> Result<(), Box<dyn Error>> {
-        if self.batch.is_some() || self.voice.active() || self.retry.pending().is_some() {
+        if self.details.pending.is_some() || self.voice.active() || self.retry.pending().is_some() {
             return Ok(());
         }
         let hyperlink = &self.announcement.hyperlink;
@@ -298,15 +297,15 @@ mod test_suite {
     // The second notice of a link cancels the question of the first one, so it cannot be lost too.
     #[test]
     fn a_link_without_room_is_asked_again() {
-        let object = ObjectId::new_item(1).unwrap();
+        let object = ObjectId::new(1).unwrap();
         let selection = Disambiguation {
             navigation_target: object,
             hypertext: object,
-            item_index: IndexLink::new_item(2).unwrap(),
+            item_index: IndexLink::new(2).unwrap(),
         };
         let now = Instant::now();
         let room = ErrorService::Session(ErrorSession::WithoutResponse(EndRequest::Denied));
-        let mut link = SelectionOfLink::new_instance();
+        let mut link = SelectionOfLink::new();
         link.notice = Notice::after_question(selection, Some(&room), now);
         assert_eq!(link.deadline(), Some(now + PAUSE_WITHOUT_ROOM));
         assert_eq!(link.notice.map(Notice::selection), Some(selection));

@@ -41,7 +41,7 @@ impl Mirror {
 
     // Tell whether the siblings changed their order after this index was learned.
     pub(super) fn index_outdated(&self, slot: &Slot) -> bool {
-        let parent = ObjectId::new_item(slot.parent_node).and_then(|parent| self.locate(parent));
+        let parent = ObjectId::new(slot.parent_node).and_then(|parent| self.locate(parent));
         parent.is_some_and(|(_, table, position)| {
             slot.index_known < table.order_clock
                 && table
@@ -53,7 +53,7 @@ impl Mirror {
     /// Whether an object went to another parent, and its application has not said which one.
     #[must_use]
     pub fn parent_is_old(&self, bus: &str, file_path: &str) -> bool {
-        self.id_de(bus, file_path)
+        self.id_of(bus, file_path)
             .and_then(|id| self.locate(id))
             .and_then(|(_, table, slot)| table.slot_index(slot))
             .is_some_and(|slot| slot.has(option_flags::OBSOLETE_PARENT))
@@ -62,10 +62,10 @@ impl Mirror {
     /// Whether the known parent of an object has left the mirror.
     #[must_use]
     pub fn parent_is_gone(&self, bus: &str, file_path: &str) -> bool {
-        self.id_de(bus, file_path)
+        self.id_of(bus, file_path)
             .and_then(|id| self.locate(id))
             .and_then(|(_, table, slot)| table.slot_index(slot))
-            .and_then(|slot| ObjectId::new_item(slot.parent_node))
+            .and_then(|slot| ObjectId::new(slot.parent_node))
             .is_some_and(|parent| self.locate(parent).is_none())
     }
 }

@@ -4,7 +4,7 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use domain::{ObjectId, Role, TextFixed};
+use domain::{ObjectAddress, ObjectId, Role, TextFixed};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::{Mirror, table::option_flags};
 use infrastructure_atspi::service::{RelatedNameState, RequestUri, ServiceMirror};
@@ -13,7 +13,6 @@ use messages::link_destination::{KnownLink, write_link_destination};
 use messages::speak_focus::MAXIMUM_BYTES_NAME;
 
 use super::super::ReaderLoop;
-use super::super::relations::Destination;
 
 /// No real page is this deep; it only bounds the way up.
 const DEEPEST: usize = 64;
@@ -33,11 +32,11 @@ pub(in super::super) struct LinkRequest {
 }
 
 impl LinkRequest {
-    pub(in super::super) fn new_item() -> Self {
+    pub(in super::super) fn new() -> Self {
         Self {
-            request: RequestUri::new_item(),
-            uri: TextFixed::new_item(),
-            object_name: TextFixed::new_item(),
+            request: RequestUri::new(),
+            uri: TextFixed::new(),
+            object_name: TextFixed::new(),
             name_mark: 0,
             asked: None,
             is_retry: false,
@@ -92,7 +91,7 @@ fn link_around(mirror: &Mirror, focus: ObjectId) -> Around {
 
 // The name of a link as it is said.
 fn name_of(mirror: &Mirror, link: ObjectId) -> TextFixed<MAXIMUM_BYTES_NAME> {
-    let mut name = TextFixed::new_item();
+    let mut name = TextFixed::new();
     let view = mirror.accessible_object(link);
     let current = view.and_then(|view| view.as_domain().object_name);
     let _ = name.write_str(current.unwrap_or_default());
@@ -112,7 +111,7 @@ impl ReaderLoop {
     // The focus, and the link around it.
     fn link_of_focus(&self) -> Option<(ObjectId, Around)> {
         let mirror = self.live.service_ref().mirror();
-        let focus = mirror.id_de(self.bus.as_str(), self.file_path.as_str())?;
+        let focus = mirror.id_of(self.bus.as_str(), self.file_path.as_str())?;
         Some((focus, link_around(mirror, focus)))
     }
 
@@ -143,10 +142,10 @@ impl ReaderLoop {
         pending.name_mark = mark_of(mirror, link);
         // The beginning of a path that does not fit would be another object.
         let source = mirror.reference(link).and_then(|(sender, file_path)| {
-            Destination::desde(ReferenceObject { sender, file_path })
+            ObjectAddress::from_reference(ReferenceObject { sender, file_path })
         });
         let started = source.is_some_and(|source| {
-            let source = source.reference();
+            let source = source.as_reference();
             service
                 .start_uri(&mut pending.request, source.sender, source.file_path)
                 .is_ok()
@@ -224,7 +223,7 @@ mod test_suite {
 
     // A link and a text inside it.
     fn page() -> (Mirror, ObjectId, ObjectId) {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(BUS).unwrap();
         for (path, parent, role) in [
             ("/link", "/page", Role::Link),
@@ -236,8 +235,8 @@ mod test_suite {
             object.states(StateSet::default());
             object.interfaces(Interfaces::default());
         }
-        let link = mirror.id_de(BUS, "/link").unwrap();
-        let text = mirror.id_de(BUS, "/link/text").unwrap();
+        let link = mirror.id_of(BUS, "/link").unwrap();
+        let text = mirror.id_of(BUS, "/link/text").unwrap();
         (mirror, link, text)
     }
 
@@ -295,7 +294,7 @@ mod test_suite {
                 *parent = path;
             }
         }
-        let [inside, apart] = parents.map(|path| mirror.id_de(BUS, &path).unwrap());
+        let [inside, apart] = parents.map(|path| mirror.id_of(BUS, &path).unwrap());
         assert_eq!(link_around(&mirror, inside), Around::Link(link));
         assert_eq!(link_around(&mirror, apart), Around::Nothing);
     }

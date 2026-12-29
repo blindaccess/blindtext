@@ -72,7 +72,7 @@ impl<'order> StreamSegmentsPiper<'order> {
     /// # Errors
     ///
     /// Propagates the error from preparing ONNX Runtime options.
-    pub fn new_item<'model>(
+    pub fn new<'model>(
         message_decoder: &'order DecoderPiper<'model>,
         latent: &'order LatentPiper<'order>,
         pace: PacePiper,
@@ -83,7 +83,7 @@ impl<'order> StreamSegmentsPiper<'order> {
         let (frames, margin) = (latent.form().pictures, message_decoder.margin);
         let audio_stream = Self {
             latent,
-            pace: RatePiper::new_item(pace, frames, margin, audio_pending)
+            pace: RatePiper::new(pace, frames, margin, audio_pending)
                 .with_windows(message_decoder.windows()),
             order,
             validity,

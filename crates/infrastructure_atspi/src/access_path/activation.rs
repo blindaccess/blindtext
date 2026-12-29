@@ -53,7 +53,7 @@ pub fn write_enabled(session: &mut SessionBus, on: bool) -> Result<(), ErrorSess
         |output_writer| {
             output_writer.write_string(INTERFACE_STATE)?;
             output_writer.write_string(PROPERTY_ENABLED)?;
-            output_writer.open_variant(TypeUnique::new_item(b"b")?)?;
+            output_writer.open_variant(TypeUnique::new(b"b")?)?;
             output_writer.write_boolean(on)?;
             output_writer.close_variant();
             Ok(())

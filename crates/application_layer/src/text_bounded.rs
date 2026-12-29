@@ -7,7 +7,7 @@ pub(crate) struct BoundedText<'a> {
 }
 
 impl<'a> BoundedText<'a> {
-    pub(crate) fn new_item(space: &'a mut [u8]) -> Self {
+    pub(crate) fn new(space: &'a mut [u8]) -> Self {
         Self { space, used: 0 }
     }
 

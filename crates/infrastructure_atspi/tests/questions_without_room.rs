@@ -39,8 +39,7 @@ mod linux {
         configuration.timeout_batch = TIMEOUT;
         let direction = bus.direction_value.clone();
         let mut service =
-            ServiceMirror::new_item(session, direction, LimitsMirror::default(), configuration)
-                .unwrap();
+            ServiceMirror::new(session, direction, LimitsMirror::default(), configuration).unwrap();
         service.incorporate(&AccessibleObject {
             sender: application.to_owned(),
             file_path: TABS.to_owned(),
@@ -51,7 +50,7 @@ mod linux {
     // Fill the connection with questions that a silent application leaves without an answer.
     #[test]
     fn a_question_without_room_can_be_asked_again() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let open = || SessionBus::open_resource(&bus.direction_value, TIMEOUT, |_| {}).unwrap();
         let silent = open();
         let sender = silent.name_unique();
@@ -63,18 +62,18 @@ mod linux {
         let mut requests = Vec::new();
         let refusal = loop {
             assert!(requests.len() <= REQUESTS_SESSION, "there is always room");
-            let mut request = RequestSelectedChild::new_item();
+            let mut request = RequestSelectedChild::new();
             match service.start_selected_child(&mut request, owner(sender), 0) {
                 Ok(()) => requests.push(request),
                 Err(error) => break error,
             }
         };
         assert!(!requests.is_empty() && refusal.lacks_room());
-        let mut name = RequestNameRelated::new_item();
+        let mut name = RequestNameRelated::new();
         let refusal = service.start_name_related(&mut name, sender, "/tab");
         assert!(refusal.unwrap_err().lacks_room());
         // an application that is gone is not a matter of room
-        let mut stranger = RequestSelectedChild::new_item();
+        let mut stranger = RequestSelectedChild::new();
         let refusal = service.start_selected_child(&mut stranger, owner(":1.9999"), 0);
         assert!(!refusal.unwrap_err().lacks_room());
 

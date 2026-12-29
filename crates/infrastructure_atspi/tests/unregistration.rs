@@ -3,7 +3,7 @@
 //! requires `dbus-daemon`. there is no fake registry that answers (the loop client cannot answer
 //! calls), so the two failures that matter on exit are tested: the registry does not exist, and the
 //! registry exists but does not answer. the content of the request is tested in
-//! `registro_eventos.rs` and the real call was seen with `dbus-monitor` in the VM.
+//! `registration_events.rs` and the real call was seen with `dbus-monitor` in the VM.
 
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -46,7 +46,7 @@ mod linux {
             objects_per_application: 64,
             bytes_arena: 64 * 1024,
         };
-        ServiceMirror::new_item(
+        ServiceMirror::new(
             session(bus),
             bus.direction_value.clone(),
             limits,
@@ -85,7 +85,7 @@ mod linux {
 
     #[test]
     fn no_bus_registration_means_nothing_to_unregister_and_no_error() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut session = session(&bus);
         let startup_state = Instant::now();
         let summary = unregister_events(&mut session, TIMEOUT_SHORT);
@@ -100,7 +100,7 @@ mod linux {
 
     #[test]
     fn unresponsive_registry_entry_costs_one_timeout() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mute_state = record_mute(&bus);
         let mut session = session(&bus);
         let startup_state = Instant::now();
@@ -116,7 +116,7 @@ mod linux {
 
     #[test]
     fn unregister_close_returns_summary_and_closes_even_on_error() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mute_state = record_mute(&bus);
         let service = service(&bus);
         let startup_state = Instant::now();

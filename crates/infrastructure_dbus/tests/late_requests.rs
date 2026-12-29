@@ -45,7 +45,7 @@ mod linux {
             bytes_reception: 8192,
         };
         let mut storage = vec![0_u8; 8192];
-        let input = InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input = InputConnection::new(Reception::new(&mut storage), false);
         let (thread, client) = LoopDbus::fire(configuration, connection, &input, |_| {})?;
         Ok((thread, client, peer))
     }
@@ -55,7 +55,7 @@ mod linux {
         let destination = format!("org.blindtext.{}", "Largo".repeat(40));
         let object = ObjectDiagnostic {
             destination: Some(&destination),
-            file_path: DirectoryPath::new_instance(b"/org/blindtext").map_err(ErrorLoop::Cable)?,
+            file_path: DirectoryPath::new(b"/org/blindtext").map_err(ErrorLoop::Cable)?,
         };
         client
             .send_request(0, deadline, |buffer, serial| {
@@ -70,7 +70,7 @@ mod linux {
     fn arrived(peer: &mut UnixStream) -> Outcome<Vec<u32>> {
         peer.set_read_timeout(Some(Duration::from_millis(300)))?;
         let mut storage = vec![0_u8; 16384];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         let mut serials = Vec::new();
         while let Ok(count) = peer.read(reception.space_free()) {
             reception.confirm(count)?;

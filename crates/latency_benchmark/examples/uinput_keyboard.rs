@@ -107,10 +107,8 @@ mod linux {
 
     // Grab only the new keyboard before sending either measured key.
     pub(super) fn execute() -> Result<(), Box<dyn Error>> {
-        let configuration = ConfigurationKeyboardVirtual::new_instance(
-            "BlindText benchmark",
-            &[INSERT, CAPS_LOCK],
-        )?;
+        let configuration =
+            ConfigurationKeyboardVirtual::new("BlindText benchmark", &[INSERT, CAPS_LOCK])?;
         let mut keyboard = KeyboardVirtual::make(&configuration)?;
         let device = DeviceInput::open_resource(wait_node(&keyboard)?)?;
         device.set_clock_monotonic()?;

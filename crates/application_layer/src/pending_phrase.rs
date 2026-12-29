@@ -1,0 +1,221 @@
+//! The phrase of the current cause that the voice engine has not yet accepted.
+//!
+//! When the engine returns `QueueFull` the phrase is not lost: it stays as the loop's single
+//! pending item and is retried on the next pass, which the worker wakes when processing an order. A
+//! new focus replaces the pending item: the last focus wins here too. The text is kept here, as the
+//! loop writes other phrases in its buffer meanwhile.
+
+use std::fmt::Write as _;
+
+use domain::TextFixed;
+
+/// The longest phrase that the loop writes, and that may have to wait for the voice. A line of a real
+/// application fits with room to spare.
+pub const CAPACITY_TEXT: usize = 4_096;
+
+/// What the loop remembers of a text the engine rejected.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Pending {
+    cause: u32,
+    /// It is the second time: the first one has already been said.
+    second_item: bool,
+    /// the journal already has the phrase for this cause.
+    annotated: bool,
+}
+
+impl Pending {
+    /// The cause of the pending text.
+    #[must_use]
+    pub const fn cause(self) -> u32 {
+        self.cause
+    }
+
+    /// `true` if the pending item is the second time.
+    #[must_use]
+    pub const fn second_item(self) -> bool {
+        self.second_item
+    }
+
+    /// `true` if the journal already has the phrase of this cause.
+    #[must_use]
+    pub const fn annotated(self) -> bool {
+        self.annotated
+    }
+}
+
+/// The loop's pending text: only one, that of the current cause.
+#[derive(Debug, Default)]
+pub struct PendingPhrase {
+    pending: Option<Pending>,
+    phrase: TextFixed<CAPACITY_TEXT>,
+    /// Where the content of the field begins in the phrase. It is only said while the field is public.
+    guarded_from: Option<usize>,
+}
+
+impl PendingPhrase {
+    /// The pending text, if any.
+    #[must_use]
+    pub const fn pending(&self) -> Option<Pending> {
+        self.pending
+    }
+
+    /// The text of the pending phrase.
+    #[must_use]
+    pub fn phrase(&self) -> &str {
+        self.phrase.as_str()
+    }
+
+    /// A new focus replaces what is pending and returns the phrase that is discarded.
+    pub fn on_focus(&mut self) -> Option<Pending> {
+        self.pending.take()
+    }
+
+    /// The engine did not accept the text: this cause stays pending, replacing the previous one.
+    pub fn reject(&mut self, phrase: &str, cause: u32, (second_item, annotated): (bool, bool)) {
+        self.phrase.clear();
+        let _ = self.phrase.write_str(phrase);
+        self.guarded_from = None;
+        self.pending = Some(Pending {
+            cause,
+            second_item,
+            annotated,
+        });
+    }
+
+    /// Adds the content of the field after the pending text. Tells whether there was one.
+    pub fn add_guarded(&mut self, phrase: &str) -> bool {
+        if self.pending.is_some() {
+            self.guarded_from.get_or_insert(self.phrase.len());
+            let _ = write!(self.phrase, " {phrase}");
+        }
+        self.pending.is_some()
+    }
+
+    /// The pending text, if there is one, is the content of the field.
+    pub const fn guard(&mut self) {
+        self.guarded_from = Some(0);
+    }
+
+    /// Tells whether some of the pending text can only be said while the field is public.
+    #[must_use]
+    pub const fn is_guarded(&self) -> bool {
+        self.pending.is_some() && self.guarded_from.is_some()
+    }
+
+    /// Leaves the content of the field. What goes before it, such as its name, still waits.
+    pub fn drop_guarded(&mut self) {
+        let Some(start) = self.guarded_from.take() else {
+            return;
+        };
+        let whole = std::mem::replace(&mut self.phrase, TextFixed::new());
+        let _ = self
+            .phrase
+            .write_str(whole.as_str().get(..start).unwrap_or_default());
+        if self.phrase.is_empty() {
+            self.pending = None;
+        }
+    }
+
+    /// The engine accepted the pending text.
+    pub fn approve(&mut self) -> Option<Pending> {
+        self.pending.take()
+    }
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::*;
+
+    #[test]
+    fn rejected_text_stays_pending_until_engine_accepts_it() {
+        let mut retry = PendingPhrase::default();
+        assert_eq!(retry.pending(), None);
+        retry.reject("Accept", 1, (false, false));
+        assert_eq!(retry.pending().map(Pending::cause), Some(1));
+        retry.reject("Accept", 1, (false, false));
+        // the loop may write another phrase before there is room
+        assert_eq!(retry.phrase(), "Accept");
+        assert_eq!(retry.approve().map(Pending::cause), Some(1));
+        assert_eq!(retry.pending(), None);
+    }
+
+    // A field selects its text while its name still waits for the voice.
+    #[test]
+    fn what_goes_after_the_pending_text_waits_with_it() {
+        let mut retry = PendingPhrase::default();
+        assert!(!retry.add_guarded("Selected."));
+        retry.reject("Search.", 1, (false, false));
+        assert!(retry.add_guarded("Selected."));
+        assert_eq!(retry.phrase(), "Search. Selected.");
+    }
+
+    // The field turns out to be a password while its name and its selection wait.
+    #[test]
+    fn the_content_of_a_field_is_left_and_its_name_is_not() {
+        let mut retry = PendingPhrase::default();
+        retry.reject("Search.", 1, (false, false));
+        assert!(!retry.is_guarded());
+        for text in ["secret", "secrets"] {
+            assert!(retry.add_guarded(text));
+        }
+        assert!(retry.is_guarded());
+        retry.drop_guarded();
+        assert_eq!(retry.phrase(), "Search.");
+        assert!(retry.pending().is_some() && !retry.is_guarded());
+        // a value or a selection by itself leaves nothing to say
+        retry.reject("secret", 2, (false, false));
+        retry.guard();
+        retry.drop_guarded();
+        assert_eq!((retry.pending(), retry.phrase()), (None, ""));
+        // the next phrase does not take the mark
+        retry.guard();
+        retry.reject("Accept", 3, (false, false));
+        assert!(!retry.is_guarded());
+    }
+
+    #[test]
+    fn new_focus_replaces_previous_pending_focus() {
+        let mut retry = PendingPhrase::default();
+        retry.reject("Accept", 1, (false, false));
+        let discarded = retry.on_focus();
+        assert_eq!(discarded.map(Pending::cause), Some(1));
+        retry.reject("Accept", 2, (true, true));
+        assert_eq!(
+            retry.pending(),
+            Some(Pending {
+                cause: 2,
+                second_item: true,
+                annotated: true,
+            })
+        );
+    }
+
+    #[test]
+    fn burst_keeps_only_latest_focus_pending() {
+        let mut retry = PendingPhrase::default();
+        let mut discarded_items = 0;
+        for cause in 1..=100 {
+            if retry.on_focus().is_some() {
+                discarded_items += 1;
+            }
+            retry.reject("Accept", cause, (false, false));
+        }
+        // Each new focus discarded the previous one's pending item.
+        assert_eq!(discarded_items, 99);
+        assert_eq!(retry.pending().map(Pending::cause), Some(100));
+        assert!(retry.approve().is_some());
+    }
+
+    #[test]
+    fn pending_entry_keeps_second_status_and_annotation_state() {
+        let mut retry = PendingPhrase::default();
+        retry.reject("Accept", 7, (true, false));
+        let pending = retry.pending().unwrap();
+        assert!(pending.second_item());
+        assert!(!pending.annotated());
+        retry.reject("Accept", 7, (false, true));
+        let pending = retry.pending().unwrap();
+        assert!(!pending.second_item());
+        assert!(pending.annotated());
+    }
+}

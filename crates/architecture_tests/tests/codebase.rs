@@ -39,10 +39,10 @@ fn graph_of_repository() -> &'static GraphCrates {
 }
 
 #[test]
-fn finds_all_34_owned_crates() {
+fn finds_all_the_owned_crates() {
     let object_graph = graph_of_repository();
     let names: Vec<_> = object_graph.names_own().collect();
-    assert_eq!(names.len(), 34, "crates propios encontrados: {names:?}");
+    assert_eq!(names.len(), 27, "crates propios encontrados: {names:?}");
     for anticipated in [
         "domain",
         "application_layer",
@@ -90,7 +90,7 @@ fn includes_normal_transitive_dependencies() {
         .into_iter()
         .map(|reached| reached.object_name)
         .collect();
-    // serde_json arrastra a itoa, memchr y serde_core
+    // serde_json brings itoa, memchr and serde_core
     assert!(reached_items.contains(&"serde_json".to_owned()));
     assert!(
         reached_items.contains(&"itoa".to_owned()),

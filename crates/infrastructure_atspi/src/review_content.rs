@@ -108,7 +108,7 @@ mod test_suite {
     // A text-only object can be read in document order without a screen rectangle.
     #[test]
     fn document_review_accepts_text_without_component() {
-        let mut mirror = Mirror::new_item(LimitsMirror {
+        let mut mirror = Mirror::new(LimitsMirror {
             applications: 1,
             objects_per_application: 4,
             bytes_arena: 1024,
@@ -149,14 +149,14 @@ mod test_suite {
 
     // Build a source with a known provider completion status.
     fn source(id: u32, status: Option<StateReview>) -> WindowReviewSource {
-        let mut spoken_text = TextFixed::new_item();
+        let mut spoken_text = TextFixed::new();
         spoken_text.write_str("Station").unwrap();
         WindowReviewSource {
-            id: ObjectId::new_item(id).unwrap(),
+            id: ObjectId::new(id).unwrap(),
             content: status.map(|status| {
                 Arc::new(WindowReviewContent {
                     fragments: vec![FragmentReview {
-                        range_extent: RangeText::new_item(0, 7, 7).unwrap(),
+                        range_extent: RangeText::new(0, 7, 7).unwrap(),
                         spoken_text,
                         strip_off: Some(StripReview { y: 12, high: 10 }),
                         is_wide: false,

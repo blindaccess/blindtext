@@ -10,28 +10,24 @@
 use std::error::Error;
 use std::time::Instant;
 
-use domain::{ObjectId, State, is_role_window, object_current, repeats_focus};
+use domain::{ObjectId, State, is_role_window, object_current};
 use infrastructure_atspi::navigation_target::{Privacy, ancestors_in, privacy_of};
 use infrastructure_speech::ErrorEngineSpeech;
 
-use super::super::overload::is_overload;
 use super::super::stages::Stage;
 use super::batch::Said;
-use super::source_items::unsaid::Scope;
 use super::spoken_text::FirstPart;
 use super::{MAXIMUM_ANCESTORS, WITHOUT_ANCESTOR};
+use application_layer::overload::is_overload;
+use application_layer::spoken_focus::{FocusPlace, FocusReturn};
+use application_layer::waiting_speech::Scope;
 use messages::command_notice::CommandNotice;
 use messages::speak_focus::FocusParts;
 
-/// the focus to be announced: its object, its window, and whether the object is a window.
-///
-/// the last announcement is remembered only for objects that are not windows: the foci that fall on
-/// the compositor's frame do not count as a user announcement and do not overwrite the memory.
+/// The focus to be announced.
 #[derive(Debug, Clone, Copy)]
 struct FocusAnnounced {
-    pane: ObjectId,
-    accessible_object: ObjectId,
-    is_window: bool,
+    place: FocusPlace,
     /// the object is neither stale nor outdated: one that is is not announced.
     current_state: bool,
 }
@@ -52,7 +48,7 @@ impl super::ReaderLoop {
     /// it is the object itself.
     fn window_and_object(&mut self) -> Option<FocusAnnounced> {
         let mirror = self.live.service_ref().mirror();
-        let accessible_object = mirror.id_de(self.bus.as_str(), self.file_path.as_str())?;
+        let accessible_object = mirror.id_of(self.bus.as_str(), self.file_path.as_str())?;
         let view = mirror.accessible_object(accessible_object)?;
         let mut string = [WITHOUT_ANCESTOR; MAXIMUM_ANCESTORS];
         let length = ancestors_in(mirror, accessible_object, &mut string);
@@ -67,21 +63,23 @@ impl super::ReaderLoop {
             })
             .unwrap_or((accessible_object, view.states.includes(State::Minimized)));
         Some(FocusAnnounced {
-            pane,
-            accessible_object,
-            is_window: is_role_window(view.role),
+            place: FocusPlace {
+                window: pane,
+                object: accessible_object,
+                is_window: is_role_window(view.role),
+            },
             current_state: object_current(view.states) && !minimized,
         })
     }
 
     // The window of the focus, once the mirror knows it.
     pub(super) fn pane_of_focus(&mut self) -> Option<ObjectId> {
-        self.window_and_object().map(|couple| couple.pane)
+        self.window_and_object().map(|focus| focus.place.window)
     }
 
     pub(super) fn focus_current(&self) -> Option<ObjectId> {
         let mirror = self.live.service_ref().mirror();
-        let id = mirror.id_de(self.bus.as_str(), self.file_path.as_str())?;
+        let id = mirror.id_of(self.bus.as_str(), self.file_path.as_str())?;
         let accessible_object = mirror.accessible_object(id)?;
         let descendant_active = self
             .announcement
@@ -103,59 +101,43 @@ impl super::ReaderLoop {
             .is_some_and(|focus| privacy_of(mirror, focus) == Privacy::Public)
     }
 
-    /// says whether the current focus repeats the last announcement: same object, same window, and
-    /// the object is not a window (foci in the compositor's frame do not count as an announcement).
-    fn repeats_the_announcement(&self, couple: Option<&FocusAnnounced>) -> bool {
-        couple.is_some_and(|couple| {
-            repeats_focus(
-                self.announcement.couple,
-                (couple.pane, couple.accessible_object, couple.is_window),
-            )
-        })
-    }
-
     // Skip an obsolete object, or a focus that returns to the last announced one: the compositor
     // delivers focuses of its own frame in between. What was not heard is said again.
-    fn skips_focus(&mut self, couple: Option<&FocusAnnounced>) -> bool {
-        if self.repeats_the_announcement(couple) {
-            if !self.announcement.stale {
+    fn skips_focus(&mut self, focus: Option<&FocusAnnounced>) -> bool {
+        let Some(focus) = focus else {
+            return false;
+        };
+        match self.announcement.last_focus.meet(focus.place) {
+            FocusReturn::Heard => {
                 // the focus did arrive: the activated window no longer has to be said alone
                 self.cancel_window_per_focus();
-                (self.ancestors_previous, self.ancestors_previous_long) = self.announcement.context;
                 return true;
             }
-            self.olvidar_announcement();
+            FocusReturn::Unheard => self.forget_announcement(),
+            FocusReturn::New => {}
         }
-        couple.is_some_and(|couple| !couple.current_state)
+        !focus.current_state
     }
 
     // Note that a new focus is about to cut the last announcement, or the rest of it.
     fn note_cut_announcement(&mut self) {
-        self.announcement.stale |= self.voice.active() || self.there_is_continuation_of_focus();
+        if self.voice.active() || self.there_is_continuation_of_focus() {
+            self.announcement.last_focus.note_cut();
+        }
     }
 
-    /// remembers the announcement just spoken so as not to repeat it, and when it was said: a user
-    /// window change, after the compositor's handover, makes it old. a window announcement does not
-    /// replace or erase the memory: thus the focus that returns to the same object after the
-    /// compositor frame finds its last announcement intact.
-    fn remember_announcement(&mut self, couple: Option<&FocusAnnounced>) {
-        let Some(couple) = couple.filter(|couple| !couple.is_window) else {
-            return;
-        };
-        self.announcement.couple = Some((couple.pane, couple.accessible_object));
-        self.announcement.context = (self.ancestors_previous, self.ancestors_previous_long);
-        self.announcement.when = Instant::now();
-        self.announcement.stale = false;
+    // Remember what was just said, with the ancestors that the user knows by now.
+    fn remember_announcement(&mut self, focus: Option<&FocusAnnounced>) {
+        if let Some(focus) = focus {
+            let last_focus = &mut self.announcement.last_focus;
+            last_focus.remember(focus.place, Instant::now());
+        }
     }
 
     // Learn the window of the last announcement, so that a repeated focus is recognized.
     pub(super) fn correct_remembered_window(&mut self) {
-        let found = self.window_and_object();
-        if let (Some(found), Some((pane, object))) = (found, self.announcement.couple.as_mut())
-            && found.accessible_object == *object
-            && !found.is_window
-        {
-            *pane = found.pane;
+        if let Some(found) = self.window_and_object() {
+            self.announcement.last_focus.correct_window(found.place);
         }
     }
 
@@ -169,27 +151,31 @@ impl super::ReaderLoop {
     fn leave_previous_speech(&mut self) {
         self.leave_say_all();
         self.forget_held_speech();
-        self.cancel_it_previous();
+        self.cancel_previous();
     }
 
     /// the new focus wins: anything pending from the previous one is discarded at every stage,
     /// without waiting.
-    fn relevar_focus(&mut self, cause: u32) -> Result<(), Box<dyn Error>> {
+    fn replace_focus(&mut self, cause: u32) -> Result<(), Box<dyn Error>> {
         self.leave_previous_speech();
         self.open_count_focus();
         // the last focus wins: anything pending from the previous one is discarded at every stage
-        let handoff = self.two_times.on_focus(cause);
+        let handoff = self.details.turns.on_focus(cause);
         if handoff.there_was_pending {
             self.counters.seconds_discarded += 1;
         }
         self.discard_batch();
         self.move_echo_to_new_focus();
-        self.revision_edit.discard_item();
+        self.writing.edits.clear();
         if self.retry.on_focus().is_some() {
             self.counters.pending_replaced += 1;
         }
-        self.announcement.unsaid.leave_windows(|_| false);
-        self.announcement.unsaid.leave(Scope::UnknownFocus);
+        self.announcement
+            .unsaid
+            .leave_if(|scope| matches!(scope, Scope::Window(_)));
+        self.announcement
+            .unsaid
+            .leave_if(|scope| scope == Scope::UnknownFocus);
         self.voice.cut_off()?;
         Ok(())
     }
@@ -210,13 +196,12 @@ impl super::ReaderLoop {
         // one
         let cause = self.origin_state.of_source(delivered_value);
         self.note_wake(cause, observed_lag);
-        self.restart_waits();
+        self.awaited.restart(Instant::now());
         self.frame_state.disarm();
-        self.last_order = Instant::now();
         self.mark_arrival(cause, delivered_value, filtered);
         // before the cut: from here on, a late key finds its answer open
         self.origin_state.open_answer(self.indicator.now_ns());
-        self.relevar_focus(cause)?;
+        self.replace_focus(cause)?;
         // after the cut: the callback that sees this cause already sees the new generation
         self.frame_state.assemble(cause);
         self.indicator.stamp(Stage::Decision, cause);
@@ -234,9 +219,9 @@ impl super::ReaderLoop {
     pub(super) fn add_to_focus(&mut self) -> Result<bool, Box<dyn Error>> {
         self.origin_state.open_answer(self.indicator.now_ns());
         // the first sound still belongs to the name
-        let waiting = self.waiting_pcm;
+        let earlier = self.awaited.first();
         let added = !self.phrase.is_empty() && self.enqueue_change_focus()?;
-        self.waiting_pcm = waiting.or(self.waiting_pcm);
+        self.awaited.keep_first(earlier);
         Ok(added)
     }
 
@@ -251,7 +236,7 @@ impl super::ReaderLoop {
             // nothing of the application before may sound when the user comes back to it
             self.leave_previous_speech();
             self.discard_batch();
-            self.revision_edit.discard_item();
+            self.writing.edits.clear();
             self.retry.on_focus();
             self.voice.cut_off()?;
             return Ok(());
@@ -267,14 +252,14 @@ impl super::ReaderLoop {
 
     // Leave the focus before for one that cannot be named. Its application may sleep or not.
     pub(super) fn meet_unreadable_focus(&mut self) -> Result<bool, Box<dyn Error>> {
-        self.counters.references_recortadas += 1;
+        self.counters.cut_references += 1;
         self.voice.silence.sleeping = self.commands.sleeping_apps.contains(self.bus.as_str());
         self.leave_previous_speech();
         self.discard_batch();
-        self.revision_edit.discard_item();
+        self.writing.edits.clear();
         self.retry.on_focus();
         // the user hears where they are again if the focus comes back to the object before
-        self.announcement.stale = true;
+        self.announcement.last_focus.note_cut();
         self.voice.cut_off()?;
         if self.voice.silence.sleeping {
             return Ok(false);
@@ -292,8 +277,8 @@ impl super::ReaderLoop {
             self.remember_announcement(couple);
         }
         // what has already been said of the object: state changes are announced against this
-        if let Some(couple) = couple.filter(|couple| !couple.is_window) {
-            self.remember_states_sayings(couple.accessible_object);
+        if let Some(couple) = couple.filter(|focus| !focus.place.is_window) {
+            self.remember_spoken_states(couple.place.object);
         }
         self.remember_token_of_focus();
     }
@@ -313,12 +298,13 @@ impl super::ReaderLoop {
         self.note_cut_announcement();
         self.counters.focuses = self.counters.focuses.saturating_add(1);
         let window = self.take_titled_window();
-        let pane = couple.as_ref().map(|couple| couple.pane);
+        let pane = couple.as_ref().map(|focus| focus.place.window);
         let kept_keys = self.leave_paragraph(pane);
         let same_text = kept_keys.as_ref().is_some_and(|keys| keys.same_text);
         let (cause, overload) = self.open_announcement(delivered_value, filtered, received_bus)?;
         self.announcement.answered_ns = delivered_value;
         self.announcement.selection.meet_focus();
+        self.forget_table_cell();
         let (said_name, said_role) = self.write_first_part(FirstPart {
             window: window.as_ref(),
             same_text,
@@ -360,7 +346,7 @@ impl super::ReaderLoop {
             Ok(()) => {
                 self.indicator.stamp(Stage::OrderTOSpeech, cause);
                 self.journal.note(cause, self.phrase.as_str());
-                self.waiting_pcm = Some(cause);
+                self.awaited.await_first(cause);
                 Ok(true)
             }
             Err(ErrorEngineSpeech::QueueFull) => {
@@ -381,8 +367,8 @@ impl super::ReaderLoop {
 
 /// the focus wins: cancels the previous prewarm, window notice and cursor text.
 impl super::ReaderLoop {
-    pub(super) fn cancel_it_previous(&mut self) {
-        self.olvidar_attributes_character();
+    pub(super) fn cancel_previous(&mut self) {
+        self.forget_attributes_character();
         self.cancel_prewarmed_per_focus();
         self.cancel_window_per_focus();
         self.cancel_text_cursor();

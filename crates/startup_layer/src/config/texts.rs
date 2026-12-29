@@ -1,4 +1,4 @@
-//! joins the file names with the phrases of `mensajes::configuracion`.
+//! joins the file names with the phrases of `messages::configuration`.
 
 use domain::{PreferenceKey, Preferences};
 use infrastructure_config::{
@@ -56,7 +56,7 @@ pub fn show_line(
     }
 }
 
-/// the `config lista` line of a key.
+/// the `config list` line of a key.
 #[must_use]
 pub fn list_line(language: SessionLanguage, keycode: PreferenceKey) -> String {
     let messages = SettingMessages(language);

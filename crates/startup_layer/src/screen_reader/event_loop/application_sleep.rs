@@ -104,8 +104,8 @@ mod tests {
     #[test]
     fn wake_only_the_focused_sender() {
         let mut apps = SleepingApps::default();
-        let mut first = TextFixed::new_item();
-        let mut second = TextFixed::new_item();
+        let mut first = TextFixed::new();
+        let mut second = TextFixed::new();
         first.write_str(":1.2").unwrap();
         second.write_str(":1.23").unwrap();
         assert!(!apps.contains(""));
@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn no_application_wakes_up_by_itself() {
         let sender = |number: usize| {
-            let mut sender = TextFixed::new_item();
+            let mut sender = TextFixed::new();
             write!(sender, ":1.{number}").unwrap();
             sender
         };

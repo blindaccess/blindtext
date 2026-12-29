@@ -121,7 +121,7 @@ impl super::ServiceMirror {
     ) {
         let object_name = self
             .mirror
-            .id_de(&summary.bus, &application_layer.file_path)
+            .id_of(&summary.bus, &application_layer.file_path)
             .and_then(|id| self.mirror.accessible_object(id))
             .and_then(|accessible_object| accessible_object.object_name);
         self.labels.note(
@@ -137,7 +137,7 @@ impl super::ServiceMirror {
         }
         let object_name = self
             .mirror
-            .id_de(bus, crate::applications::PATH_DESKTOP)
+            .id_of(bus, crate::applications::PATH_DESKTOP)
             .and_then(|id| self.mirror.accessible_object(id))
             .and_then(|accessible_object| accessible_object.object_name);
         self.labels.note(bus, None, object_name);
@@ -164,12 +164,12 @@ mod test_suite {
         use crate::tests_common::private_bus::BusPrivate;
         use std::time::Duration;
 
-        let first_element = BusPrivate::new_item();
-        let second_item = BusPrivate::new_item();
+        let first_element = BusPrivate::new();
+        let second_item = BusPrivate::new();
         let deadline = Duration::from_secs(2);
         let session =
             SessionBus::open_resource(&first_element.direction_value, deadline, |_| {}).unwrap();
-        let mut service = ServiceMirror::new_item(
+        let mut service = ServiceMirror::new(
             session,
             first_element.direction_value.clone(),
             LimitsMirror::default(),

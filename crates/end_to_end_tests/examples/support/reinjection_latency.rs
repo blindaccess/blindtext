@@ -18,7 +18,7 @@ const ROWS: usize = (WARMUP as usize + PAIRS as usize) * 4;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 enum Transport {
-    Directo,
+    Direct,
     Reinjected(Box<ReinjectorKeyboard>),
 }
 
@@ -29,14 +29,14 @@ struct Traversal {
 }
 
 impl Traversal {
-    fn new_item(object_name: &str, reinject: bool) -> Outcome<Self> {
+    fn new(object_name: &str, reinject: bool) -> Outcome<Self> {
         let codes: Vec<_> = (1..=31).chain([42, 48]).collect();
         let source_object = make(object_name, &codes)?;
         let capture = open_monotonic(wait_node(&file_path(&source_object))?)?.capture_record()?;
         let (transport, observer) = if reinject {
             prepare_destination(object_name, &codes, capture)?
         } else {
-            (Transport::Directo, capture)
+            (Transport::Direct, capture)
         };
         Ok(Self {
             transport,
@@ -75,7 +75,7 @@ impl Traversal {
         let end_ns = now_ns(base)?;
         validate_report(&events, source_code, current_status)?;
         check_empty(&mut self.observer)?;
-        Interval::new_item(start_ns, end_ns)
+        Interval::new(start_ns, end_ns)
     }
 }
 
@@ -89,7 +89,7 @@ fn prepare_destination(
     let engine = ReinjectorKeyboard::from_source_in_idle(
         capture,
         destination,
-        PolicyReinjection::new_instance(&[])?,
+        PolicyReinjection::new(&[])?,
     )?;
     Ok((Transport::Reinjected(Box::new(engine)), observer))
 }
@@ -101,7 +101,7 @@ struct Interval {
 }
 
 impl Interval {
-    fn new_item(start_ns: u64, end_ns: u64) -> Outcome<Self> {
+    fn new(start_ns: u64, end_ns: u64) -> Outcome<Self> {
         if end_ns <= start_ns || u128::from(end_ns - start_ns) > TIMEOUT.as_nanos() {
             return Err(failure("medicion.intervalo_invalido").into());
         }
@@ -123,8 +123,8 @@ pub fn execute() -> Outcome<()> {
         std::process::id(),
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
     );
-    let mut directo = Traversal::new_item(&format!("{object_name}-base"), false)?;
-    let mut reinjected = Traversal::new_item(&format!("{object_name}-rein"), true)?;
+    let mut direct = Traversal::new(&format!("{object_name}-base"), false)?;
+    let mut reinjected = Traversal::new(&format!("{object_name}-rein"), true)?;
     let mut rows = Vec::with_capacity(ROWS);
     let (_, positive) = count_reservations(|| std::hint::black_box(vec![0_u8; 4096]));
     assert!(positive > 0, "control de reservas inactivo");
@@ -141,7 +141,7 @@ pub fn execute() -> Outcome<()> {
                 [false, true]
             };
             for rein in order {
-                let traversal = if rein { &mut reinjected } else { &mut directo };
+                let traversal = if rein { &mut reinjected } else { &mut direct };
                 let (interval, reservations) =
                     count_reservations(|| traversal.measure(source_code, current_status, base));
                 let interval = interval?;
@@ -157,7 +157,7 @@ pub fn execute() -> Outcome<()> {
         }
     }
     drop(reinjected);
-    drop(directo);
+    drop(direct);
     author(&rows)
 }
 

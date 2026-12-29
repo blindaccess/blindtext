@@ -37,7 +37,7 @@ fn is_extension(character: char) -> bool {
 }
 
 fn control_check(character: char) -> bool {
-    belongs(character, properties::CONTROLS_GRAFEMA)
+    belongs(character, properties::GRAPHEME_CONTROLS)
 }
 
 /// Discards texts that cannot contain an emoji or protected group.
@@ -47,12 +47,12 @@ pub(super) fn can_require_groups(spoken_text: &str) -> bool {
 
 /// `true` if the character can be part of an emoji group or a protected span, that is, if the full
 /// path could read it differently from how it arrives. It looks at the same tables as
-/// [`puede_requerir_grupos`], so it can be used character by character in a single pass.
+/// [`can_require_groups`], so it can be used character by character in a single pass.
 pub(super) fn is_candidate_emoji(character: char) -> bool {
     !character.is_ascii()
         && (belongs(character, component_parts::CANDIDATES_EMOJI)
             || is_extension(character)
-            || belongs(character, properties::PREFIXES_GRAFEMA)
+            || belongs(character, properties::GRAPHEME_PREFIXES)
             || character == '\u{fe0e}')
 }
 
@@ -71,7 +71,7 @@ pub(super) struct Groups<'a> {
 }
 
 impl<'a> Groups<'a> {
-    pub fn new_item(spoken_text: &'a str) -> Self {
+    pub fn new(spoken_text: &'a str) -> Self {
         Self {
             spoken_text,
             leftovers_state: spoken_text.grapheme_indices(true).peekable(),
@@ -102,7 +102,7 @@ impl Edge {
             if !is_extension(character) {
                 self.end_point = if control_check(character) {
                     EndGroup::Control
-                } else if belongs(character, properties::PREFIXES_GRAFEMA) {
+                } else if belongs(character, properties::GRAPHEME_PREFIXES) {
                     EndGroup::Prefix
                 } else if character == '\u{200d}' {
                     EndGroup::Union
@@ -177,7 +177,7 @@ mod test_suite {
                 for third in classes {
                     let spoken_text: String =
                         [first_element, second_item, third].into_iter().collect();
-                    let relevant = Groups::new_item(&spoken_text).any(|object_group| {
+                    let relevant = Groups::new(&spoken_text).any(|object_group| {
                         object_group.object_name.is_some() || object_group.protected
                     });
                     assert!(
@@ -201,11 +201,11 @@ mod test_suite {
 
     #[test]
     fn extensions_preserve_prefix_and_union() {
-        let groups: Vec<_> = Groups::new_item("\u{600}\u{301}😀🚀")
+        let groups: Vec<_> = Groups::new("\u{600}\u{301}😀🚀")
             .map(|object_group| object_group.spoken_text)
             .collect();
         assert_eq!(groups, ["\u{600}\u{301}😀", "🚀"]);
-        let groups: Vec<_> = Groups::new_item("😀‍\u{301}🇦🇷🚀")
+        let groups: Vec<_> = Groups::new("😀‍\u{301}🇦🇷🚀")
             .map(|object_group| object_group.spoken_text)
             .collect();
         assert_eq!(groups, ["😀‍\u{301}🇦🇷", "🚀"]);
@@ -213,11 +213,11 @@ mod test_suite {
 
     #[test]
     fn controls_prevent_joins_on_both_sides() {
-        let groups: Vec<_> = Groups::new_item("\u{600}\u{301}\u{7}😀")
+        let groups: Vec<_> = Groups::new("\u{600}\u{301}\u{7}😀")
             .map(|object_group| object_group.spoken_text)
             .collect();
         assert_eq!(groups, ["\u{600}\u{301}", "\u{7}", "😀"]);
-        let groups: Vec<_> = Groups::new_item("😀‍\u{7}🇦🇷")
+        let groups: Vec<_> = Groups::new("😀‍\u{7}🇦🇷")
             .map(|object_group| object_group.spoken_text)
             .collect();
         assert_eq!(groups, ["😀‍", "\u{7}", "🇦🇷"]);

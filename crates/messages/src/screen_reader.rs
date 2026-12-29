@@ -132,7 +132,7 @@ pub const ORCA_OCCUPIES_THE_KEYBOARD: &str =
     "Orca está activo y tiene el teclado. BlindText tomará el teclado cuando cierres Orca.";
 
 /// What it says at startup if the preferences file had something that could not be used; the detail
-/// is left in the service journal and in `blindtext config ver`.
+/// is left in the service journal and in `blindtext config show`.
 pub const READER_ACTIVE_WITH_NOTICE_CONFIGURATION: &str =
     "Lector activo. La configuración tiene errores: revisala con blindtext config ver.";
 
@@ -243,32 +243,32 @@ pub const HELP_POPUP_AVAILABLE: &str = "ayuda emergente disponible";
 /// «Where am I» notice when the object is armed to activate its action.
 pub const ACTION_LIST_FOR_ACTIVATE: &str = "acción lista para activar";
 
-/// Help for the `blindtext` command without a subcommand and for its synonym `blindtext lector`.
+/// Help for the `blindtext` command without a subcommand and for its synonym `blindtext reader`.
 pub const HELP_READER: &str = "Arranca el lector de pantalla. Dice el nombre y el rol del objeto que recibe el foco y corta lo anterior. Es el modo por omisión cuando `blindtext` no lleva subcomando.";
 
-/// Help for the `--voz` option.
+/// Help for the `--voice` option.
 pub const HELP_SPEECH: &str = "Elija `espeak`, `daniela`, `mixta` (eSpeak al navegar y Daniela en Decir todo) o `rhvoice` (Mateo). El lector usa la preferencia guardada o eSpeak por omisión. Si la voz elegida no está disponible, el lector avisa y usa eSpeak.";
 
 /// Help for the `--onnxruntime` option.
 pub const HELP_ONNXRUNTIME: &str = "ruta absoluta a la biblioteca de ONNX Runtime que usa daniela; sin esta opción se usa la del paquete, ~/.local/lib/blindtext/libonnxruntime.so.";
 
-/// Help for the `--voces` option.
+/// Help for the `--voices` option.
 pub const HELP_VOICES: &str = "ruta absoluta a la carpeta de una voz de Piper; sin esta opción se usa ~/.local/share/blindtext/voces/es_AR-daniela-high.";
 
 /// Help of the option `--navigation-voice`.
 pub const HELP_NAVIGATION_VOICE: &str = "ruta absoluta a la carpeta de una voz de Piper para navegar con la voz mixta; sin esta opción navega eSpeak. la carpeta y sus archivos llevan el mismo nombre.";
 
-/// Help for the `--paquete-daniela` option.
+/// Help for the `--daniela-package` option.
 pub const HELP_PACKAGE_DANIELA: &str =
     "ruta absoluta al paquete local de Daniela para el eco de caracteres.";
 
-/// Help for the `--hilos-daniela` option. Pitch option of the neural engine.
+/// Help for the `--daniela-threads` option. Pitch option of the neural engine.
 pub const HELP_TONE_DANIELA: &str =
     "Frecuencia fundamental de Daniela en porcentaje, de 80 a 125. 100 usa su tono original.";
 
 pub const HELP_THREADS_DANIELA: &str = "cuántos hilos de inferencia usa daniela: cero deja los dos de por omisión, que son los que no le quitan turno al audio (medición del 2026-11-23). no conviene pasar de dos en una máquina de pocos núcleos.";
 
-/// What is said when `--onnxruntime`, `--voces` or `--paquete-daniela` do not carry a valid path.
+/// What is said when `--onnxruntime`, `--voices` or `--daniela-package` do not carry a valid path.
 #[must_use]
 pub const fn path_rule(language: SessionLanguage) -> &'static str {
     language.text(
@@ -277,7 +277,7 @@ pub const fn path_rule(language: SessionLanguage) -> &'static str {
     )
 }
 
-/// Help for the `--compatibilidad` option.
+/// Help for the `--compatibility` option.
 pub const HELP_COMPATIBILITY: &str = "deja en la línea de comandos el argumento exacto que otro programa busca para reconocer a su lector: `orca` hace que Chromium active su accesibilidad como si fuera Orca (decisión d08). no cambia nada más del lector.";
 
 /// Help for the optional residency of the Daniela models.

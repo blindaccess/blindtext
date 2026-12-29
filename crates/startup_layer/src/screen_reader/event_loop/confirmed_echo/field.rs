@@ -58,7 +58,7 @@ impl ReaderLoop {
     pub(in super::super) fn field_of_echo(&self) -> Field {
         let mirror = self.live.service_ref().mirror();
         let view = mirror
-            .id_de(self.bus.as_str(), self.file_path.as_str())
+            .id_of(self.bus.as_str(), self.file_path.as_str())
             .and_then(|id| mirror.accessible_object(id));
         Field::of_view(view.as_ref())
     }

@@ -39,12 +39,12 @@ pub(super) struct Duplicate {
     pub(super) clipboard: Option<RequestClipboard>,
 }
 
-pub(super) fn new_instance() -> Duplicate {
+pub(super) fn new() -> Duplicate {
     Duplicate {
         pending: None,
         last_change: None,
-        selection: RequestSelectionText::new_item(),
-        selected: TextFixed::new_item(),
+        selection: RequestSelectionText::new(),
+        selected: TextFixed::new(),
         clipboard: None,
     }
 }
@@ -143,7 +143,7 @@ fn same_words(clipboard: &str, selected: &str) -> bool {
 }
 
 impl CopyPending {
-    pub(super) fn new_instance(navigation_target: ObjectId, key_button: Key) -> Self {
+    pub(super) fn new(navigation_target: ObjectId, key_button: Key) -> Self {
         Self {
             navigation_target,
             key_button,

@@ -49,7 +49,7 @@ mod linux {
     }
 
     impl Trace {
-        fn new_instance() -> Self {
+        fn new() -> Self {
             Self {
                 samples: (0..CAPACITY_TRACE).map(|_| AtomicU32::new(0)).collect(),
                 quantity: AtomicUsize::new(0),
@@ -135,7 +135,7 @@ mod linux {
     #[allow(clippy::too_many_lines)]
     fn check_cycle(library: LibraryPipewire, cycle: u8) -> Result<(), Box<dyn Error>> {
         let counters = Arc::new(Counters::default());
-        let trace = Arc::new(Trace::new_instance());
+        let trace = Arc::new(Trace::new());
         let (control, mut producer, processor) = create_stream_audio::<64>(128)?;
         let mark = control
             .current_item()
@@ -155,9 +155,8 @@ mod linux {
             measurement: MeasurementCallback::default(),
         };
         let gate = prepare_gate(cycle)?;
-        let configuration =
-            ConfigurationOutput::new_instance(48_000, 128 * u32::from(cycle), 4096)?;
-        let mut audio_stream = StreamOutput::new_item(&library, configuration, receiver)?;
+        let configuration = ConfigurationOutput::new(48_000, 128 * u32::from(cycle), 4096)?;
+        let mut audio_stream = StreamOutput::new(&library, configuration, receiver)?;
         println!("salida preparada pid {} ciclo {cycle}", std::process::id());
         std::io::stdout().flush()?;
         wait_and_cut(
@@ -465,7 +464,7 @@ mod linux {
             producer.prepare_generation(&mark)?;
             assert_eq!(producer.author(&[0.0625; 64])?, 64);
             let counters = Arc::new(Counters::default());
-            let trace = Arc::new(Trace::new_instance());
+            let trace = Arc::new(Trace::new());
             let mut receiver = receiver_of(processor, &counters, &trace);
             let mut output_result = [1.0; 512];
             for _ in 0..8 {
@@ -540,9 +539,9 @@ mod linux {
             without_input[1137..1233].fill(0.03125);
             assert!(analyze_trace(&without_input).is_err());
             for input_value in [0.0625, f32::NAN, f32::INFINITY] {
-                let mut corrupta = trace_correct();
-                corrupta[1500] = input_value;
-                assert!(analyze_trace(&corrupta).is_err());
+                let mut corrupt = trace_correct();
+                corrupt[1500] = input_value;
+                assert!(analyze_trace(&corrupt).is_err());
             }
         }
     }

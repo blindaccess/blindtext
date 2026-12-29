@@ -34,12 +34,18 @@ pub struct RequestProgress {
     values: [Option<f64>; PROPERTIES.len()],
 }
 
+impl Default for RequestProgress {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestProgress {
     /// Reserves the requests when the reader is mounted.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            fields: std::array::from_fn(|_| RequestIndividual::new_item()),
+            fields: std::array::from_fn(|_| RequestIndividual::new()),
             values: [None; PROPERTIES.len()],
         }
     }

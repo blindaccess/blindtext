@@ -17,7 +17,7 @@ const SPEECH: &[u8] = br#"{
 
 #[test]
 fn encodes_ipa_space_and_two_id_symbol_without_allocation() {
-    let config = ConfigurationPiper::desde_json(SPEECH).unwrap();
+    let config = ConfigurationPiper::from_json(SPEECH).unwrap();
     let (_, control) = count_reservations(|| black_box(vec![0_u8; 512]));
     let mut tensor = [-1_i64; 12];
     let (length, reservations) = count_reservations(|| config.write_ids("a ɾ", &mut tensor));
@@ -29,7 +29,7 @@ fn encodes_ipa_space_and_two_id_symbol_without_allocation() {
 
 #[test]
 fn rejects_input_or_capacity_without_writing_tensor() {
-    let config = ConfigurationPiper::desde_json(SPEECH).unwrap();
+    let config = ConfigurationPiper::from_json(SPEECH).unwrap();
     let mut tensor = [-1_i64; 8];
     for (input_entry, error) in [
         ("", ErrorEncodingPiper::WithoutPhonemes),
@@ -49,7 +49,7 @@ fn rejects_input_or_capacity_without_writing_tensor() {
 // One unknown sound, or a mark of the sequence, must not silence the rest of the phrase.
 #[test]
 fn unknown_sounds_and_marks_are_left_out() {
-    let config = ConfigurationPiper::desde_json(SPEECH).unwrap();
+    let config = ConfigurationPiper::from_json(SPEECH).unwrap();
     for (phonemes, expected) in [("ɾ☃", &[1, 0, 92, 93, 0, 2][..]), ("a$", &[1, 0, 14, 0, 2])] {
         let mut tensor = [-1_i64; 8];
         let length = config.write_ids(phonemes, &mut tensor).unwrap();
@@ -68,7 +68,7 @@ fn joined_vowels_are_one_sound() {
     );
     let clusters =
         r#"{"vowel_clusters":[["a"],["a","\u026a"],["a","\u026a","a"],["\u026a","\u026a"]],"#;
-    let config = ConfigurationPiper::desde_json(voice.replacen('{', clusters, 1).as_bytes());
+    let config = ConfigurationPiper::from_json(voice.replacen('{', clusters, 1).as_bytes());
     let config = config.unwrap();
     for (phonemes, expected) in [
         ("aɪ", &[1, 0, 160, 0, 2][..]),
@@ -94,14 +94,14 @@ fn speakers_keep_their_order() {
         1,
     );
     for (voice, expected) in [(several.as_str(), &["M", "2", "F"][..]), (base, &[])] {
-        let config = ConfigurationPiper::desde_json(voice.as_bytes()).unwrap();
+        let config = ConfigurationPiper::from_json(voice.as_bytes()).unwrap();
         assert_eq!(config.speakers(), expected);
     }
 }
 
 #[test]
 fn configuration_preserves_scales_and_applies_omitted_values() {
-    let config = ConfigurationPiper::desde_json(SPEECH).unwrap();
+    let config = ConfigurationPiper::from_json(SPEECH).unwrap();
     let inference = config.inference();
     assert_eq!(inference.noise_generator.to_bits(), 0.667_f32.to_bits());
     assert_eq!(inference.scale_duration.to_bits(), 1.0_f32.to_bits());
@@ -111,7 +111,7 @@ fn configuration_preserves_scales_and_applies_omitted_values() {
         r#"{"inference":{"noise_scale":0,"length_scale":0.5,"noise_w":1.25},"#,
         1,
     );
-    let config = ConfigurationPiper::desde_json(explicit_choice.as_bytes()).unwrap();
+    let config = ConfigurationPiper::from_json(explicit_choice.as_bytes()).unwrap();
     let inference = config.inference();
     assert_eq!(inference.noise_generator.to_bits(), 0.0_f32.to_bits());
     assert_eq!(inference.scale_duration.to_bits(), 0.5_f32.to_bits());
@@ -143,11 +143,11 @@ fn configuration_rejects_out_of_contract_data() {
     ] {
         assert!(base.contains(original));
         assert!(
-            ConfigurationPiper::desde_json(base.replacen(original, change_event, 1).as_bytes())
+            ConfigurationPiper::from_json(base.replacen(original, change_event, 1).as_bytes())
                 .is_err(),
             "{change_event}"
         );
     }
-    assert!(ConfigurationPiper::desde_json(&vec![b' '; 65_537]).is_err());
-    assert!(ConfigurationPiper::desde_json(&[0xff]).is_err());
+    assert!(ConfigurationPiper::from_json(&vec![b' '; 65_537]).is_err());
+    assert!(ConfigurationPiper::from_json(&[0xff]).is_err());
 }

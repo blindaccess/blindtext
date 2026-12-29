@@ -23,17 +23,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err(std::io::Error::other("no se pudo consultar el sysroot Rust").into());
         }
         let root = String::from_utf8(output_result.stdout)?;
-        let archivador = PathBuf::from(root.trim())
+        let archiver = PathBuf::from(root.trim())
             .join("lib/rustlib")
             .join(host)
             .join("bin/llvm-ar");
-        if !archivador.is_file() {
+        if !archiver.is_file() {
             return Err(std::io::Error::other(
                 "para comprobar Linux desde macOS, instalá rustup component add llvm-tools-preview",
             )
             .into());
         }
-        build_tool.archiver(archivador);
+        build_tool.archiver(archiver);
     }
     build_tool.try_compile("blindtext_puente_pipewire")?;
     println!("cargo:rustc-link-lib=pthread");

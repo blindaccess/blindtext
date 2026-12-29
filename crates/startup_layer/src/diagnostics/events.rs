@@ -1,9 +1,9 @@
-//! `blindtext diagnostico eventos`: connects to the real accessibility bus, requests the events and
+//! `blindtext diagnostics events`: connects to the real accessibility bus, requests the events and
 //! prints them, one per line, until the deadline passes or a signal arrives.
 //!
 //! a signal (control-c or termination) ends the process with the system's default action and
 //! deregisters nothing: at-spi removes the listener when its name leaves the bus. when a setting has
-//! to go back, the signal is received and the run ends as with `--segundos`, which requests
+//! to go back, the signal is received and the run ends as with `--seconds`, which requests
 //! `DeregisterEvent` (point f04.025), as a courtesy and with short deadlines.
 
 use std::error::Error;
@@ -152,7 +152,7 @@ mod linux {
         signals: Option<&SignalsTermination>,
     ) -> Outcome {
         let standard_form = std::io::stdout();
-        let mut output_result = Output::new_instance(
+        let mut output_result = Output::new(
             standard_form.lock(),
             if options.json {
                 Format::Json
@@ -275,7 +275,7 @@ mod linux {
         Ok(())
     }
 
-    /// prints the events that arrive up to `limite` (or forever). returns how many it printed and
+    /// prints the events that arrive up to `upper_bound` (or forever). returns how many it printed and
     /// how many could not be read.
     fn print_events(
         receiver: &mut ReceiverEvents,

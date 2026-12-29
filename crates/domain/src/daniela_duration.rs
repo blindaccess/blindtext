@@ -7,7 +7,7 @@ pub struct DanielaDuration(u8);
 impl DanielaDuration {
     /// Validates the adjustment range accepted by the reader.
     #[must_use]
-    pub const fn new_item(percentage: u8) -> Option<Self> {
+    pub const fn new(percentage: u8) -> Option<Self> {
         if percentage >= 55 && percentage <= 150 {
             return Some(Self(percentage));
         }

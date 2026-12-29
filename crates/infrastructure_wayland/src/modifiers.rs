@@ -78,7 +78,7 @@ pub struct ModifiersVirtual {
 /// Fixed configuration of the reader modifier and its press follower.
 ///
 /// Its symbols can be delivered directly to the monitor to capture press and release; the virtual
-/// state delegates to `ModificadoresVirtuales`, which keeps the release by code.
+/// state delegates to `ModifiersVirtual`, which keeps the release by code.
 #[derive(Debug)]
 pub struct PreparationModifiersReader {
     virtual_devices: ModifiersVirtual,
@@ -96,7 +96,7 @@ impl PreparationModifiersReader {
     /// Processes the event without allowing the profile's assignments to be replaced.
     ///
     /// # Errors
-    /// Propagates the tracking errors of [`ModificadoresVirtuales::procesar`].
+    /// Propagates the tracking errors of [`ModifiersVirtual::execute_processing`].
     pub fn execute_processing(
         &mut self,
         input_event: EventKeyboard,
@@ -116,7 +116,7 @@ impl PreparationModifiersReader {
     }
 }
 
-/// The symbols the profile puts under the reader bit, and how many there are. `Desconocido` adds
+/// The symbols the profile puts under the reader bit, and how many there are. `Unknown` adds
 /// none by inference; the numeric Insert is added only if requested.
 const fn symbols_base(
     user_profile: ProfileKeyboard,
@@ -150,12 +150,12 @@ const fn symbols_base(
 /// Prepares desktop Insert or laptop `CapsLock`, and explicitly selected aliases.
 ///
 /// Numeric Insert, if enabled, shares the same reader virtual bit. Additional assignments are
-/// appended without changing their masks and must pass the validation of the existing `nuevo`.
-/// `Desconocido` does not add a base symbol. The keypad is added if requested explicitly, and
+/// appended without changing their masks and must pass the validation of the existing `new`.
+/// `Unknown` does not add a base symbol. The keypad is added if requested explicitly, and
 /// additional assignments are kept. It does not resolve keysyms according to any session's map.
 ///
 /// # Errors
-/// Returns the validation errors of `ModificadoresVirtuales::nuevo` (including capacity).
+/// Returns the validation errors of `ModifiersVirtual::new` (including capacity).
 pub fn prepare_modifiers_reader(
     user_profile: ProfileKeyboard,
     include_insert_numeric: bool,
@@ -177,7 +177,7 @@ pub fn prepare_modifiers_reader(
         });
     }
     assignments[quantity..amount_total].copy_from_slice(extra_items);
-    let virtual_devices = ModifiersVirtual::new_item(&assignments[..amount_total])?;
+    let virtual_devices = ModifiersVirtual::new(&assignments[..amount_total])?;
     let mut symbols = [0; MAXIMUM_ASSIGNMENTS];
     for (destination, assignment) in symbols.iter_mut().zip(&assignments[..amount_total]) {
         *destination = assignment.symbol;
@@ -209,7 +209,7 @@ impl ModifiersVirtual {
     /// # Errors
     /// Fails if there are more than 32 assignments, null or repeated symbols, or masks that are not
     /// distinct non-zero powers of two.
-    pub fn new_item(assignments: &[AssignmentModifier]) -> Result<Self, ErrorModifiersVirtual> {
+    pub fn new(assignments: &[AssignmentModifier]) -> Result<Self, ErrorModifiersVirtual> {
         if assignments.len() > MAXIMUM_ASSIGNMENTS {
             return Err(ErrorModifiersVirtual::CapacityAssignments {
                 quantity: assignments.len(),
@@ -602,33 +602,33 @@ mod test_suite {
     #[test]
     fn validates_assignments_and_allows_mask_aliases() {
         assert_eq!(
-            ModifiersVirtual::new_item(&[assignment(1, 1); MAXIMUM_ASSIGNMENTS + 1]).unwrap_err(),
+            ModifiersVirtual::new(&[assignment(1, 1); MAXIMUM_ASSIGNMENTS + 1]).unwrap_err(),
             ErrorModifiersVirtual::CapacityAssignments {
                 quantity: MAXIMUM_ASSIGNMENTS + 1,
                 greatest: MAXIMUM_ASSIGNMENTS,
             }
         );
         assert_eq!(
-            ModifiersVirtual::new_item(&[assignment(0, 1)]).unwrap_err(),
+            ModifiersVirtual::new(&[assignment(0, 1)]).unwrap_err(),
             ErrorModifiersVirtual::SymbolZero
         );
         assert_eq!(
-            ModifiersVirtual::new_item(&[assignment(1, 1), assignment(1, 2)]).unwrap_err(),
+            ModifiersVirtual::new(&[assignment(1, 1), assignment(1, 2)]).unwrap_err(),
             ErrorModifiersVirtual::SymbolDuplicate { symbol: 1 }
         );
         for mask in [0, 3, u32::MAX] {
             assert!(matches!(
-                ModifiersVirtual::new_item(&[assignment(1, mask)]),
+                ModifiersVirtual::new(&[assignment(1, mask)]),
                 Err(ErrorModifiersVirtual::MaskInvalidates { .. })
             ));
         }
-        assert!(ModifiersVirtual::new_item(&[assignment(1, 8), assignment(2, 8)]).is_ok());
+        assert!(ModifiersVirtual::new(&[assignment(1, 8), assignment(2, 8)]).is_ok());
     }
 
     #[test]
     fn aliases_and_distinct_codes_keep_mask_until_final_release() {
         let mut modifiers =
-            ModifiersVirtual::new_item(&[assignment(10, 4), assignment(11, 4), assignment(12, 8)])
+            ModifiersVirtual::new(&[assignment(10, 4), assignment(11, 4), assignment(12, 8)])
                 .unwrap();
         let first_entry = input_event(false, 10, 20, 0x1234, 0xD800);
         let outcome = modifiers.execute_processing(first_entry).unwrap();
@@ -656,7 +656,7 @@ mod test_suite {
 
     #[test]
     fn many_ordinary_keys_stay_ordinary_until_their_release() {
-        let mut modifiers = ModifiersVirtual::new_item(&[assignment(10, 1)]).unwrap();
+        let mut modifiers = ModifiersVirtual::new(&[assignment(10, 1)]).unwrap();
         for source_code in 8..25 {
             modifiers
                 .execute_processing(input_event(false, 0x61, source_code, 0, 0))
@@ -670,8 +670,7 @@ mod test_suite {
 
     #[test]
     fn repeat_with_different_keysym_preserves_first_assignment() {
-        let mut modifiers =
-            ModifiersVirtual::new_item(&[assignment(10, 1), assignment(11, 2)]).unwrap();
+        let mut modifiers = ModifiersVirtual::new(&[assignment(10, 1), assignment(11, 2)]).unwrap();
         modifiers
             .execute_processing(input_event(false, 10, 30, 0, 0))
             .unwrap();
@@ -687,7 +686,7 @@ mod test_suite {
 
     #[test]
     fn zero_code_and_overflow_do_not_change_pressed_keys() {
-        let mut modifiers = ModifiersVirtual::new_item(&[assignment(1, 1)]).unwrap();
+        let mut modifiers = ModifiersVirtual::new(&[assignment(1, 1)]).unwrap();
         assert_eq!(
             modifiers.execute_processing(input_event(false, 1, 0, 7, 8)),
             Err(ErrorModifiersVirtual::CodeAbsent)
@@ -702,7 +701,7 @@ mod test_suite {
                 1_u32 << u32::try_from(item_index).unwrap(),
             )
         });
-        let mut complete_values = ModifiersVirtual::new_item(&assignments).unwrap();
+        let mut complete_values = ModifiersVirtual::new(&assignments).unwrap();
         for item_index in 0..MAXIMUM_PRESSURES {
             let symbol = u32::try_from(item_index + 1).unwrap();
             let source_code = u16::try_from(item_index + 1).unwrap();
@@ -729,7 +728,7 @@ mod test_suite {
 
     #[test]
     fn restart_clears_state_but_preserves_configuration_and_unrelated_events() {
-        let mut modifiers = ModifiersVirtual::new_item(&[assignment(1, 0x8000_0000)]).unwrap();
+        let mut modifiers = ModifiersVirtual::new(&[assignment(1, 0x8000_0000)]).unwrap();
         modifiers
             .execute_processing(input_event(false, 1, 4, 0x20, 65))
             .unwrap();

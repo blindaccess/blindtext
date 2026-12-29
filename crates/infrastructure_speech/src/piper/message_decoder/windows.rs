@@ -25,7 +25,7 @@ impl WindowsPiper {
     ///
     /// # Errors
     /// A window is all margin or too wide, or the first one is the widest.
-    pub const fn new_item(
+    pub const fn new(
         first: usize,
         following: usize,
         margin: usize,

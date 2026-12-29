@@ -18,6 +18,8 @@ sort "$folder/tree-files.txt" | comm -23 "$folder/vm-files.txt" - | while IFS= r
     echo "extra: $file"
     mkdir -p ~/extra-files/"$(dirname "$file")" && mv -n "$file" ~/extra-files/"$file" || exit 1
 done || exit 1
+# git keeps no empty folder, and Cargo takes one in crates for a package without its manifest
+[ ! -d crates ] || find crates -mindepth 1 -type d -empty -delete || exit 1
 git add -A || exit 1
 [ "$(git write-tree)" = "$expected" ] || { echo "The index does not have the expected tree."; exit 1; }
 git diff --cached --quiet || git -c user.name=blindtext -c user.email=blindtext@localhost commit -q -m "árbol de la rama claude" || exit 1

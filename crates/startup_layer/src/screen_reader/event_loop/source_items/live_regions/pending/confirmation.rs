@@ -7,7 +7,7 @@ use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::navigation_target::{Privacy, privacy_of};
 use infrastructure_atspi::service::{ServiceMirror, StateBatchFocus};
 
-use super::super::source::Address;
+use super::super::source::address_of;
 use super::{LONGEST_ASKING, PendingRegion, restart_batch};
 
 /// The wait before asking again when an answer left the role in doubt.
@@ -75,7 +75,7 @@ impl PendingRegion {
 
     // Ask for the roles from the object upwards, if the application has room.
     fn ask_role(&mut self, service: &mut ServiceMirror, object: ObjectId) {
-        let Some(address) = Address::of(service.mirror(), object) else {
+        let Some(address) = address_of(service.mirror(), object) else {
             return;
         };
         if service.has_room_for_notices(address.as_reference().sender)
@@ -127,7 +127,7 @@ mod tests {
             edited.states(StateSet::default());
             edited.interfaces(Interfaces::default());
         }
-        let region = mirror.id_de(SENDER, "/region").unwrap();
+        let region = mirror.id_of(SENDER, "/region").unwrap();
         assert_eq!(in_doubt(&mirror, [region; 2]), None);
         declare_old(&mut mirror, SENDER, "/panel", "accessible-role");
         assert_eq!(in_doubt(&mirror, [region; 2]), Some(region));

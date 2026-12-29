@@ -3,7 +3,7 @@
 use crate::{CodeXkb, ErrorXkb, MapXkb, StateModifiersXkb, StateXkb};
 
 const DISTRIBUTION: &[u8] = include_bytes!("../../tests/datos/distribucion.xkb");
-const SIN_NUMLOCK: &[u8] = include_bytes!("../../tests/datos/sin_numlock.xkb");
+const WITHOUT_NUMLOCK: &[u8] = include_bytes!("../../tests/datos/sin_numlock.xkb");
 const CAPACITY: &[u8] = include_bytes!("../../tests/datos/capacidad.xkb");
 
 fn state_base() -> StateXkb {
@@ -13,7 +13,7 @@ fn state_base() -> StateXkb {
 
 fn symbols(current_status: &StateXkb, source_code: u32) -> Vec<u32> {
     current_status
-        .translate(CodeXkb::new_item(source_code).unwrap())
+        .translate(CodeXkb::new(source_code).unwrap())
         .unwrap()
         .symbols()
         .to_vec()
@@ -21,24 +21,24 @@ fn symbols(current_status: &StateXkb, source_code: u32) -> Vec<u32> {
 
 #[test]
 fn codes_distinguish_spaces_and_reject_reserved_values() {
-    assert_eq!(CodeXkb::desde_evdev(30).unwrap().input_value(), 38);
-    assert_eq!(CodeXkb::desde_evdev(1).unwrap().input_value(), 9);
-    assert_eq!(CodeXkb::desde_evdev(767).unwrap().input_value(), 775);
+    assert_eq!(CodeXkb::from_evdev(30).unwrap().input_value(), 38);
+    assert_eq!(CodeXkb::from_evdev(1).unwrap().input_value(), 9);
+    assert_eq!(CodeXkb::from_evdev(767).unwrap().input_value(), 775);
     for source_code in [0, 768, u16::MAX] {
         assert!(matches!(
-            CodeXkb::desde_evdev(source_code),
+            CodeXkb::from_evdev(source_code),
             Err(ErrorXkb::CodeEvdevInvalid { .. })
         ));
     }
     for source_code in [0, 7, u32::MAX] {
         assert!(matches!(
-            CodeXkb::new_item(source_code),
+            CodeXkb::new(source_code),
             Err(ErrorXkb::CodeInvalid { .. })
         ));
     }
-    assert_eq!(CodeXkb::new_item(38).unwrap().input_value(), 38);
+    assert_eq!(CodeXkb::new(38).unwrap().input_value(), 38);
     assert_eq!(
-        CodeXkb::new_item(u32::MAX - 1).unwrap().input_value(),
+        CodeXkb::new(u32::MAX - 1).unwrap().input_value(),
         u32::MAX - 1
     );
 }
@@ -63,7 +63,7 @@ fn rejects_empty_text_nul_overflow_and_malformed_map() {
 
 #[test]
 fn no_numlock_map_does_not_invent_mod2_and_other_map_uses_mod3() {
-    let without_numlock = MapXkb::from_text(SIN_NUMLOCK).unwrap();
+    let without_numlock = MapXkb::from_text(WITHOUT_NUMLOCK).unwrap();
     assert_eq!(without_numlock.masks_lock().unwrap().numeric, None);
     let mapping = MapXkb::from_text(DISTRIBUTION).unwrap();
     let masks = mapping.masks_lock().unwrap();
@@ -73,7 +73,7 @@ fn no_numlock_map_does_not_invent_mod2_and_other_map_uses_mod3() {
 
 #[test]
 fn declared_virtual_numlock_without_real_mapping_is_unknown() {
-    let spoken_text = std::str::from_utf8(SIN_NUMLOCK).unwrap().replace(
+    let spoken_text = std::str::from_utf8(WITHOUT_NUMLOCK).unwrap().replace(
         "xkb_types \"prueba\" {",
         "xkb_types \"prueba\" { virtual_modifiers NumLock;",
     );
@@ -101,9 +101,7 @@ fn two_groups_and_shift_caps_change_key_translation() {
             })
             .unwrap();
         assert_eq!(symbols(&current_status, 38), [u32::from(anticipated)]);
-        let translation = current_status
-            .translate(CodeXkb::new_item(38).unwrap())
-            .unwrap();
+        let translation = current_status.translate(CodeXkb::new(38).unwrap()).unwrap();
         assert_eq!(translation.character(), Some(anticipated));
     }
 }
@@ -155,7 +153,7 @@ fn preserves_multi_symbol_keys_and_distinguishes_empty_from_missing_code() {
     assert_eq!(symbols(&current_status, 40), [97, 98, 99]);
     assert_eq!(
         current_status
-            .translate(CodeXkb::new_item(40).unwrap())
+            .translate(CodeXkb::new(40).unwrap())
             .unwrap()
             .character(),
         None
@@ -163,13 +161,13 @@ fn preserves_multi_symbol_keys_and_distinguishes_empty_from_missing_code() {
     assert_eq!(symbols(&current_status, 41).len(), 0);
     assert_eq!(
         current_status
-            .translate(CodeXkb::new_item(41).unwrap())
+            .translate(CodeXkb::new(41).unwrap())
             .unwrap()
             .character(),
         None
     );
     assert!(matches!(
-        current_status.translate(CodeXkb::new_item(43).unwrap()),
+        current_status.translate(CodeXkb::new(43).unwrap()),
         Err(ErrorXkb::CodeWithoutDefinition { source_code: 43 })
     ));
 }
@@ -180,7 +178,7 @@ fn accepts_32_symbols_and_rejects_33_without_truncation() {
     let current_status = mapping.create_state(StateModifiersXkb::default()).unwrap();
     assert_eq!(symbols(&current_status, 38).len(), 32);
     assert!(matches!(
-        current_status.translate(CodeXkb::new_item(39).unwrap()),
+        current_status.translate(CodeXkb::new(39).unwrap()),
         Err(ErrorXkb::TooManySymbols { quantity: 33 })
     ));
 }
@@ -215,9 +213,7 @@ fn caps_transforms_single_symbol_without_case_level() {
             ..StateModifiersXkb::default()
         })
         .unwrap();
-    let translation = current_status
-        .translate(CodeXkb::new_item(42).unwrap())
-        .unwrap();
+    let translation = current_status.translate(CodeXkb::new(42).unwrap()).unwrap();
     assert_eq!(translation.symbols(), [u32::from('A')]);
     assert_eq!(translation.character(), Some('A'));
 }

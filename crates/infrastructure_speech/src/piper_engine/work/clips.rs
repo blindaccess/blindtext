@@ -40,7 +40,7 @@ pub(super) fn publish_value(
     setting: Option<&mut Setting>,
 ) -> Option<Result<(), ErrorPiperEngine>> {
     let (bundle, keycode) = bundle.zip(order.clip)?;
-    let mut spoken_text = TextFixed::<16>::new_item();
+    let mut spoken_text = TextFixed::<16>::new();
     if write!(&mut spoken_text, "{keycode}").is_err()
         || spoken_text.is_empty()
         || spoken_text.trimmed()
@@ -62,7 +62,7 @@ fn emit(
     }
     Some(emit_clip(
         samples,
-        Destination::new_item(current_status, order),
+        Destination::new(current_status, order),
         setting,
     ))
 }
@@ -79,7 +79,7 @@ mod test_suite {
     #[test]
     fn publishes_clip_id_and_rejects_incomplete_frame() {
         let (mut output_writer, mut reader) = create_pcm().unwrap();
-        let generations = CounterGeneration::new_item();
+        let generations = CounterGeneration::new();
         let mark = generations.current_item();
         let order = Order::blank(9, mark);
         let mut current_status = StateThread {

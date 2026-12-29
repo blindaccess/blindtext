@@ -29,7 +29,7 @@ pub struct ProcessorShortcuts<'a> {
 impl<'a> ProcessorShortcuts<'a> {
     /// Receives an already-prepared configuration; installs no captures and reserves no memory.
     #[must_use]
-    pub const fn new_item(
+    pub const fn new(
         table: TableShortcuts<'a>,
         modifiers: PreparationModifiersReader,
         operation_mode: OperatingMode,
@@ -65,7 +65,7 @@ impl<'a> ProcessorShortcuts<'a> {
         })
     }
 
-    /// Changes the mode for the next `procesar` call, keeping held keys.
+    /// Changes the mode for the next `execute_processing` call, keeping held keys.
     ///
     /// Also affects events already waiting in an external queue and not yet processed. Does not
     /// confirm a capture change nor establish a physical reception boundary.
@@ -122,8 +122,8 @@ mod test_suite {
     ];
 
     fn processor() -> ProcessorShortcuts<'static> {
-        ProcessorShortcuts::new_item(
-            TableShortcuts::new_instance(&ASSOCIATIONS).unwrap(),
+        ProcessorShortcuts::new(
+            TableShortcuts::new(&ASSOCIATIONS).unwrap(),
             prepare_modifiers_reader(ProfileKeyboard::Desktop, false, &[]).unwrap(),
             OperatingMode::Focus,
         )

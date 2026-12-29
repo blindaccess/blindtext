@@ -1,8 +1,8 @@
-//! `blindtext diagnostico ajustes` and the support for `--activar-toolkit` in other commands:
+//! `blindtext diagnostics settings` and the support for `--enable-toolkit` in other commands:
 //! reading, raising and restoring `toolkit-accessibility` and `screen-reader-enabled` (f04.005,
 //! f04.006).
 //!
-//! the rule for what to write is in `dominio` (d28) and the flow is in `aplicacion`; here only the
+//! the rule for what to write is in `domain` (d28) and the flow is in `application_layer`; here only the
 //! adapters are assembled and printed. nothing is written unless requested: by default the command
 //! only reads.
 
@@ -48,7 +48,7 @@ impl Adapters {
 
 impl<E: ExecutorOrder> Adapters<E> {
     fn use_case(&self) -> Case<'_, E> {
-        SettingsAccessibility::new_item(&self.settings, &self.orca)
+        SettingsAccessibility::new(&self.settings, &self.orca)
     }
 }
 

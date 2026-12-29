@@ -6,11 +6,11 @@
 //!   plus the sample's position within the block, at the voice's frequency. The zeros espeak puts
 //!   at the start of the synthesis lie between the two marks.
 //!
-//! Two ends that share an [`AvisoCuadro`]:
+//! Two ends that share an [`NoticeFrame`]:
 //!
 //! - The loop arms it with the phrase's cause as soon as the order entered the voice engine, and
 //!   disarms it at each cut.
-//! - The callback ([`MarcaCuadro`]) looks at the armed causes before processing; if after
+//! - The callback ([`MarkFrame`]) looks at the armed causes before processing; if after
 //!   processing it copied current samples, it takes each matching cause and writes its mark with
 //!   its own writer.
 //!
@@ -114,14 +114,14 @@ impl NoticeFrame {
 /// What the audio processor reported for a callback.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Copied {
-    /// muestras vigentes copiadas a la salida.
+    /// current samples copied to the output.
     pub samples: usize,
     /// Place, within the output, of the first nonzero copied sample.
     pub first_no_null: Option<usize>,
 }
 
-/// The callback end: writes the marks of the stages [`Etapa::PrimerCuadroEntregado`] and
-/// [`Etapa::PrimerCuadroAudible`], and the first-audible-frame mark of the character echo and of
+/// The callback end: writes the marks of the stages [`Stage::FirstFrameDelivered`] and
+/// [`Stage::FirstFrameAudible`], and the first-audible-frame mark of the character echo and of
 /// the cursor text.
 pub struct MarkFrame {
     notice: Arc<NoticeFrame>,
@@ -136,10 +136,10 @@ pub struct MarkFrame {
 }
 
 impl MarkFrame {
-    /// `escritor` is for the callback's exclusive use; `base` is the same zero hour as the loop's
+    /// `output_writer` is for the callback's exclusive use; `base` is the same zero hour as the loop's
     /// marker.
     #[must_use]
-    pub const fn new_instance(
+    pub const fn new(
         notice: Arc<NoticeFrame>,
         notice_echo: Arc<NoticeFrame>,
         notice_text: Arc<NoticeFrame>,
@@ -163,7 +163,7 @@ impl MarkFrame {
         self
     }
 
-    /// The causes awaited before processing; they are passed to [`MarcaCuadro::copiado`]
+    /// The causes awaited before processing; they are passed to [`MarkFrame::copied_value`]
     /// afterwards.
     #[must_use]
     pub fn expected_items(&self) -> Anticipated {
@@ -267,7 +267,7 @@ impl MarkFrame {
         );
     }
 
-    /// The time it takes for the sample that is `lugar` samples after the start to sound.
+    /// The time it takes for the sample that is `place` samples after the start to sound.
     fn displacement_ns(&self, place: usize) -> u64 {
         if self.frequency == 0 {
             return 0;
@@ -286,8 +286,8 @@ mod test_suite {
     fn mount() -> (Arc<NoticeFrame>, MarkFrame, ReaderMarks) {
         let notice = Arc::new(NoticeFrame::default());
         let (output_writer, screen_reader) = create_marks(8).unwrap();
-        let output_writer = RecordInRing::new_item(output_writer);
-        let mark = MarkFrame::new_instance(
+        let output_writer = RecordInRing::new(output_writer);
+        let mark = MarkFrame::new(
             Arc::clone(&notice),
             Arc::default(),
             Arc::default(),
@@ -398,7 +398,7 @@ mod test_suite {
         );
         let marks: Vec<_> = screen_reader.pending_items().collect();
         assert_eq!(marks.len(), 2);
-        // 441 muestras a 22.050 Hz son exactamente 20 ms.
+        // 441 samples at 22,050 Hz are exactly 20 ms.
         assert_eq!(marks[1].nanos - marks[0].nanos, 20_000_000);
     }
 

@@ -3,14 +3,15 @@
 use std::error::Error;
 use std::fmt::Write as _;
 
-use domain::{ClassAnnouncement, Role, State, is_gnome_shell, object_current};
-use infrastructure_atspi::input_event::{AtspiEvent, ReferenceObject};
+use domain::{
+    ClassAnnouncement, ObjectAddress, ReferenceObject, Role, State, is_gnome_shell, object_current,
+};
+use infrastructure_atspi::input_event::AtspiEvent;
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::navigation_target::{HEIGHT_MAXIMUM, ancestors_in};
 
 use super::super::reverberation::allows_provider_text;
 use super::super::{ReaderLoop, descendant::ancestor_check, overview::name_application};
-use super::live_regions::Address;
 
 mod unknown_source;
 pub(in super::super) use unknown_source::UnknownSources;
@@ -60,8 +61,8 @@ impl ReaderLoop {
 
     // Keep the announcements whose object has no known role yet.
     fn hold_unknown_announcements(&mut self) {
-        let mut unknown: [Option<((Address, Phrase), ClassAnnouncement)>; ANNOUNCEMENTS_PER_BATCH] =
-            [None; ANNOUNCEMENTS_PER_BATCH];
+        let mut unknown: [Option<((ObjectAddress, Phrase), ClassAnnouncement)>;
+            ANNOUNCEMENTS_PER_BATCH] = [None; ANNOUNCEMENTS_PER_BATCH];
         let mut lost = 0;
         let mirror = self.live.service_ref().mirror();
         let events = self
@@ -70,7 +71,7 @@ impl ReaderLoop {
             .filter(|(event, _)| event.class_kind == "Object" && event.value_type == "Announcement")
             .filter(|(event, _)| role_missing(mirror, event.accessible_object))
             .filter_map(|(event, _)| {
-                let source = Address::from_reference(event.accessible_object)?;
+                let source = ObjectAddress::from_reference(event.accessible_object)?;
                 let (phrase, class) = announcement_text(&event, class_of(event.data1))?;
                 Some(((source, phrase), class))
             });
@@ -133,7 +134,7 @@ fn announcement_text(
     class_kind: ClassAnnouncement,
 ) -> Option<(Phrase, ClassAnnouncement)> {
     let text = event.text_of_value()?.trim();
-    let mut phrase = Phrase::new_item();
+    let mut phrase = Phrase::new();
     phrase.write_str(text).ok()?;
     phrase.drop_cut_word();
     (!phrase.is_empty()).then_some((phrase, class_kind))
@@ -164,7 +165,7 @@ fn desktop_label_class(
 fn xfwm_selector_label(mirror: &Mirror, source: ReferenceObject<'_>) -> bool {
     name_application(mirror, source.sender) == Some("xfwm4")
         && mirror
-            .id_de(source.sender, source.file_path)
+            .id_of(source.sender, source.file_path)
             .and_then(|id| mirror.accessible_object(id))
             .is_some_and(|view| {
                 view.role == Role::Caption
@@ -186,7 +187,7 @@ fn shell_dialog_label(
         return false;
     }
     let label = mirror
-        .id_de(label.sender, label.file_path)
+        .id_of(label.sender, label.file_path)
         .and_then(|id| mirror.accessible_object(id));
     let Some(label) = label.filter(|view| {
         view.role == Role::Caption
@@ -195,7 +196,7 @@ fn shell_dialog_label(
     }) else {
         return false;
     };
-    let Some(focused) = mirror.id_de(focus.sender, focus.file_path) else {
+    let Some(focused) = mirror.id_of(focus.sender, focus.file_path) else {
         return false;
     };
     let mut ancestors = [focused; HEIGHT_MAXIMUM];
@@ -261,7 +262,7 @@ mod test_suite {
     // GNOME can briefly focus the dialog itself while restoring its editor.
     #[test]
     fn label_can_announce_when_its_dialog_has_focus() {
-        let mut mirror = Mirror::new_item(LimitsMirror {
+        let mut mirror = Mirror::new(LimitsMirror {
             applications: 1,
             objects_per_application: 8,
             bytes_arena: 4096,

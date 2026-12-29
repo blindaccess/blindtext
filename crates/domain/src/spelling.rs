@@ -45,11 +45,11 @@ impl AlphabetPhonetic {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorAlfabetoFonetico::TablaVacia`] for a table without entries, or
-    /// [`ErrorAlfabetoFonetico::DemasiadasEntradas`] if it exceeds 128 rows. It also fails if a
+    /// Returns [`ErrorAlphabetPhonetic::TableEmpties`] for a table without entries, or
+    /// [`ErrorAlphabetPhonetic::TooManyEntries`] if it exceeds 128 rows. It also fails if a
     /// letter repeats ignoring ASCII uppercase, or if a name is empty, contains only spaces,
     /// exceeds 64 UTF-8 bytes, or contains NUL or control characters.
-    pub fn new_item(names: &'static [NamePhonetic]) -> Result<Self, ErrorAlphabetPhonetic> {
+    pub fn new(names: &'static [NamePhonetic]) -> Result<Self, ErrorAlphabetPhonetic> {
         if names.is_empty() {
             return Err(ErrorAlphabetPhonetic::TableEmpties);
         }
@@ -151,7 +151,7 @@ mod test_suite {
 
     #[test]
     fn ascii_search_leaves_out_of_table_unicode_unchanged() {
-        let alphabet = AlphabetPhonetic::new_item(&NAMES).unwrap();
+        let alphabet = AlphabetPhonetic::new(&NAMES).unwrap();
         assert_eq!(alphabet.object_name('A'), Some("Alfa"));
         assert_eq!(alphabet.object_name('a'), Some("Alfa"));
         assert_eq!(alphabet.object_name('B'), Some("Bravo"));
@@ -175,7 +175,7 @@ mod test_suite {
             },
         ];
         assert_eq!(
-            AlphabetPhonetic::new_item(&DUPLICATES),
+            AlphabetPhonetic::new(&DUPLICATES),
             Err(ErrorAlphabetPhonetic::LetterDuplicate)
         );
     }
@@ -192,13 +192,13 @@ mod test_suite {
         }];
         static EMPTY: [NamePhonetic; 0] = [];
         assert_eq!(LIMIT[0].object_name.len(), MAX_NAME_PHONETIC_BYTES);
-        assert!(AlphabetPhonetic::new_item(&LIMIT).is_ok());
+        assert!(AlphabetPhonetic::new(&LIMIT).is_ok());
         assert_eq!(
-            AlphabetPhonetic::new_item(&EMPTY),
+            AlphabetPhonetic::new(&EMPTY),
             Err(ErrorAlphabetPhonetic::TableEmpties)
         );
         assert_eq!(
-            AlphabetPhonetic::new_item(&TOO_MANY),
+            AlphabetPhonetic::new(&TOO_MANY),
             Err(ErrorAlphabetPhonetic::TooManyEntries)
         );
     }
@@ -212,7 +212,7 @@ mod test_suite {
             (&NAME_NUL, ErrorAlphabetPhonetic::NameWithNul),
             (&NAME_CONTROL, ErrorAlphabetPhonetic::NameWithControl),
         ] {
-            assert_eq!(AlphabetPhonetic::new_item(table), Err(error));
+            assert_eq!(AlphabetPhonetic::new(table), Err(error));
         }
     }
 }

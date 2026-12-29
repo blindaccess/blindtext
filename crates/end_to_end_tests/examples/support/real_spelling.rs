@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
 pub fn execute() -> Outcome<()> {
-    let preparation = PreparationEspeak::new_instance()?;
+    let preparation = PreparationEspeak::new()?;
     let mut voice = Espeak::make(preparation, ConfigurationEspeak::default())?;
-    let alphabet = AlphabetPhonetic::new_item(&ALPHABET_PHONETIC_OACI)?;
+    let alphabet = AlphabetPhonetic::new(&ALPHABET_PHONETIC_OACI)?;
     phase(
         &mut voice,
         "ordinario",

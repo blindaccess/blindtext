@@ -10,16 +10,16 @@
 //! the consumer keeps a single handle: this type. the session and the channel are replaced
 //! internally.
 //!
-//! there is no own thread or sleeping wait: [`atender`](ServiceReconnectable::manage) is called in
+//! there is no own thread or sleeping wait: [`manage`](ServiceReconnectable::manage) is called in
 //! the consumer's loop, makes at most one attempt per call and respects a growing wait between
-//! attempts (from `espera_inicial` to `espera_maxima`, with no attempt cap: a reader who gives up
+//! attempts (from `wait_initial` to `wait_maximum`, with no attempt cap: a reader who gives up
 //! leaves the user without a computer). an attempt blocks the thread while it lasts: in the worst
-//! case a few `plazo_conexion` deadlines (connect, request the address, `AddMatch`; the first
+//! case a few `timeout_connection` deadlines (connect, request the address, `AddMatch`; the first
 //! failure cuts the attempt) plus, once connected, the registry and rediscovery with the normal
 //! deadline of the service's requests; a hung application costs one deadline and is skipped
-//! (`salud`). meanwhile the events wait in the ring.
+//! (`health`). meanwhile the events wait in the ring.
 //!
-//! announcing with voice is pending phase f11, which does not yet exist: `atender` returns the
+//! announcing with voice is pending phase f11, which does not yet exist: `manage` returns the
 //! typed fact ([`NoticeBus`]) so the application layer can announce it.
 
 use std::time::{Duration, Instant};
@@ -49,7 +49,7 @@ pub enum NoticeBus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BusState {
     Connected,
-    /// lost; retried when `proximo_intento` arrives.
+    /// lost; retried when `next_attempt` arrives.
     Lost,
 }
 
@@ -75,7 +75,7 @@ impl Default for PolicyReconnection {
 }
 
 impl PolicyReconnection {
-    /// wait after `fallos` consecutive failed attempts (the first waits `espera_inicial`).
+    /// wait after `failures` consecutive failed attempts (the first waits `wait_initial`).
     #[must_use]
     pub fn wait_after(&self, failures: u32) -> Duration {
         let factor = 1_u32.checked_shl(failures.min(16)).unwrap_or(u32::MAX);
@@ -120,7 +120,7 @@ pub struct ServiceReconnectable<P: FnMut() -> BusEnvironment> {
 }
 
 impl<P: FnMut() -> BusEnvironment> ServiceReconnectable<P> {
-    /// connects, registers the events and assembles the service. `proveedor` says where to look for
+    /// connects, registers the events and assembles the service. `provider` says where to look for
     /// the bus each time a connection is needed: in production it reads the process environment.
     ///
     /// # Errors
@@ -147,7 +147,7 @@ impl<P: FnMut() -> BusEnvironment> ServiceReconnectable<P> {
         };
         register_rules(&mut accessibility)?;
         let (registry, unconfirmed) = subscribe(&mut accessibility, options.require_record)?;
-        let mut service = ServiceMirror::new_item(
+        let mut service = ServiceMirror::new(
             accessibility,
             direction_value,
             options.limits,
@@ -193,7 +193,7 @@ impl<P: FnMut() -> BusEnvironment> ServiceReconnectable<P> {
         verification_batch.fill_with_rescue(&mut self.receiver, rescued)
     }
 
-    /// Sleeps until an event arrives or `limite` expires. It may return earlier, without events.
+    /// Sleeps until an event arrives or `upper_bound` expires. It may return earlier, without events.
     pub fn wait_until_ready(&self, upper_bound: Instant) {
         let upper_bound = match self.current_status {
             // lost: wake in time for the next attempt

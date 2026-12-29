@@ -1,12 +1,12 @@
 //! The consumer thread that the eSpeak worker notifies when it publishes something new.
 //!
-//! Whoever reads the PCM with `sintetizar` can sleep at a single waiting point (`park`) without
-//! polling: it registers its thread with [`Espeak::registrar_consumidor`], and the worker wakes it
+//! Whoever reads the PCM with `synthesize` can sleep at a single waiting point (`park`) without
+//! polling: it registers its thread with [`Espeak::register_consumer`], and the worker wakes it
 //! with `unpark` each time it leaves a PCM block or an end in the ring, when it finishes processing
 //! an order, and when synthesis fails. Waking is only a notice: it does not change the
 //! backpressure, deadlines or cuts of the worker, and `unpark` neither blocks nor reserves.
 //!
-//! Registration is done once, from the thread that later calls `sintetizar`. A notice that arrives
+//! Registration is done once, from the thread that later calls `synthesize`. A notice that arrives
 //! before the consumer falls asleep is not lost: the `unpark` leaves a token that makes the next
 //! `park` return immediately.
 
@@ -105,7 +105,7 @@ mod test_suite {
             .consumer
             .register_entry(thread::current())
             .unwrap();
-        let order = OrderText::new_instance(
+        let order = OrderText::new(
             1,
             "a",
             shared_value.epoch.current_item(),
@@ -113,13 +113,8 @@ mod test_suite {
         )
         .unwrap();
         let (mut transmit_message, _receive) = create_ring(8).unwrap();
-        let mut output_result = OutputSynthesis::new_instance(
-            &order,
-            &mut transmit_message,
-            &shared_value,
-            DEADLINE,
-            None,
-        );
+        let mut output_result =
+            OutputSynthesis::new(&order, &mut transmit_message, &shared_value, DEADLINE, None);
         assert!(output_result.receive(&[0; SIZE_BLOCK]));
         assert_eq!(wakes(&shared_value.consumer), 1);
         output_result.finalize();

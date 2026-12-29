@@ -12,7 +12,7 @@ use crate::service::{ErrorService, ServiceMirror};
 use crate::states::set_from_response;
 
 use super::CAPACITY_REFERENCE;
-use super::individual_query::{EndIndividual, RequestIndividual, role_of};
+use super::individual_query::{EndIndividual, RequestIndividual, read_role};
 use super::notification_text::append_name;
 use super::object_child::{children_method, copy_children, names_object};
 
@@ -53,21 +53,27 @@ pub struct RequestRowLabels {
     read: [(Question, Path); MAXIMUM_VISITED],
 }
 
+impl Default for RequestRowLabels {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestRowLabels {
     /// Reserve the storage of one walk.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            request: RequestIndividual::new_item(),
-            sender: Path::new_item(),
-            current: Path::new_item(),
-            pending: [Path::new_item(); MAXIMUM_PENDING],
+            request: RequestIndividual::new(),
+            sender: Path::new(),
+            current: Path::new(),
+            pending: [Path::new(); MAXIMUM_PENDING],
             length: 0,
             visited: 0,
             step: Step::Children,
             answers: 0,
             is_cut: false,
-            read: [(Question::default(), Path::new_item()); MAXIMUM_VISITED],
+            read: [(Question::default(), Path::new()); MAXIMUM_VISITED],
         }
     }
 
@@ -133,7 +139,7 @@ impl ServiceMirror {
         pending.length = 0;
         pending.visited = 0;
         pending.is_cut = false;
-        pending.read.fill((Question::default(), Path::new_item()));
+        pending.read.fill((Question::default(), Path::new()));
         if pending.sender.trimmed() || pending.current.trimmed() || !names_object(row.file_path) {
             return Ok(false);
         }
@@ -225,18 +231,26 @@ impl ServiceMirror {
         text: &mut TextFixed<N>,
     ) -> Result<Option<Outcome>, ErrorService> {
         let step = pending.step;
-        let mut children = [Path::new_item(); MAXIMUM_PENDING];
+        let mut children = [Path::new(); MAXIMUM_PENDING];
         let sender = pending.sender.as_str();
         let mut is_cut = false;
         let end = self.advance_individual(&mut pending.request, |message| match step {
-            Step::States => after_states(message),
-            Step::Role => after_role(message),
+            Step::States | Step::Role => {
+                let next = if step == Step::Role {
+                    after_role(message)
+                } else {
+                    after_states(message)
+                };
+                is_cut = next.is_none();
+                next.unwrap_or(Outcome::NextNode)
+            }
             Step::Name => {
                 is_cut = !append_name(message, text);
                 Outcome::NextNode
             }
             Step::Children => {
-                is_cut = copy_children(message, sender, &mut children) != Some(false);
+                is_cut = copy_children(message, sender, &mut children)
+                    .is_none_or(|copied| !copied.is_whole());
                 Outcome::NextNode
             }
         })?;
@@ -254,41 +268,54 @@ impl ServiceMirror {
     }
 }
 
-// Skip the parts of the row that the application hides.
-fn after_states(message: &MessageText<'_>) -> Outcome {
-    if set_from_response(message).is_some_and(|states| states.includes(State::Visible)) {
+// Skip the parts of the row that the application hides. An answer that cannot be read says nothing.
+fn after_states(message: &MessageText<'_>) -> Option<Outcome> {
+    Some(if set_from_response(message)?.includes(State::Visible) {
         Outcome::Continue(Step::Role)
     } else {
         Outcome::NextNode
-    }
+    })
 }
 
 // Read labels, enter layout containers and leave the controls out.
-fn after_role(message: &MessageText<'_>) -> Outcome {
-    match role_of(message) {
+fn after_role(message: &MessageText<'_>) -> Option<Outcome> {
+    Some(match read_role(message)? {
         Role::Caption | Role::TextStatic => Outcome::Continue(Step::Name),
         Role::Panel | Role::Padding | Role::ObjectGroup | Role::Section => {
             Outcome::Continue(Step::Children)
         }
         _ => Outcome::NextNode,
-    }
+    })
 }
 
 #[cfg(test)]
 mod test_suite {
+    use super::super::individual_query::test_suite::answer;
     use super::*;
 
     fn path(text: &str) -> Path {
-        let mut path = Path::new_item();
+        let mut path = Path::new();
         let _ = path.write_str(text);
         path
+    }
+
+    // An answer of another type does not say that a label is hidden, or that it is something else.
+    #[test]
+    fn a_part_that_cannot_be_read_is_not_a_hidden_one() {
+        let text = answer("s", None, |body| body.write_string("29").unwrap());
+        let message = MessageText::decode_message(&text).unwrap();
+        assert!(after_role(&message).is_none() && after_states(&message).is_none());
+        let button = Role::ControlButton.input_value();
+        let button = answer("u", None, |body| body.write_u32(button).unwrap());
+        let message = MessageText::decode_message(&button).unwrap();
+        assert!(matches!(after_role(&message), Some(Outcome::NextNode)));
     }
 
     // Nested labels are read before the following sibling.
     #[test]
     fn walks_in_document_order() {
-        let mut row = RequestRowLabels::new_item();
-        row.stack_children(&[path("/box"), path("/last"), Path::new_item()]);
+        let mut row = RequestRowLabels::new();
+        row.stack_children(&[path("/box"), path("/last"), Path::new()]);
         assert!(row.next_node());
         assert_eq!(row.current.as_str(), "/box");
         row.stack_children(&[path("/first"), path("/second")]);
@@ -302,7 +329,7 @@ mod test_suite {
     // The first label says which row it is, and it is not the one left out.
     #[test]
     fn a_full_stack_keeps_the_first_labels() {
-        let mut row = RequestRowLabels::new_item();
+        let mut row = RequestRowLabels::new();
         let siblings: Vec<_> = (0..MAXIMUM_PENDING - 1).map(|_| path("/last")).collect();
         row.stack_children(&siblings);
         row.stack_children(&[path("/first"), path("/second")]);
@@ -313,7 +340,7 @@ mod test_suite {
     // A row with endless children cannot hold the focus.
     #[test]
     fn stops_at_the_node_limit() {
-        let mut row = RequestRowLabels::new_item();
+        let mut row = RequestRowLabels::new();
         let mut nodes = 0;
         loop {
             row.stack_children(&[path("/again")]);

@@ -157,7 +157,7 @@ fn write_errors_propagate_without_reserving_or_continuing() {
 
 #[test]
 fn prepared_silent_substitute_dictionary_does_not_reserve() {
-    let dictionary = PronunciationDictionary::new_item(&[
+    let dictionary = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "USD",
             pronunciation: "",

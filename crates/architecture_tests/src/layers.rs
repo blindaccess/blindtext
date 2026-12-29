@@ -14,7 +14,6 @@ pub enum Layer {
     ApplicationInstance,
     Ffi,
     Infrastructure,
-    Presentation,
     Startup,
     CaptureKeyboard,
     BenchmarkLatency,
@@ -34,7 +33,6 @@ impl Layer {
             Self::ApplicationInstance => "aplicacion",
             Self::Ffi => "ffi",
             Self::Infrastructure => "infraestructura",
-            Self::Presentation => "presentacion",
             Self::Startup => "arranque",
             Self::CaptureKeyboard => "captura_teclado",
             Self::BenchmarkLatency => "banco_latencia",
@@ -64,28 +62,23 @@ enum Permission {
     Crate(&'static str),
 }
 
-/// the only infrastructure that may rely on another: `(origen, destino)`.
+/// the only infrastructure that may rely on another: `(origin_state, destination)`.
 const EXCEPTIONS_BETWEEN_INFRASTRUCTURES: [(&str, &str); 2] = [
     ("infrastructure_atspi", "infrastructure_dbus"),
     ("infrastructure_wayland", "infrastructure_dbus"),
 ];
 
 /// links of each infrastructure; they are shared only when both technologies use them.
-const LINKS_FFI: [(&str, &str); 22] = [
+const LINKS_FFI: [(&str, &str); 17] = [
     // `dlopen` to detect inference libraries without linking them (f13.005)
     ("infrastructure_acceleration", "ffi_linux"),
-    ("infrastructure_acceleration", "ffi_onnxruntime"),
-    ("infrastructure_acceleration", "ffi_openvino"),
     // test only: the reservation counter of the focus batch (f11.031)
     ("infrastructure_atspi", "ffi_linux"),
     ("infrastructure_audio", "ffi_pipewire"),
     ("infrastructure_audio", "ffi_alsa"),
     ("infrastructure_audio", "ffi_linux"),
-    ("infrastructure_braille", "ffi_brlapi"),
-    ("infrastructure_braille", "ffi_louis"),
     // The files of the user are opened without waiting and checked once open.
     ("infrastructure_config", "ffi_linux"),
-    ("infrastructure_console", "ffi_linux"),
     ("infrastructure_dbus", "ffi_linux"),
     ("infrastructure_input", "ffi_linux"),
     ("infrastructure_input", "ffi_xkbcommon"),
@@ -101,12 +94,11 @@ const LINKS_FFI: [(&str, &str); 22] = [
 ];
 
 /// production crates that exist on their own, one per layer.
-const CRATES_UNIQUE: [(&str, Layer); 11] = [
+const CRATES_UNIQUE: [(&str, Layer); 10] = [
     ("concurrency", Layer::Concurrency),
     ("domain", Layer::Domain),
     ("messages", Layer::Messages),
     ("application_layer", Layer::ApplicationInstance),
-    ("presentation", Layer::Presentation),
     ("startup_layer", Layer::Startup),
     ("keyboard_capture", Layer::CaptureKeyboard),
     ("latency_benchmark", Layer::BenchmarkLatency),
@@ -154,11 +146,6 @@ fn privileges(layer: Layer) -> &'static [Permission] {
             OfLayer(Layer::Domain),
             OfLayer(Layer::Concurrency),
         ],
-        Layer::Presentation => &[
-            OfLayer(Layer::ApplicationInstance),
-            OfLayer(Layer::Domain),
-            OfLayer(Layer::Messages),
-        ],
         // everything except the test crates, banco_latencia, captura_teclado and
         // generador_interfaces
         Layer::Startup => &[
@@ -168,7 +155,6 @@ fn privileges(layer: Layer) -> &'static [Permission] {
             OfLayer(Layer::ApplicationInstance),
             OfLayer(Layer::Infrastructure),
             OfLayer(Layer::Ffi),
-            OfLayer(Layer::Presentation),
         ],
         // binary with sensitive permissions: only the link with the kernel
         Layer::CaptureKeyboard => &[Crate("ffi_linux")],
@@ -176,7 +162,7 @@ fn privileges(layer: Layer) -> &'static [Permission] {
     }
 }
 
-/// `true` if `origen` may name `destino`. Also false if either has no layer.
+/// `true` if `origin_state` may name `destination`. Also false if either has no layer.
 #[must_use]
 pub fn dependency_allowed(origin_state: &str, destination: &str) -> bool {
     let (Some(layer_source), Some(layer_destination)) =
@@ -199,7 +185,7 @@ pub fn dependency_allowed(origin_state: &str, destination: &str) -> bool {
 }
 
 /// evaluates an arrow between own crates. `None` if it is valid or if either of the two has no
-/// layer (that case is reported by [`comprobar_capas`] as a crate without a layer).
+/// layer (that case is reported by [`check_layers`] as a crate without a layer).
 #[must_use]
 pub fn evaluate_dependency(
     origin_state: &str,
@@ -254,8 +240,8 @@ mod test_suite {
     use super::*;
     use crate::model::TypeDependency::{Compilation, Development, Normal};
 
-    /// the 32 crates of the workspace.
-    const ALL_MASCULINE: [&str; 34] = [
+    /// the crates of the workspace.
+    const ALL_MASCULINE: [&str; 27] = [
         "concurrency",
         "domain",
         "messages",
@@ -264,26 +250,19 @@ mod test_suite {
         "infrastructure_atspi",
         "infrastructure_wayland",
         "infrastructure_input",
-        "infrastructure_console",
         "infrastructure_audio",
         "infrastructure_speech",
         "infrastructure_acceleration",
-        "infrastructure_braille",
-        "infrastructure_math",
         "infrastructure_system",
         "infrastructure_config",
         "ffi_linux",
         "ffi_xkbcommon",
         "ffi_onnxruntime",
-        "ffi_openvino",
         "ffi_pipewire",
         "ffi_alsa",
         "ffi_espeak",
         "ffi_rhvoice",
         "ffi_rubberband",
-        "ffi_brlapi",
-        "ffi_louis",
-        "presentation",
         "startup_layer",
         "keyboard_capture",
         "interface_generator",
@@ -295,7 +274,7 @@ mod test_suite {
     fn graph_with_all() -> GraphCrates {
         ALL_MASCULINE
             .iter()
-            .fold(GraphCrates::new_item(), |object_graph, object_name| {
+            .fold(GraphCrates::new(), |object_graph, object_name| {
                 object_graph.with_own(object_name)
             })
     }
@@ -316,11 +295,7 @@ mod test_suite {
             ("infrastructure_wayland", "infrastructure_dbus"),
             ("infrastructure_audio", "ffi_pipewire"),
             ("infrastructure_audio", "ffi_alsa"),
-            ("presentation", "application_layer"),
-            ("presentation", "domain"),
-            ("presentation", "messages"),
             ("startup_layer", "infrastructure_speech"),
-            ("startup_layer", "presentation"),
             ("startup_layer", "ffi_linux"),
             ("startup_layer", "concurrency"),
             ("keyboard_capture", "ffi_linux"),
@@ -395,12 +370,7 @@ mod test_suite {
     #[test]
     fn messages_depend_only_on_domain() {
         assert!(dependency_allowed("messages", "domain"));
-        for destination in [
-            "application_layer",
-            "concurrency",
-            "presentation",
-            "ffi_linux",
-        ] {
+        for destination in ["application_layer", "concurrency", "ffi_linux"] {
             assert!(
                 !dependency_allowed("messages", destination),
                 "{destination}"
@@ -409,13 +379,8 @@ mod test_suite {
     }
 
     #[test]
-    fn application_does_not_depend_on_ffi_infrastructure_or_presentation() {
-        for destination in [
-            "ffi_linux",
-            "infrastructure_speech",
-            "presentation",
-            "startup_layer",
-        ] {
+    fn application_does_not_depend_on_ffi_infrastructure_or_startup() {
+        for destination in ["ffi_linux", "infrastructure_speech", "startup_layer"] {
             assert!(
                 !dependency_allowed("application_layer", destination),
                 "{destination}"
@@ -490,8 +455,8 @@ mod test_suite {
             ("infrastructure_audio", "ffi_pipewire"),
             ("infrastructure_audio", "ffi_linux"),
             ("infrastructure_speech", "ffi_onnxruntime"),
-            ("infrastructure_acceleration", "ffi_onnxruntime"),
-            ("infrastructure_braille", "ffi_louis"),
+            ("infrastructure_acceleration", "ffi_linux"),
+            ("infrastructure_speech", "ffi_rhvoice"),
             ("infrastructure_dbus", "ffi_linux"),
             ("infrastructure_wayland", "ffi_linux"),
         ] {
@@ -503,30 +468,17 @@ mod test_suite {
     }
 
     #[test]
-    fn infrastructure_does_not_depend_on_messages_presentation_or_startup() {
+    fn infrastructure_does_not_depend_on_messages_or_startup() {
         assert_eq!(
             with_arrow("infrastructure_speech", "messages", Normal),
             [
                 "sobra la dependencia messages en infrastructure_speech: la capa infraestructura no puede depender de la capa mensajes"
             ]
         );
-        assert!(!dependency_allowed("infrastructure_speech", "presentation"));
         assert!(!dependency_allowed(
             "infrastructure_speech",
             "startup_layer"
         ));
-    }
-
-    #[test]
-    fn presentation_does_not_depend_on_infrastructure_ffi_or_concurrency() {
-        assert_eq!(
-            with_arrow("presentation", "infrastructure_speech", Normal),
-            [
-                "sobra la dependencia infrastructure_speech en presentation: la capa presentacion no puede depender de la capa infraestructura"
-            ]
-        );
-        assert!(!dependency_allowed("presentation", "ffi_linux"));
-        assert!(!dependency_allowed("presentation", "concurrency"));
     }
 
     #[test]

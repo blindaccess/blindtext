@@ -110,7 +110,7 @@ impl Session<'_, '_> {
                 .ok_or(ErrorPiperEngine::TextContent)?;
             ipa.push_str(std::str::from_utf8(bytes).map_err(|_| ErrorPiperEngine::TextContent)?);
         }
-        let mut destination = Destination::new_item(current_status, order).with_capture(capture);
+        let mut destination = Destination::new(current_status, order).with_capture(capture);
         let configuration = self.configuration;
         let symbol = |text: &str| configuration.length_of_symbol(text);
         for piece in pieces(ipa, symbol).filter(|piece| !piece.trim().is_empty()) {
@@ -166,7 +166,7 @@ impl Session<'_, '_> {
             .prepare_order()
             .map_err(|_| ErrorPiperEngine::Model)?;
         let registration = self.cancellation.register_entry(order, cancellation);
-        let mut area_encoding = AreaEncodingPiper::new_instance(self.ids);
+        let mut area_encoding = AreaEncodingPiper::new(self.ids);
         let latent = encoding
             .serialize(piece, self.speed, &mut area_encoding)
             .map_err(|error| match error {
@@ -176,7 +176,7 @@ impl Session<'_, '_> {
             })?;
         drop(registration);
         let frequency = self.configuration.frequency_hz();
-        let (mut audio_stream, cancellation) = StreamSegmentsPiper::new_item(
+        let (mut audio_stream, cancellation) = StreamSegmentsPiper::new(
             self.message_decoder,
             &latent,
             self.pace,

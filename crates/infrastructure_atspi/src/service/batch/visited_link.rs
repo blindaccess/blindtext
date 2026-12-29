@@ -15,7 +15,7 @@ pub struct RequestVisitedLink(RequestIndividual);
 impl Default for RequestVisitedLink {
     // Prepare reusable query storage.
     fn default() -> Self {
-        Self(RequestIndividual::new_item())
+        Self(RequestIndividual::new())
     }
 }
 

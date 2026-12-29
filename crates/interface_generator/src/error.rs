@@ -11,7 +11,7 @@ pub enum ErrorReader {
     AttributeInvalid(String),
     /// Closing tag that does not match the open one.
     ShutdownUnexpected(String),
-    /// falta un atributo obligatorio.
+    /// a mandatory attribute is missing.
     MissingAttribute {
         element: &'static str,
         attribute_field: &'static str,
@@ -30,7 +30,7 @@ pub enum ErrorReader {
 impl fmt::Display for ErrorReader {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::EndUnexpected(que) => write!(f, "el xml termina dentro de {que}"),
+            Self::EndUnexpected(expected) => write!(f, "el xml termina dentro de {expected}"),
             Self::AttributeInvalid(accessible_label) => {
                 write!(f, "atributo mal formado en la etiqueta {accessible_label}")
             }

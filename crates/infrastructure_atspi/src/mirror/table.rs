@@ -15,7 +15,7 @@ mod slot_index;
 mod texts;
 pub use slot_index::Slot;
 
-/// Bit of `ATSPI_STATE_DEFUNCT` (6) in the state set; in the domain it is `Estado::Obsoleto`.
+/// Bit of `ATSPI_STATE_DEFUNCT` (6) in the state set; in the domain it is `State::Obsolete`.
 pub const BIT_DEFUNCT: u64 = 1 << 6;
 
 /// Index value or count that is not yet known.
@@ -68,11 +68,11 @@ fn hash_of_slot(slots: &[Slot], arena: &Arena, slot_index: u32) -> u64 {
 }
 
 impl TableApplication {
-    /// Table for `capacidad` objects and an arena of up to `tope_arena` bytes.
+    /// Table for `buffer_capacity` objects and an arena of up to `limit_arena` bytes.
     ///
     /// # Errors
     /// Zero capacity, or out of memory.
-    pub fn new_instance(
+    pub fn new(
         bus: &str,
         buffer_capacity: usize,
         limit_arena: usize,
@@ -99,8 +99,8 @@ impl TableApplication {
             slots: slots.into_boxed_slice(),
             available: available.into_boxed_slice(),
             amount_free: buffer_capacity,
-            per_path: IndexSlots::new_item(buffer_capacity)?,
-            arena: Arena::new_instance(64 * 1024, limit_arena)?,
+            per_path: IndexSlots::new(buffer_capacity)?,
+            arena: Arena::new(64 * 1024, limit_arena)?,
             clock: 0,
             order_clock: 0,
             base_global,
@@ -215,7 +215,7 @@ impl TableApplication {
     /// The object at that path, created as a placeholder if it was not there. Returns the slot and
     /// whether it is new.
     ///
-    /// Does not reserve memory: uses a free slot or evicts. A `protegido` one is not evicted.
+    /// Does not reserve memory: uses a free slot or evicts. A `protected` one is not evicted.
     ///
     /// # Errors
     /// Identifiers exhausted, path too long, or no space.
@@ -371,7 +371,7 @@ mod test_suite {
     fn shared_value(entries: usize) -> Shared {
         Shared {
             next_id: 1,
-            global: IndexGlobal::new_item(entries).unwrap(),
+            global: IndexGlobal::new(entries).unwrap(),
             departures: Departures::default(),
         }
     }
@@ -379,7 +379,7 @@ mod test_suite {
     #[test]
     fn creates_searches_and_removes_by_path() {
         let mut comp = shared_value(16);
-        let mut table = TableApplication::new_instance(":1.1", 8, 4096, 0).unwrap();
+        let mut table = TableApplication::new(":1.1", 8, 4096, 0).unwrap();
         let (a, new_instance) = table.get_or_create("/a", None, &mut comp).unwrap();
         assert!(new_instance);
         let (another_item, new_instance) = table.get_or_create("/a", None, &mut comp).unwrap();
@@ -398,7 +398,7 @@ mod test_suite {
     #[test]
     fn identifiers_are_not_recycled_but_slots_are() {
         let mut comp = shared_value(16);
-        let mut table = TableApplication::new_instance(":1.1", 2, 4096, 0).unwrap();
+        let mut table = TableApplication::new(":1.1", 2, 4096, 0).unwrap();
         let (a, _) = table.get_or_create("/a", None, &mut comp).unwrap();
         let id_a = table.slot_index(a).unwrap().id;
         table.remove_from(a, &mut comp);
@@ -410,7 +410,7 @@ mod test_suite {
     #[test]
     fn no_free_slots_evict_least_used_and_preserve_root() {
         let mut comp = shared_value(16);
-        let mut table = TableApplication::new_instance(":1.1", 3, 4096, 0).unwrap();
+        let mut table = TableApplication::new(":1.1", 3, 4096, 0).unwrap();
         let (root, _) = table.get_or_create("/raiz", None, &mut comp).unwrap();
         table.slot_mut(root).unwrap().option_flags |= option_flags::ROOT;
         table.get_or_create("/vieja", None, &mut comp).unwrap();
@@ -431,7 +431,7 @@ mod test_suite {
     #[test]
     fn a_new_path_does_not_evict_the_protected_object() {
         let mut comp = shared_value(16);
-        let mut table = TableApplication::new_instance(":1.1", 2, 4, 0).unwrap();
+        let mut table = TableApplication::new(":1.1", 2, 4, 0).unwrap();
         let (child, _) = table.get_or_create("/a", None, &mut comp).unwrap();
         let id = table.slot_index(child).unwrap().id;
         assert_eq!(
@@ -448,7 +448,7 @@ mod test_suite {
     #[test]
     fn arena_compacts_at_limit_then_evicts() {
         let mut comp = shared_value(64);
-        let mut table = TableApplication::new_instance(":1.1", 8, 64, 0).unwrap();
+        let mut table = TableApplication::new(":1.1", 8, 64, 0).unwrap();
         let (a, _) = table.get_or_create("/a", None, &mut comp).unwrap();
         let (b, _) = table.get_or_create("/b", None, &mut comp).unwrap();
         table
@@ -486,7 +486,7 @@ mod test_suite {
     #[test]
     fn text_that_cannot_fit_even_after_eviction_returns_error() {
         let mut comp = shared_value(16);
-        let mut table = TableApplication::new_instance(":1.1", 4, 16, 0).unwrap();
+        let mut table = TableApplication::new(":1.1", 4, 16, 0).unwrap();
         let (a, _) = table.get_or_create("/a", None, &mut comp).unwrap();
         assert_eq!(
             table.place_text(a, Field::Name, &[b'x'; 100], &mut comp),

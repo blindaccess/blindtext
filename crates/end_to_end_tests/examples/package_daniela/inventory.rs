@@ -1,4 +1,4 @@
-//! Inventario cerrado por API; no contiene locuciones duplicadas a mano.
+//! Inventory closed by the API; it has no phrases copied by hand.
 use domain::{KeyClipCharacter, PunctuationLevel, Role, State};
 use messages::{
     LETTERS_PACKAGE_DANIELA, name_symbol, text_role, text_state, text_state_absent_for_role,

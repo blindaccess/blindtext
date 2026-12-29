@@ -24,7 +24,7 @@ pub enum Scheduling {
     Fifo,
     /// `SCHED_RR`: real time, round-robin.
     PerTurns,
-    /// `SCHED_OTHER`: tiempo compartido.
+    /// `SCHED_OTHER`: time sharing.
     SharedResource,
     /// `SCHED_BATCH`: batch, without waking the idle processor.
     Batches,

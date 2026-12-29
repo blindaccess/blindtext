@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         voice: &voice,
         audio: &audio,
     };
-    let notice = Arc::new(ffi_linux::Alarm::new_item()?);
+    let notice = Arc::new(ffi_linux::Alarm::new()?);
     let notice_callback = Arc::clone(&notice);
     let mut monitor = MonitorKeyboard::open_with_notice(
         &direction_value,
@@ -59,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         upper_bound,
         move || notice_callback.wake().map_err(std::io::Error::from),
     )?;
-    let wait_period = ffi_linux::WaitEpoll::new_item()?;
+    let wait_period = ffi_linux::WaitEpoll::new()?;
     wait_period.add_to_end(notice.as_fd(), 1, false)?;
     wait_period.add_to_end(monitor.descriptor_results_control(), 2, false)?;
     let mut wait_input = WaitInput {

@@ -11,12 +11,12 @@ use super::{ErrorDistribution, GenerationDistribution, TranslatorDistribution};
 const MAP: &[u8] = include_bytes!("../../../ffi_xkbcommon/tests/datos/distribucion.xkb");
 
 fn translator() -> TranslatorDistribution {
-    TranslatorDistribution::new_item(MAP, StateModifiersXkb::default())
+    TranslatorDistribution::new(MAP, StateModifiersXkb::default())
         .expect("mapa de prueba autocontenido")
 }
 
 fn source_code(input_value: u32) -> CodeXkb {
-    CodeXkb::new_item(input_value).expect("código XKB válido")
+    CodeXkb::new(input_value).expect("código XKB válido")
 }
 
 struct Snapshot {
@@ -213,7 +213,7 @@ fn invalid_update_group_does_not_apply_other_modifiers() {
 fn local_overflow_does_not_replace_resources_or_reuse_number() {
     let mut translator = translator();
     let greatest = NonZeroU64::new(u64::MAX).expect("máximo no cero");
-    translator.generation = GenerationDistribution::new_instance(greatest);
+    translator.generation = GenerationDistribution::new(greatest);
     let previous = Snapshot::record(&translator);
     for spoken_text in [MAP, &b""[..]] {
         assert!(matches!(

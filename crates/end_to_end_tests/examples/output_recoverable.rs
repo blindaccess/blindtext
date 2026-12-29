@@ -218,8 +218,8 @@ mod linux {
             voice,
             sounds,
             4096,
-            ChannelMix::new_item(1.0, -1.0).map_err(ErrorProcessorMix::from)?,
-            ChannelMix::new_item(1.0, 1.0).map_err(ErrorProcessorMix::from)?,
+            ChannelMix::new(1.0, -1.0).map_err(ErrorProcessorMix::from)?,
+            ChannelMix::new(1.0, 1.0).map_err(ErrorProcessorMix::from)?,
         )?;
         let counters = Arc::new(Counters::default());
         let receiver = Recipient {
@@ -236,14 +236,14 @@ mod linux {
         if !(1..=300).contains(&greatest) {
             return Err(std::io::Error::other("audio.maximo_intentos_invalido").into());
         }
-        let policy = PolicyRecovery::new_instance(
+        let policy = PolicyRecovery::new(
             Duration::from_millis(250),
             Duration::from_secs(120),
             Duration::from_secs(5),
             greatest,
         )?;
         let mut output_result =
-            OutputRecoverable::new_instance(library, config, policy, receiver, to_the_lose);
+            OutputRecoverable::new(library, config, policy, receiver, to_the_lose);
         let mut voice = SourceState {
             control: control_speech,
             producer: producer_speech,

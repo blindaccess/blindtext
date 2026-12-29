@@ -1,18 +1,18 @@
 //! Read a loaded document one prepared row at a time.
 
 use std::error::Error;
-use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use domain::{NavigationDirection, ObjectId, ReviewCursor, ReviewRows, ReviewUnit};
+use application_layer::continuous_reading::{PageLines, write_part};
+use domain::{ObjectId, ReviewRows};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::navigation_target::web_document;
 use infrastructure_atspi::service::{RequestWindowReview, StateReview};
 use infrastructure_audio::MarkAudio;
 
-use super::super::commands::{FirstPart, write_part};
+use super::super::commands::FirstPart;
 use super::ReaderLoop;
-use super::{EndOfWait, EventOrderSpeech, OrderOfReading, TurnOfReading};
+use super::{EventOrderSpeech, OrderOfReading, TurnOfReading};
 
 // Keep the request and its speech attached to the loaded document.
 pub(in super::super) struct WebSayAll {
@@ -26,17 +26,9 @@ enum WebReadingStage {
     Speaking(WebReadingRows),
 }
 
-// Track the next row and the order that can release it.
+// The lines of the page, the order that can release the next one and what is left to bring.
 struct WebReadingRows {
-    rows: ReviewRows,
-    cursor: ReviewCursor,
-    started: bool,
-    /// The bytes of the line that its last phrase said.
-    part: Range<usize>,
-    /// A notice left out the last phrase before it sounded.
-    repeat: bool,
-    /// The voice could not say the last phrase, and it was given again.
-    said_again: bool,
+    lines: PageLines,
     waiting: Option<OrderOfReading>,
     /// The voice had no room for the last phrase, and the mark that it had then.
     refused: Option<MarkAudio>,
@@ -65,8 +57,10 @@ impl PageRest {
 impl WebSayAll {
     // The voice was cut: the line that waited for its turn has to be given again.
     pub(in super::super) fn stop_line(&mut self) {
-        if let WebReadingStage::Speaking(rows) = &mut self.stage {
-            rows.repeat |= rows.waiting.take().is_some() | rows.refused.take().is_some();
+        if let WebReadingStage::Speaking(rows) = &mut self.stage
+            && rows.waiting.take().is_some() | rows.refused.take().is_some()
+        {
+            rows.lines.repeat_last();
         }
     }
 
@@ -91,77 +85,22 @@ impl WebReadingRows {
             PageRest::Wanted(request, limit)
         };
         Self {
-            rows,
-            cursor: ReviewCursor::default(),
-            started: false,
-            part: 0..0,
-            repeat: false,
-            said_again: false,
+            lines: PageLines::starting(rows),
             waiting: None,
             refused: None,
             rest,
         }
     }
+}
 
-    // Give what is left of the line, or the next one. What did not sound is given again.
-    fn next_text(&mut self) -> Option<&str> {
-        let line = self.cursor.read(&self.rows, ReviewUnit::Line);
-        let is_said = line.is_none_or(|line| self.part.end >= line.len());
-        if std::mem::take(&mut self.repeat) {
-            self.part.end = self.part.start;
-        } else if std::mem::replace(&mut self.started, true) && is_said {
-            if !self
-                .cursor
-                .step(&self.rows, ReviewUnit::Line, NavigationDirection::Next)
-            {
-                return None;
-            }
-            self.part = 0..0;
+impl WebReadingRows {
+    // The phrase that had no room is given again.
+    fn take_refused(&mut self) -> Option<MarkAudio> {
+        let refused = self.refused.take();
+        if refused.is_some() {
+            self.lines.repeat_last();
         }
-        self.part.start = self.part.end;
-        let line = self.cursor.read(&self.rows, ReviewUnit::Line)?;
-        line.get(self.part.start..)
-    }
-
-    // Note how much of the text went into the phrase.
-    const fn note_part(&mut self, length: usize) {
-        self.part.end = self.part.start + length;
-    }
-
-    // Note what became of the last phrase. Tells whether the voice has failed twice with it, and then the
-    // reading goes on without it.
-    fn note_end(&mut self, end: EndOfWait) -> bool {
-        let has_failed = end == EndOfWait::Failed;
-        let is_second = self.said_again && has_failed;
-        self.said_again = has_failed && !is_second;
-        self.repeat = end == EndOfWait::LeftOut || self.said_again;
-        is_second
-    }
-
-    // Take the lines of the whole page without losing the one that was being said.
-    fn replace_rows(&mut self, rows: ReviewRows) {
-        let mut cursor = ReviewCursor::default();
-        let point = self.cursor.source_position(&self.rows);
-        if point.is_some_and(|point| cursor.locate_source(&rows, point)) {
-            let line = cursor.read(&rows, ReviewUnit::Line);
-            let before = self.cursor.read(&self.rows, ReviewUnit::Line);
-            // a line that only grew goes on from the same place
-            let only_grew = line
-                .zip(before)
-                .is_some_and(|(line, before)| line.starts_with(before));
-            if !only_grew {
-                self.part = 0..line.map_or(0, str::len);
-            }
-            self.rows = rows;
-            self.cursor = cursor;
-        } else if self.cursor.read(&self.rows, ReviewUnit::Line).is_none() {
-            // the window had no line, so the page is read from its first one
-            self.rows = rows;
-            self.cursor = cursor;
-            self.started = false;
-            self.part = 0..0;
-        }
-        self.rest = PageRest::Nothing;
+        refused
     }
 }
 
@@ -240,10 +179,12 @@ impl ReaderLoop {
                 let status = self.live.service().advance_expanded_review(request);
                 if status != StateReview::InProgress {
                     let rows = ReviewRows::from_document_fragments(request.document_fragments());
-                    reading.replace_rows(rows);
-                    if status == StateReview::FailedAttempt {
-                        reading.rest = PageRest::Lost;
-                    }
+                    reading.lines.replace_rows(rows);
+                    reading.rest = if status == StateReview::FailedAttempt {
+                        PageRest::Lost
+                    } else {
+                        PageRest::Nothing
+                    };
                 }
             }
         }
@@ -265,7 +206,7 @@ impl ReaderLoop {
         let Some(end) = event.and_then(|event| order.end_of_wait(event)) else {
             return Ok(Some(false));
         };
-        if reading.note_end(end) {
+        if reading.lines.note_end(end) {
             self.tell_unsaid_part()?;
         }
         Ok(Some(true))
@@ -283,17 +224,16 @@ impl ReaderLoop {
         if !has_ended {
             return Ok(true);
         }
-        let was_refused = reading.refused.take();
+        let was_refused = reading.take_refused();
         let is_cut = |mark: &MarkAudio| !self.voice.voice_uncut(mark);
         if was_refused.as_ref().is_some_and(is_cut) {
             return Ok(false);
         }
-        reading.repeat |= was_refused.is_some();
-        while let Some(text) = reading.next_text() {
+        while let Some(text) = reading.lines.next_text() {
             self.phrase.clear();
             let part = write_part(&mut self.phrase, text, (self.voice.language(), false))?;
             let length = part.len();
-            reading.note_part(length);
+            reading.lines.note_part(length);
             if !self.phrase.as_str().trim().is_empty() {
                 let cause = self.origin_state.of_source(self.indicator.now_ns());
                 reading.waiting = None;
@@ -343,100 +283,11 @@ impl ReaderLoop {
 
 #[cfg(test)]
 mod tests {
-    use domain::{ReviewFragment, ReviewPoint};
-
-    use super::*;
-
-    // The lines of a page, each one in an object of its own.
-    fn page(lines: &[&str]) -> WebReadingRows {
-        let fragments = lines.iter().zip(1..).map(|(text, object)| ReviewFragment {
-            text,
-            window_position: None,
-            source: ReviewPoint {
-                object: ObjectId::new_item(object).unwrap(),
-                offset: 0,
-            },
-            continues_line: false,
-            measure: domain::RunMeasure::default(),
-        });
-        WebReadingRows {
-            rows: ReviewRows::from_document_fragments(fragments),
-            cursor: ReviewCursor::default(),
-            started: false,
-            part: 0..0,
-            repeat: false,
-            said_again: false,
-            waiting: None,
-            refused: None,
-            rest: PageRest::Nothing,
-        }
-    }
-
-    // Give the next text and note how much of it went into the phrase.
-    fn say(page: &mut WebReadingRows, length: usize) -> Option<String> {
-        let text = page.next_text().map(str::to_owned)?;
-        page.note_part(length.min(text.len()));
-        Some(text)
-    }
-
-    // A phrase that the voice cannot say is given twice, and then the user is told.
-    #[test]
-    fn a_phrase_without_a_voice_is_given_again_once() {
-        let mut page = page(&["uno", "dos", "tres"]);
-        assert_eq!(say(&mut page, 99).as_deref(), Some("uno"));
-        assert!(!page.note_end(EndOfWait::Finished));
-        for tells in [false, true] {
-            assert_eq!(say(&mut page, 99).as_deref(), Some("dos"));
-            assert_eq!(page.note_end(EndOfWait::Failed), tells);
-        }
-        // the next one has its own two times
-        for tells in [false, true] {
-            assert_eq!(say(&mut page, 99).as_deref(), Some("tres"));
-            assert_eq!(page.note_end(EndOfWait::Failed), tells);
-        }
-        assert_eq!(say(&mut page, 99), None);
-    }
+    use super::PageRest;
 
     // The part of a page that the browser did not give is not waited for, and it is not its end.
     #[test]
     fn a_part_that_was_lost_is_not_pending() {
-        let mut page = page(&["uno"]);
-        page.rest = PageRest::Lost;
-        assert!(!page.rest.is_pending());
-    }
-
-    // A line that does not fit goes on from where its last phrase ended.
-    #[test]
-    fn a_long_line_is_read_to_its_end() {
-        let mut page = page(&["uno dos tres", "", "fin"]);
-        assert_eq!(say(&mut page, 3).as_deref(), Some("uno dos tres"));
-        assert_eq!(say(&mut page, 4).as_deref(), Some(" dos tres"));
-        // a notice left that phrase out, so it is said again
-        page.repeat = true;
-        assert_eq!(say(&mut page, 4).as_deref(), Some(" dos tres"));
-        assert_eq!(say(&mut page, 99).as_deref(), Some(" tres"));
-        assert_eq!(say(&mut page, 99).as_deref(), Some(""));
-        assert_eq!(say(&mut page, 99).as_deref(), Some("fin"));
-        assert_eq!(say(&mut page, 99), None);
-    }
-
-    // The rest of the page comes while a line is being said by parts.
-    #[test]
-    fn new_lines_keep_what_was_said() {
-        let mut reading = page(&["uno dos tres"]);
-        say(&mut reading, 3);
-        reading.replace_rows(page(&["uno dos tres", "fin"]).rows);
-        assert_eq!(say(&mut reading, 99).as_deref(), Some(" dos tres"));
-        assert_eq!(say(&mut reading, 99).as_deref(), Some("fin"));
-        let mut reading = page(&["uno dos tres"]);
-        say(&mut reading, 3);
-        reading.replace_rows(page(&["otro", "fin"]).rows);
-        assert_eq!(say(&mut reading, 99).as_deref(), Some("fin"));
-        // the window had nothing to say, and the page has
-        let mut reading = page(&[]);
-        assert_eq!(say(&mut reading, 99), None);
-        reading.replace_rows(page(&["uno", "dos"]).rows);
-        assert_eq!(say(&mut reading, 99).as_deref(), Some("uno"));
-        assert_eq!(say(&mut reading, 99).as_deref(), Some("dos"));
+        assert!(!PageRest::Lost.is_pending());
     }
 }

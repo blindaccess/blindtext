@@ -3,7 +3,7 @@
 use crate::model::Interface;
 use std::fmt::Write;
 
-/// pasa `org.a11y.GetXml` a `ORG_A11Y_GET_XML`.
+/// Turns `org.a11y.GetXml` into `ORG_A11Y_GET_XML`.
 #[must_use]
 pub fn name_constant(spoken_text: &str) -> String {
     let mut output_result = String::with_capacity(spoken_text.len() + 8);

@@ -131,7 +131,7 @@ pub enum StateDirect {
     /// Opened: requests to this application do not go through the bus.
     Open,
     /// Not opened, for this reason.
-    Sin(ReasonWithoutDirect),
+    Without(ReasonWithoutDirect),
     /// The application reported an address but it could not be opened.
     Failure(String),
     /// The application did not respond at the address.
@@ -247,14 +247,14 @@ impl ServiceMirror {
     ///
     /// # Errors
     /// Invalid limits, or out of memory.
-    pub fn new_item(
+    pub fn new(
         bus: SessionBus,
         bus_address: String,
         limits: LimitsMirror,
         configuration: AtspiServiceConfig,
     ) -> Result<Self, ErrorService> {
         let mut service = Self {
-            mirror: Mirror::new_item(limits)?,
+            mirror: Mirror::new(limits)?,
             limits,
             bus,
             bus_address,
@@ -265,10 +265,10 @@ impl ServiceMirror {
             draft: Vec::new(),
             summary_statistics: AtspiServiceStats::default(),
             labels: labels::Labels::default(),
-            registration_deferred: registration_deferred::RecordDeferred::new_item(),
+            registration_deferred: registration_deferred::RecordDeferred::new(),
             focus_reconnection: focus_reconnection::FocusInReconnection::default(),
-            deferred_cache: deferred_cache::CacheDeferred::new_item(limits.applications),
-            deferred_registration: deferred_registration::AdditionDeferred::new_item(
+            deferred_cache: deferred_cache::CacheDeferred::new(limits.applications),
+            deferred_registration: deferred_registration::AdditionDeferred::new(
                 limits.applications,
             ),
         };
@@ -299,7 +299,7 @@ impl ServiceMirror {
         bus: SessionBus,
         bus_address: String,
     ) -> Result<(), ErrorService> {
-        let mirror = Mirror::new_item(self.limits)?;
+        let mirror = Mirror::new(self.limits)?;
         let open_items: Vec<String> = self
             .direct_routes
             .iter()
@@ -336,7 +336,7 @@ impl ServiceMirror {
         &mut self.bus
     }
 
-    /// contadores.
+    /// Counters.
     #[must_use]
     pub const fn summary_statistics(&self) -> AtspiServiceStats {
         self.summary_statistics
@@ -412,7 +412,7 @@ impl ServiceMirror {
             project_data,
             loading,
             over_threshold,
-            straight: StateDirect::Sin(ReasonWithoutDirect::WithoutDirection),
+            straight: StateDirect::Without(ReasonWithoutDirect::WithoutDirection),
         }
     }
 
@@ -430,7 +430,7 @@ impl ServiceMirror {
     /// the bus. Respects `ATSPI_DISABLE_P2P`.
     pub(crate) fn detect_direct(&mut self, bus: &str) -> StateDirect {
         if self.configuration.direct_disabled {
-            return StateDirect::Sin(ReasonWithoutDirect::Disabled);
+            return StateDirect::Without(ReasonWithoutDirect::Disabled);
         }
         if self.has_direct(bus) {
             return StateDirect::Open;
@@ -468,7 +468,7 @@ impl ServiceMirror {
             }
         };
         if let Err(reason_code) = decide_direct(false, &direction_value, &self.bus_address) {
-            return StateDirect::Sin(reason_code);
+            return StateDirect::Without(reason_code);
         }
         match SessionBus::open_with(
             &direction_value,
@@ -546,8 +546,7 @@ impl ServiceMirror {
                     self.latencies.swap_remove(healthy);
                 }
                 let ceiling = self.configuration.timeout_batch;
-                self.latencies
-                    .push(LatencyApplication::new_instance(bus, ceiling));
+                self.latencies.push(LatencyApplication::new(bus, ceiling));
                 self.latencies.len() - 1
             };
         self.latencies.get_mut(item_position)
@@ -630,7 +629,7 @@ impl ServiceMirror {
         self.note_latency(bus, measured, outcome);
     }
 
-    /// Measures `cantidad` round trips of `GetRole` to an object, over the direct connection or
+    /// Measures `quantity` round trips of `GetRole` to an object, over the direct connection or
     /// over the bus. Returns the duration of each.
     ///
     /// # Errors

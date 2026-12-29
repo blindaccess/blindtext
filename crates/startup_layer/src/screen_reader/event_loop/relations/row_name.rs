@@ -29,11 +29,11 @@ pub(super) struct RowName {
 }
 
 impl RowName {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            request: RequestRowLabels::new_item(),
-            table_row: TableRowName::new_item(),
-            text: TextContent::new_item(),
+            request: RequestRowLabels::new(),
+            table_row: TableRowName::new(),
+            text: TextContent::new(),
             is_of_table: false,
             pending: false,
             deadline: Instant::now(),
@@ -106,9 +106,11 @@ impl RowName {
         let is_whole = if self.table_row.is_reading() {
             self.table_row.move_ahead(service, &mut self.text)
         } else {
-            service
-                .advance_row_labels(&mut self.request, &mut self.text)
-                .unwrap_or(true)
+            let step = service.advance_row_labels(&mut self.request, &mut self.text);
+            if step.is_err() {
+                self.note_unfinished();
+            }
+            step.unwrap_or(true)
         };
         self.pending = !is_whole;
         if self.answers() != answers {
@@ -118,9 +120,17 @@ impl RowName {
 
     pub(super) fn cancel(&mut self, service: &mut ServiceMirror) {
         if self.pending {
+            self.note_unfinished();
             service.cancel_row_labels(&mut self.request);
             self.table_row.cancel(service);
             self.pending = false;
+        }
+    }
+
+    // The walk ends before its time: what came is not the whole name.
+    fn note_unfinished(&mut self) {
+        if !self.text.is_empty() {
+            self.text.note_missing();
         }
     }
 

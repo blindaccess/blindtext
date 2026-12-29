@@ -5,40 +5,37 @@
 //! and End request the character; Ctrl+horizontal arrow requests the word. without a key waiting
 //! for its movement —the program moved the cursor— nothing is said.
 //!
-//! the text is requested without blocking with [`ServicioEspejo::iniciar_texto`] and collected on
+//! the text is requested without blocking with [`ServiceMirror::start_text`] and collected on
 //! each pass. a single request in flight: the last movement wins and waits for the previous reply
 //! to arrive. the text is copied into a fixed buffer and the phrase is assembled right there: the
 //! path does not reserve memory.
 
 mod inner_source;
 mod insistence;
-mod navigation_key;
 mod next_paragraph;
 mod phrase;
 
-pub(super) use inner_source::{Author, event_in_focus};
+pub(super) use inner_source::event_in_focus;
 pub(super) use phrase::write_letter;
 
 use std::error::Error;
 use std::time::Instant;
 
-use domain::{StyleUppercase, TextFixed};
+use domain::{ObjectAddress, StyleUppercase, TextFixed, TextGranularity};
 use infrastructure_atspi::input_event::ReferenceObject;
-use infrastructure_atspi::service::{RequestText, StateText, TextGranularity};
+use infrastructure_atspi::service::{RequestText, StateText};
 use infrastructure_speech::ErrorEngineSpeech;
 
 use self::insistence::Insistence;
-use self::navigation_key::{Navigation, NavigationKeys};
 use self::next_paragraph::NextParagraph;
 use super::ReaderLoop;
-use super::relations::Destination;
 use crate::screen_reader::event_loop::CAPACITY_TEXT;
 use crate::screen_reader::text_stages::StageText;
+use application_layer::navigation_keys::{Navigation, NavigationKeys};
 use inner_source::InnerSource;
 
 /// keyboard-state mask that marks control on (`XKB_MOD_NAME_CTRL`).
-pub(super) const MASK_CONTROL: u32 = 1 << 2;
-const MASK_SHIFT: u32 = 1;
+pub(super) use application_layer::navigation_keys::MASK_CONTROL;
 
 /// The place of a cursor that the application has not told.
 const AT_CARET: i32 = -1;
@@ -77,7 +74,7 @@ pub(super) struct TextCursor {
     /// The place that is asked once more if the application does not give its text.
     insistence: Insistence,
     /// Whose text was asked for a movement. The cursor may go to another object meanwhile.
-    asked: Option<Destination>,
+    asked: Option<ObjectAddress>,
     /// the text request, reused movement by movement.
     pub request: RequestText,
     /// the received text, cut at a character boundary if it does not fit.
@@ -86,7 +83,7 @@ pub(super) struct TextCursor {
 
 impl TextCursor {
     /// empty state, with the request and the buffer already reserved.
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             indentation: false,
             programming_profile: false,
@@ -97,14 +94,14 @@ impl TextCursor {
             movement_alone: None,
             movement_next: None,
             cursor: None,
-            inner: InnerSource::new_item(),
+            inner: InnerSource::new(),
             say_everything: false,
             cause: 0,
             in_progress: None,
             insistence: Insistence::default(),
             asked: None,
-            request: RequestText::new_item(),
-            buffer: TextFixed::new_item(),
+            request: RequestText::new(),
+            buffer: TextFixed::new(),
         }
     }
 
@@ -146,7 +143,7 @@ impl ReaderLoop {
 
     /// The last `object:text-caret-moved` of the batch in the focus, with the object inside it that
     /// sent the event, if it was another one.
-    fn take_cursor(&self) -> Option<(MovementCursor, Option<Destination>)> {
+    fn take_cursor(&self) -> Option<(MovementCursor, Option<ObjectAddress>)> {
         let mut last_entry = None;
         let mirror = self.live.service_ref().mirror();
         let focus = ReferenceObject {
@@ -172,7 +169,9 @@ impl ReaderLoop {
             let inner = object.file_path != focus.file_path;
             last_entry = Some((
                 movement,
-                inner.then(|| Destination::desde(object)).flatten(),
+                inner
+                    .then(|| ObjectAddress::from_reference(object))
+                    .flatten(),
             ));
         }
         last_entry
@@ -183,7 +182,7 @@ impl ReaderLoop {
         if movement.operating_system {
             return;
         }
-        let delivered_value = self.indicator.nanos_de(movement.hour);
+        let delivered_value = self.indicator.nanos_of(movement.hour);
         let terminal = self.focused_terminal().is_some();
         let cursor = &mut self.spoken_text;
         let navigation = cursor
@@ -207,17 +206,17 @@ impl ReaderLoop {
     // Ask for the text of the place where the cursor stopped.
     fn request_place(&mut self, movement: MovementCursor, navigation: Navigation) {
         self.cancel_text_cursor();
-        let Some(source) = Destination::desde(self.text_source()) else {
+        let Some(source) = ObjectAddress::from_reference(self.text_source()) else {
             return;
         };
         // Avoid reading the character again while collapsing a selection.
-        if !self.is_text_of_focus(source.reference())
+        if !self.is_text_of_focus(source.as_reference())
             || self.changing_selection_in_focus()
             || (navigation.selection && self.request_selection_in_focus(movement.hour))
         {
             return;
         }
-        let delivered_value = self.indicator.nanos_de(movement.hour);
+        let delivered_value = self.indicator.nanos_of(movement.hour);
         let cause = self.origin_state.of_source(delivered_value);
         self.spoken_text.cause = cause;
         self.indicator.mark_number_in(
@@ -227,7 +226,7 @@ impl ReaderLoop {
         );
         self.indicator
             .mark_number_in(StageText::CursorReceived.number(), cause, delivered_value);
-        let outcome = self.start_place(source.reference(), movement.displacement, navigation);
+        let outcome = self.start_place(source.as_reference(), movement.displacement, navigation);
         self.spoken_text.insistence.note(movement, navigation);
         if outcome.is_ok() {
             self.spoken_text.in_progress =
@@ -374,7 +373,7 @@ impl ReaderLoop {
                 self.indicator
                     .mark_number(StageText::OrderTOSpeech.number(), cause);
                 self.journal.note(cause, self.phrase.as_str());
-                self.last_order = Instant::now();
+                self.awaited.note_order(Instant::now());
                 if granularity == TextGranularity::Line {
                     self.note_line_heard();
                 }

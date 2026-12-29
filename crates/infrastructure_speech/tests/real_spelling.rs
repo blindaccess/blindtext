@@ -22,7 +22,7 @@ const NAMES: &[NamePhonetic] = &[
 
 #[test]
 fn real_spelling_and_recovery() {
-    let preparation = PreparationEspeak::new_instance().unwrap();
+    let preparation = PreparationEspeak::new().unwrap();
     let configuration = ConfigurationEspeak {
         orders: 1,
         blocks_pcm: 1,
@@ -51,7 +51,7 @@ fn ordinary_and_empty(engine: &mut Espeak) {
 }
 
 fn phonetic_and_crossing_of_blocks(engine: &mut Espeak) {
-    let alphabet = AlphabetPhonetic::new_item(NAMES).unwrap();
+    let alphabet = AlphabetPhonetic::new(NAMES).unwrap();
     start_spelling(
         engine,
         "abab",

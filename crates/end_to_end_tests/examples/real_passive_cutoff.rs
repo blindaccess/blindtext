@@ -43,8 +43,8 @@ mod linux {
         processor: ProcessorAudio<4>,
     }
     impl Trial {
-        fn new_item() -> Outcome<Self> {
-            let preparation = PreparationEspeak::new_instance()?;
+        fn new() -> Outcome<Self> {
+            let preparation = PreparationEspeak::new()?;
             let engine = Espeak::make(preparation, ConfigurationEspeak::default())?;
             let voice = engine.control();
             let (audio, producer, processor) = create_stream_audio::<4>(2)?;
@@ -205,7 +205,7 @@ mod linux {
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
         );
         let codes: Vec<u16> = (1..=31).chain([97, 194]).collect();
-        let config = ConfigurationKeyboardVirtual::new_instance(&object_name, &codes)?;
+        let config = ConfigurationKeyboardVirtual::new(&object_name, &codes)?;
         let mut source_object = KeyboardVirtual::make(&config)?;
         let file_path = PathBuf::from("/sys/devices/virtual/input").join(source_object.sysname());
         let item_index = wait_node(&file_path)?;
@@ -213,7 +213,7 @@ mod linux {
             std::fs::read_to_string(file_path.join("name"))?.trim_end() == object_name,
             "pasivo.nombre_no_propio",
         )?;
-        let mut trial = Trial::new_item()?;
+        let mut trial = Trial::new()?;
         trial.policy(item_index, &mut source_object, AnyKeystroke, 4)?;
         trial.policy(item_index, &mut source_object, OnlyControl, 2)?;
         trial.withdrawal_event(item_index, source_object, &file_path)?;

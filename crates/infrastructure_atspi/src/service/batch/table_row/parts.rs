@@ -68,7 +68,7 @@ impl ServiceMirror {
 
     // Say the text of the paragraph in place of the name of the cell.
     pub(super) fn advance_cell_content(&mut self, request: &mut RequestTableRow) -> Stage {
-        let mut text = TextFixed::<CELL_BYTES>::new_item();
+        let mut text = TextFixed::<CELL_BYTES>::new();
         match self.advance_text(&mut request.content, &mut text) {
             Ok(StateText::InProgress) => return Stage::Content,
             Ok(StateText::Completed) if !self.may_be_protected_paragraph(request) => {

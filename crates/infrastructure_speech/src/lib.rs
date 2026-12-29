@@ -1,4 +1,4 @@
-//! onnx, piper, kokoro, espeak, ssip y spiel.
+//! onnx, piper, kokoro, espeak, ssip and spiel.
 
 #![forbid(unsafe_code)]
 

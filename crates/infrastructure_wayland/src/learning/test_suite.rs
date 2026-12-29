@@ -24,8 +24,8 @@ const ASSOCIATIONS: [AssociationShortcut; 2] = [
 ];
 
 fn processor(operation_mode: OperatingMode) -> ProcessorShortcuts<'static> {
-    ProcessorShortcuts::new_item(
-        TableShortcuts::new_instance(&ASSOCIATIONS).unwrap(),
+    ProcessorShortcuts::new(
+        TableShortcuts::new(&ASSOCIATIONS).unwrap(),
         prepare_modifiers_reader(ProfileKeyboard::Desktop, true, &[]).unwrap(),
         operation_mode,
     )
@@ -63,7 +63,7 @@ fn confirmation(captured_item: bool) -> StateControlKeyboard {
 }
 
 fn active_state() -> CycleLearning {
-    let mut cycle = CycleLearning::new_item();
+    let mut cycle = CycleLearning::new();
     cycle.enter().unwrap();
     cycle.confirm(confirmation(true));
     cycle
@@ -71,7 +71,7 @@ fn active_state() -> CycleLearning {
 
 #[test]
 fn only_current_confirmation_enables_learning() {
-    let mut cycle = CycleLearning::new_item();
+    let mut cycle = CycleLearning::new();
     cycle.enter().unwrap();
     let mut pending = confirmation(false);
     pending.capture.goal = true;
@@ -98,10 +98,10 @@ fn describes_same_association_in_source_mode() {
         let mut cycle = active_state();
         let mut processor = processor(operation_mode);
         cycle
-            .interpretar(&mut processor, input_event(0xff63, 110, false))
+            .parse(&mut processor, input_event(0xff63, 110, false))
             .unwrap();
         let decision = cycle
-            .interpretar(&mut processor, input_event(97, 30, false))
+            .parse(&mut processor, input_event(97, 30, false))
             .unwrap();
         assert_eq!(decision, DecisionLearning::Describe(Some(reader_command)));
         assert_eq!(processor.operation_mode(), operation_mode);
@@ -110,7 +110,7 @@ fn describes_same_association_in_source_mode() {
 
 #[test]
 fn normal_and_requesting_states_never_return_commands() {
-    let mut cycle = CycleLearning::new_item();
+    let mut cycle = CycleLearning::new();
     let mut processor = processor(OperatingMode::Focus);
     for submit_request in [false, true] {
         if submit_request {
@@ -122,7 +122,7 @@ fn normal_and_requesting_states_never_return_commands() {
             input_event(97, 30, true),
             input_event(0xff63, 110, true),
         ] {
-            let decision = cycle.interpretar(&mut processor, input_event).unwrap();
+            let decision = cycle.parse(&mut processor, input_event).unwrap();
             assert_eq!(decision, DecisionLearning::WithoutDescription);
         }
     }
@@ -133,15 +133,15 @@ fn unbound_key_is_described_once_per_physical_pair() {
     let mut cycle = active_state();
     let mut processor = processor(OperatingMode::Focus);
     let press = input_event(98, 48, false);
-    let starting = cycle.interpretar(&mut processor, press).unwrap();
+    let starting = cycle.parse(&mut processor, press).unwrap();
     assert_eq!(starting, DecisionLearning::Describe(None));
-    let repeated_instance = cycle.interpretar(&mut processor, press).unwrap();
+    let repeated_instance = cycle.parse(&mut processor, press).unwrap();
     assert_eq!(repeated_instance, DecisionLearning::WithoutDescription);
     let released_resource = cycle
-        .interpretar(&mut processor, input_event(66, 48, true))
+        .parse(&mut processor, input_event(66, 48, true))
         .unwrap();
     assert_eq!(released_resource, DecisionLearning::WithoutDescription);
-    let following = cycle.interpretar(&mut processor, press).unwrap();
+    let following = cycle.parse(&mut processor, press).unwrap();
     assert_eq!(following, DecisionLearning::Describe(None));
 }
 
@@ -150,26 +150,26 @@ fn control_escape_waits_for_all_observed_releases() {
     let mut cycle = active_state();
     let mut processor = processor(OperatingMode::Focus);
     cycle
-        .interpretar(&mut processor, input_event(0xffe3, 29, false))
+        .parse(&mut processor, input_event(0xffe3, 29, false))
         .unwrap();
     cycle
-        .interpretar(&mut processor, input_event(97, 30, false))
+        .parse(&mut processor, input_event(97, 30, false))
         .unwrap();
     let escape = cycle
-        .interpretar(&mut processor, input_event(0xff1b, 1, false))
+        .parse(&mut processor, input_event(0xff1b, 1, false))
         .unwrap();
     assert_eq!(escape, DecisionLearning::OutputRequested);
     assert!(!cycle.must_release());
     cycle
-        .interpretar(&mut processor, input_event(0xff1b, 1, true))
+        .parse(&mut processor, input_event(0xff1b, 1, true))
         .unwrap();
     assert!(!cycle.must_release());
     cycle
-        .interpretar(&mut processor, input_event(97, 30, true))
+        .parse(&mut processor, input_event(97, 30, true))
         .unwrap();
     assert!(!cycle.must_release());
     cycle
-        .interpretar(&mut processor, input_event(0xffe3, 29, true))
+        .parse(&mut processor, input_event(0xffe3, 29, true))
         .unwrap();
     assert!(cycle.must_release());
     assert_eq!(cycle.current_status, StateLearning::Exiting);
@@ -177,24 +177,24 @@ fn control_escape_waits_for_all_observed_releases() {
 
 #[test]
 fn output_waits_for_alias_and_key_press_before_entry() {
-    let mut cycle = CycleLearning::new_item();
+    let mut cycle = CycleLearning::new();
     let mut processor = processor(OperatingMode::Focus);
     cycle
-        .interpretar(&mut processor, input_event(0xff63, 110, false))
+        .parse(&mut processor, input_event(0xff63, 110, false))
         .unwrap();
     cycle
-        .interpretar(&mut processor, input_event(0xff9e, 82, false))
+        .parse(&mut processor, input_event(0xff9e, 82, false))
         .unwrap();
     cycle.enter().unwrap();
     cycle.confirm(confirmation(true));
     cycle.request_output().unwrap();
     cycle
-        .interpretar(&mut processor, input_event(0xffe5, 110, true))
+        .parse(&mut processor, input_event(0xffe5, 110, true))
         .unwrap();
     assert!(!cycle.must_release());
     assert_eq!(processor.current_items(), 1);
     cycle
-        .interpretar(&mut processor, input_event(0xffe5, 82, true))
+        .parse(&mut processor, input_event(0xffe5, 82, true))
         .unwrap();
     assert!(cycle.must_release());
     assert_eq!(processor.current_items(), 0);
@@ -237,7 +237,7 @@ fn renewal_uses_injected_clock_and_continues_during_output() {
 
 #[test]
 fn renews_in_flight_grab_without_faking_confirmation() {
-    let mut cycle = CycleLearning::new_item();
+    let mut cycle = CycleLearning::new();
     cycle.enter().unwrap();
     let mut control = confirmation(false);
     control.capture.in_flight = true;
@@ -253,18 +253,18 @@ fn missing_capacity_or_code_does_not_create_false_idle() {
     let mut processor = processor(OperatingMode::Focus);
     for source_code in 1..=32 {
         cycle
-            .interpretar(&mut processor, input_event(97, source_code, false))
+            .parse(&mut processor, input_event(97, source_code, false))
             .unwrap();
     }
-    let error = cycle.interpretar(&mut processor, input_event(98, 33, false));
+    let error = cycle.parse(&mut processor, input_event(98, 33, false));
     assert!(matches!(error, Err(CauseLearning::CapacityPressures)));
-    let error = cycle.interpretar(&mut processor, input_event(97, 0, true));
+    let error = cycle.parse(&mut processor, input_event(97, 0, true));
     assert!(matches!(error, Err(CauseLearning::CodeAbsent)));
     cycle.request_output().unwrap();
     assert!(!cycle.must_release());
     for source_code in 1..=32 {
         cycle
-            .interpretar(&mut processor, input_event(97, source_code, true))
+            .parse(&mut processor, input_event(97, source_code, true))
             .unwrap();
     }
     assert!(cycle.must_release());
@@ -275,7 +275,7 @@ fn terminal_failure_clears_presses_and_ignores_late_reply() {
     let mut cycle = active_state();
     let mut processor = processor(OperatingMode::Focus);
     cycle
-        .interpretar(&mut processor, input_event(0xff63, 110, false))
+        .parse(&mut processor, input_event(0xff63, 110, false))
         .unwrap();
     cycle.renewed(Instant::now()).unwrap();
     cycle.fail_operation(&mut processor);
@@ -298,7 +298,7 @@ fn a_lost_release_does_not_hold_the_capture_after_escape() {
         input_event(0xff1b, 9, false),
         input_event(0xff1b, 9, true),
     ] {
-        cycle.interpretar(&mut processor, event).unwrap();
+        cycle.parse(&mut processor, event).unwrap();
     }
     assert_eq!(cycle.current_status, StateLearning::Exiting);
     let start = Instant::now();

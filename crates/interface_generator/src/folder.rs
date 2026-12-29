@@ -58,7 +58,7 @@ fn files_xml(folder: &Path, destination: &mut Vec<PathBuf>) -> Result<(), ErrorF
 /// The XML files under the folder, in path order.
 ///
 /// # Errors
-/// Returns `ErrorCarpeta` if a folder cannot be walked or an XML is not a plain file.
+/// Returns `ErrorFolder` if a folder cannot be walked or an XML is not a plain file.
 pub fn list_xml(folder: &Path) -> Result<Vec<PathBuf>, ErrorFolder> {
     let mut routes = Vec::new();
     files_xml(folder, &mut routes)?;
@@ -90,7 +90,7 @@ fn read_plain(path: &Path) -> std::io::Result<String> {
 /// Reads the interfaces of the listed XML files, in the given order.
 ///
 /// # Errors
-/// Returns `ErrorCarpeta` if reading fails or any XML is invalid.
+/// Returns `ErrorFolder` if reading fails or any XML is invalid.
 pub fn read_files(routes: Vec<PathBuf>) -> Result<Vec<Interface>, ErrorFolder> {
     let mut interfaces = Vec::new();
     for file_path in routes {
@@ -109,7 +109,7 @@ pub fn read_files(routes: Vec<PathBuf>) -> Result<Vec<Interface>, ErrorFolder> {
 /// Reads the interfaces of all XML files under the folder, in path order.
 ///
 /// # Errors
-/// Returns `ErrorCarpeta` if reading fails or any XML is invalid.
+/// Returns `ErrorFolder` if reading fails or any XML is invalid.
 pub fn read_folder(folder: &Path) -> Result<Vec<Interface>, ErrorFolder> {
     read_files(list_xml(folder)?)
 }
@@ -117,7 +117,7 @@ pub fn read_folder(folder: &Path) -> Result<Vec<Interface>, ErrorFolder> {
 /// Reads the interfaces of several folders, one after another in the given order.
 ///
 /// # Errors
-/// Returns `ErrorCarpeta` at the first folder that fails.
+/// Returns `ErrorFolder` at the first folder that fails.
 pub fn read_folders(folders: &[PathBuf]) -> Result<Vec<Interface>, ErrorFolder> {
     let mut interfaces = Vec::new();
     for folder in folders {

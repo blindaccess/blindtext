@@ -19,7 +19,7 @@ impl ApplicationId {
 }
 
 /// The data of an object, borrowed from the mirror. Data that an event announced as changed,
-/// without carrying the value, keeps its old value but is reported in [`obsoleto`](Self::obsolete).
+/// without carrying the value, keeps its old value but is reported in [`obsolete`](Self::obsolete).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ViewObject<'a> {
     pub id: ObjectId,
@@ -42,7 +42,7 @@ impl<'a> ViewObject<'a> {
         self.option_flags & option_flags::DEFUNCT != 0
     }
 
-    /// `true` if the data of that `OBSOLETO_*` flag is stale.
+    /// `true` if the data of that `OBSOLETE_*` flag is stale.
     #[must_use]
     pub const fn obsolete(&self, option_flag: u16) -> bool {
         self.option_flags & option_flag != 0
@@ -66,7 +66,7 @@ impl<'a> ViewObject<'a> {
 
     /// The view the domain uses. A stale name or description comes out as unknown. Attributes do
     /// not travel here because the domain asks for borrowed pairs from a list, and the mirror
-    /// stores them packed in the arena: they are read with `Espejo::atributos`.
+    /// stores them packed in the arena: they are read with `Mirror::attributes`.
     #[must_use]
     pub fn as_domain(&self) -> AccessibleObject<'a> {
         AccessibleObject {

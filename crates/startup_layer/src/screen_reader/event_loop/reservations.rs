@@ -1,9 +1,9 @@
 //! reserve measurement of a focus's path (f11.031).
 //!
-//! with the feature `contar-reservas` the binary installs the counting allocator and the loop wraps
+//! with the feature `count-reservations` the binary installs the counting allocator and the loop wraps
 //! each stretch of the focus: from when the batch brings the event until the voice accepts the
 //! order. the second part adds to the same focus. when each focus closes, the measured foci, those
-//! that reserved, and the maximum of a single focus are counted. without the feature, `medir` is
+//! that reserved, and the maximum of a single focus are counted. without the feature, `measure` is
 //! the identity and there is no state or cost: the result passes through unchanged.
 
 use std::error::Error;
@@ -11,19 +11,19 @@ use std::error::Error;
 use super::ReaderLoop;
 
 /// runs the operation and returns its result together with the thread's reserves.
-#[cfg(feature = "contar-reservas")]
+#[cfg(feature = "count-reservations")]
 pub(super) fn measure<T>(operation: impl FnOnce() -> T) -> (T, usize) {
     ffi_linux::count_reservations(operation)
 }
 
 /// without the feature there is no counting allocator: the identity, stateless.
-#[cfg(not(feature = "contar-reservas"))]
+#[cfg(not(feature = "count-reservations"))]
 pub(super) fn measure<T>(operation: impl FnOnce() -> T) -> (T, usize) {
     (operation(), 0)
 }
 
 /// with the feature, the batch's stretch is measured and the focus in progress is opened.
-#[cfg(feature = "contar-reservas")]
+#[cfg(feature = "count-reservations")]
 impl ReaderLoop {
     pub(super) fn handle_events_measured(&mut self) -> Result<(), Box<dyn Error>> {
         let (outcome, reservations) = measure(|| self.handle_events());
@@ -59,8 +59,8 @@ impl ReaderLoop {
 }
 
 /// without the feature, the pass handles the batch just the same and keeps no counts.
-#[cfg(not(feature = "contar-reservas"))]
-#[allow(clippy::unused_self)] // la firma es la misma que con la feature; sin la feature no toca estado
+#[cfg(not(feature = "count-reservations"))]
+#[allow(clippy::unused_self)] // the signature is the same as with the feature; without it, no state is touched
 impl ReaderLoop {
     pub(super) fn handle_events_measured(&mut self) -> Result<(), Box<dyn Error>> {
         self.handle_events().map(|_| ())

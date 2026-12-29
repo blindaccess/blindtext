@@ -26,7 +26,7 @@ pub struct SelectedParts {
 impl SelectedParts {
     /// No selection.
     #[must_use]
-    pub const fn new_item() -> Self {
+    pub const fn new() -> Self {
         let empty = Part {
             object: 0,
             start: 0,
@@ -102,7 +102,7 @@ impl SelectedParts {
 
 impl Default for SelectedParts {
     fn default() -> Self {
-        Self::new_item()
+        Self::new()
     }
 }
 
@@ -111,13 +111,13 @@ mod test_suite {
     use super::*;
 
     fn range(start: usize, end: usize) -> RangeText {
-        RangeText::new_item(start, end, end).unwrap()
+        RangeText::new(start, end, end).unwrap()
     }
 
     // The stretches of one object are joined, and those of another one are apart.
     #[test]
     fn joins_the_stretches_that_continue() {
-        let mut parts = SelectedParts::new_item();
+        let mut parts = SelectedParts::new();
         parts.add(1, range(0, 1), 1);
         parts.add(7, range(3, 5), 1);
         parts.add(1, range(1, 2), 1);
@@ -132,7 +132,7 @@ mod test_suite {
     // A selection with too many objects is not taken as whole.
     #[test]
     fn notes_when_it_does_not_fit() {
-        let mut parts = SelectedParts::new_item();
+        let mut parts = SelectedParts::new();
         for object in 0..MAXIMUM_PARTS as u64 {
             parts.add(object, range(0, 1), 1);
         }

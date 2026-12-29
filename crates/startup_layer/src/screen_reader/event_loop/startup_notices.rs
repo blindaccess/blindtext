@@ -7,9 +7,9 @@ use infrastructure_speech::ErrorEngineSpeech;
 
 use messages::screen_reader::ReaderAnnouncement;
 
-use super::source_items::unsaid::Scope;
 use super::{Coexistence, ReaderLoop};
 use crate::screen_reader::{Outcome, assembly::take_device_left, reader_start::ReaderLaunch};
+use application_layer::waiting_speech::Scope;
 
 /// A browser that was open before the accessibility, and the user does not know yet.
 static BROWSER_OPEN: AtomicBool = AtomicBool::new(false);

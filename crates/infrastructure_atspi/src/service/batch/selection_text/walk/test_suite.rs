@@ -22,14 +22,14 @@ fn node(path: &'static str, text: &str, selected: (usize, usize), inside: Vec<No
 }
 
 fn range((start, end): (usize, usize)) -> RangeText {
-    RangeText::new_item(start, end, end).unwrap()
+    RangeText::new(start, end, end).unwrap()
 }
 
 // The place of a mark after an emoji is the one that the application gives.
 #[test]
 fn an_emoji_may_count_as_two() {
-    let mut walk = Walk::new_item();
-    let mut out = TextFixed::<64>::new_item();
+    let mut walk = Walk::new();
+    let mut out = TextFixed::<64>::new();
     walk.begin("/text", range((0, 3)));
     assert_eq!(walk.need(&mut out), Need::Text(range((0, 3))));
     walk.take_text("😀\u{fffc}", &mut out);
@@ -52,10 +52,10 @@ fn an_emoji_may_count_as_two() {
 // Taking a crab out of a selection is one character less, although its application counts two.
 #[test]
 fn a_wide_character_leaves_as_one() {
-    let mut walk = Walk::new_item();
+    let mut walk = Walk::new();
     // the text of the focus, whose mark is a link with one letter
     let mut select = |end, text: &str| {
-        let mut out = TextFixed::<64>::new_item();
+        let mut out = TextFixed::<64>::new();
         walk.begin("/text", range((0, end)));
         walk.need(&mut out);
         walk.take_text(text, &mut out);
@@ -92,7 +92,7 @@ fn find<'a>(root: &'a Node, path: &str) -> Option<&'a Node> {
 
 // Answer the walk as a browser does, and give the text that was not selected before.
 fn read(walk: &mut Walk, root: &Node) -> String {
-    let mut out = TextFixed::<4096>::new_item();
+    let mut out = TextFixed::<4096>::new();
     walk.begin(root.path, range(root.selected));
     loop {
         let need = walk.need(&mut out);
@@ -109,7 +109,7 @@ fn read(walk: &mut Walk, root: &Node) -> String {
             Need::Object(place) => {
                 let before = object.text.chars().take(place);
                 let index = before.filter(|item| *item == MARK).count();
-                let link = IndexLink::new_item(i32::try_from(index).unwrap());
+                let link = IndexLink::new(i32::try_from(index).unwrap());
                 assert!(walk.link().is_none() || walk.link() == link);
                 walk.note_link(link);
                 let child = &object.inside[index];
@@ -144,7 +144,7 @@ fn editor(selected: (usize, usize), parts: [(usize, usize); 3]) -> Node {
 // Going up line by line says each new line, and coming back counts what is left out.
 #[test]
 fn says_only_what_changes_between_paragraphs() {
-    let mut walk = Walk::new_item();
+    let mut walk = Walk::new();
     let last = editor((1, 3), [(0, 0), (3, 3), (0, 4)]);
     assert_eq!(read(&mut walk, &last), "\ntres");
     assert_eq!(walk.difference(), characters(5, 0));
@@ -183,7 +183,7 @@ fn reads_objects_inside_objects() {
         node("list", "##", (0, 2), list),
         node("quote", "##", (0, 1), quote),
     ];
-    let mut walk = Walk::new_item();
+    let mut walk = Walk::new();
     let root = node("editor", "###", (0, 3), inside);
     let expected = "Hola mira esto ya.\n• pan\n• leche\ncita";
     assert_eq!(read(&mut walk, &root), expected);
@@ -197,7 +197,7 @@ fn goes_from_the_text_of_the_focus_into_its_objects() {
         let inside = vec![node("quote", "> si\n", quoted, vec![])];
         node("mail", "#abc", selected, inside)
     };
-    let mut walk = Walk::new_item();
+    let mut walk = Walk::new();
     walk.plain = Some(range((1, 4)));
     assert_eq!(read(&mut walk, &mail((0, 4), (2, 5))), "si\n\n");
     assert_eq!(walk.difference(), characters(4, 0));
@@ -212,7 +212,7 @@ fn goes_from_the_text_of_the_focus_into_its_objects() {
 // A long text comes in pieces, and one that is shorter than its range ends there.
 #[test]
 fn reads_a_long_text_by_pieces() {
-    let mut walk = Walk::new_item();
+    let mut walk = Walk::new();
     let long = "y".repeat(PIECE + 9);
     let text = format!("{long}#");
     let inside = vec![node("p", "fin", (0, 40), vec![])];
@@ -223,7 +223,7 @@ fn reads_a_long_text_by_pieces() {
 // The walk stops at the first object that cannot be followed.
 #[test]
 fn does_not_ask_for_more_than_what_it_follows() {
-    let mut walk = Walk::new_item();
+    let mut walk = Walk::new();
     let paths: Vec<&'static str> = (0..200)
         .map(|number| &*Box::leak(format!("p{number}").into_boxed_str()))
         .collect();
@@ -237,7 +237,7 @@ fn does_not_ask_for_more_than_what_it_follows() {
 // What cannot be followed says so, and the next selection that can is new.
 #[test]
 fn a_selection_that_is_too_long_is_not_compared() {
-    let mut walk = Walk::new_item();
+    let mut walk = Walk::new();
     let mut root = node("p", "x", (0, 1), vec![]);
     for path in ["a", "b", "c", "d", "e", "f", "g", "h"] {
         root = node(path, "#", (0, 1), vec![root]);
@@ -260,8 +260,8 @@ fn a_selection_that_is_too_long_is_not_compared() {
 // An object that cannot be read leaves its mark, so the texts around it never seem to be joined.
 #[test]
 fn an_unreadable_object_leaves_its_mark() {
-    let mut walk = Walk::new_item();
-    let mut out = TextFixed::<64>::new_item();
+    let mut walk = Walk::new();
+    let mut out = TextFixed::<64>::new();
     walk.begin("editor", range((0, 3)));
     assert_eq!(walk.need(&mut out), Need::Text(range((0, 3))));
     walk.take_text("A\u{fffc}B", &mut out);

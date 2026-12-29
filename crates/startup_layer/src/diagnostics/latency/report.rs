@@ -1,4 +1,4 @@
-//! the output lines of `diagnostico latencia`: a summary, one per segment, the total and the audio
+//! the output lines of `diagnostics latency`: a summary, one per segment, the total and the audio
 //! defects.
 
 use std::collections::BTreeMap;
@@ -80,8 +80,8 @@ pub fn line_count(
     )];
     for range_segment in &summary.spans {
         let data_fields = fields_of(
-            object_name(names, range_segment.desde),
-            object_name(names, range_segment.hasta),
+            object_name(names, range_segment.from),
+            object_name(names, range_segment.until),
             &range_segment.percentiles,
         );
         line_count.push(assemble(value_format, types.stage, &data_fields));
@@ -111,10 +111,10 @@ fn fields_summary(summary: &SummaryStages) -> [(&'static str, Data); 3] {
 }
 
 /// the six fields of a segment: from which stage to which, and its four percentiles.
-fn fields_of(desde: Data, hasta: Data, percentiles: &Percentiles) -> [(&'static str, Data); 6] {
+fn fields_of(from: Data, until: Data, percentiles: &Percentiles) -> [(&'static str, Data); 6] {
     [
-        ("desde", desde),
-        ("hasta", hasta),
+        ("desde", from),
+        ("hasta", until),
         ("p50_ns", integer(percentiles.p50)),
         ("p95_ns", integer(percentiles.p95)),
         ("p99_ns", integer(percentiles.p99)),
@@ -165,7 +165,7 @@ mod test_suite {
             mark(2, 2, 3000),
             mark(3, 2, 9000),
         ];
-        summarize(&marks, &SchemaStages::new_item(&[1, 2, 3]).unwrap(), 0)
+        summarize(&marks, &SchemaStages::new(&[1, 2, 3]).unwrap(), 0)
     }
 
     #[test]
@@ -225,7 +225,7 @@ mod test_suite {
 
     #[test]
     fn without_complete_causes_only_summary_is_available() {
-        let blank = summarize(&[], &SchemaStages::new_item(&[1, 2]).unwrap(), 4);
+        let blank = summarize(&[], &SchemaStages::new(&[1, 2]).unwrap(), 4);
         let line_count = line_count(
             &blank,
             &names(),

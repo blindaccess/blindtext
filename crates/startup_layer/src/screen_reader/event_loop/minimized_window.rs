@@ -31,7 +31,8 @@ impl MinimizedWindow {
 impl ReaderLoop {
     // Saves the change before updating the batch's focus.
     pub(super) fn note_minimized_window(&mut self) {
-        let focused = self.announcement.couple.map(|(pane, _)| pane);
+        let focused = self.announcement.last_focus.place();
+        let focused = focused.map(|focus| focus.window);
         if focused.is_none() && self.minimized_window.previous.is_none() {
             return;
         }
@@ -41,7 +42,7 @@ impl ReaderLoop {
                 continue;
             };
             let source = event.accessible_object;
-            if let Some(window) = mirror.id_de(source.sender, source.file_path)
+            if let Some(window) = mirror.id_of(source.sender, source.file_path)
                 && mirror
                     .accessible_object(window)
                     .is_some_and(|view| is_role_window(view.role))
@@ -71,7 +72,7 @@ impl ReaderLoop {
 
 // Put the state after the title, which is cut if both do not fit.
 fn window_phrase(title: &str, state: &str) -> TextFixed<CAPACITY_PHRASE_FOCUS> {
-    let mut phrase = TextFixed::new_item();
+    let mut phrase = TextFixed::new();
     let room = CAPACITY_PHRASE_FOCUS.saturating_sub(state.len() + ", ".len());
     let title = if title.len() > room {
         whole_words(&title[..title.floor_char_boundary(room)])

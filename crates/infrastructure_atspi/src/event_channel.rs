@@ -68,7 +68,7 @@ struct Publication {
     input_event: EventRaw,
 }
 
-#[allow(clippy::large_enum_variant)] // las dos variantes viajan sin asignar memoria
+#[allow(clippy::large_enum_variant)] // both variants travel without reserving memory
 pub(crate) enum InputChannel {
     EventValue(EventRaw),
     Loss(LossEvents),
@@ -103,7 +103,7 @@ impl Drop for WakeToTheClose {
     }
 }
 
-/// End of the loop. It is not safe to let it block: `publicar` waits for nothing.
+/// End of the loop. It is not safe to let it block: `publish_value` waits for nothing.
 pub struct EmitterEvents {
     producer: Producer<Publication>,
     alerts: NotificationsEmitter,
@@ -242,7 +242,7 @@ fn is_focus_recoverable(correspondence: &MessageText<'_>) -> bool {
     decode_event(correspondence).is_ok_and(|input_event| input_event.is_gain_of_focus())
 }
 
-/// Consumer end. It is created on that thread: it is the one `publicar` wakes.
+/// Consumer end. It is created on that thread: it is the one `publish_value` wakes.
 pub struct ReceiverEvents {
     consumer: Consumer<Publication>,
     pending: Option<Publication>,
@@ -331,7 +331,7 @@ impl ReceiverEvents {
         self.disconnected
     }
 
-    /// Sleeps until an event arrives or `limite` expires. It may return earlier, without events.
+    /// Sleeps until an event arrives or `upper_bound` expires. It may return earlier, without events.
     pub fn wait_until_ready(&self, upper_bound: Instant) {
         let currently = Instant::now();
         if let Some(wait_period) = upper_bound.checked_duration_since(currently) {
@@ -352,7 +352,7 @@ impl ReceiverEvents {
     }
 }
 
-/// Creates the channel with `capacidad` slots. The receiver is bound to the thread that creates it.
+/// Creates the channel with `buffer_capacity` slots. The receiver is bound to the thread that creates it.
 ///
 /// # Errors
 /// Zero or excessive capacity, or not enough memory for the ring.

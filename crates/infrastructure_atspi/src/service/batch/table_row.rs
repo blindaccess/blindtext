@@ -75,31 +75,37 @@ pub struct RequestTableRow {
     stage: Stage,
 }
 
+impl Default for RequestTableRow {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestTableRow {
     /// Reserves the buffers of a row read.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            request: RequestIndividual::new_item(),
-            bus: TextFixed::new_item(),
-            table: TextFixed::new_item(),
+            request: RequestIndividual::new(),
+            bus: TextFixed::new(),
+            table: TextFixed::new(),
             row: 0,
             column: 0,
             columns: 0,
             more_columns: false,
             cut_cell: false,
-            cell_path: TextFixed::new_item(),
+            cell_path: TextFixed::new(),
             cell_role: Question::default(),
-            paragraph: TextFixed::new_item(),
-            child: RequestObjectChild::new_item(),
+            paragraph: TextFixed::new(),
+            child: RequestObjectChild::new(),
             part: 0,
             answers: 0,
-            content: RequestText::new_item(),
-            cell: TextFixed::new_item(),
+            content: RequestText::new(),
+            cell: TextFixed::new(),
             is_missing: false,
             paragraph_role: None,
             read: Vec::new(),
-            text: TextFixed::new_item(),
+            text: TextFixed::new(),
             stage: Stage::End,
         }
     }
@@ -231,7 +237,7 @@ impl ServiceMirror {
 
     // Follows the cell's reference to what it is.
     fn advance_row_cell(&mut self, request: &mut RequestTableRow) -> Stage {
-        let mut path = TextFixed::<CAPACITY_REFERENCE>::new_item();
+        let mut path = TextFixed::<CAPACITY_REFERENCE>::new();
         let bus = request.bus;
         let reply = self.advance_individual(&mut request.request, |message| {
             read_path(message, bus.as_str(), &mut path)
@@ -324,7 +330,7 @@ impl ServiceMirror {
 
     // Find the paragraph, or keep the name of the cell.
     fn advance_cell_child(&mut self, request: &mut RequestTableRow) -> Stage {
-        let mut path = TextFixed::<CAPACITY_REFERENCE>::new_item();
+        let mut path = TextFixed::<CAPACITY_REFERENCE>::new();
         let bus = request.bus;
         match self.advance_object_child(&mut request.child, bus.as_str(), &mut path) {
             Ok(ObjectChildReply::Pending) => return Stage::Child,
@@ -374,7 +380,7 @@ mod tests {
     #[test]
     fn a_long_cell_cuts_its_row() {
         let cut = |cells: &[&str]| {
-            let mut row = RequestTableRow::new_item();
+            let mut row = RequestTableRow::new();
             for cell in cells {
                 row.cell.clear();
                 let _ = row.cell.write_str(cell);
@@ -392,7 +398,7 @@ mod tests {
     // A cell without an answer is told apart from an empty one, and from those that follow it.
     #[test]
     fn a_cell_without_an_answer_cuts_its_row() {
-        let mut row = RequestTableRow::new_item();
+        let mut row = RequestTableRow::new();
         row.add_cell();
         assert!(!row.is_cut());
         row.is_missing = true;

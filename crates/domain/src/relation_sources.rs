@@ -11,11 +11,11 @@ use crate::Relation;
 /// (`f17.066`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourcesSpoken<I> {
-    /// first target of `Relacion::EtiquetadoPor` (`f17.047`).
+    /// first target of `Relation::LabeledPer` (`f17.047`).
     pub object_name: Option<I>,
-    /// first target of `Relacion::DescritoPor` (`f17.063`).
+    /// first target of `Relation::DescribedPer` (`f17.063`).
     pub details: Option<I>,
-    /// first target of `Relacion::MensajeDeErrorEn` (`f17.066`).
+    /// first target of `Relation::MessageOfErrorIn` (`f17.066`).
     pub message_error: Option<I>,
 }
 
@@ -31,8 +31,8 @@ impl<I> Default for SourcesSpoken<I> {
 
 /// traverses the relationships only once and takes the first target of each spoken source.
 ///
-/// selects the first object of `EtiquetadoPor` (`f17.047`), `DescritoPor` (`f17.063`) and
-/// `MensajeDeErrorEn` (`f17.066`). It ignores the other relationships and repeated targets of an
+/// selects the first object of `LabeledPer` (`f17.047`), `DescribedPer` (`f17.063`) and
+/// `MessageOfErrorIn` (`f17.066`). It ignores the other relationships and repeated targets of an
 /// already resolved source.
 #[must_use]
 pub fn sources_spoken<I: Copy>(relations: &[(Relation, I)]) -> SourcesSpoken<I> {
@@ -65,8 +65,8 @@ pub fn sources_spoken_iter<I: Copy>(
 /// indicates whether the object plays an auxiliary-text role for another, to avoid reading it
 /// twice.
 ///
-/// It is true if `EtiquetaDe` (`f17.046`), `DescripcionDe` (inverse of `f17.063`) or
-/// `EsMensajeDeErrorDe` (`f17.067`) appears.
+/// It is true if `LabelOf` (`f17.046`), `DescriptionOf` (inverse of `f17.063`) or
+/// `IsMessageOfErrorOf` (`f17.067`) appears.
 #[must_use]
 pub fn is_text_auxiliary(relations: impl IntoIterator<Item = Relation>) -> bool {
     relations.into_iter().any(|relation| {
@@ -84,7 +84,7 @@ mod test_suite {
     use crate::{ObjectId, Relation};
 
     fn id(input_value: u32) -> ObjectId {
-        ObjectId::new_item(input_value).expect("identificador distinto de cero")
+        ObjectId::new(input_value).expect("identificador distinto de cero")
     }
 
     #[test]
@@ -167,7 +167,7 @@ mod test_suite {
             (Relation::IsMessageOfErrorOf, id(4)),
             (Relation::ControlsTO, id(5)),
             (Relation::MemberOf, id(6)),
-            (Relation::HasDetallesIn, id(7)),
+            (Relation::HasDetailsIn, id(7)),
         ];
         assert_eq!(sources_spoken(&relations), SourcesSpoken::default());
     }
@@ -199,7 +199,7 @@ mod test_suite {
             Relation::ControlsTO,
             Relation::ControlledPer,
             Relation::MemberOf,
-            Relation::ProvidesDetallesTO,
+            Relation::ProvidesDetailsTo,
         ]));
     }
 }

@@ -20,7 +20,7 @@ pub enum InterestSocket {
 
 /// Sends bytes without allowing a closed peer to deliver `SIGPIPE` to the process.
 ///
-/// May send fewer bytes than received in `datos`; the caller keeps the rest.
+/// May send fewer bytes than received in `project_data`; the caller keeps the rest.
 ///
 /// # Errors
 /// Returns `EAGAIN` if the non-blocking socket cannot accept data, and other system errors.
@@ -45,7 +45,7 @@ pub fn receive_bytes<Fd: AsFd>(socket: Fd, project_data: &mut [u8]) -> rustix::i
 /// socket error. Any `poll` event wakes the caller. The limit is recalculated after each `EINTR`.
 ///
 /// # Errors
-/// Returns `ETIMEDOUT` when `limite` expires, `EBADF` for `POLLNVAL`, and any other `poll` error
+/// Returns `ETIMEDOUT` when `upper_bound` expires, `EBADF` for `POLLNVAL`, and any other `poll` error
 /// that is not `EINTR`.
 pub fn wait_socket<Fd: AsFd>(
     descriptor: Fd,

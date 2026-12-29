@@ -3,7 +3,7 @@
 //! GTK gives the focus to one cell, often without a name or with the least useful one, such as the
 //! size of a file, while the row is what is selected.
 
-use domain::{ObjectId, Role};
+use domain::{ObjectAddress, ObjectId, Role};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::{Mirror, ViewObject};
 use infrastructure_atspi::service::{
@@ -12,14 +12,14 @@ use infrastructure_atspi::service::{
 };
 
 use super::super::CAPACITY_REFERENCE;
-use super::{Destination, TextContent};
+use super::TextContent;
 use domain::TextFixed;
 use std::fmt::Write as _;
 
 /// A cell whose row is told, and its table.
 pub(super) struct RowCell {
-    cell: Destination,
-    table: Destination,
+    cell: ObjectAddress,
+    table: ObjectAddress,
 }
 
 enum Stage {
@@ -32,15 +32,15 @@ enum Stage {
 pub(super) struct TableRowName {
     position: RequestTableNavigation,
     row: Box<RequestTableRow>,
-    table: Option<Destination>,
+    table: Option<ObjectAddress>,
     stage: Stage,
 }
 
 impl TableRowName {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            position: RequestTableNavigation::new_item(),
-            row: Box::new(RequestTableRow::new_item()),
+            position: RequestTableNavigation::new(),
+            row: Box::new(RequestTableRow::new()),
             table: None,
             stage: Stage::Idle,
         }
@@ -51,7 +51,7 @@ impl TableRowName {
         self.cancel(service);
         let query = TableNavigationQuery::ReadCellPosition;
         let sent =
-            service.start_table_navigation(&mut self.position, place.cell.reference(), query);
+            service.start_table_navigation(&mut self.position, place.cell.as_reference(), query);
         self.table = Some(place.table);
         if sent.is_ok() {
             self.stage = Stage::Position;
@@ -82,8 +82,8 @@ impl TableRowName {
             self.stage = Stage::Idle;
             return;
         };
-        let mut path = TextFixed::<CAPACITY_REFERENCE>::new_item();
-        let reference = table.reference();
+        let mut path = TextFixed::<CAPACITY_REFERENCE>::new();
+        let reference = table.as_reference();
         let reply =
             service.advance_table_navigation(&mut self.position, reference.sender, &mut path);
         self.stage = match reply {
@@ -165,9 +165,9 @@ fn place_of(mirror: &Mirror, focus: ObjectId) -> Option<RowCell> {
     None
 }
 
-fn destination_of(mirror: &Mirror, object: ObjectId) -> Option<Destination> {
+fn destination_of(mirror: &Mirror, object: ObjectId) -> Option<ObjectAddress> {
     let (sender, file_path) = mirror.reference(object)?;
-    Destination::desde(ReferenceObject { sender, file_path })
+    ObjectAddress::from_reference(ReferenceObject { sender, file_path })
 }
 
 #[cfg(test)]
@@ -183,7 +183,7 @@ mod tests {
     // The row belongs to the cell of the table, although the focus is in the text inside it.
     #[test]
     fn a_nested_cell_is_in_the_row_of_its_container() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(SENDER).unwrap();
         for (path, parent, role) in [
             ("/list", "/window", Role::TableInTree),
@@ -198,11 +198,11 @@ mod tests {
             object.states(StateSet::default());
             object.interfaces(Interfaces::default());
         }
-        let place = |path| place_of(&mirror, mirror.id_de(SENDER, path).unwrap());
+        let place = |path| place_of(&mirror, mirror.id_of(SENDER, path).unwrap());
         for path in ["/cell", "/text"] {
             let place = place(path).unwrap();
-            assert_eq!(place.cell.file_path.as_str(), "/cell");
-            assert_eq!(place.table.file_path.as_str(), "/list");
+            assert_eq!(place.cell.as_reference().file_path, "/cell");
+            assert_eq!(place.table.as_reference().file_path, "/list");
         }
         assert!(place("/lone").is_none());
     }

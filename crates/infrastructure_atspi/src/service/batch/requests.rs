@@ -26,10 +26,10 @@ pub(super) struct Task {
 
 impl Task {
     /// Empty task, to initialize the batch's array without reserving.
-    pub(super) const fn new_instance() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
-            bus: TextFixed::new_item(),
-            file_path: TextFixed::new_item(),
+            bus: TextFixed::new(),
+            file_path: TextFixed::new(),
             queries: [Query::EntryRecord; QUERIES_OF_PLAN],
             quantity: 0,
         }
@@ -80,7 +80,7 @@ pub(super) struct RequestsRound<'a> {
 }
 
 impl<'a> RequestsRound<'a> {
-    /// Builds the requests from the tasks and the order of `destinos`.
+    /// Builds the requests from the tasks and the order of `destinations`.
     pub(super) fn assemble(tasks: &'a [Task], destinations: &[(usize, Query)]) -> Self {
         let mut processing_round = Self {
             requests: [REQUEST_EMPTY; REQUESTS_PER_ROUND],
@@ -136,15 +136,15 @@ mod test_suite {
 
     #[test]
     fn collect_and_cancel_preserve_source_session() {
-        let dbus = BusPrivate::new_item();
+        let dbus = BusPrivate::new();
         let open_resource = || {
             SessionBus::open_resource(&dbus.direction_value, Duration::from_secs(5), |_| {})
                 .unwrap()
         };
         let mut common = open_resource();
         let mut direct_routes = vec![
-            DirectConnection::new_instance(":1.7", open_resource()),
-            DirectConnection::new_instance(":1.8", open_resource()),
+            DirectConnection::new(":1.7", open_resource()),
+            DirectConnection::new(":1.8", open_resource()),
         ];
         let id_a = direct_routes[0].id;
         let id_b = direct_routes[1].id;
@@ -157,7 +157,7 @@ mod test_suite {
             Some(name_b.as_str())
         );
 
-        direct_routes.push(DirectConnection::new_instance(":1.7", open_resource()));
+        direct_routes.push(DirectConnection::new(":1.7", open_resource()));
         assert!(session_for(&mut common, &mut direct_routes, Some(id_a)).is_none());
     }
 }

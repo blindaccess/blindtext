@@ -32,7 +32,7 @@ const SYNCHRONIZE_KEYS: rustix::ioctl::Opcode = opcode::read::<[u64; WORDS_KEYS]
 const CAPTURE_INPUT: rustix::ioctl::Opcode = opcode::write::<i32>(b'E', 0x90);
 const BYTES_EVENT: usize = 24;
 
-/// Maximum number of raw events that one `leer` call delivers.
+/// Maximum number of raw events that one `read_from` call delivers.
 pub const MAX_EVENTS_INPUT: usize = 64;
 
 /// Native fields of 64-bit Linux `input_event`, without interpretation.
@@ -222,14 +222,14 @@ impl DeviceInput {
 
     /// Reads at most 64 events, without blocking or allocating memory.
     ///
-    /// Makes a single `read` call, of up to `destino.len()` events; it only modifies the positions
+    /// Makes a single `read` call, of up to `destination.len()` events; it only modifies the positions
     /// it delivers. An empty destination returns zero without querying the descriptor or consuming
     /// data. It does not wait for `SYN_REPORT` nor interpret `SYN_DROPPED`: both are delivered like
     /// any other event.
     ///
     /// # Errors
     /// Preserves the original `Errno`, including `EAGAIN` if there is no data yet. Zero bytes is
-    /// reported as `Fin`; a read that is not a multiple of 24 returns `LecturaIncompleta`, even if
+    /// reported as `End`; a read that is not a multiple of 24 returns `ReadingIncomplete`, even if
     /// it contains complete events. On error the destination remains intact.
     pub fn read_from(
         &mut self,
@@ -288,7 +288,7 @@ impl AsFd for DeviceInput {
 /// Exclusive capture that owns the device and its descriptor.
 ///
 /// `Drop` attempts `EVIOCGRAB(0)` and then closes the descriptor even if the ioctl fails. To
-/// observe the release error, `liberar` must be used. As with `OwnedFd`, externally duplicating the
+/// observe the release error, `release_resource` must be used. As with `OwnedFd`, externally duplicating the
 /// descriptor or leaking this guard with `mem::forget` falls outside the RAII closing guarantee.
 #[derive(Debug)]
 pub struct CaptureInput {
@@ -297,7 +297,7 @@ pub struct CaptureInput {
 }
 
 impl CaptureInput {
-    /// Reads raw events with the same contract as `DispositivoEntrada::leer`.
+    /// Reads raw events with the same contract as `DeviceInput::read_from`.
     ///
     /// # Errors
     /// Returns read failures without converting or hiding them.
@@ -316,7 +316,7 @@ impl CaptureInput {
         self.device.set_clock_monotonic()
     }
 
-    /// Synchronizes the keys with the effects of [`DispositivoEntrada::sincronizar_estado_teclas`].
+    /// Synchronizes the keys with the effects of [`DeviceInput::synchronize_state_keys`].
     ///
     /// Purges pending `EV_KEY` events of this opening even with capture active. It is a control
     /// operation; it does not replace the safe initial handover.
@@ -356,7 +356,7 @@ impl Drop for CaptureInput {
         if self.captured_item {
             let _ = set_capture(&self.device.descriptor, false);
         }
-        // The `DispositivoEntrada` field and its OwnedFd are destroyed even if the ioctl failed;
+        // The `DeviceInput` field and its OwnedFd are destroyed even if the ioctl failed;
         // the descriptor is neither transferred nor forgotten.
     }
 }
@@ -510,7 +510,7 @@ mod test_suite {
                 seconds: -4,
                 microseconds: 999_999,
                 value_type: 0,
-                source_code: 3, // EV_SYN / SYN_DROPPED: se conserva, no se absorbe.
+                source_code: 3, // EV_SYN / SYN_DROPPED: it is kept, not absorbed.
                 input_value: -1,
             },
             EventInputRaw {
@@ -527,7 +527,7 @@ mod test_suite {
                 source_code: 30,
                 input_value: 2,
             },
-            EventInputRaw::default(), // SYN_REPORT también se entrega.
+            EventInputRaw::default(), // SYN_REPORT is delivered too.
         ];
         for input_event in events {
             producer.write_all(&bundle_files(input_event))?;

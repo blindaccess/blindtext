@@ -30,7 +30,7 @@ impl Mirror {
         else {
             return;
         };
-        if StateSet::desde_bits(slot_index.states).includes(domain::State::Transient) {
+        if StateSet::from_bits(slot_index.states).includes(domain::State::Transient) {
             slot_index.option_flags |= option_flags::OBSOLETE_NAME
                 | option_flags::OBSOLETE_DESCRIPTION
                 | option_flags::OBSOLETE_PARENT

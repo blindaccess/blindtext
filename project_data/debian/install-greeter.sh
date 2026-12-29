@@ -69,12 +69,16 @@ turn_on_reader() {
   apply_settings
 }
 
-# Leave the switch of the login screen as Debian has it. One that somebody has changed, or that was there before,
-# stays.
+# Leave the switch of the login screen as Debian has it. One that somebody has changed, that was there before, or
+# that nobody knows who made, stays.
 turn_off_reader() {
   [ ! -e "$runtime/switch-found" ] || return 0
   if ! owns_switch; then
     [ ! -e "$switch" ] || explain "Este ajuste cambió después de instalarlo y no lo toco: $switch"
+    return 0
+  fi
+  if [ ! -e "$runtime/switch-created" ]; then
+    explain "No sé si este ajuste estaba antes de instalar, así que lo dejo: $switch"
     return 0
   fi
   rm -f -- "$switch"

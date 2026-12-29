@@ -1,6 +1,8 @@
 //! What can be asked of the text of an object, and the call that asks it.
 
-use super::TextGranularity;
+use domain::TextGranularity;
+
+use super::wire_value;
 use crate::batch::{ArgumentsBatch, INTERFACE_PROPERTIES, METHOD_PROPERTIES_GET};
 use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_TEXT, METHOD_ORG_A11Y_ATSPI_TEXT_GET_STRING_AT_OFFSET,
@@ -30,7 +32,7 @@ impl QueryText {
             Self::Fragment(offset, granularity) => (
                 TEXT,
                 METHOD_ORG_A11Y_ATSPI_TEXT_GET_STRING_AT_OFFSET,
-                ArgumentsBatch::TwoIntegers(offset, granularity.input_value()),
+                ArgumentsBatch::TwoIntegers(offset, wire_value(granularity)),
             ),
             Self::CharacterLiteral(offset) => (
                 TEXT,

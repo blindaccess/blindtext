@@ -5,9 +5,9 @@
 //! explicitly prepares the new mark before sending another job; the previous job keeps its stale
 //! mark. no latency is guaranteed: the backend determines when the next cycle happens.
 //!
-//! cut in the same cycle: with `ProductorAudio::con_adelanto_maximo` the producer never has more
-//! than that current audio ahead of the callback (see `adelanto`), so after a cut there is always
-//! room for the new phrase. the callback (`consumo`) skips all the obsolete at once and, in that
+//! cut in the same cycle: with `ProducerAudio::with_lead_maximum` the producer never has more
+//! than that current audio ahead of the callback (see `lead`), so after a cut there is always
+//! room for the new phrase. the callback (`consumption`) skips all the obsolete at once and, in that
 //! same cycle, copies the new blocks that are already after the synthetic tail of the cut.
 
 use std::sync::Arc;
@@ -212,7 +212,7 @@ pub struct SummaryAudio {
     pub generation_changed: bool,
 }
 
-/// crea control, productor y procesador. `N` debe estar entre 1 y 4096.
+/// creates the control, the producer and the processor. `N` has to be between 1 and 4096.
 ///
 /// # Errors
 /// returns an error if the block size or the ring capacity are not valid.
@@ -224,7 +224,7 @@ pub fn create_stream_audio<const N: usize>(
     }
     let (producer, consumer) = create_ring(buffer_capacity).map_err(ErrorStreamAudio::Ring)?;
     let control = ControlAudio(Arc::new(State {
-        generation: CounterGeneration::new_item(),
+        generation: CounterGeneration::new(),
         exhausted: AtomicBool::new(false),
         space: NoticeSpace::default(),
         incoming: AtomicU64::new(0),
@@ -240,8 +240,8 @@ pub fn create_stream_audio<const N: usize>(
     }));
     Ok((
         control.clone(),
-        ProducerAudio::new_item(control.clone(), producer),
-        ProcessorAudio::new_item(control, consumer, buffer_capacity),
+        ProducerAudio::new(control.clone(), producer),
+        ProcessorAudio::new(control, consumer, buffer_capacity),
     ))
 }
 

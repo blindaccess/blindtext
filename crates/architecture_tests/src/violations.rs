@@ -10,7 +10,7 @@ use crate::model::TypeDependency;
 pub enum Provenance {
     /// declared in the `Cargo.toml`.
     Manifest(TypeDependency),
-    /// named in the source code, in `ruta` and `linea`.
+    /// named in the source code, in `file_path` and `text_line`.
     TextContent { file_path: String, text_line: usize },
 }
 
@@ -28,9 +28,9 @@ pub enum ReasonProhibition {
 pub enum AttributeRequired {
     /// `#![forbid(unsafe_code)]`, in the safe crates.
     ForbidUnsafeCode,
-    /// `#![allow(unsafe_code)]`, in `concurrencia` and the `ffi_*` crates.
+    /// `#![allow(unsafe_code)]`, in `concurrency` and the `ffi_*` crates.
     AllowUnsafeCode,
-    /// `#![deny(unsafe_op_in_unsafe_fn)]`, in `concurrencia` and the `ffi_*` crates.
+    /// `#![deny(unsafe_op_in_unsafe_fn)]`, in `concurrency` and the `ffi_*` crates.
     DenyUnsafeOpEnUnsafeFn,
 }
 
@@ -68,7 +68,7 @@ impl AttributeRequired {
 pub enum Violation {
     /// the crate is not in the layer table.
     CrateWithoutLayer { object_name: String },
-    /// `origen` names `destino` and its layer does not allow it.
+    /// `origin_state` names `destination` and its layer does not allow it.
     LayerNoAllowed {
         origin_state: String,
         destination: String,
@@ -76,7 +76,7 @@ pub enum Violation {
         layer_destination: Layer,
         provenance: Provenance,
     },
-    /// `origen` reaches `prohibida` through normal or build dependencies, direct or transitive.
+    /// `origin_state` reaches `barred` through normal or build dependencies, direct or transitive.
     DependencyForbidden {
         origin_state: String,
         barred: String,

@@ -16,7 +16,7 @@ pub struct Counters {
     /// foci whose first part had nothing to say.
     pub without_text: u32,
     /// second parts said right after the first.
-    pub seconds_sayings: u32,
+    pub seconds_said: u32,
     /// second parts discarded because another focus arrived first.
     pub seconds_discarded: u32,
     /// current samples ahead of the callback when writing the first PCM of a continuation.
@@ -28,7 +28,7 @@ pub struct Counters {
     pub batches_started: u32,
     /// focus batches cancelled because another focus arrived.
     pub batches_cancelled: u32,
-    /// times the speech engine returned `ColaLlena` on the first attempt of a text.
+    /// times the speech engine returned `QueueFull` on the first attempt of a text.
     pub rejections_queue: u32,
     /// pending texts that the engine accepted when retried.
     pub retries_ok: u32,
@@ -49,7 +49,7 @@ pub struct Counters {
     /// reason the input thread ended, if it ended before closing.
     pub input_end: u32,
     /// characters spoken by the echo.
-    pub echoes_sayings: u32,
+    pub echoes_said: u32,
     /// keys that produced no echo because the focus was a password.
     pub echoes_in_password: u32,
     /// texts inserted without a pending character (text that did not come from a key).
@@ -78,8 +78,8 @@ pub struct Counters {
     /// spin spans of the whole run: each one is a loop pass without sleeping.
     pub segments_of_rotation: u64,
     /// focus events discarded because the bus name or the path did not fit in their buffer.
-    pub references_recortadas: u32,
-    /// focus cases whose path was measured with the reserve counter (feature `contar-reservas`).
+    pub cut_references: u32,
+    /// focus cases whose path was measured with the reserve counter (feature `count-reservations`).
     pub focuses_measured: u32,
     /// focus events whose traversal reserved memory at least once.
     pub focuses_with_reservations: u32,

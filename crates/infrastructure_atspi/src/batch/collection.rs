@@ -122,7 +122,7 @@ fn role_words(roles: &[Role]) -> Result<[u32; WORDS_ROLES], ErrorCable> {
 
 // Omits the restriction on attributes or interfaces.
 fn unrestricted(writer: &mut Writer<'_>, signature: &[u8]) -> Result<(), ErrorCable> {
-    let entry = TypeUnique::new_item(signature)?
+    let entry = TypeUnique::new(signature)?
         .element()
         .ok_or(ErrorCable::SignatureIncomplete)?;
     let mark = writer.open_list(entry)?;

@@ -12,7 +12,7 @@ use crate::signature::TypeUnique;
 /// The list of fields is broken, so nobody can tell.
 pub(crate) fn descriptors_in(message: &[u8]) -> Result<u32, ErrorCable> {
     let fixed = HeaderFixed::read_from(message)?;
-    let mut block = Reader::new_item(message, fixed.order);
+    let mut block = Reader::new(message, fixed.order);
     block.record(POSITION_LONG_FIELDS)?;
     let mut fields = block.enter_list(TypeUnique::FIELD_HEADER)?;
     while fields.remaining() != 0 {

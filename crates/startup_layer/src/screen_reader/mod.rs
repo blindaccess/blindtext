@@ -1,6 +1,6 @@
 //! The reader: the core's loop, the voice, the audio and the input, in one place.
 //!
-//! Here lives what the real reader (f11.001) and `blindtext diagnostico hablar-foco` share: the
+//! Here lives what the real reader (f11.001) and `blindtext diagnostics speak-focus` share: the
 //! loop that decides what is said, the voice and audio mounting, the input that cuts, the two
 //! times, the wait policy, the retry, the overload, the affinity, the first-frame marks and the
 //! prewarm. The diagnostic only adds printing what was said, the marks and the counts; the real
@@ -18,22 +18,13 @@ pub mod configuration;
 mod affinity;
 #[cfg(target_os = "linux")]
 mod frame_state;
-// The two-time state machine is tested on any system; the loop that uses it is Linux-only.
 #[cfg(target_os = "linux")]
 mod input_entry;
 #[cfg(target_os = "linux")]
 mod receiver;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-mod two_times;
 // The origin of the causes is tested on any system; the loop that uses it is Linux-only.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod origin_state;
-// The voice's pending text is also tested on any system.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-mod retry;
-// The overload threshold is tested on any system.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-mod overload;
 #[cfg(target_os = "linux")]
 mod speech_output;
 
@@ -62,7 +53,7 @@ pub(crate) mod stages;
 pub(crate) mod text_stages;
 #[cfg(target_os = "linux")]
 pub(crate) mod voice_stages;
-// The adapter of the `RegistroLatencia` port over the mark ring.
+// The adapter of the `RecordLatency` port over the mark ring.
 #[cfg(target_os = "linux")]
 mod assembly;
 #[cfg(target_os = "linux")]

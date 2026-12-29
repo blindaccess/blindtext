@@ -121,10 +121,10 @@ fn wrong_signature_is_error_not_event() {
     let data_fields = DataFields {
         sender: Some(StringValue::of_text(SENDER)),
         ..DataFields::event_signal(
-            DirectoryPath::new_instance(PATH_OBJECT).unwrap(),
+            DirectoryPath::new(PATH_OBJECT).unwrap(),
             "org.a11y.atspi.Event.Object",
             "StateChanged",
-            MethodSignature::new_instance(b"s").unwrap(),
+            MethodSignature::new(b"s").unwrap(),
         )
     };
     let mut armed =

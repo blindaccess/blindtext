@@ -17,7 +17,7 @@ pub(crate) const LIMIT_TEXT: usize = 4096;
 pub struct IdPhonemes(u64);
 
 impl IdPhonemes {
-    pub(crate) const fn new_item(input_value: u64) -> Self {
+    pub(crate) const fn new(input_value: u64) -> Self {
         Self(input_value)
     }
 
@@ -89,7 +89,7 @@ pub(crate) struct TextValidated {
 }
 
 impl TextValidated {
-    pub(crate) fn new_item(spoken_text: &str) -> Result<Self, ErrorValidationText> {
+    pub(crate) fn new(spoken_text: &str) -> Result<Self, ErrorValidationText> {
         if spoken_text.len() > LIMIT_TEXT {
             return Err(ErrorValidationText::Long);
         }
@@ -157,7 +157,7 @@ pub(crate) struct RequestPhonemes {
 
 impl RequestPhonemes {
     #[cfg(test)]
-    pub(crate) fn new_instance(
+    pub(crate) fn new(
         id: IdPhonemes,
         spoken_text: TextValidated,
         deadline: Instant,
@@ -304,11 +304,11 @@ mod test_suite {
     use std::time::{Duration, Instant};
 
     fn submission(deadline: Instant) -> RequestPhonemes {
-        RequestPhonemes::new_instance(
-            IdPhonemes::new_item(1),
-            TextValidated::new_item("hola").unwrap(),
+        RequestPhonemes::new(
+            IdPhonemes::new(1),
+            TextValidated::new("hola").unwrap(),
             deadline,
-            CounterGeneration::new_item().current_item(),
+            CounterGeneration::new().current_item(),
         )
     }
 
@@ -331,11 +331,11 @@ mod test_suite {
         };
         assert_eq!(&project_data.bytes[..project_data.sequence_length], b"hO");
 
-        let empties = RequestPhonemes::new_instance(
-            IdPhonemes::new_item(2),
-            TextValidated::new_item("").unwrap(),
+        let empties = RequestPhonemes::new(
+            IdPhonemes::new(2),
+            TextValidated::new("").unwrap(),
             Instant::now() + Duration::from_secs(1),
-            CounterGeneration::new_item().current_item(),
+            CounterGeneration::new().current_item(),
         );
         process_phonemes_with(&empties, || false, || true, |_, _, _| Ok(0));
         assert!(

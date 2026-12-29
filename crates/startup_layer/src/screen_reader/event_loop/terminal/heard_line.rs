@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn output_after_the_line_is_new() {
-        let [terminal, other] = [1, 2].map(|id| ObjectId::new_item(id).unwrap());
+        let [terminal, other] = [1, 2].map(|id| ObjectId::new(id).unwrap());
         let said = Instant::now();
         let mut line = HeardLine::default();
         assert!(!line.covers(terminal, said));

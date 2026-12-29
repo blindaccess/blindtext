@@ -178,6 +178,21 @@ fn a_chosen_speaker_takes_the_place_of_the_usual_one() {
     );
 }
 
+// A voice of one person has its speaker as a value of the model, and nothing else gives it.
+#[test]
+fn the_only_speaker_of_a_model_stays_in_its_parts() {
+    let mut whole = voice_without_speakers(&NODES);
+    assert!(split_voice(&whole, None).is_err());
+    let speaker = speaker_tensor(0);
+    put_bytes(&mut whole, MODEL_GRAPH, &speaker);
+    let parts = split_voice(&whole, None).unwrap();
+    for part in [parts.encoder, parts.decoder] {
+        let found = part.windows(speaker.len()).filter(|part| *part == speaker);
+        assert_eq!(found.count(), 1);
+    }
+    assert!(split_voice(&whole, Some(0)).is_err());
+}
+
 // A file cut at any byte is refused without a panic.
 #[test]
 fn a_cut_file_is_refused() {

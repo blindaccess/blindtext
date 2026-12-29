@@ -2,7 +2,7 @@
 //!
 //! when a state of the object that has focus changes —a space on a checkbox— the reader says it
 //! with the same priority and the same cut as a focus. the decision of what to say belongs to
-//! `dominio::decidir_cambio_estado`; here only the batch's events are gathered, compared against
+//! `domain::decide_change_state`; here only the batch's events are gathered, compared against
 //! the states the last announcement was built with, and spoken. no reserves: the changed states fit
 //! in a fixed array and the phrase goes into the loop's fixed buffer.
 
@@ -20,21 +20,21 @@ use infrastructure_atspi::navigation_target::ancestors_in;
 use infrastructure_atspi::states::{state_of_value, value_of_detail};
 use messages::{PresentationText, text_data_for_role_in};
 
-use super::source_items::unsaid::Scope;
 use super::{MAXIMUM_ANCESTORS, ReaderLoop, WITHOUT_ANCESTOR};
 use crate::screen_reader::stages::Stage;
+use application_layer::waiting_speech::Scope;
 
 /// state changes of a batch handled at most; the extra ones are left.
 const MAXIMUM_CHANGES: usize = 16;
 
 /// the states the last focus announcement was built with, and which object they belong to.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct StatesSayings {
+pub(super) struct SpokenStates {
     accessible_object: ObjectId,
     states: StateSet,
 }
 
-/// the states that changed in the object of `bus` and `ruta` in the batch, in presentation order,
+/// the states that changed in the object of `bus` and `file_path` in the batch, in presentation order,
 /// and the time the bus received the last one. each state appears once: the batch already discarded
 /// the events that a later one cancels.
 fn states_changed(
@@ -75,14 +75,14 @@ impl ReaderLoop {
             .is_some_and(|view| view.obsolete(option_flags::OBSOLETE_STATES))
     }
 
-    /// remembers the states the focus announcement of `objeto` was built with, as the mirror has
+    /// remembers the states the focus announcement of `accessible_object` was built with, as the mirror has
     /// them now.
-    pub(super) fn remember_states_sayings(&mut self, accessible_object: ObjectId) {
+    pub(super) fn remember_spoken_states(&mut self, accessible_object: ObjectId) {
         let mirror = self.live.service_ref().mirror();
-        self.announcement.sayings =
+        self.announcement.spoken =
             mirror
                 .accessible_object(accessible_object)
-                .map(|view| StatesSayings {
+                .map(|view| SpokenStates {
                     accessible_object,
                     states: view.states,
                 });
@@ -90,22 +90,22 @@ impl ReaderLoop {
 
     /// updates what was said with the states the mirror has for the focused object: the focus's
     /// second part says them all, so an earlier change is not announced afterward.
-    pub(super) fn synchronize_states_sayings(&mut self) {
+    pub(super) fn synchronize_spoken_states(&mut self) {
         let mirror = self.live.service_ref().mirror();
-        let Some(id) = mirror.id_de(self.bus.as_str(), self.file_path.as_str()) else {
+        let Some(id) = mirror.id_of(self.bus.as_str(), self.file_path.as_str()) else {
             return;
         };
-        self.remember_states_sayings(id);
+        self.remember_spoken_states(id);
     }
 
-    /// anuncia los cambios de estado del objeto enfocado que trajo la tanda, si los hay. un foco
-    /// nuevo en la misma tanda los incluye: no se llama. A change that came with the focus, such
+    /// Announces the changes of state of the focused object that the batch brought, if any. A new focus
+    /// in the same batch has them already, so this is not called. A change that came with the focus, such
     /// as the selection of a list row, goes after the name instead of cutting it.
     pub(super) fn handle_states_of_the_batch(
         &mut self,
         delivered_value: u64,
     ) -> Result<(), Box<dyn Error>> {
-        if self.announcement.sayings.is_none() {
+        if self.announcement.spoken.is_none() {
             return Ok(());
         }
         let with_focus = self.follows_last_answer(delivered_value);
@@ -129,7 +129,7 @@ impl ReaderLoop {
             let annotated = self.add_to_focus()?;
             // the question about the error does not say again that the value is wrong
             self.keep_change_of_state(annotated);
-            (self.two_times.current_cause(), annotated)
+            (self.details.turns.current_cause(), annotated)
         } else {
             let filtered = self.indicator.now_ns();
             let (cause, _) = self.open_announcement(delivered_value, filtered, hour)?;
@@ -178,26 +178,26 @@ impl ReaderLoop {
     fn assemble_phrase_of_states(&mut self, changed_values: &[Option<State>]) -> Option<bool> {
         let in_progress = self.there_is_continuation_of_focus();
         let mirror = self.live.service_ref().mirror();
-        let id = mirror.id_de(self.bus.as_str(), self.file_path.as_str())?;
+        let id = mirror.id_of(self.bus.as_str(), self.file_path.as_str())?;
         let view = mirror.accessible_object(id)?;
-        let sayings = self
+        let spoken = self
             .announcement
-            .sayings
+            .spoken
             .as_mut()
-            .filter(|sayings| sayings.accessible_object == id)?;
+            .filter(|spoken| spoken.accessible_object == id)?;
         if in_progress {
-            sayings.states = view.states;
+            spoken.states = view.states;
             return None;
         }
         let invalidated = changed_values.contains(&Some(State::InputInvalidates))
-            && !sayings.states.includes(State::InputInvalidates)
+            && !spoken.states.includes(State::InputInvalidates)
             && view.states.includes(State::InputInvalidates);
         self.phrase.clear();
-        let declared_value = sayings.states;
+        let declared_value = spoken.states;
         for &current_status in changed_values.iter().flatten() {
             let data_record =
                 decide_change_state(view.role, declared_value, view.states, current_status);
-            sayings.states = remember_state(sayings.states, view.states, current_status);
+            spoken.states = remember_state(spoken.states, view.states, current_status);
             let Some(spoken_text) = data_record.and_then(|data_record| {
                 text_data_for_role_in(self.voice.language(), data_record, view.role)
             }) else {
@@ -228,7 +228,7 @@ impl ReaderLoop {
         let count = ancestors_in(mirror, focused, &mut ancestors);
         let (_, when) = std::iter::once(first).chain(changes).find(|(path, _)| {
             mirror
-                .id_de(self.bus.as_str(), path)
+                .id_of(self.bus.as_str(), path)
                 .filter(|id| ancestors[..count].contains(id))
                 .and_then(|id| mirror.accessible_object(id))
                 .is_some_and(|view| {

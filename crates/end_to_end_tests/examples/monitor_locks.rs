@@ -2,7 +2,7 @@
 
 #[cfg(target_os = "linux")]
 #[path = "keyboard_common/mod.rs"]
-#[allow(dead_code)] // el módulo comparte auxiliares con las otras sondas.
+#[allow(dead_code)] // the module shares helpers with the other probes.
 mod keyboard_common;
 
 #[cfg(target_os = "linux")]
@@ -10,7 +10,7 @@ mod keyboard_common;
 static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
 #[cfg(target_os = "linux")]
-#[allow(clippy::result_large_err)] // conserva los errores inline del monitor.
+#[allow(clippy::result_large_err)] // keeps the errors of the monitor inline.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use infrastructure_wayland::{ConfigurationMonitor, ErrorMonitorKeyboard, MonitorKeyboard};
     use std::io::Write;
@@ -111,7 +111,7 @@ fn read_four_pairs(
 }
 
 #[cfg(target_os = "linux")]
-#[allow(clippy::result_large_err)] // conserva los errores inline del monitor.
+#[allow(clippy::result_large_err)] // keeps the errors of the monitor inline.
 fn read_pair(
     monitor: &mut infrastructure_wayland::MonitorKeyboard,
     symbol_expected: u32,

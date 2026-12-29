@@ -37,7 +37,7 @@ impl GenerationDistribution {
         self.mark.number
     }
 
-    fn new_instance(number: NonZeroU64) -> Self {
+    fn new(number: NonZeroU64) -> Self {
         Self {
             mark: Arc::new(MarkGeneration { number }),
         }
@@ -57,7 +57,7 @@ impl Eq for GenerationDistribution {}
 pub enum ErrorDistribution {
     /// Failure kept with its typed cause from the XKB edge.
     Xkb(ErrorXkb),
-    /// El token corresponde a otro mapa o a otra instancia del traductor.
+    /// The token belongs to another map or to another instance of the translator.
     GenerationNoCurrent,
     /// Another number cannot be published without overflowing the local counter.
     GenerationsExhausted,
@@ -65,7 +65,7 @@ pub enum ErrorDistribution {
 
 impl Display for ErrorDistribution {
     fn fmt(&self, value_format: &mut Formatter<'_>) -> std::fmt::Result {
-        // Technical code; the interface texts belong to the `mensajes` crate.
+        // Technical code; the interface texts belong to the `messages` crate.
         match self {
             Self::Xkb(error) => write!(value_format, "entrada.distribucion.xkb: {error}"),
             Self::GenerationNoCurrent => {
@@ -108,7 +108,7 @@ impl TranslatorDistribution {
     ///
     /// # Errors
     /// Propagates an invalid map, incompatible state, or an XKB library failure.
-    pub fn new_item(
+    pub fn new(
         spoken_text: &[u8],
         modifiers: StateModifiersXkb,
     ) -> Result<Self, ErrorDistribution> {
@@ -184,7 +184,7 @@ impl TranslatorDistribution {
         let mapping = MapXkb::from_text(spoken_text)?;
         let current_status = mapping.create_state(modifiers)?;
         let masks = mapping.masks_lock()?;
-        let generation = GenerationDistribution::new_instance(number);
+        let generation = GenerationDistribution::new(number);
         Ok(Self {
             current_status,
             masks,

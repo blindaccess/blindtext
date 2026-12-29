@@ -77,7 +77,7 @@ impl EngineRhvoice {
             project_data: request.data.as_deref().map_or(ptr::null(), CStr::as_ptr),
             configuration: ptr::null(),
             resources: resources.as_ptr(),
-            alerts: Notifications::new_entries(frequency, audio),
+            alerts: Notifications::new(frequency, audio),
             options: 1,
         };
         // SAFETY: start and its paths live during the call, and the list of resources ends in null.

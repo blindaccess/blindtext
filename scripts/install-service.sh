@@ -98,7 +98,9 @@ fi
 
 mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user" "${installed_files%/*}" || exit 1
 # Both copies are ready before any file changes, and the ones from before stay until the end.
-suffix=$$
+# The names are only of this run: a copy that another one could not put back is the only one that is left.
+reserved=$(mktemp -d "$HOME/.local/bin/.blindtext-install.XXXXXXXXXX") || exit 1
+suffix=${reserved##*.}
 is_updating=0
 is_loaded=0
 is_kept=0
@@ -132,6 +134,7 @@ restore_files() {
 # Whatever ends the script, an update that did not end goes back before the copies are removed.
 clean_up() {
   trap '' HUP INT TERM
+  rmdir -- "$reserved"
   [ "$is_updating" -eq 0 ] || restore_files "la actualización no terminó"
   rm -f -- "$destination_binary.new.$suffix" "$destination_unit.new.$suffix" "$installed_files.new.$suffix"
   [ "$is_kept" -eq 1 ] ||

@@ -1,4 +1,4 @@
-//! integration tests of the stream with the mono fade. include as a child module of `flujo.rs`.
+//! integration tests of the stream with the mono fade. include as a child module of `audio_stream.rs`.
 #![allow(clippy::unwrap_used)]
 
 use super::*;
@@ -228,7 +228,7 @@ fn reconnect_clears_stream_and_mutes_pending_fade() {
     processor.execute_processing(&mut first_entry);
     control.cut_off().unwrap();
     processor.execute_processing(&mut first_entry);
-    assert_eq!(first_entry, [0.5]); // rampa de salida ya iniciada antes de perder el servidor.
+    assert_eq!(first_entry, [0.5]); // the fade out had begun before the server was lost.
     assert_eq!(processor.discard_for_reconnection(), Ok(1));
     let new_instance = control.current_item().unwrap();
     producer.prepare_generation(&new_instance).unwrap();

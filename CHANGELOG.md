@@ -1,5 +1,33 @@
 # Cambios
 
+## 1.08.21
+
+- Lo que esperaba lugar en la voz no se dice si el campo pasó a ser una contraseña: una línea, una letra, el texto de
+  «leer todo», una selección o el valor de un control. El nombre del campo sí se dice.
+- Activar usa lo último que se dijo, y no una celda leída antes desde otro lugar.
+- Una voz de Piper de una sola persona que trae su hablante adentro vuelve a cargar.
+- Los instaladores reconocen un programa viejo por su contenido y no por su nombre. Uno que no conocen queda, y al
+  actualizar se guarda una copia.
+- Si la primera instalación falla, Orca vuelve a arrancar aunque hubiera un programa tuyo en el lugar del lector.
+- Si no se puede instalar Daniela, la voz elegida sigue siendo la de antes.
+- Al quitar la voz de la pantalla de ingreso, un ajuste que no se sabe de quién es queda. Una instalación cortada no
+  deja a LightDM llamando a un programa que no está.
+- Quitar el lector no cambia los ajustes de VS Code si su enlace lleva ahora a otro archivo.
+- Quitar OpenVINO no toca una copia que esté en otra carpeta.
+- El texto en inglés de la carpeta de voces avisa que una voz de RHVoice necesita también el archivo de su idioma.
+- Una aplicación que contesta algo de otro tipo ya no hace ejecutar una acción, ni decir un nombre que no es, ni callar
+  un enlace, una notificación o una fila. Lo que no se pudo leer se vuelve a pedir o se avisa.
+- Una notificación del escritorio que no llega a dar su texto igual se avisa, también la de los escritorios viejos.
+- El nombre de una fila que quedó por la mitad avisa que falta una parte.
+- El tachado se dice solo cuando lo hay, y se avisa cuando termina.
+- Al arrancar, el lector encuentra el foco aunque la ventana tenga muchos objetos y alguno esté vacío.
+
+## 1.08.20
+
+- Por dentro, las reglas del lector empiezan a separarse en piezas con su propio estado y sus pruebas: lo que espera
+  la voz, leer todo, la selección, las barras de progreso, las regiones vivas, lo último que se dijo del foco y las
+  letras que se escriben. Lo que se escucha es lo mismo.
+
 ## 1.08.19
 
 - Repetir una desinstalación ya no borra lo que la primera dejó por ser tuyo, ni en el lector ni en Daniela.

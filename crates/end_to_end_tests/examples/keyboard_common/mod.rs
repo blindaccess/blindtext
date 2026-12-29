@@ -39,7 +39,7 @@ pub fn control_positive() {
     assert!(reservations > 0, "el control no detectó la reserva");
 }
 
-#[allow(clippy::result_large_err)] // conserva la variante inline sin traducirla ni reservar.
+#[allow(clippy::result_large_err)] // keeps the variant inline, without translating it or reserving.
 pub fn next_event_measured(
     monitor: &mut MonitorKeyboard,
 ) -> Result<Option<EventKeyboard>, ErrorMonitorKeyboard> {

@@ -49,7 +49,7 @@ pub enum CliCommand {
     },
 }
 
-/// the real reader's options. the test ones (`--eventos`, `--json`, `--detener-nucleo-ms`) are only
+/// the real reader's options. the test ones (`--events`, `--json`, `--stop-core-ms`) are only
 /// for the diagnostic.
 #[derive(Clone, Debug, Args)]
 pub struct ReaderOptions {
@@ -59,35 +59,35 @@ pub struct ReaderOptions {
     #[arg(
         long = "voice", alias = "voz",
         value_name = "VOZ",
-        value_parser = interpretar_speech,
+        value_parser = parse_voice,
         help = messages::screen_reader::HELP_SPEECH
     )]
     pub voice: Option<ReaderVoice>,
     #[arg(
         long,
         value_name = "RUTA",
-        value_parser = interpretar_path,
+        value_parser = parse_path,
         help = messages::screen_reader::HELP_ONNXRUNTIME
     )]
     pub onnxruntime: Option<VoicePath>,
     #[arg(
         long = "voices", alias = "voces",
         value_name = "RUTA",
-        value_parser = interpretar_path,
+        value_parser = parse_path,
         help = messages::screen_reader::HELP_VOICES
     )]
     pub voices: Option<VoicePath>,
     #[arg(
         long = "navigation-voice", alias = "voz-navegacion",
         value_name = "RUTA",
-        value_parser = interpretar_path,
+        value_parser = parse_path,
         help = messages::screen_reader::HELP_NAVIGATION_VOICE
     )]
     pub navigation_voice: Option<VoicePath>,
     #[arg(
         long = "daniela-package", alias = "paquete-daniela",
         value_name = "RUTA",
-        value_parser = interpretar_path,
+        value_parser = parse_path,
         help = messages::screen_reader::HELP_PACKAGE_DANIELA
     )]
     pub package_daniela: Option<VoicePath>,
@@ -104,14 +104,14 @@ pub struct ReaderOptions {
     #[arg(
         long = "daniela-pitch", alias = "tono-daniela",
         value_name = "PORCENTAJE",
-        value_parser = interpretar_tone_daniela,
+        value_parser = parse_tone_daniela,
         help = messages::screen_reader::HELP_TONE_DANIELA
     )]
     pub tone_daniela: Option<domain::DanielaPitch>,
     #[arg(
         long = "daniela-speed", alias = "velocidad-daniela",
         value_name = "PORCENTAJE",
-        value_parser = interpretar_speed_daniela,
+        value_parser = parse_speed_daniela,
         help = messages::screen_reader::HELP_SPEED_DANIELA
     )]
     pub speed_daniela: Option<domain::DanielaSpeed>,
@@ -125,7 +125,7 @@ pub struct ReaderOptions {
     #[arg(
         long = "daniela-duration", alias = "duracion-daniela",
         value_name = "PORCENTAJE",
-        value_parser = interpretar_duration_daniela,
+        value_parser = parse_duration_daniela,
         help = messages::screen_reader::HELP_DURATION_DANIELA
     )]
     pub daniela_duration: Option<domain::DanielaDuration>,
@@ -169,7 +169,7 @@ pub struct ReaderOptions {
     #[arg(
         long = "echo", alias = "eco",
         value_name = "MODO",
-        value_parser = interpretar_echo,
+        value_parser = parse_echo,
         help = messages::speak_focus::HELP_SPEAK_FOCUS_ECHO
     )]
     pub reverberation: Option<EchoMode>,
@@ -194,7 +194,7 @@ pub struct ReaderOptions {
 impl ReaderOptions {
     /// the reader's configuration (decision 0062): each preference comes from the command line if
     /// requested there, otherwise from the file, and otherwise has its default value, which
-    /// `preferencias` already provides when the file does not name it.
+    /// `preferences` already provides when the file does not name it.
     #[must_use]
     pub fn configuration(&self, preferences: &Preferences) -> ReaderConfig {
         ReaderConfig {
@@ -239,20 +239,18 @@ impl ReaderOptions {
     }
 }
 
-/// interprets `--eco` with the same names as the preferences file.
+/// interprets `--echo` with the same names as the preferences file.
 fn analyzer_threads_daniela() -> impl clap::builder::TypedValueParser<Value = u8> {
     clap::value_parser!(u8).range(0..=16)
 }
 
-fn interpretar_tone_daniela(spoken_text: &str) -> Result<domain::DanielaPitch, String> {
+fn parse_tone_daniela(spoken_text: &str) -> Result<domain::DanielaPitch, String> {
     let value = spoken_text.parse::<u8>().ok();
     let rule = || range_rule("daniela-pitch", 80, 125);
-    value
-        .and_then(domain::DanielaPitch::new_item)
-        .ok_or_else(rule)
+    value.and_then(domain::DanielaPitch::new).ok_or_else(rule)
 }
 
-fn interpretar_speed_daniela(spoken_text: &str) -> Result<domain::DanielaSpeed, String> {
+fn parse_speed_daniela(spoken_text: &str) -> Result<domain::DanielaSpeed, String> {
     parse_daniela_percent("daniela-speed", spoken_text)
 }
 
@@ -264,15 +262,15 @@ fn parse_daniela_threshold(spoken_text: &str) -> Result<domain::DanielaSpeed, St
 fn parse_daniela_percent(option: &str, text: &str) -> Result<domain::DanielaSpeed, String> {
     let value = text.parse::<u16>().ok();
     value
-        .and_then(domain::DanielaSpeed::new_item)
+        .and_then(domain::DanielaSpeed::new)
         .ok_or_else(|| range_rule(option, 50, 300))
 }
 
-fn interpretar_duration_daniela(spoken_text: &str) -> Result<domain::DanielaDuration, String> {
+fn parse_duration_daniela(spoken_text: &str) -> Result<domain::DanielaDuration, String> {
     let value = spoken_text.parse::<u8>().ok();
     let rule = || range_rule("daniela-duration", 55, 150);
     value
-        .and_then(domain::DanielaDuration::new_item)
+        .and_then(domain::DanielaDuration::new)
         .ok_or_else(rule)
 }
 
@@ -291,7 +289,7 @@ fn voice_rule(key: domain::VoiceKey) -> String {
     rule_of(domain::PreferenceKey::Speech(key))
 }
 
-fn interpretar_echo(spoken_text: &str) -> Result<EchoMode, String> {
+fn parse_echo(spoken_text: &str) -> Result<EchoMode, String> {
     let mode = match spoken_text {
         "immediate" => Some(EchoMode::Immediate),
         "confirmed" => Some(EchoMode::ConfirmedItem),
@@ -304,7 +302,7 @@ fn interpretar_echo(spoken_text: &str) -> Result<EchoMode, String> {
 }
 
 /// Reads `--capitals` with the names of the preferences file.
-fn interpretar_capitals(spoken_text: &str) -> Result<domain::StyleUppercase, String> {
+fn parse_capitals(spoken_text: &str) -> Result<domain::StyleUppercase, String> {
     infrastructure_config::capitals_per_name(spoken_text)
         .ok_or_else(|| rule_of(domain::PreferenceKey::Capitals))
 }
@@ -315,8 +313,8 @@ fn parse_daniela_device(text: &str) -> Result<domain::InferenceDevice, String> {
         .ok_or_else(|| voice_rule(domain::VoiceKey::DanielaDevice))
 }
 
-/// interprets `--voz` with the same names as the preferences file.
-fn interpretar_speech(spoken_text: &str) -> Result<ReaderVoice, String> {
+/// interprets `--voice` with the same names as the preferences file.
+fn parse_voice(spoken_text: &str) -> Result<ReaderVoice, String> {
     if spoken_text == "mixed" {
         return Ok(ReaderVoice::Mixed);
     }
@@ -324,9 +322,9 @@ fn interpretar_speech(spoken_text: &str) -> Result<ReaderVoice, String> {
         .ok_or_else(|| voice_rule(domain::VoiceKey::Engine))
 }
 
-/// validates a path of the voice options with the `dominio` rule.
-fn interpretar_path(spoken_text: &str) -> Result<VoicePath, String> {
-    VoicePath::new_instance(spoken_text)
+/// validates a path of the voice options with the `domain` rule.
+fn parse_path(spoken_text: &str) -> Result<VoicePath, String> {
+    VoicePath::new(spoken_text)
         .map_err(|_| messages::screen_reader::path_rule(session_language()).to_owned())
 }
 
@@ -555,7 +553,7 @@ mod test_suite {
         };
         assert!(options.live);
         assert_eq!((options.depth, options.limit_nodes), (3, 40));
-        // without --vivo the limits make no sense
+        // without --live the limits make no sense
         assert!(read_from(&["blindtext", "diagnostico", "arbol", "--profundidad", "3"]).is_err());
     }
 
@@ -708,7 +706,7 @@ mod test_suite {
         }
     }
 
-    /// the `hablar-foco` options read from the given line.
+    /// the `speak-focus` options read from the given line.
     fn options_speak_focus(call_arguments: &[&str]) -> SpeakFocusOptions {
         let Some(CliCommand::Diagnostic {
             action_event: DiagnosticCommand::SpeakFocus(options),
@@ -832,11 +830,9 @@ mod test_suite {
     fn preferences_of_file() -> Preferences {
         let mut preferences = Preferences::default();
         preferences.put(PreferenceValue::PauseMaximum(
-            PauseMaximum::new_instance(120).unwrap(),
+            PauseMaximum::new(120).unwrap(),
         ));
-        preferences.put(PreferenceValue::PauseFinal(
-            PauseFinal::new_instance(30).unwrap(),
-        ));
+        preferences.put(PreferenceValue::PauseFinal(PauseFinal::new(30).unwrap()));
         preferences.put(PreferenceValue::Echo(EchoMode::No));
         preferences
     }

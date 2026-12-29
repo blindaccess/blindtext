@@ -100,7 +100,7 @@ mod probe {
             );
         };
         let runtime = RuntimeOnnx::load_data(Path::new(lib))?;
-        let configuration = ConfigurationPiper::desde_json(&super::regular_file::read(json)?)?;
+        let configuration = ConfigurationPiper::from_json(&super::regular_file::read(json)?)?;
         let models = [
             super::regular_file::read(original)?,
             super::regular_file::read(encoder)?,

@@ -185,7 +185,7 @@ fn read_bounded(input_value: Amount<'_>) -> Option<FragmentReview> {
         return None;
     };
     let range_extent = range_extent(startup_state, end_point, end_point)?;
-    let mut spoken_text = TextFixed::new_item();
+    let mut spoken_text = TextFixed::new();
     let text = string.spoken_text().ok()?;
     spoken_text.write_str(text).ok()?;
     Some(FragmentReview {
@@ -208,7 +208,7 @@ pub(super) fn range_extent(
     end_point: i32,
     sequence_length: i32,
 ) -> Option<RangeText> {
-    RangeText::new_item(
+    RangeText::new(
         usize::try_from(startup_state).ok()?,
         usize::try_from(end_point).ok()?,
         usize::try_from(sequence_length).ok()?,
@@ -219,11 +219,11 @@ pub(super) fn range_extent(
 pub(super) fn range_line(
     startup_state: i32,
     end_point: i32,
-    desde: i32,
+    from: i32,
     sequence_length: i32,
     previous: Option<RangeText>,
 ) -> Option<RangeText> {
-    if desde < startup_state || desde > end_point {
+    if from < startup_state || from > end_point {
         return None;
     }
     let range_extent = range_extent(startup_state, end_point, sequence_length)?;

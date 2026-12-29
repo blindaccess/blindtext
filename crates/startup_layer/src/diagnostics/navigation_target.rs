@@ -1,8 +1,8 @@
-//! `blindtext diagnostico foco`: finds the object that has focus and describes it, one datum per
+//! `blindtext diagnostics focus`: finds the object that has focus and describes it, one datum per
 //! line: application, role, name, description, states, interfaces, attributes and ancestors.
 //!
-//! builds the mirror like `diagnostico arbol`, applies events for a few seconds and searches the
-//! mirror for objects with the state `enfocado`, preferring the one in the active window. then
+//! builds the mirror like `diagnostics tree`, applies events for a few seconds and searches the
+//! mirror for objects with the state `focused`, preferring the one in the active window. then
 //! makes the focus batch for that object, to bring up to date what the cache does not carry
 //! (attributes and ancestors). equivalent to orca's `dump-focused-object.py`, which was not copied:
 //! only what it prints was looked at.
@@ -66,7 +66,7 @@ mod linux {
 
     pub(super) fn execute(options: &FocusOptions) -> Outcome {
         let standard_form = std::io::stdout();
-        let mut output_result = Output::new_instance(
+        let mut output_result = Output::new(
             standard_form.lock(),
             if options.json {
                 Format::Json
@@ -151,20 +151,20 @@ mod linux {
     /// the name of the application's root object, or empty text if it is not known.
     fn name_of_application(mirror: &Mirror, root: &AccessibleObject) -> Data {
         mirror
-            .id_de(&root.sender, &root.file_path)
+            .id_of(&root.sender, &root.file_path)
             .and_then(|id| mirror.accessible_object(id))
             .and_then(|view| view.object_name)
             .unwrap_or("")
             .into()
     }
 
-    /// applies the events that arrive during `segundos`, so that the mirror is up to date. if the
+    /// applies the events that arrive during `seconds`, so that the mirror is up to date. if the
     /// bus is lost or comes back, it leaves the notice line.
     fn apply_events(output_result: &mut Output<'_>, live: &mut Live, seconds: u64) -> Outcome {
         let upper_bound = Instant::now()
             .checked_add(Duration::from_secs(seconds))
             .unwrap_or_else(Instant::now);
-        let mut verification_batch = BatchEvents::new_instance();
+        let mut verification_batch = BatchEvents::new();
         loop {
             // One batch in each turn: an application that never stops talking hides neither the end
             // nor the loss of the bus.

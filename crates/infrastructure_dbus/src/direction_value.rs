@@ -45,17 +45,17 @@ pub enum ErrorDirection {
 
 /// Walks a list of addresses separated by `;`, like `DBUS_SESSION_BUS_ADDRESS`.
 ///
-/// Each element is the result of [`interpretar_direccion`] on one address. If one fails, the
+/// Each element is the result of [`parse_direction`] on one address. If one fails, the
 /// iterator continues with the next: the caller tries in order and keeps the first that connects. A
 /// trailing `;` in the list is accepted and does not produce an empty address.
 #[must_use]
-pub fn interpretar_addresses(addresses: &str) -> AddressesUnix<'_> {
+pub fn parse_addresses(addresses: &str) -> AddressesUnix<'_> {
     AddressesUnix {
         remaining: Some(addresses),
     }
 }
 
-/// Iterator of [`interpretar_direcciones`].
+/// Iterator of [`parse_directions`].
 #[derive(Clone, Debug)]
 pub struct AddressesUnix<'a> {
     remaining: Option<&'a str>,
@@ -70,9 +70,9 @@ impl Iterator for AddressesUnix<'_> {
             Some((current_item, remainder)) => {
                 // A final `;` does not open a new address.
                 self.remaining = (!remainder.is_empty()).then_some(remainder);
-                Some(interpretar_direction(current_item))
+                Some(parse_direction(current_item))
             }
-            None => (!spoken_text.is_empty()).then(|| interpretar_direction(spoken_text)),
+            None => (!spoken_text.is_empty()).then(|| parse_direction(spoken_text)),
         }
     }
 }
@@ -82,66 +82,81 @@ impl Iterator for AddressesUnix<'_> {
 /// Values are decoded byte by byte to support non-UTF-8 unix names. Keys the specification does not
 /// define for this transport are ignored, to coexist with future extensions. `runtime`, `dir` and
 /// `tmpdir` belong to the server, and a client cannot use them. It does not interpret lists: for
-/// several addresses separated by `;`, see [`interpretar_direcciones`].
+/// several addresses separated by `;`, see [`parse_directions`].
 ///
 /// # Errors
 ///
-/// Returns `ErrorDireccion` if the transport, options, escapes or the guid are invalid.
-pub fn interpretar_direction(direction_value: &str) -> Result<DirectionUnix, ErrorDirection> {
+/// Returns `ErrorDirection` if the transport, options, escapes or the guid are invalid.
+pub fn parse_direction(direction_value: &str) -> Result<DirectionUnix, ErrorDirection> {
     let options = direction_value
         .strip_prefix("unix:")
         .ok_or(ErrorDirection::TransportInvalid)?;
-    let mut file_path = None;
-    let mut abstract_value = None;
-    let mut guid = None;
+    let mut read = ReadOptions::default();
+    for option in options.split(',') {
+        read.take(option)?;
+    }
+    Ok(DirectionUnix {
+        transport: transport_of(read.file_path, read.abstract_value)?,
+        guid: read.guid,
+    })
+}
 
-    for selection_option in options.split(',') {
-        let (keycode, input_value) = selection_option
+/// The options of an address that matter to a client.
+#[derive(Default)]
+struct ReadOptions {
+    file_path: Option<Vec<u8>>,
+    abstract_value: Option<Vec<u8>>,
+    guid: Option<[u8; 16]>,
+}
+
+impl ReadOptions {
+    // Read one option with its value.
+    fn take(&mut self, option: &str) -> Result<(), ErrorDirection> {
+        let (key, value) = option
             .split_once('=')
             .ok_or(ErrorDirection::OptionBadFormed)?;
-        let recognized = matches!(keycode, "path" | "abstract" | "guid");
-        if keycode.is_empty() || (recognized && input_value.is_empty()) {
+        let is_recognized = matches!(key, "path" | "abstract" | "guid");
+        if key.is_empty() || (is_recognized && value.is_empty()) {
             return Err(ErrorDirection::OptionBadFormed);
         }
-        match keycode {
-            "path" => {
-                if file_path.is_some() {
-                    return Err(ErrorDirection::OptionRepeated);
-                }
-                file_path = Some(decode_value(input_value)?);
-            }
-            "abstract" => {
-                if abstract_value.is_some() {
-                    return Err(ErrorDirection::OptionRepeated);
-                }
-                abstract_value = Some(decode_value(input_value)?);
-            }
-            "guid" => {
-                if guid.is_some() {
-                    return Err(ErrorDirection::OptionRepeated);
-                }
-                guid = Some(decode_guid(input_value)?);
-            }
-            "runtime" | "dir" | "tmpdir" => return Err(ErrorDirection::OptionNoSupported),
-            _ => {
-                // Unknown key: it is ignored, but its value is still subject to the escape rules.
-                decode_value(input_value)?;
-            }
+        match key {
+            "path" => set_once(&mut self.file_path, || decode_value(value)),
+            "abstract" => set_once(&mut self.abstract_value, || decode_value(value)),
+            "guid" => set_once(&mut self.guid, || decode_guid(value)),
+            "runtime" | "dir" | "tmpdir" => Err(ErrorDirection::OptionNoSupported),
+            // Unknown key: it is ignored, but its value is still subject to the escape rules.
+            _ => decode_value(value).map(drop),
         }
     }
+}
 
-    let transport = match (file_path, abstract_value) {
+// Store the value of an option that can come only once.
+fn set_once<T>(
+    slot: &mut Option<T>,
+    value: impl FnOnce() -> Result<T, ErrorDirection>,
+) -> Result<(), ErrorDirection> {
+    if slot.is_some() {
+        return Err(ErrorDirection::OptionRepeated);
+    }
+    *slot = Some(value()?);
+    Ok(())
+}
+
+// The place of the socket, which has to be exactly one.
+fn transport_of(
+    file_path: Option<Vec<u8>>,
+    abstract_value: Option<Vec<u8>>,
+) -> Result<TransportUnix, ErrorDirection> {
+    match (file_path, abstract_value) {
         (Some(bytes), None) if !bytes.is_empty() && !bytes.contains(&0) => {
-            TransportUnix::DirectoryPath(bytes)
+            Ok(TransportUnix::DirectoryPath(bytes))
         }
-        (Some(_), None) => return Err(ErrorDirection::PathInvalidates),
-        (None, Some(bytes)) if !bytes.is_empty() => TransportUnix::Abstract(bytes),
-        (None, Some(_)) => return Err(ErrorDirection::NameAbstractEmpty),
-        (Some(_), Some(_)) => return Err(ErrorDirection::TransportsDuplicates),
-        (None, None) => return Err(ErrorDirection::TransportMissing),
-    };
-
-    Ok(DirectionUnix { transport, guid })
+        (Some(_), None) => Err(ErrorDirection::PathInvalidates),
+        (None, Some(bytes)) if !bytes.is_empty() => Ok(TransportUnix::Abstract(bytes)),
+        (None, Some(_)) => Err(ErrorDirection::NameAbstractEmpty),
+        (Some(_), Some(_)) => Err(ErrorDirection::TransportsDuplicates),
+        (None, None) => Err(ErrorDirection::TransportMissing),
+    }
 }
 
 fn decode_value(input_value: &str) -> Result<Vec<u8>, ErrorDirection> {
@@ -164,11 +179,11 @@ fn decode_value(input_value: &str) -> Result<Vec<u8>, ErrorDirection> {
                 .get(following)
                 .and_then(|numeral| value_hex(*numeral))
                 .ok_or(ErrorDirection::EscapeInvalid)?;
-            let bajo = bytes
+            let low = bytes
                 .get(final_escape)
                 .and_then(|numeral| value_hex(*numeral))
                 .ok_or(ErrorDirection::EscapeInvalid)?;
-            outcome.push((high << 4) | bajo);
+            outcome.push((high << 4) | low);
             item_index = item_index
                 .checked_add(3)
                 .ok_or(ErrorDirection::EscapeInvalid)?;
@@ -206,11 +221,11 @@ pub(crate) fn decode_guid(input_value: &str) -> Result<[u8; 16], ErrorDirection>
                 .get(following)
                 .and_then(|numeral| value_hex(*numeral))
                 .ok_or(ErrorDirection::EscapeInvalid)?;
-            let bajo = bytes
+            let low = bytes
                 .get(final_escape)
                 .and_then(|numeral| value_hex(*numeral))
                 .ok_or(ErrorDirection::EscapeInvalid)?;
-            ((high << 4) | bajo, 3)
+            ((high << 4) | low, 3)
         } else {
             if !is_byte_optional(byte) {
                 return Err(ErrorDirection::ByteWithoutEscape);
@@ -234,9 +249,9 @@ pub(crate) fn decode_guid(input_value: &str) -> Result<[u8; 16], ErrorDirection>
     }
     for (item_index, couple) in pairs.iter().enumerate() {
         let high = value_hex(couple[0]).ok_or(ErrorDirection::GuidInvalid)?;
-        let bajo = value_hex(couple[1]).ok_or(ErrorDirection::GuidInvalid)?;
+        let low = value_hex(couple[1]).ok_or(ErrorDirection::GuidInvalid)?;
         if let Some(byte) = outcome.get_mut(item_index) {
-            *byte = (high << 4) | bajo;
+            *byte = (high << 4) | low;
         }
     }
     Ok(outcome)
@@ -276,9 +291,7 @@ pub(crate) fn unix_path_address(path: &std::path::Path) -> String {
 
 #[cfg(test)]
 mod test_suite {
-    use super::{
-        DirectionUnix, ErrorDirection, TransportUnix, interpretar_addresses, interpretar_direction,
-    };
+    use super::{DirectionUnix, ErrorDirection, TransportUnix, parse_addresses, parse_direction};
 
     use proptest::prelude::*;
 
@@ -287,16 +300,15 @@ mod test_suite {
     fn a_socket_path_survives_its_escaping() {
         let path = "/tmp/a space, 100%/bus.sock";
         let address = super::unix_path_address(std::path::Path::new(path));
-        let parsed = super::interpretar_direction(&address).map(|parsed| parsed.transport);
+        let parsed = super::parse_direction(&address).map(|parsed| parsed.transport);
         let expected = super::TransportUnix::DirectoryPath(path.as_bytes().to_vec());
         assert_eq!(parsed, Ok(expected));
     }
 
     #[test]
     fn parses_path_and_hex_guid() {
-        let direction_value = interpretar_direction(
-            "unix:path=/run/user/1000/bus,guid=00112233445566778899aAbBcCdDeEfF",
-        );
+        let direction_value =
+            parse_direction("unix:path=/run/user/1000/bus,guid=00112233445566778899aAbBcCdDeEfF");
         assert_eq!(
             direction_value,
             Ok(DirectionUnix {
@@ -312,14 +324,14 @@ mod test_suite {
     #[test]
     fn decodes_byte_escapes_and_accepts_abstract_name() {
         assert_eq!(
-            interpretar_direction("unix:abstract=/tmp/bus%20privado%2Cuno"),
+            parse_direction("unix:abstract=/tmp/bus%20privado%2Cuno"),
             Ok(DirectionUnix {
                 transport: TransportUnix::Abstract(b"/tmp/bus privado,uno".to_vec()),
                 guid: None,
             })
         );
         assert_eq!(
-            interpretar_direction("unix:path=/tmp/%FF"),
+            parse_direction("unix:path=/tmp/%FF"),
             Ok(DirectionUnix {
                 transport: TransportUnix::DirectoryPath(b"/tmp/\xff".to_vec()),
                 guid: None,
@@ -358,7 +370,7 @@ mod test_suite {
             ("unix:runtime=yes", ErrorDirection::OptionNoSupported),
         ] {
             assert_eq!(
-                interpretar_direction(input_entry),
+                parse_direction(input_entry),
                 Err(anticipated),
                 "{input_entry}"
             );
@@ -374,7 +386,7 @@ mod test_suite {
 
     #[test]
     fn parses_semicolon_separated_list() {
-        let addresses: Vec<_> = interpretar_addresses(
+        let addresses: Vec<_> = parse_addresses(
             "unix:path=/tmp/a;unix:abstract=/tmp/b,guid=00112233445566778899aabbccddeeff",
         )
         .collect();
@@ -396,7 +408,7 @@ mod test_suite {
     #[test]
     fn failed_address_does_not_abort_later_addresses() {
         // Regression: before, a `;` or an unusual option rejected the entire list.
-        let addresses: Vec<_> = interpretar_addresses(
+        let addresses: Vec<_> = parse_addresses(
             "tcp:host=localhost;unix:path=/tmp/a%2;unix:runtime=yes;;unix:path=/tmp/ok",
         )
         .collect();
@@ -414,9 +426,9 @@ mod test_suite {
 
     #[test]
     fn accepts_trailing_semicolon_and_empty_list() {
-        let with_final: Vec<_> = interpretar_addresses("unix:path=/tmp/a;").collect();
+        let with_final: Vec<_> = parse_addresses("unix:path=/tmp/a;").collect();
         assert_eq!(with_final, vec![Ok(file_path(b"/tmp/a"))]);
-        let two_endings: Vec<_> = interpretar_addresses("unix:path=/tmp/a;;").collect();
+        let two_endings: Vec<_> = parse_addresses("unix:path=/tmp/a;;").collect();
         assert_eq!(
             two_endings,
             vec![
@@ -424,28 +436,28 @@ mod test_suite {
                 Err(ErrorDirection::TransportInvalid)
             ]
         );
-        assert_eq!(interpretar_addresses("").count(), 0);
-        assert_eq!(interpretar_addresses(";").count(), 1);
+        assert_eq!(parse_addresses("").count(), 0);
+        assert_eq!(parse_addresses(";").count(), 1);
     }
 
     #[test]
     fn ignores_unknown_keys_but_requires_a_transport() {
         assert_eq!(
-            interpretar_direction("unix:futura=algo%20x,path=/tmp/a,otra="),
+            parse_direction("unix:futura=algo%20x,path=/tmp/a,otra="),
             Ok(file_path(b"/tmp/a"))
         );
         assert_eq!(
-            interpretar_direction("unix:futura=algo"),
+            parse_direction("unix:futura=algo"),
             Err(ErrorDirection::TransportMissing)
         );
         // The value of an ignored key is still subject to the escape rules.
         assert_eq!(
-            interpretar_direction("unix:futura=%2,path=/tmp/a"),
+            parse_direction("unix:futura=%2,path=/tmp/a"),
             Err(ErrorDirection::EscapeInvalid)
         );
         // Without an equals sign it is not a key-value pair.
         assert_eq!(
-            interpretar_direction("unix:futura,path=/tmp/a"),
+            parse_direction("unix:futura,path=/tmp/a"),
             Err(ErrorDirection::OptionBadFormed)
         );
     }
@@ -453,11 +465,11 @@ mod test_suite {
     #[test]
     fn backslash_is_accepted_unescaped_as_libdbus_expects() {
         assert_eq!(
-            interpretar_direction("unix:path=/tmp/a\\b"),
+            parse_direction("unix:path=/tmp/a\\b"),
             Ok(file_path(b"/tmp/a\\b"))
         );
         assert_eq!(
-            interpretar_direction("unix:path=/tmp/a%5Cb"),
+            parse_direction("unix:path=/tmp/a%5Cb"),
             Ok(file_path(b"/tmp/a\\b"))
         );
     }
@@ -472,7 +484,7 @@ mod test_suite {
             }
 
             prop_assert_eq!(
-                interpretar_direction(&direction_value),
+                parse_direction(&direction_value),
                 Ok(DirectionUnix {
                     transport: TransportUnix::Abstract(bytes),
                     guid: None,

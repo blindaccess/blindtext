@@ -63,7 +63,7 @@ impl ActionEvent {
             Self::Property => {
                 matches!(event.detail, "accessible-role" | "accessible-parent")
                     && mirror
-                        .id_de(
+                        .id_of(
                             event.accessible_object.sender,
                             event.accessible_object.file_path,
                         )
@@ -95,7 +95,7 @@ impl ActionEvent {
         )
     }
 
-    pub(super) fn de(input_event: &AtspiEvent<'_>) -> Option<Self> {
+    pub(super) fn of(input_event: &AtspiEvent<'_>) -> Option<Self> {
         match input_event.class_kind {
             "Object" => Self::accessible_object(input_event.value_type),
             "Window" => Self::pane(input_event.value_type),

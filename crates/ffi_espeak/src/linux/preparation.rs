@@ -72,14 +72,14 @@ impl PreparationEspeak {
     /// returns load, initialization, voice, frequency or PCM health errors; a failure consumes the
     /// cycle and does not deliver an adoptable preparation. in partial initialization the c
     /// resources are quarantined until the process exits.
-    pub fn new_instance() -> Result<Self, ErrorEspeak> {
+    pub fn new() -> Result<Self, ErrorEspeak> {
         Self::new_with_chunk(Self::CHUNK_MS_PER_OMISSION)
     }
 
-    /// same as [`PreparacionEspeak::nueva`] with the requested output chunk, of 10 to 60 ms.
+    /// same as [`PreparationEspeak::new`] with the requested output chunk, of 10 to 60 ms.
     ///
     /// # Errors
-    /// those of `nueva` and [`ErrorEspeak::Trozo`] if the chunk is out of range; an invalid chunk
+    /// those of `new` and [`ErrorEspeak::AudioChunk`] if the chunk is out of range; an invalid chunk
     /// does not claim the cycle.
     pub fn new_with_chunk(chunk_ms: u32) -> Result<Self, ErrorEspeak> {
         Self::with_initial_voice(chunk_ms, InitialVoice::Spanish)

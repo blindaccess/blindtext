@@ -29,7 +29,7 @@ impl Log {
     // Enable phrase storage only for diagnostics or an explicit test capture.
     pub(super) fn for_launch(launch: ReaderLaunch, capture: bool) -> Self {
         if launch == ReaderLaunch::Diagnostic || capture {
-            return Self::new_instance();
+            return Self::new();
         }
         Self::without_text()
     }
@@ -56,7 +56,7 @@ impl Log {
 
     // Reserve diagnostic slots before the event loop starts.
     #[must_use]
-    pub fn new_instance() -> Self {
+    pub fn new() -> Self {
         let slots = (0..SLOTS_LOG)
             .map(|_| Said {
                 cause: 0,
@@ -90,7 +90,7 @@ impl Log {
     }
 
     /// What has been said so far, in order.
-    pub fn sayings(&self) -> impl Iterator<Item = &Said> {
+    pub fn spoken(&self) -> impl Iterator<Item = &Said> {
         self.slots.iter().take(self.consumed)
     }
 
@@ -115,7 +115,7 @@ mod test_suite {
             journal.note(1, "synthetic entry");
             assert!(journal.has_spoken());
             assert!(journal.slots.is_empty());
-            assert_eq!(journal.sayings().count(), 0);
+            assert_eq!(journal.spoken().count(), 0);
             assert_eq!(journal.losses(), 0);
         }
     }
@@ -129,30 +129,30 @@ mod test_suite {
         ] {
             journal.note(1, "synthetic entry");
             assert!(journal.recording());
-            assert_eq!(journal.sayings().next().unwrap().phrase, "synthetic entry");
+            assert_eq!(journal.spoken().next().unwrap().phrase, "synthetic entry");
         }
     }
 
     #[test]
     fn marks_in_order_and_reuses_slots() {
-        let mut journal = Log::new_instance();
+        let mut journal = Log::new();
         journal.note(1, "Aceptar, botón");
         journal.note(2, "Cancelar, botón");
-        let sayings: Vec<(u32, &str)> = journal
-            .sayings()
+        let spoken: Vec<(u32, &str)> = journal
+            .spoken()
             .map(|declared_value| (declared_value.cause, declared_value.phrase.as_str()))
             .collect();
-        assert_eq!(sayings, [(1, "Aceptar, botón"), (2, "Cancelar, botón")]);
+        assert_eq!(spoken, [(1, "Aceptar, botón"), (2, "Cancelar, botón")]);
         assert_eq!(journal.losses(), 0);
     }
 
     #[test]
     fn counts_drops_when_no_slots_are_free() {
-        let mut journal = Log::new_instance();
+        let mut journal = Log::new();
         for cause in 0..u32::try_from(SLOTS_LOG + 3).unwrap() {
             journal.note(cause, "x");
         }
-        assert_eq!(journal.sayings().count(), SLOTS_LOG);
+        assert_eq!(journal.spoken().count(), SLOTS_LOG);
         assert_eq!(journal.losses(), 3);
     }
 }

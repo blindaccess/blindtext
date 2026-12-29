@@ -176,6 +176,7 @@ done
 }
 
 if [ -n "$output_result" ]; then
+  session_output_apart "$output_result" "$binary" "$script_absolute"
   timeout 60 "$binary" >"$output_result" 2>&1
 else
   timeout 60 "$binary"

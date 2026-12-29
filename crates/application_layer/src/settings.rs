@@ -4,12 +4,12 @@
 //! fails, what was already written is undone before reporting the error.
 
 use domain::{
-    ChangeSetting, KeySetting, ReasonOmission, RequestSettings, SituacionSettings, decide_settings,
+    ChangeSetting, KeySetting, ReasonOmission, RequestSettings, SettingsSituation, decide_settings,
 };
 
 use crate::{AutostartOrca, ErrorSettings, SettingsSession};
 
-/// what was written and what was left. With `conservar` the receipt is not restored on exit.
+/// what was written and what was left. With `preserve_state` the receipt is not restored on exit.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BackupSettings {
     pub changes: Vec<ChangeSetting>,
@@ -40,7 +40,7 @@ pub struct SettingsAccessibility<'a, A: SettingsSession, O: AutostartOrca> {
 
 impl<'a, A: SettingsSession, O: AutostartOrca> SettingsAccessibility<'a, A, O> {
     #[must_use]
-    pub const fn new_item(settings: &'a A, orca: &'a O) -> Self {
+    pub const fn new(settings: &'a A, orca: &'a O) -> Self {
         Self { settings, orca }
     }
 
@@ -56,7 +56,7 @@ impl<'a, A: SettingsSession, O: AutostartOrca> SettingsAccessibility<'a, A, O> {
         if command_request == RequestSettings::default() {
             return Ok(BackupSettings::default());
         }
-        let situacion = SituacionSettings {
+        let situacion = SettingsSituation {
             toolkit: self
                 .settings
                 .read_from(KeySetting::ToolkitAccessibility)
@@ -128,7 +128,7 @@ mod test_suite {
 
     use super::*;
 
-    /// in-memory settings that record each write; `falla_en` makes that key fail.
+    /// in-memory settings that record each write; `fails_in` makes that key fail.
     struct FalseValue {
         toolkit: RefCell<Option<bool>>,
         screen_reader: RefCell<Option<bool>>,
@@ -141,7 +141,7 @@ mod test_suite {
     }
 
     impl FalseValue {
-        fn con(toolkit: bool, screen_reader: bool) -> Self {
+        fn with(toolkit: bool, screen_reader: bool) -> Self {
             Self {
                 toolkit: RefCell::new(Some(toolkit)),
                 screen_reader: RefCell::new(Some(screen_reader)),
@@ -206,8 +206,8 @@ mod test_suite {
 
     #[test]
     fn without_request_nothing_is_read_or_written() {
-        let false_value = FalseValue::con(false, false);
-        let use_case = SettingsAccessibility::new_item(&false_value, &NoOrca);
+        let false_value = FalseValue::with(false, false);
+        let use_case = SettingsAccessibility::new(&false_value, &NoOrca);
         let reserve = use_case.prepare(RequestSettings::default()).unwrap();
         assert_eq!(reserve, BackupSettings::default());
         assert!(false_value.writes.borrow().is_empty() && false_value.reads.get() == 0);
@@ -217,8 +217,8 @@ mod test_suite {
 
     #[test]
     fn writes_requested_values_and_restores_in_reverse_order() {
-        let false_value = FalseValue::con(false, false);
-        let use_case = SettingsAccessibility::new_item(&false_value, &Orca(false));
+        let false_value = FalseValue::with(false, false);
+        let use_case = SettingsAccessibility::new(&false_value, &Orca(false));
         let reserve = use_case.prepare(ask_for(true, true, false)).unwrap();
         assert_eq!(reserve.changes.len(), 2);
         assert_eq!(*false_value.toolkit.borrow(), Some(true));
@@ -250,8 +250,8 @@ mod test_suite {
 
     #[test]
     fn reader_does_not_write_when_orca_starts_alone() {
-        let false_value = FalseValue::con(false, false);
-        let use_case = SettingsAccessibility::new_item(&false_value, &Orca(true));
+        let false_value = FalseValue::with(false, false);
+        let use_case = SettingsAccessibility::new(&false_value, &Orca(true));
         let reserve = use_case.prepare(ask_for(false, true, false)).unwrap();
         assert_eq!(reserve.changes.len(), 0);
         assert_eq!(
@@ -278,10 +278,10 @@ mod test_suite {
                 (ChangedPerOther, Failure(ErrorSettings::Failure), true),
             ),
         ] {
-            let mut false_value = FalseValue::con(false, false);
+            let mut false_value = FalseValue::with(false, false);
             false_value.writes_and_fails = writes_and_fails;
             *false_value.fails.borrow_mut() = results.into();
-            let use_case = SettingsAccessibility::new_item(&false_value, &Orca(false));
+            let use_case = SettingsAccessibility::new(&false_value, &Orca(false));
             let failed = use_case.prepare(ask_for(true, true, false)).unwrap_err();
             assert_eq!(failed.error, ErrorSettings::Failure);
             let (reader, toolkit, is_left_on) = expected;
@@ -297,10 +297,10 @@ mod test_suite {
 
     #[test]
     fn restore_does_not_overwrite_key_changed_elsewhere() {
-        let false_value = FalseValue::con(false, false);
-        let use_case = SettingsAccessibility::new_item(&false_value, &Orca(false));
+        let false_value = FalseValue::with(false, false);
+        let use_case = SettingsAccessibility::new(&false_value, &Orca(false));
         let reserve = use_case.prepare(ask_for(true, false, false)).unwrap();
-        // otro proceso la vuelve a apagar
+        // another process turns it off again
         *false_value.toolkit.borrow_mut() = Some(false);
         let before = false_value.writes.borrow().len();
         let outcome = use_case.restore(&reserve);
@@ -316,9 +316,9 @@ mod test_suite {
 
     #[test]
     fn unreadable_key_is_not_written() {
-        let false_value = FalseValue::con(false, false);
+        let false_value = FalseValue::with(false, false);
         *false_value.toolkit.borrow_mut() = None;
-        let use_case = SettingsAccessibility::new_item(&false_value, &Orca(false));
+        let use_case = SettingsAccessibility::new(&false_value, &Orca(false));
         let reserve = use_case.prepare(ask_for(true, false, false)).unwrap();
         assert_eq!(reserve.changes.len(), 0);
         assert_eq!(

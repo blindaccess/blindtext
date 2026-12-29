@@ -13,7 +13,7 @@ use infrastructure_atspi::mirror::{LimitsMirror, Mirror};
 const BUS: &str = ":1.9";
 
 fn mirror() -> Mirror {
-    let mut mirror = Mirror::new_item(LimitsMirror {
+    let mut mirror = Mirror::new(LimitsMirror {
         applications: 2,
         objects_per_application: 32,
         bytes_arena: 32 * 1024,
@@ -27,7 +27,7 @@ fn finish_work(mirror: &mut Mirror, file_path: &str, parent_node: Option<(&str, 
     let mut editor = mirror.edit(BUS, file_path).unwrap();
     editor.index_card("nombre", "descripcion", 3, parent_node);
     editor.role(43);
-    editor.states(StateSet::desde_bits(1 << 12));
+    editor.states(StateSet::from_bits(1 << 12));
     let mut interfaces = Interfaces::default();
     interfaces.add_to_end("org.a11y.atspi.Text");
     editor.interfaces(interfaces);
@@ -42,7 +42,7 @@ fn new_object_requires_all_fields_but_complete_object_only_needs_attributes_and_
         7,
         "ficha, índice, rol, estados, interfaces, atributos y relaciones"
     );
-    // un ancestro no necesita atributos ni relaciones
+    // an ancestor needs no attributes or relations
     assert_eq!(mirror.plan_query(BUS, "/o", false).requests(), 5);
     finish_work(&mut mirror, "/o", Some((BUS, "/padre")));
     let plan = mirror.plan_query(BUS, "/o", true);
@@ -71,12 +71,12 @@ fn queried_item_enters_mirror_and_no_longer_counts_as_marker() {
     assert!(view.interfaces.has("org.a11y.atspi.Text"));
     assert_eq!(view.amount_children, Some(3));
     assert_eq!(mirror.parent_of(BUS, "/o"), Some((BUS, "/padre")));
-    let parent_node = mirror.id_de(BUS, "/padre").unwrap();
+    let parent_node = mirror.id_of(BUS, "/padre").unwrap();
     assert!(
         mirror.accessible_object(parent_node).is_none(),
         "el padre sigue siendo marcador"
     );
-    assert_eq!(view.parent_node, mirror.id_de(BUS, "/padre"));
+    assert_eq!(view.parent_node, mirror.id_of(BUS, "/padre"));
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn attributes_and_relations_round_trip_in_order() {
         editor.attributes(&bundle);
         editor.relations(&relations);
     }
-    let id = mirror.id_de(BUS, "/o").unwrap();
+    let id = mirror.id_of(BUS, "/o").unwrap();
     let pairs: Vec<_> = mirror.attributes(id).unwrap().collect();
     assert_eq!(pairs, [("class", "GtkButton"), ("id", "ok")]);
     assert_eq!(
@@ -110,11 +110,8 @@ fn attributes_and_relations_round_trip_in_order() {
             .unwrap()
             .obsolete(option_flags::OBSOLETE_ATTRIBUTES)
     );
-    assert_eq!(
-        Attributes::new_entries(&bundle).retrieve_value("id"),
-        Some("ok")
-    );
-    assert_eq!(Relations::new_items(&[]).count(), 0);
+    assert_eq!(Attributes::new(&bundle).retrieve_value("id"), Some("ok"));
+    assert_eq!(Relations::new(&[]).count(), 0);
 }
 
 #[test]
@@ -125,7 +122,7 @@ fn parent_from_another_bus_is_external_and_has_no_identifier() {
         "/o",
         Some(("org.a11y.atspi.Registry", "/raiz")),
     );
-    let id = mirror.id_de(BUS, "/o").unwrap();
+    let id = mirror.id_of(BUS, "/o").unwrap();
     assert_eq!(mirror.accessible_object(id).unwrap().parent_node, None);
     assert_eq!(mirror.objects(), 1, "no se crea ningún marcador ajeno");
 }

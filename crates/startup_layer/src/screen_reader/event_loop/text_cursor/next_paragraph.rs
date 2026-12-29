@@ -7,15 +7,15 @@
 use std::error::Error;
 use std::time::{Duration, Instant};
 
-use domain::{ObjectId, Role, State};
+use domain::{ObjectId, Role, State, TextGranularity};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::ViewObject;
-use infrastructure_atspi::service::{ErrorService, TextGranularity};
+use infrastructure_atspi::service::ErrorService;
 use messages::speak_focus::FocusParts;
 
 use super::super::batch::Said;
-use super::navigation_key::{Navigation, NavigationKeys};
 use super::{AT_CARET, MovementCursor, ReaderLoop};
+use application_layer::navigation_keys::{Navigation, NavigationKeys};
 
 /// How long the cursor may come after the focus. Then the application is asked where it is.
 const CURSOR_DELAY: Duration = Duration::from_millis(100);
@@ -120,13 +120,13 @@ impl ReaderLoop {
         let cursor = &self.spoken_text;
         let movement = cursor.movement_pending.as_ref();
         cursor.next_paragraph.arrival != Arrival::None
-            && movement.is_some_and(|movement| self.indicator.nanos_de(movement.hour) >= key_ns)
+            && movement.is_some_and(|movement| self.indicator.nanos_of(movement.hour) >= key_ns)
     }
 
     // Tell whether the focus is a paragraph, or nothing if the mirror does not know it yet.
     fn focus_is_paragraph(&self) -> Option<bool> {
         let mirror = self.live.service_ref().mirror();
-        let id = mirror.id_de(self.bus.as_str(), self.file_path.as_str())?;
+        let id = mirror.id_of(self.bus.as_str(), self.file_path.as_str())?;
         mirror.accessible_object(id).map(|view| is_paragraph(&view))
     }
 
@@ -239,7 +239,7 @@ impl ReaderLoop {
         }
         let hour = Instant::now();
         let navigation = Navigation {
-            arrival_ns: self.indicator.nanos_de(hour),
+            arrival_ns: self.indicator.nanos_of(hour),
             granularity: TextGranularity::Line,
             selection: false,
         };

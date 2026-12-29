@@ -31,7 +31,7 @@ fn whole_voices_speak() {
             continue;
         }
         let json = std::fs::read(model.with_added_extension("json")).unwrap();
-        let speakers = ConfigurationPiper::desde_json(&json)
+        let speakers = ConfigurationPiper::from_json(&json)
             .unwrap()
             .speakers()
             .len();

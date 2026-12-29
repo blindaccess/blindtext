@@ -182,7 +182,7 @@ impl SessionBus {
 
     /// calls a method of an object, writes its arguments and waits for the reply.
     ///
-    /// `firma` is that of the call body. `leer` receives the reply message borrowed and returns an
+    /// `signature` is that of the call body. `read_from` receives the reply message borrowed and returns an
     /// own result.
     ///
     /// # Errors
@@ -209,7 +209,7 @@ impl SessionBus {
         )
     }
 
-    /// same as [`llamar`](Self::invoke), with the destination optional: on a direct connection to
+    /// same as [`invoke`](Self::invoke), with the destination optional: on a direct connection to
     /// an application there is no bus name.
     ///
     /// # Errors
@@ -225,8 +225,8 @@ impl SessionBus {
         author: impl FnOnce(&mut Writer<'_>) -> Result<(), ErrorCable>,
         read_from: impl FnOnce(&MessageText<'_>) -> Result<R, ErrorSession>,
     ) -> Result<R, ErrorSession> {
-        let file_path = DirectoryPath::new_instance(file_path)?;
-        let signature = MethodSignature::new_instance(signature)?;
+        let file_path = DirectoryPath::new(file_path)?;
+        let signature = MethodSignature::new(signature)?;
         self.wait_until_ready(
             |client, context, deadline| {
                 client.send_request(context, Some(deadline), |buffer_data, serial| {
@@ -252,11 +252,11 @@ impl SessionBus {
     }
 
     /// sends all the requests without waiting for one's reply before sending the next, and collects
-    /// the replies as they arrive. `tratar` receives the request index, how it ended and the reply
+    /// the replies as they arrive. `treat` receives the request index, how it ended and the reply
     /// or d-bus error message.
     ///
     /// the whole batch has a deadline: what did not arrive in time counts as expired and the call
-    /// returns anyway, with what did arrive already delivered to `tratar`. if not all fit in flight
+    /// returns anyway, with what did arrive already delivered to `treat`. if not all fit in flight
     /// at once, it sends those that fit and continues with the rest as room frees up. on return no
     /// request is left in flight.
     ///
@@ -359,8 +359,8 @@ fn write_request_batch(
     serial: u32,
     request: &RequestBatch<'_>,
 ) -> Result<usize, ErrorCable> {
-    let file_path = DirectoryPath::new_instance(request.file_path)?;
-    let signature = MethodSignature::new_instance(request.call_arguments.signature())?;
+    let file_path = DirectoryPath::new(request.file_path)?;
+    let signature = MethodSignature::new(request.call_arguments.signature())?;
     let data_fields = DataFields::call_method(
         request.destination,
         file_path,

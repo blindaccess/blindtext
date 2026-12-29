@@ -1,4 +1,4 @@
-//! the `blindtext diagnostico` commands: syntax only, no logic. Kept apart from `orden.rs` so that
+//! the `blindtext diagnostics` commands: syntax only, no logic. Kept apart from `order.rs` so that
 //! the reader's command line does not exceed the file's line limit.
 
 mod events;
@@ -15,9 +15,8 @@ use domain::{
 pub use events::EventOptions;
 
 use super::{
-    analyzer_threads_daniela, interpretar_capitals, interpretar_duration_daniela, interpretar_echo,
-    interpretar_path, interpretar_speech, interpretar_speed_daniela, interpretar_tone_daniela,
-    parse_daniela_threshold,
+    analyzer_threads_daniela, parse_capitals, parse_daniela_threshold, parse_duration_daniela,
+    parse_echo, parse_path, parse_speed_daniela, parse_tone_daniela, parse_voice,
 };
 use crate::screen_reader::configuration::{CoreAffinity, ReaderConfig};
 
@@ -41,7 +40,7 @@ pub enum DiagnosticCommand {
     /// says the name and role of each object that receives focus and measures its latency.
     #[command(name = "speak-focus", alias = "hablar-foco", about = messages::speak_focus::HELP_SPEAK_FOCUS)]
     SpeakFocus(SpeakFocusOptions),
-    /// latency percentiles per stage from the `hablar-foco` marks.
+    /// latency percentiles per stage from the `speak-focus` marks.
     #[command(name = "latency", alias = "latencia", about = messages::latency::HELP_LATENCY)]
     Latency(LatencyOptions),
 }
@@ -61,28 +60,28 @@ pub struct SpeakFocusOptions {
     #[arg(
         long = "voice", alias = "voz",
         value_name = "VOZ",
-        value_parser = interpretar_speech,
+        value_parser = parse_voice,
         help = messages::screen_reader::HELP_SPEECH
     )]
     pub voice: Option<ReaderVoice>,
     #[arg(
         long,
         value_name = "RUTA",
-        value_parser = interpretar_path,
+        value_parser = parse_path,
         help = messages::screen_reader::HELP_ONNXRUNTIME
     )]
     pub onnxruntime: Option<VoicePath>,
     #[arg(
         long = "voices", alias = "voces",
         value_name = "RUTA",
-        value_parser = interpretar_path,
+        value_parser = parse_path,
         help = messages::screen_reader::HELP_VOICES
     )]
     pub voices: Option<VoicePath>,
     #[arg(
         long = "daniela-package", alias = "paquete-daniela",
         value_name = "RUTA",
-        value_parser = interpretar_path,
+        value_parser = parse_path,
         help = messages::screen_reader::HELP_PACKAGE_DANIELA
     )]
     pub package_daniela: Option<VoicePath>,
@@ -99,14 +98,14 @@ pub struct SpeakFocusOptions {
     #[arg(
         long = "daniela-pitch", alias = "tono-daniela",
         value_name = "PORCENTAJE",
-        value_parser = interpretar_tone_daniela,
+        value_parser = parse_tone_daniela,
         help = messages::screen_reader::HELP_TONE_DANIELA
     )]
     pub tone_daniela: Option<domain::DanielaPitch>,
     #[arg(
         long = "daniela-speed", alias = "velocidad-daniela",
         value_name = "PORCENTAJE",
-        value_parser = interpretar_speed_daniela,
+        value_parser = parse_speed_daniela,
         help = messages::screen_reader::HELP_SPEED_DANIELA
     )]
     pub speed_daniela: Option<domain::DanielaSpeed>,
@@ -120,7 +119,7 @@ pub struct SpeakFocusOptions {
     #[arg(
         long = "daniela-duration", alias = "duracion-daniela",
         value_name = "PORCENTAJE",
-        value_parser = interpretar_duration_daniela,
+        value_parser = parse_duration_daniela,
         help = messages::screen_reader::HELP_DURATION_DANIELA
     )]
     pub daniela_duration: Option<domain::DanielaDuration>,
@@ -177,14 +176,14 @@ pub struct SpeakFocusOptions {
     #[arg(
         long = "echo", alias = "eco",
         value_name = "MODO",
-        value_parser = interpretar_echo,
+        value_parser = parse_echo,
         help = messages::speak_focus::HELP_SPEAK_FOCUS_ECHO
     )]
     pub reverberation: Option<EchoMode>,
     #[arg(
         long = "capitals", alias = "mayusculas",
         value_name = "ESTILO",
-        value_parser = interpretar_capitals,
+        value_parser = parse_capitals,
         help = messages::speak_focus::HELP_SPEAK_FOCUS_CAPITALS
     )]
     pub capitals: Option<domain::StyleUppercase>,

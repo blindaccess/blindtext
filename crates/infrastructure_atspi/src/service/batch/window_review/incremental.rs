@@ -225,7 +225,7 @@ pub(super) mod test_suite {
         collection_revision: Option<u64>,
         sources: Vec<WindowReviewSource>,
     ) -> RequestWindowReview {
-        let root = ObjectId::new_item(1).unwrap();
+        let root = ObjectId::new(1).unwrap();
         RequestWindowReview {
             origin: AccessibleObject {
                 sender: ":1.1".to_owned(),
@@ -257,7 +257,7 @@ pub(super) mod test_suite {
     // A complete source has immutable ranges; partial or invalidated sources require a query.
     pub(in super::super) fn source(id: u32, status: Option<StateReview>) -> WindowReviewSource {
         WindowReviewSource {
-            id: ObjectId::new_item(id).unwrap(),
+            id: ObjectId::new(id).unwrap(),
             content: status.map(|status| {
                 Arc::new(WindowReviewContent {
                     fragments: Vec::new(),

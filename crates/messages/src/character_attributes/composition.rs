@@ -281,10 +281,8 @@ fn name_expanded(degree: FontStretchDegree, language: SessionLanguage) -> &'stat
 fn name_variant(variant: VariantCharacter, language: SessionLanguage) -> &'static str {
     match variant {
         VariantCharacter::Normal => "normal",
-        VariantCharacter::Versalitas(scope_range) => name_versalitas(scope_range, language),
-        VariantCharacter::VersalitasSmall(scope_range) => {
-            name_versalitas_small(scope_range, language)
-        }
+        VariantCharacter::SmallCaps(scope_range) => name_small_caps(scope_range, language),
+        VariantCharacter::AllSmallCaps(scope_range) => name_versalitas_small(scope_range, language),
         VariantCharacter::BoxSingle => language.text("caja única", "unicase"),
         VariantCharacter::UppercaseOfTitle => {
             language.text("mayúsculas de título", "titling capitals")
@@ -292,7 +290,7 @@ fn name_variant(variant: VariantCharacter, language: SessionLanguage) -> &'stati
     }
 }
 
-fn name_versalitas(scope_range: SmallCapsScope, language: SessionLanguage) -> &'static str {
+fn name_small_caps(scope_range: SmallCapsScope, language: SessionLanguage) -> &'static str {
     match scope_range {
         SmallCapsScope::Lowercase => language.text("versalitas", "small caps"),
         SmallCapsScope::Everything => language.text("todo en versalitas", "all small caps"),

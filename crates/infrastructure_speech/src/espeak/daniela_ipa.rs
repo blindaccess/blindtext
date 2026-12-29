@@ -9,10 +9,10 @@ use ffi_espeak::{EngineEspeak, ErrorEspeak};
 use std::time::Instant;
 
 /// Requests IPA for Daniela, with terminators and NFD normalization. Shares the queue, the
-/// identifier and the pickup of `solicitar_fonemas`.
+/// identifier and the pickup of `request_phonemes`.
 ///
 /// # Errors
-/// Returns the same admission errors as `solicitar_fonemas`.
+/// Returns the same admission errors as `request_phonemes`.
 pub fn request_ipa_daniela(
     engine: &mut Espeak,
     spoken_text: &str,
@@ -28,7 +28,7 @@ pub(super) fn phonemize(
     keep_going: &mut dyn FnMut() -> bool,
 ) -> Result<usize, ErrorEspeak> {
     let mut area = [0; CAPACITY_PHONEMES];
-    let mut converter = Adapter::new_item(destination);
+    let mut converter = Adapter::new(destination);
     let outcome =
         engine.phonemize_clauses(spoken_text, &mut area, keep_going, |clause| match converter
             .add_to_end(clause.ipa, clause.terminator)
@@ -50,7 +50,7 @@ struct Adapter<'a> {
     prepared_item: String,
 }
 impl<'a> Adapter<'a> {
-    fn new_item(destination: &'a mut [u8]) -> Self {
+    fn new(destination: &'a mut [u8]) -> Self {
         Self {
             destination,
             sequence_length: 0,
@@ -78,7 +78,7 @@ mod test_suite {
     #[test]
     fn preserves_clauses_and_normalizes_without_overflow() {
         let mut bytes = [0; 32];
-        let mut adapter = Adapter::new_item(&mut bytes);
+        let mut adapter = Adapter::new(&mut bytes);
         assert!(adapter.add_to_end("á", 0x0004_1014).unwrap());
         assert!(adapter.add_to_end("si", 0x0008_2028).unwrap());
         let sequence_length = adapter.sequence_length;
@@ -87,7 +87,7 @@ mod test_suite {
             "a\u{301}, si?"
         );
         let mut compact_object = [0; 1];
-        let mut adapter = Adapter::new_item(&mut compact_object);
+        let mut adapter = Adapter::new(&mut compact_object);
         assert!(!adapter.add_to_end("si", 0x0008_0028).unwrap());
         assert_eq!(adapter.sequence_length, 0);
         assert!(matches!(

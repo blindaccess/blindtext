@@ -136,7 +136,7 @@ fn nominal_unicode_context_and_dictionary_preserve_priorities() {
         spoken_text("21\u{202f}informe", NormalizationOptions::default()),
         "veintiún\u{202f}informe"
     );
-    let dictionary = PronunciationDictionary::new_item(&[DictionaryEntry {
+    let dictionary = PronunciationDictionary::new(&[DictionaryEntry {
         original: "kg",
         pronunciation: "símbolo propio",
     }]);
@@ -152,7 +152,7 @@ fn nominal_unicode_context_and_dictionary_preserve_priorities() {
 
 #[test]
 fn dictionary_on_either_token_blocks_pairing() {
-    let global = PronunciationDictionary::new_item(&[
+    let global = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "kg",
             pronunciation: "símbolo global",
@@ -162,7 +162,7 @@ fn dictionary_on_either_token_blocks_pairing() {
             pronunciation: "cantidad global",
         },
     ]);
-    let application_layer = PronunciationDictionary::new_item(&[
+    let application_layer = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "21",
             pronunciation: "cantidad local",

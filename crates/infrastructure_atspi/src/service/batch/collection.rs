@@ -53,9 +53,9 @@ pub struct RequestCollection {
 impl RequestCollection {
     /// Prepares the buffers for the bounded results.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            request: RequestIndividual::new_item(),
+            request: RequestIndividual::new(),
             paths: Vec::new(),
             full_query: false,
             revision: None,
@@ -95,7 +95,7 @@ impl ServiceMirror {
         request.full_query = matches!(origin, CollectionOrigin::Root);
         request.revision = self.mirror().collection_revision(document);
         request.newest = self.mirror().newest_object();
-        request.paths.resize(RESULT_LIMIT, TextFixed::new_item());
+        request.paths.resize(RESULT_LIMIT, TextFixed::new());
         self.send_individual_with_timeout(
             &mut request.request,
             ReferenceObject {
@@ -130,29 +130,29 @@ impl ServiceMirror {
             return self.advance_target(request, &sender, document, roles);
         }
         let result = self.advance_individual(&mut request.request, |message| {
-            request.paths.fill(TextFixed::new_item());
+            request.paths.fill(TextFixed::new());
             copy_children(message, &sender, &mut request.paths)
         })?;
-        Ok(match result {
-            EndIndividual::InProgress => CollectionReply::Pending,
-            EndIndividual::Response(Some(false))
-                if self.load_target(request, &sender, document) =>
-            {
-                CollectionReply::Pending
-            }
-            EndIndividual::Response(Some(false)) => {
-                let found = self.collection_matches(&request.paths, &sender, document, roles);
-                if request.full_query
-                    && let CollectionReply::Found(objects) = &found
-                    && !self.lacks_known_object(request.newest, objects, document, roles)
-                {
-                    self.mirror
-                        .remember_collection(document, roles, objects.clone());
-                }
-                found
-            }
-            _ => CollectionReply::Unavailable,
-        })
+        let is_whole = match result {
+            EndIndividual::InProgress => return Ok(CollectionReply::Pending),
+            EndIndividual::Response(Some(copied)) => copied.is_whole(),
+            _ => false,
+        };
+        if !is_whole {
+            return Ok(CollectionReply::Unavailable);
+        }
+        if self.load_target(request, &sender, document) {
+            return Ok(CollectionReply::Pending);
+        }
+        let found = self.collection_matches(&request.paths, &sender, document, roles);
+        if request.full_query
+            && let CollectionReply::Found(objects) = &found
+            && !self.lacks_known_object(request.newest, objects, document, roles)
+        {
+            self.mirror
+                .remember_collection(document, roles, objects.clone());
+        }
+        Ok(found)
     }
 
     // Tell whether the mirror knows an object of the list that is not there, because its card came
@@ -200,7 +200,7 @@ impl ServiceMirror {
         if request.full_query || self.target_known(sender, path.as_str(), document) {
             return false;
         }
-        let mut target = Box::new(BatchFocus::new_item());
+        let mut target = Box::new(BatchFocus::new());
         let started = self
             .restart_batch_focus(&mut target, sender, path.as_str())
             .is_ok();
@@ -240,7 +240,7 @@ impl ServiceMirror {
     // Check that a target can be placed in the document and spoken by name.
     fn target_known(&self, sender: &str, path: &str, document: ObjectId) -> bool {
         let mirror = self.mirror();
-        mirror.id_de(sender, path).is_some_and(|id| {
+        mirror.id_of(sender, path).is_some_and(|id| {
             selected_path(mirror, document, id).is_some()
                 && mirror
                     .accessible_object(id)
@@ -253,7 +253,7 @@ impl ServiceMirror {
     fn target_placed(&self, sender: &str, path: &str, document: ObjectId) -> bool {
         let mirror = self.mirror();
         mirror
-            .id_de(sender, path)
+            .id_of(sender, path)
             .is_some_and(|id| selected_path(mirror, document, id).is_some())
     }
 
@@ -292,7 +292,7 @@ impl ServiceMirror {
         let mirror = self.mirror();
         let mut matches = Vec::new();
         for path in paths.iter().take_while(|path| !path.is_empty()) {
-            let Some(id) = mirror.id_de(sender, path.as_str()) else {
+            let Some(id) = mirror.id_of(sender, path.as_str()) else {
                 return CollectionReply::Unavailable;
             };
             if !mirror
@@ -318,7 +318,7 @@ impl ServiceMirror {
 
 impl Default for RequestCollection {
     fn default() -> Self {
-        Self::new_item()
+        Self::new()
     }
 }
 
@@ -386,7 +386,7 @@ fn collection_search(origin: CollectionOrigin, path: Option<&str>) -> Option<Col
     match origin {
         CollectionOrigin::Root => Some(CollectionSearch::All),
         CollectionOrigin::Relative { direction, .. } => {
-            let path = DirectoryPath::new_instance(path?.as_bytes()).ok()?;
+            let path = DirectoryPath::new(path?.as_bytes()).ok()?;
             Some(match direction {
                 NavigationDirection::Next => CollectionSearch::From(path),
                 NavigationDirection::Previous => CollectionSearch::To(path),

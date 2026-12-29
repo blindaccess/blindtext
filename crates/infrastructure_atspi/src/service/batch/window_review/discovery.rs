@@ -106,7 +106,7 @@ impl DocumentDiscovery {
         node_limit: usize,
         priority: DiscoveryPriority,
     ) -> Option<Self> {
-        let mut root = Path::new_item();
+        let mut root = Path::new();
         root.write_str(file_path).ok()?;
         if root.trimmed() {
             return None;
@@ -119,15 +119,15 @@ impl DocumentDiscovery {
             pending: VecDeque::from([root]),
             seen: HashSet::from([file_path.into()]),
             paths: Vec::new(),
-            children: RequestIndividual::new_item(),
+            children: RequestIndividual::new(),
             children_revision: None,
             first_child: 0,
             child_retries: 0,
             resume_at: Instant::now(),
             is_group_read: false,
             has_gap: false,
-            metadata: Box::new(BatchFocus::new_item()),
-            current_path: Path::new_item(),
+            metadata: Box::new(BatchFocus::new()),
+            current_path: Path::new(),
             scope,
             priority,
             step: Step::Next,
@@ -242,7 +242,7 @@ impl DocumentDiscovery {
     // Avoid bulk replies for roots wider than the mirror budget.
     fn request_children(&mut self, service: &mut ServiceMirror, sender: &str, root: ObjectId) {
         let mirror = service.mirror();
-        if mirror.id_de(sender, self.current_path.as_str()) == Some(root) && wide_root(mirror, root)
+        if mirror.id_of(sender, self.current_path.as_str()) == Some(root) && wide_root(mirror, root)
         {
             self.partial = true;
             self.children_revision = mirror.collection_revision(root);
@@ -250,7 +250,7 @@ impl DocumentDiscovery {
             return;
         }
         let count = mirror
-            .id_de(sender, self.current_path.as_str())
+            .id_of(sender, self.current_path.as_str())
             .and_then(|id| mirror.accessible_object(id))
             .and_then(|view| view.amount_children);
         let wide = count.is_some_and(|count| count > DIRECT_CHILDREN);
@@ -293,7 +293,7 @@ impl DocumentDiscovery {
         self.resize_child_buffer(service, sender);
         let paths = &mut self.paths;
         let outcome = service.advance_individual(&mut self.children, |message| {
-            paths.fill(Path::new_item());
+            paths.fill(Path::new());
             copy_children(message, sender, paths)
         });
         self.step = Step::Next;
@@ -302,7 +302,7 @@ impl DocumentDiscovery {
                 self.step = Step::Children;
                 return false;
             }
-            Ok(EndIndividual::Response(Some(partial))) => partial,
+            Ok(EndIndividual::Response(Some(copied))) => !copied.is_whole(),
             _ => {
                 self.partial = true;
                 return true;
@@ -311,7 +311,7 @@ impl DocumentDiscovery {
         self.partial |= incomplete;
         if !incomplete
             && self.children_revision == service.mirror().collection_revision(root)
-            && let Some(parent) = service.mirror().id_de(sender, self.current_path.as_str())
+            && let Some(parent) = service.mirror().id_of(sender, self.current_path.as_str())
         {
             let paths = paths
                 .iter()
@@ -333,12 +333,11 @@ impl DocumentDiscovery {
     fn resize_child_buffer(&mut self, service: &ServiceMirror, sender: &str) {
         let mirror = service.mirror();
         let count = mirror
-            .id_de(sender, self.current_path.as_str())
+            .id_of(sender, self.current_path.as_str())
             .and_then(|parent| mirror.accessible_object(parent))
             .and_then(|parent| parent.amount_children)
             .map_or(self.node_limit, |count| count as usize);
-        self.paths
-            .resize(count.min(self.node_limit), Path::new_item());
+        self.paths.resize(count.min(self.node_limit), Path::new());
     }
 
     // Frees the queries when closing the review ahead of time.
@@ -364,7 +363,7 @@ fn can_visit(
     scope: DiscoveryScope,
 ) -> Option<bool> {
     let mirror = service.mirror();
-    let id = mirror.id_de(reference.sender, reference.file_path)?;
+    let id = mirror.id_of(reference.sender, reference.file_path)?;
     let view = mirror.accessible_object(id)?;
     if view.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES) {
         return None;

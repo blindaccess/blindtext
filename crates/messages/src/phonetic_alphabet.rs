@@ -2,7 +2,7 @@
 
 use domain::NamePhonetic;
 
-/// palabras A–Z de ICAO Annex 10, Volume II, Figura 5-1.
+/// words A–Z of ICAO Annex 10, Volume II, Figure 5-1.
 ///
 /// The table does not include Ñ, accented vowels or digits, and does not certify aeronautical use.
 /// Primary reference:
@@ -122,7 +122,7 @@ mod test_suite {
 
     #[test]
     fn oaci_table_is_valid_and_does_not_invent_letters() {
-        let alphabet = AlphabetPhonetic::new_item(&ALPHABET_PHONETIC_OACI).unwrap();
+        let alphabet = AlphabetPhonetic::new(&ALPHABET_PHONETIC_OACI).unwrap();
         assert_eq!(alphabet.object_name('a'), Some("Alfa"));
         assert_eq!(alphabet.object_name('j'), Some("Juliett"));
         assert_eq!(alphabet.object_name('ñ'), None);

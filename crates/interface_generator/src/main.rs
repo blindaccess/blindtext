@@ -1,6 +1,6 @@
 //! Tool that produces code from the interface XML files.
 //!
-//! Usage: `generador_interfaces <carpeta_de_salida> <carpeta_de_xml>...`. Writes each generated
+//! Usage: `interface_generator <output_folder> <xml_folder>...`. Writes each generated
 //! file inside the output folder, which must exist.
 
 #![forbid(unsafe_code)]

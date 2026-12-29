@@ -77,7 +77,7 @@ fn end_string_raw(c: &[char], i: usize) -> Option<usize> {
         j += 1;
     }
     if c.get(j) != Some(&'"') {
-        return None; // `r#tipo` es un identificador crudo
+        return None; // `r#tipo` is a raw identifier
     }
     j += 1;
     while j < c.len() {
@@ -107,7 +107,7 @@ fn end_character(c: &[char], i: usize) -> Option<usize> {
 }
 
 /// end of the comment or literal starting at `i`, or `None` if there is code at `i`.
-fn end_of_it_borrable(c: &[char], i: usize) -> Option<usize> {
+fn end_of_deletable(c: &[char], i: usize) -> Option<usize> {
     if begins_with(c, i, "//") {
         Some(end_comment_of_line(c, i))
     } else if begins_with(c, i, "/*") {
@@ -131,7 +131,7 @@ pub fn clean_up(source_code: &str) -> String {
     let mut output_result = String::with_capacity(source_code.len());
     let mut i = 0;
     while i < c.len() {
-        if let Some(end_point) = end_of_it_borrable(&c, i) {
+        if let Some(end_point) = end_of_deletable(&c, i) {
             let end_point = end_point.min(c.len());
             output_result.extend(
                 c[i..end_point]

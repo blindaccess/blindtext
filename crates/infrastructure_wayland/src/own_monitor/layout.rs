@@ -123,7 +123,7 @@ impl Layout {
     /// Reads a key without moving the state; an undefined key has no symbol.
     pub(super) fn translate(&self, code: u16) -> Translated {
         let state = self.normalized(self.state.effective_modifiers());
-        let translation = CodeXkb::desde_evdev(code).and_then(|code| self.state.translate(code));
+        let translation = CodeXkb::from_evdev(code).and_then(|code| self.state.translate(code));
         translation.map_or(
             Translated {
                 state,
@@ -150,7 +150,7 @@ impl Layout {
             }
             _ => return,
         }
-        if let Ok(code) = CodeXkb::desde_evdev(code) {
+        if let Ok(code) = CodeXkb::from_evdev(code) {
             self.state.move_key(code, pressed);
         }
     }

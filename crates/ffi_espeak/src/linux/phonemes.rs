@@ -32,9 +32,9 @@ impl EngineEspeak {
     /// converts clauses to utf8 ipa with underscores between phonemes and spaces between clauses.
     /// admits up to 4096 bytes of utf8 text, not counting the nul. returns bytes without final nul.
     /// the destination may contain partial data on error and must be discarded in that case.
-    /// `continuar` is checked before and after each c call and during the copy; it does not
+    /// `keep_going` is checked before and after each c call and during the copy; it does not
     /// interrupt a c call in progress. do not use in the real-time path: espeak may reserve memory.
-    /// do not call espeak from `continuar`. espeak may return an empty string both when there are
+    /// do not call espeak from `keep_going`. espeak may return an empty string both when there are
     /// no phonemes and when a reserve fails.
     ///
     /// # Errors
@@ -47,9 +47,9 @@ impl EngineEspeak {
     ) -> Result<usize, ErrorEspeak> {
         let conversion = Conversion::WithSeparators(self.current_status.api.phonemes);
         let mut written_items = 0;
-        let _ = traverse(spoken_text, conversion, keep_going, |response, sondear| {
+        let _ = traverse(spoken_text, conversion, keep_going, |response, probe| {
             // SAFETY: walking keeps the engine and the C string until the copy ends.
-            unsafe { copy_phonemes(response.phonemes, destination, &mut written_items, sondear) }?;
+            unsafe { copy_phonemes(response.phonemes, destination, &mut written_items, probe) }?;
             Ok(ControlFlow::<()>::Continue(()))
         })?;
         validate_ipa(&destination[..written_items])?;
@@ -64,7 +64,7 @@ impl EngineEspeak {
     /// between C calls and during the copy. C may reserve memory.
     ///
     /// # Errors
-    /// Returns `TerminadorNoDisponible` if the extension is missing, also with empty input. Rejects
+    /// Returns `TerminatorNoAvailable` if the extension is missing, also with empty input. Rejects
     /// reentry, invalid text, cancellation, lack of space and invalid C replies.
     pub fn phonemize_clauses<B>(
         &mut self,
@@ -92,10 +92,10 @@ fn deliver_clauses<B>(
 ) -> Result<ControlFlow<B>, ErrorEspeak> {
     let conversion =
         Conversion::WithTerminator(function.ok_or(ErrorEspeak::TerminatorNoAvailable)?);
-    traverse(spoken_text, conversion, keep_going, |response, sondear| {
+    traverse(spoken_text, conversion, keep_going, |response, probe| {
         let mut written_items = 0;
         // SAFETY: the reply remains current and is copied before invoking the receiver.
-        unsafe { copy_phonemes(response.phonemes, area, &mut written_items, sondear) }?;
+        unsafe { copy_phonemes(response.phonemes, area, &mut written_items, probe) }?;
         Ok(receive(ClauseEspeak {
             ipa: validate_ipa(&area[..written_items])?,
             terminator: response.terminator,

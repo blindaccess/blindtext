@@ -236,9 +236,11 @@ mod test_suite {
             unsafe { copy_text(std::ptr::null()) },
             Err(ErrorIdentitySpeechEspeak::NullValue)
         ));
-        let sin_nul = [b'x'; 40];
+        let without_nul = [b'x'; 40];
         // SAFETY: the 40 bytes are initialized and alive during the copy.
-        let error = unsafe { copy_text(sin_nul.as_ptr().cast()) }.err().unwrap();
+        let error = unsafe { copy_text(without_nul.as_ptr().cast()) }
+            .err()
+            .unwrap();
         assert!(matches!(
             error,
             ErrorIdentitySpeechEspeak::WithoutTermination

@@ -1,7 +1,7 @@
 //! Generation of property access via `org.freedesktop.DBus.Properties.Get`.
 
 use crate::constants::name_constant;
-use crate::model::{Accesso, Interface, Property};
+use crate::model::{Access, Interface, Property};
 use crate::types::{Mapping, map_values, variant_value};
 use std::fmt::Write;
 
@@ -14,7 +14,7 @@ fn identifier(interface: &Interface, property: &Property) -> String {
     .to_ascii_lowercase()
 }
 
-/// Return type, and the expression with which the data is extracted from a `Valor` of the variant.
+/// Return type, and the expression with which the data is extracted from a `Amount` of the variant.
 fn extraction(property: &Property) -> Option<(String, String)> {
     let variant = variant_value(&property.signature)?;
     let (value_type, data_record) = match map_values(&property.signature) {
@@ -90,7 +90,7 @@ pub fn generate_properties(interfaces: &[Interface]) -> String {
     let mut output_result = String::new();
     for interface in interfaces {
         for property in &interface.properties {
-            if property.access_path != Accesso::Writing {
+            if property.access_path != Access::Writing {
                 property_readable(&mut output_result, interface, property);
             }
         }

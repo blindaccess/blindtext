@@ -25,38 +25,27 @@ pub struct WriterMessage<'a> {
 
 impl<'a> WriterMessage<'a> {
     /// Writes the header of a message of any type, and leaves the cursor in the body. The signature
-    /// of `campos` must describe what is written afterwards.
+    /// of `data_fields` must describe what is written afterwards.
     ///
     /// # Errors
-    /// [`ErrorCable::TipoMensajeInvalido`], [`ErrorCable::SerialCero`], a missing required field,
-    /// an invalid name, or [`ErrorCable::BuferInsuficiente`].
-    pub fn new_item(
+    /// [`ErrorCable::TypeMessageInvalid`], [`ErrorCable::SerialZero`], a missing required field,
+    /// an invalid name, or [`ErrorCable::BufferInsufficient`].
+    pub fn new(
         buffer_data: &'a mut [u8],
         order: OrderBytes,
-        value_type: TypeMessage,
-        option_flags: Flags,
+        (value_type, option_flags): (TypeMessage, Flags),
         serial: u32,
         data_fields: &DataFields<'_>,
     ) -> Result<Self, ErrorCable> {
-        // The unknown public variant may also contain a known or invalid code.
-        let value_type = TypeMessage::desde_byte(value_type.byte())?;
-        if serial == 0 {
-            return Err(ErrorCable::SerialZero);
-        }
-        if data_fields.serial_response == Some(0) {
-            return Err(ErrorCable::SerialResponseZero);
-        }
-        data_fields.require_mandatory(value_type)?;
-        data_fields.validate_names()?;
-
-        let mut output_writer = Writer::new_item(buffer_data, order);
+        let value_type = check_start(value_type, serial, data_fields)?;
+        let mut output_writer = Writer::new(buffer_data, order);
         output_writer.emit_bytes(&[
             order.mark(),
             value_type.byte(),
             option_flags.0,
             VERSION_PROTOCOL,
         ])?;
-        output_writer.write_u32(0)?; // largo del cuerpo, se completa al terminar
+        output_writer.write_u32(0)?; // length of the body, filled in at the end
         output_writer.write_u32(serial)?;
         let listing = output_writer.open_list(TypeUnique::FIELD_HEADER)?;
         write_fields(&mut output_writer, data_fields)?;
@@ -72,7 +61,7 @@ impl<'a> WriterMessage<'a> {
     /// Starts a method call, which expects a reply.
     ///
     /// # Errors
-    /// The same as [`EscritorMensaje::nuevo`].
+    /// The same as [`WriterMessage::new`].
     pub fn call_method(
         buffer_data: &'a mut [u8],
         order: OrderBytes,
@@ -80,11 +69,10 @@ impl<'a> WriterMessage<'a> {
         data_fields: &DataFields<'_>,
     ) -> Result<Self, ErrorCable> {
         let value_type = TypeMessage::CallMethod;
-        Self::new_item(
+        Self::new(
             buffer_data,
             order,
-            value_type,
-            Flags::default(),
+            (value_type, Flags::default()),
             serial,
             data_fields,
         )
@@ -93,7 +81,7 @@ impl<'a> WriterMessage<'a> {
     /// Starts a signal.
     ///
     /// # Errors
-    /// The same as [`EscritorMensaje::nuevo`].
+    /// The same as [`WriterMessage::new`].
     pub fn event_signal(
         buffer_data: &'a mut [u8],
         order: OrderBytes,
@@ -101,11 +89,10 @@ impl<'a> WriterMessage<'a> {
         data_fields: &DataFields<'_>,
     ) -> Result<Self, ErrorCable> {
         let value_type = TypeMessage::Signal;
-        Self::new_item(
+        Self::new(
             buffer_data,
             order,
-            value_type,
-            Flags::default(),
+            (value_type, Flags::default()),
             serial,
             data_fields,
         )
@@ -119,7 +106,7 @@ impl<'a> WriterMessage<'a> {
     /// Fills in the body length and delivers the message, ready to send.
     ///
     /// # Errors
-    /// [`ErrorCable::ContenedorSinCerrar`] o [`ErrorCable::MensajeDemasiadoLargo`].
+    /// [`ErrorCable::ContainerWithoutClose`] o [`ErrorCable::MessageTooMuchLong`].
     pub fn complete(mut self) -> Result<&'a [u8], ErrorCable> {
         if self.output_writer.has_containers_open() {
             return Err(ErrorCable::ContainerWithoutClose);
@@ -131,8 +118,27 @@ impl<'a> WriterMessage<'a> {
         validate_long_total(self.start_body, long_body)?;
         self.output_writer
             .patch_long(POSITION_LONG_BODY, long_body)?;
-        Ok(self.output_writer.en_bytes())
+        Ok(self.output_writer.into_bytes())
     }
+}
+
+/// Checks the type, the serials and the fields before anything is written.
+fn check_start(
+    value_type: TypeMessage,
+    serial: u32,
+    data_fields: &DataFields<'_>,
+) -> Result<TypeMessage, ErrorCable> {
+    // The unknown public variant may also contain a known or invalid code.
+    let value_type = TypeMessage::from_byte(value_type.byte())?;
+    if serial == 0 {
+        return Err(ErrorCable::SerialZero);
+    }
+    if data_fields.serial_response == Some(0) {
+        return Err(ErrorCable::SerialResponseZero);
+    }
+    data_fields.require_mandatory(value_type)?;
+    data_fields.validate_names()?;
+    Ok(value_type)
 }
 
 fn write_fields(
@@ -204,10 +210,10 @@ mod test_suite {
     fn fields_call(signature: &[u8]) -> DataFields<'_> {
         DataFields::call_method(
             Some("org.a11y.atspi.Registry"),
-            DirectoryPath::new_instance(b"/org/a11y/atspi/registry").unwrap(),
+            DirectoryPath::new(b"/org/a11y/atspi/registry").unwrap(),
             "org.a11y.atspi.Registry",
             "RegisterEvent",
-            MethodSignature::new_instance(signature).unwrap(),
+            MethodSignature::new(signature).unwrap(),
         )
     }
 
@@ -223,7 +229,7 @@ mod test_suite {
                 .write_string("object:state-changed:focused")
                 .unwrap();
             let listing = message_body
-                .open_list(TypeUnique::new_item(b"s").unwrap())
+                .open_list(TypeUnique::new(b"s").unwrap())
                 .unwrap();
             message_body.write_string("accessible-name").unwrap();
             message_body.close_list(listing).unwrap();
@@ -256,7 +262,7 @@ mod test_suite {
     fn direct_connection_call_has_no_destination() {
         let data_fields = DataFields::call_method(
             None,
-            DirectoryPath::new_instance(b"/a").unwrap(),
+            DirectoryPath::new(b"/a").unwrap(),
             "a.b",
             "C",
             MethodSignature::EMPTIES,
@@ -281,7 +287,7 @@ mod test_suite {
     fn signal_has_no_body() {
         let mut buffer_data = [0_u8; 128];
         let data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(b"/a").unwrap(),
+            DirectoryPath::new(b"/a").unwrap(),
             "a.b",
             "C",
             MethodSignature::EMPTIES,
@@ -364,11 +370,10 @@ mod test_suite {
         let error = TypeMessage::Error;
         let without_nothing = DataFields::default();
         assert_eq!(
-            WriterMessage::new_item(
+            WriterMessage::new(
                 &mut buffer_data,
                 OrderBytes::Small,
-                error,
-                Flags::default(),
+                (error, Flags::default()),
                 1,
                 &without_nothing
             )
@@ -382,7 +387,7 @@ mod test_suite {
     #[test]
     fn does_not_send_invalid_names() {
         let mut buffer_data = [0_u8; 256];
-        let file_path = DirectoryPath::new_instance(b"/a").unwrap();
+        let file_path = DirectoryPath::new(b"/a").unwrap();
         let malformed_state = [
             (
                 DataFields::event_signal(file_path, "sinpuntos", "C", MethodSignature::EMPTIES),
@@ -424,11 +429,10 @@ mod test_suite {
             ..DataFields::default()
         };
         assert_eq!(
-            WriterMessage::new_item(
+            WriterMessage::new(
                 &mut buffer_data,
                 OrderBytes::Small,
-                TypeMessage::ReturnMethod,
-                Flags::default(),
+                (TypeMessage::ReturnMethod, Flags::default()),
                 1,
                 &data_fields
             )
@@ -469,13 +473,12 @@ mod test_suite {
         for (value_type, error) in cases {
             let mut buffer_data = [0_u8; 256];
             assert_eq!(
-                WriterMessage::new_item(
+                WriterMessage::new(
                     &mut buffer_data,
                     OrderBytes::Small,
-                    TypeMessage::Unknown(value_type),
-                    Flags::default(),
+                    (TypeMessage::Unknown(value_type), Flags::default()),
                     1,
-                    &DataFields::default(),
+                    &DataFields::default()
                 )
                 .unwrap_err(),
                 error
@@ -486,11 +489,10 @@ mod test_suite {
     #[test]
     fn valid_unknown_type_is_preserved_on_wire() {
         let mut buffer_data = [0_u8; 256];
-        let bytes = WriterMessage::new_item(
+        let bytes = WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            TypeMessage::Unknown(9),
-            Flags::default(),
+            (TypeMessage::Unknown(9), Flags::default()),
             1,
             &DataFields::default(),
         )
@@ -516,7 +518,7 @@ mod test_suite {
                 .unwrap();
         let _ = correspondence
             .message_body()
-            .open_list(TypeUnique::new_item(b"i").unwrap())
+            .open_list(TypeUnique::new(b"i").unwrap())
             .unwrap();
         assert_eq!(
             correspondence.complete().unwrap_err(),
@@ -531,7 +533,7 @@ mod test_suite {
         let mut correspondence =
             WriterMessage::call_method(&mut buffer_data, OrderBytes::Small, 1, &data_fields)
                 .unwrap();
-        let element = TypeUnique::new_item(b"y").unwrap();
+        let element = TypeUnique::new(b"y").unwrap();
         let block_segment = vec![0_u8; crate::LONG_MAXIMUM_LIST];
         for _ in 0..2 {
             let listing = correspondence.message_body().open_list(element).unwrap();
@@ -553,14 +555,13 @@ mod test_suite {
         let data_fields = DataFields {
             name_error: Some(StringValue::of_text("org.freedesktop.DBus.Error.Failed")),
             serial_response: Some(9),
-            signature: Some(MethodSignature::new_instance(b"s").unwrap()),
+            signature: Some(MethodSignature::new(b"s").unwrap()),
             ..DataFields::default()
         };
-        let mut correspondence = WriterMessage::new_item(
+        let mut correspondence = WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Large,
-            TypeMessage::Error,
-            Flags::WITHOUT_RESPONSE,
+            (TypeMessage::Error, Flags::WITHOUT_RESPONSE),
             2,
             &data_fields,
         )

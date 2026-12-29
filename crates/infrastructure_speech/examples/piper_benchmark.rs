@@ -14,16 +14,16 @@
 //! the time that a listener would spend without audio inside the phrase. Repetitions range from 1
 //! to 100. The bench discards an initial pass per phrase profile.
 //!
-//! `--perfil hilos,techo,margen,duracion` goes after the repetitions. The default is the reader's
+//! `--profile hilos,techo,margen,duracion` goes after the repetitions. The default is the reader's
 //! profile, `2,128,13,100`: from 1 to 32 threads, the longest segment from 1 to 256 frames, a
 //! margin from 0 to 256 frames at each border, and the percentage of its own duration that the
-//! audio keeps, from 55 to 150. After the profile, `--sin-espera-activa` disables the active
-//! waiting of the global pool for the whole run. Finally, `--reposo-segundos N` adds between 1 and
+//! audio keeps, from 55 to 150. After the profile, `--no-busy-wait` disables the active
+//! waiting of the global pool for the whole run. Finally, `--rest-seconds N` adds between 1 and
 //! 60 seconds of rest before each observation, after the warm-up. It adds `reposo_ns` to the CSV,
 //! with the observed wait time. Inference times start when the wait ends. Finally, `--openvino
 //! cpu|gpu|npu RUTA` measures on a device of the `OpenVINO` plugin. After the rest,
-//! `--latido-segundos M` synthesizes a short phrase every M seconds of the wait. The CSV uses
-//! nanoseconds and counts Unicode scalars in the `fonemas` column. The real-time factor is computed
+//! `--heartbeat-seconds M` synthesizes a short phrase every M seconds of the wait. The CSV uses
+//! nanoseconds and counts Unicode scalars in the `phonemes` column. The real-time factor is computed
 //! as `total_ns * frecuencia_hz / (muestras * 1e9)`.
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

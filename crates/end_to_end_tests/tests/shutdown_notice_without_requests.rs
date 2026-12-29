@@ -60,11 +60,11 @@ fn shutdown_without_requests_wakes_clean_result_descriptor() -> Outcome<()> {
         bytes_reception: 4096,
     };
     let mut storage = [0_u8; 4096];
-    let input_entry = InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+    let input_entry = InputConnection::new(Reception::new(&mut storage), false);
     let (threadlet, mut client) = LoopDbus::fire(configuration, connection, &input_entry, |_| {
         panic!("dbus.test_senal_sin_datos_del_peer");
     })?;
-    let mut wait_period = WaitEpoll::new_item()?;
+    let mut wait_period = WaitEpoll::new()?;
     wait_period.add_to_end(client.descriptor_results(), TOKEN_RESULTS, false)?;
 
     // there was no hello, rpc, orders or signals; the initial notification must be empty.

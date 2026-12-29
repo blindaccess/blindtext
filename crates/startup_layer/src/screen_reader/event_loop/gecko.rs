@@ -51,7 +51,7 @@ impl ReaderLoop {
     pub(super) fn doubt_early_attributes(&mut self) {
         let service = self.live.service_ref();
         let mirror = service.mirror();
-        let Some(object) = mirror.id_de(self.bus.as_str(), self.file_path.as_str()) else {
+        let Some(object) = mirror.id_of(self.bus.as_str(), self.file_path.as_str()) else {
             return;
         };
         if is_gecko(service, self.bus.as_str())
@@ -74,11 +74,11 @@ pub(super) fn menu_shown(
         return false;
     }
     let mirror = service.mirror();
-    let Some(focus) = mirror.id_de(current_item.sender, current_item.file_path) else {
+    let Some(focus) = mirror.id_of(current_item.sender, current_item.file_path) else {
         return false;
     };
     mirror
-        .id_de(source.sender, source.file_path)
+        .id_of(source.sender, source.file_path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some_and(|view| {
             matches!(view.as_domain().role, Role::Menu | Role::MenuPopup)
@@ -108,7 +108,7 @@ mod tests {
     // Each object is asked again once, until many others have had the focus.
     #[test]
     fn attributes_are_asked_again_once() {
-        let object = |id| ObjectId::new_item(id).unwrap();
+        let object = |id| ObjectId::new(id).unwrap();
         let mut confirmed = ConfirmedAttributes::default();
         assert!(confirmed.note(object(1)) && !confirmed.note(object(1)));
         for id in 2..=65 {

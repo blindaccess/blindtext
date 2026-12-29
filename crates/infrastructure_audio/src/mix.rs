@@ -26,10 +26,10 @@ impl ChannelMix {
     ///
     /// # Errors
     ///
-    /// returns [`ErrorMezcla::VolumenFueraDeRango`] for negative, greater-than-one or non-finite
-    /// volumes. returns [`ErrorMezcla::PaneoFueraDeRango`] for pans outside `[-1.0, 1.0]` or
+    /// returns [`ErrorMix::VolumeOutsideOfRange`] for negative, greater-than-one or non-finite
+    /// volumes. returns [`ErrorMix::PanningOutsideOfRange`] for pans outside `[-1.0, 1.0]` or
     /// non-finite.
-    pub fn new_item(volume: f32, panning: f32) -> Result<Self, ErrorMix> {
+    pub fn new(volume: f32, panning: f32) -> Result<Self, ErrorMix> {
         if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
             return Err(ErrorMix::VolumeOutsideOfRange);
         }
@@ -55,15 +55,15 @@ impl ChannelMix {
     }
 }
 
-/// voice cut fade whose progress persists between calls to [`mezclar`].
+/// voice cut fade whose progress persists between calls to [`blend`].
 ///
-/// starting the fade is a one-off action at the cut. `mezclar` advances the state once per sample,
+/// starting the fade is a one-off action at the cut. `blend` advances the state once per sample,
 /// and does not start it again when beginning another buffer.
 #[derive(Debug, PartialEq, Eq)]
 pub struct FadeCutoff {
     samples_totals: usize,
     samples_remaining: usize,
-    silenciado: bool,
+    muted: bool,
 }
 
 impl FadeCutoff {
@@ -73,22 +73,22 @@ impl FadeCutoff {
         Self {
             samples_totals: 0,
             samples_remaining: 0,
-            silenciado: false,
+            muted: false,
         }
     }
 
     /// starts a cut fade lasting the indicated number of samples.
     ///
     /// a repeated positive cut is ignored while the ramp is active or already finished; only
-    /// [`Self::reanudar`] enables the state for a new voice. with zero samples the voice is
+    /// [`Self::resume`] enables the state for a new voice. with zero samples the voice is
     /// silenced immediately, even if a fade is active. this method must be called at the cut, not
-    /// on each call to [`mezclar`].
+    /// on each call to [`blend`].
     pub fn launch(&mut self, samples: usize) {
         if samples == 0 {
             self.samples_totals = 0;
             self.samples_remaining = 0;
-            self.silenciado = true;
-        } else if !self.silenciado && self.samples_remaining == 0 {
+            self.muted = true;
+        } else if !self.muted && self.samples_remaining == 0 {
             self.samples_totals = samples;
             self.samples_remaining = samples;
         }
@@ -106,7 +106,7 @@ impl FadeCutoff {
     // precision, but it still produces a finite and bounded ramp.
     #[allow(clippy::cast_precision_loss)]
     pub(crate) fn gain(&self) -> f64 {
-        if self.silenciado {
+        if self.muted {
             0.0
         } else if self.samples_remaining == 0 {
             1.0
@@ -118,14 +118,14 @@ impl FadeCutoff {
     }
 
     pub(crate) fn completed_record(&self) -> bool {
-        self.silenciado
+        self.muted
     }
 
     pub(crate) fn move_ahead(&mut self) {
         if self.samples_remaining > 0 {
             self.samples_remaining -= 1;
             if self.samples_remaining == 0 {
-                self.silenciado = true;
+                self.muted = true;
             }
         }
     }
@@ -145,9 +145,9 @@ impl Default for FadeCutoff {
 ///
 /// # Errors
 ///
-/// returns [`ErrorMezcla::LongitudesDeEntrada`] if the inputs have different lengths,
-/// [`ErrorMezcla::LongitudDeSalida`] if the output does not have two samples per input frame, or
-/// [`ErrorMezcla::MuestraNoFinita`] if any input contains `NaN` or infinity. on a non-finite
+/// returns [`ErrorMix::LengthsOfInput`] if the inputs have different lengths,
+/// [`ErrorMix::LengthOfOutput`] if the output does not have two samples per input frame, or
+/// [`ErrorMix::SampleNoFinite`] if any input contains `NaN` or infinity. on a non-finite
 /// sample, the mix completes treating that sample as silence and leaving the output at finite
 /// values.
 pub fn blend(
@@ -211,8 +211,8 @@ impl ChannelMix {
 /// the pan must be zero, because a mono output has no left and right channels.
 ///
 /// # Errors
-/// returns the existing length errors, `PaneoNoMono` for a pan other than zero, and
-/// `MuestraNoFinita` if an input contains `NaN` or infinity.
+/// returns the existing length errors, `PanningNoMono` for a pan other than zero, and
+/// `SampleNoFinite` if an input contains `NaN` or infinity.
 pub fn mix_mono(
     voice: &[f32],
     sounds: &[f32],
@@ -271,7 +271,7 @@ mod test_suite {
     use super::{ChannelMix, ErrorMix, FadeCutoff, blend};
 
     fn audio_channel(volume: f32, panning: f32) -> ChannelMix {
-        ChannelMix::new_item(volume, panning).unwrap()
+        ChannelMix::new(volume, panning).unwrap()
     }
 
     #[test]
@@ -502,15 +502,15 @@ mod test_suite {
         let mut output_result = [0.0; 2];
         let mut fade = FadeCutoff::without_cutoff();
         assert_eq!(
-            ChannelMix::new_item(f32::NAN, 0.0),
+            ChannelMix::new(f32::NAN, 0.0),
             Err(ErrorMix::VolumeOutsideOfRange)
         );
         assert_eq!(
-            ChannelMix::new_item(f32::INFINITY, 0.0),
+            ChannelMix::new(f32::INFINITY, 0.0),
             Err(ErrorMix::VolumeOutsideOfRange)
         );
         assert_eq!(
-            ChannelMix::new_item(1.0, f32::INFINITY),
+            ChannelMix::new(1.0, f32::INFINITY),
             Err(ErrorMix::PanningOutsideOfRange)
         );
         blend(

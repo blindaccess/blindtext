@@ -114,13 +114,19 @@ pub struct RequestFocusSearch {
     limit: Instant,
 }
 
+impl Default for RequestFocusSearch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestFocusSearch {
     /// Creates an idle search.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            request: RequestIndividual::new_item(),
-            bus: Path::new_item(),
+            request: RequestIndividual::new(),
+            bus: Path::new(),
             current: None,
             pending: Vec::new(),
             children: Vec::new(),
@@ -190,7 +196,7 @@ impl ServiceMirror {
         bus: &str,
     ) -> Result<(), ErrorService> {
         self.cancel_focus_search(search);
-        let mut path = Path::new_item();
+        let mut path = Path::new();
         let _ = path.write_str(ROOT);
         search.bus.clear();
         let _ = search.bus.write_str(bus);
@@ -296,7 +302,7 @@ impl ServiceMirror {
     ) -> Result<Option<FocusSearchReply>, ErrorService> {
         search.children.clear();
         // only the ones that can still be asked, which may be all of them
-        search.children.resize(search.remaining, Path::new_item());
+        search.children.resize(search.remaining, Path::new());
         let RequestFocusSearch {
             request,
             bus,
@@ -310,10 +316,8 @@ impl ServiceMirror {
             search.current = Some(node);
             return Ok(Some(FocusSearchReply::Pending));
         }
-        if let EndIndividual::Response(Some(lacks_some)) = reply {
-            // with every place taken, the ones that are missing did not fit
-            let is_full = search.children.iter().all(|path| !path.is_empty());
-            search.is_incomplete |= lacks_some && is_full && node.is_inside(search.step);
+        if let EndIndividual::Response(Some(copied)) = reply {
+            search.is_incomplete |= copied.lacks_place && node.is_inside(search.step);
             search.push_children(node.level.below());
         } else {
             search.note_gap(node);
@@ -379,7 +383,7 @@ mod test_suite {
     use super::{FocusSearchReply, Level, Node, Path, RequestFocusSearch, Step, Verdict};
 
     fn states(list: &[State]) -> StateSet {
-        StateSet::desde_bits(list.iter().fold(0, |bits, state| bits | 1 << *state as u64))
+        StateSet::from_bits(list.iter().fold(0, |bits, state| bits | 1 << *state as u64))
     }
 
     #[test]
@@ -406,9 +410,9 @@ mod test_suite {
 
     #[test]
     fn visits_children_in_reading_order_within_the_budget() {
-        let mut search = RequestFocusSearch::new_item();
+        let mut search = RequestFocusSearch::new();
         for name in ["/a", "/b", "/c"] {
-            let mut path = Path::new_item();
+            let mut path = Path::new();
             let _ = path.write_str(name);
             search.children.push(path);
         }
@@ -422,7 +426,7 @@ mod test_suite {
 
     fn node(level: Level) -> Node {
         Node {
-            path: Path::new_item(),
+            path: Path::new(),
             level,
             is_active: false,
         }
@@ -431,7 +435,7 @@ mod test_suite {
     // What does not answer inside the active window is asked again, and then the focus is unknown.
     #[test]
     fn a_gap_in_the_active_window_leaves_the_focus_unknown() {
-        let mut search = RequestFocusSearch::new_item();
+        let mut search = RequestFocusSearch::new();
         search.step = Step::States;
         search.note_gap(node(Level::Content));
         // without room to ask it again nobody knows either
@@ -447,7 +451,7 @@ mod test_suite {
     #[test]
     fn the_active_window_that_fails_twice_leaves_the_focus_unknown() {
         for has_place in [true, false] {
-            let mut search = RequestFocusSearch::new_item();
+            let mut search = RequestFocusSearch::new();
             let mut window = node(Level::Window);
             window.is_active = true;
             search.step = Step::Children;
@@ -464,7 +468,7 @@ mod test_suite {
     // Another window that does not answer says nothing of the active one, before it or after it.
     #[test]
     fn another_window_does_not_make_the_focus_unknown() {
-        let mut search = RequestFocusSearch::new_item();
+        let mut search = RequestFocusSearch::new();
         search.step = Step::States;
         for _ in 0..2 {
             search.note_gap(node(Level::Window));

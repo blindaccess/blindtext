@@ -49,7 +49,7 @@ mod linux {
             objects_per_application: 64,
             bytes_arena: 64 * 1024,
         };
-        ServiceMirror::new_item(
+        ServiceMirror::new(
             SessionBus::open_resource(&bus.direction_value, TIMEOUT_OPEN, |_| {}).unwrap(),
             bus.direction_value.clone(),
             limits,
@@ -58,7 +58,7 @@ mod linux {
         .unwrap()
     }
 
-    /// runs a batch until it ends, reusing the storage of the same `lote`. One that asked nothing, or
+    /// runs a batch until it ends, reusing the storage of the same `batch`. One that asked nothing, or
     /// that ended by its deadline, says nothing of what a batch costs.
     fn run_batch(
         service: &mut ServiceMirror,
@@ -77,7 +77,7 @@ mod linux {
 
     #[test]
     fn reused_batch_does_not_allocate_after_first_item() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut service = service(&bus);
         let application_layer = AccessibleObject {
             sender: BUS.to_owned(),

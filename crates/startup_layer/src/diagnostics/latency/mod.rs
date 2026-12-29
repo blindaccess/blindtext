@@ -1,9 +1,9 @@
-//! `blindtext diagnostico latencia` (f01.028): percentiles per stage from the raw marks.
+//! `blindtext diagnostics latency` (f01.028): percentiles per stage from the raw marks.
 //!
 //! reads what `diagnostico hablar-foco` prints (from a file or from standard input, in text or
 //! json) and writes one line per segment between stages, plus the end-to-end total and the audio
-//! cuts with late callbacks. the calculation is from `concurrencia::latencia`, the same one
-//! `banco_latencia` uses; here it is only read and written. works on any system: it does not touch
+//! cuts with late callbacks. the calculation is from `concurrency::latency`, the same one
+//! `latency_benchmark` uses; here it is only read and written. works on any system: it does not touch
 //! the bus or the audio.
 
 mod attribution;
@@ -114,7 +114,7 @@ struct Output {
 }
 
 /// computes the reader's summary, in two sections: the focus path and the key cut. the stages are
-/// separated by their number: the cut ones start at [`PRIMERA_ETAPA_CORTE`].
+/// separated by their number: the cut ones start at [`FIRST_STAGE_CUTOFF`].
 fn calculate(reading: &reading::Reading, value_format: Format) -> Result<Output, ErrorLatency> {
     if reading.marks.is_empty() {
         return Err(ErrorLatency::WithoutMarks);
@@ -261,7 +261,7 @@ fn summarize_section(
     let mut stages: BTreeSet<u8> = names.keys().copied().collect();
     stages.extend(ends_of(section_body));
     let stages: Vec<u8> = stages.into_iter().collect();
-    let schema = SchemaStages::new_item(&stages)?;
+    let schema = SchemaStages::new(&stages)?;
     let summary = summarize(&marks, &schema, reading.losses);
     let (extras, types) = extras_and_types(reading, section_body);
     line_count.extend(report::line_count(

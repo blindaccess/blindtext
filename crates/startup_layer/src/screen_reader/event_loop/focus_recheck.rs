@@ -1,7 +1,7 @@
 //! Ask again for a focused object left unknown by lost events or a busy application.
 
 use std::error::Error;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use domain::{ClassAnnouncement, Role};
 use infrastructure_atspi::batch_events::lost_events_of;
@@ -11,58 +11,23 @@ use messages::command_notice::CommandNotice;
 
 use super::ReaderLoop;
 use super::batch::{object_of_mirror, web_metadata};
-use super::source_items::{NoticeText, unsaid::Scope};
+use super::source_items::NoticeText;
+use application_layer::focus_questions::{FocusQuestions, FocusReply, QuestionTurn};
+use application_layer::waiting_speech::Scope;
 
-const RETRY_DELAY: Duration = Duration::from_millis(250);
-// Each query waits for seconds, so this insists for about two minutes.
-const MAXIMUM_RETRIES: u8 = 24;
-// An application that answers at once that it cannot say what has the focus is asked for a second.
-const MAXIMUM_REFUSALS: u8 = 4;
-
-// Distinguish a query in flight from one waiting for a busy provider.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Recheck {
-    Idle,
-    Waiting(Instant),
-    Asking,
-}
-
-// Keep one query for the object that already has the focus.
+/// The question for the object that already has the focus, and what decides when to ask it.
 pub(super) struct FocusRecheck {
     request: Box<BatchFocus>,
-    state: Recheck,
-    attempts: u8,
-    unannounced: bool,
-    /// The object still has the focus, and only its data was lost.
-    after_loss: bool,
-    /// The focus was said without its attributes, which had not come.
-    without_attributes: bool,
-    /// The last key at that time. A later one leaves them out.
-    last_key: Option<u32>,
+    questions: FocusQuestions,
 }
 
 impl FocusRecheck {
     // Start without a query.
     pub(super) fn new() -> Self {
         Self {
-            request: Box::new(BatchFocus::new_item()),
-            state: Recheck::Idle,
-            attempts: 0,
-            unannounced: false,
-            after_loss: false,
-            without_attributes: false,
-            last_key: None,
+            request: Box::new(BatchFocus::new()),
+            questions: FocusQuestions::default(),
         }
-    }
-
-    // Schedule the next query while attempts remain.
-    fn retry(&mut self, delay: Duration, maximum: u8) {
-        self.state = if self.attempts < maximum {
-            Recheck::Waiting(Instant::now() + delay)
-        } else {
-            Recheck::Idle
-        };
-        self.attempts = self.attempts.saturating_add(1);
     }
 }
 
@@ -70,16 +35,12 @@ impl ReaderLoop {
     // Schedule the query when the lost events may include those of the focus.
     pub(super) fn note_lost_events(&mut self) {
         if !self.bus.trimmed() && lost_events_of(&self.verification_batch, self.bus.as_str()) {
-            // A focus that nobody said yet has to be said when the answer comes.
-            let unannounced = self.announcement.rescue_focus.recheck.unannounced;
-            self.discard_focus_recheck();
+            self.cancel_focus_question();
             let recheck = &mut self.announcement.rescue_focus.recheck;
-            recheck.state = Recheck::Waiting(Instant::now());
-            recheck.unannounced = unannounced;
-            recheck.after_loss = true;
+            recheck.questions.note_loss(Instant::now());
             // The return to a window may be among the lost events.
-            if self.announcement.unavailable.take().is_some() {
-                self.olvidar_announcement();
+            if self.announcement.last_focus.take_left_window() {
+                self.forget_announcement();
             }
         }
     }
@@ -91,14 +52,11 @@ impl ReaderLoop {
                 .focused_view()
                 .is_some_and(|view| view.obsolete(option_flags::OBSOLETE_ATTRIBUTES));
         let last_key = self.origin_state.last_key().map(|key| key.cause);
-        let recheck = &mut self.announcement.rescue_focus.recheck;
-        recheck.unannounced |= !announced;
+        let questions = &mut self.announcement.rescue_focus.recheck.questions;
         if lacks_attributes {
-            (recheck.without_attributes, recheck.last_key) = (true, last_key);
+            questions.note_missing_attributes(last_key);
         }
-        if recheck.state == Recheck::Idle {
-            recheck.retry(Duration::ZERO, MAXIMUM_RETRIES);
-        }
+        questions.insist(announced, Instant::now());
     }
 
     // Tell whether the object that has the focus is not even in the mirror.
@@ -114,7 +72,7 @@ impl ReaderLoop {
     // The object that has the focus, if the mirror knows it.
     fn focused_view(&self) -> Option<ViewObject<'_>> {
         let mirror = self.live.service_ref().mirror();
-        mirror.accessible_object(mirror.id_de(self.bus.as_str(), self.file_path.as_str())?)
+        mirror.accessible_object(mirror.id_of(self.bus.as_str(), self.file_path.as_str())?)
     }
 
     // Complete the focus in the mirror and announce it if it is still unspoken.
@@ -122,41 +80,37 @@ impl ReaderLoop {
         if !self.query_focus_again() {
             return Ok(());
         }
-        if !self.announcement.rescue_focus.recheck.unannounced {
+        let recheck = &self.announcement.rescue_focus.recheck;
+        if !recheck.questions.is_unannounced() {
             return self.say_late_attributes();
         }
-        self.announcement.rescue_focus.recheck.without_attributes = false;
         let service = self.live.service_ref();
         let object = object_of_mirror(service, self.bus.as_str(), self.file_path.as_str());
         if object.is_none() || self.focus_is_unknown() {
             return self.explain_unknown_focus();
         }
-        self.announcement.rescue_focus.recheck.unannounced = false;
+        self.announcement.rescue_focus.recheck.questions.note_told();
         let time = self.indicator.now_ns();
         self.speak(time, time, None)
     }
 
     // Add what a page tells of the focus, which came after the rest of it was said.
     fn say_late_attributes(&mut self) -> Result<(), Box<dyn Error>> {
-        if !self.announcement.rescue_focus.recheck.without_attributes {
-            return Ok(());
-        }
-        let Some(view) = self
-            .focused_view()
-            .filter(|view| !view.obsolete(option_flags::OBSOLETE_ATTRIBUTES))
-        else {
+        let view = self.focused_view();
+        let object = view.filter(|view| !view.obsolete(option_flags::OBSOLETE_ATTRIBUTES));
+        let object = object.map(|view| view.id);
+        let last_key = self.origin_state.last_key().map(|key| key.cause);
+        let questions = &mut self.announcement.rescue_focus.recheck.questions;
+        let Some(object) = object.filter(|_| questions.take_late_attributes(last_key)) else {
             return Ok(());
         };
-        let mut text = NoticeText::new_item();
+        let mut text = NoticeText::new();
         let mirror = self.live.service_ref().mirror();
-        let scope = Scope::Object(view.id);
-        web_metadata::append(&mut text, mirror, view.id, self.voice.language());
-        let recheck = &mut self.announcement.rescue_focus.recheck;
-        recheck.without_attributes = false;
-        let last_key = self.origin_state.last_key().map(|key| key.cause);
-        if text.is_empty() || recheck.last_key != last_key {
+        web_metadata::append(&mut text, mirror, object, self.voice.language());
+        if text.is_empty() {
             return Ok(());
         }
+        let scope = Scope::Object(object);
         self.speak_in(scope, text.as_str(), ClassAnnouncement::AnnouncementPolite)
             .map(|_| ())
     }
@@ -167,7 +121,7 @@ impl ReaderLoop {
         if self.focus_is_being_asked() || !self.focus_is_unknown() {
             return Ok(());
         }
-        self.announcement.rescue_focus.recheck.unannounced = false;
+        self.announcement.rescue_focus.recheck.questions.note_told();
         let mirror = self.live.service_ref().mirror();
         if mirror.application_layer(self.bus.as_str()).is_none() {
             return Ok(());
@@ -179,57 +133,53 @@ impl ReaderLoop {
     // Move the query forward and tell whether one has just ended.
     fn query_focus_again(&mut self) -> bool {
         let recheck = &mut self.announcement.rescue_focus.recheck;
-        let is_waiting = recheck.unannounced;
         let service = self.live.service();
-        let reply = match recheck.state {
-            Recheck::Idle => return false,
-            Recheck::Waiting(time) if Instant::now() < time => return false,
-            Recheck::Waiting(_) => {
+        let reply = match recheck.questions.turn(Instant::now()) {
+            QuestionTurn::Nothing => return false,
+            QuestionTurn::Send => {
                 let (bus, path) = (self.bus.as_str(), self.file_path.as_str());
                 service.send_patient_focus(&mut recheck.request, bus, path)
             }
-            Recheck::Asking => service.advance_batch_focus(&mut recheck.request),
+            QuestionTurn::Collect => service.advance_batch_focus(&mut recheck.request),
         };
-        match reply {
-            Ok(StateBatchFocus::InProgress) => {
-                recheck.state = Recheck::Asking;
-                return false;
-            }
+        let reply = match reply {
+            Ok(StateBatchFocus::InProgress) => FocusReply::InProgress,
             Ok(StateBatchFocus::Completed(outcome)) if outcome.deadline_elapsed => {
-                recheck.retry(RETRY_DELAY, MAXIMUM_RETRIES);
+                FocusReply::TimedOut
             }
-            Ok(StateBatchFocus::Completed(_)) | Err(_) => {
-                recheck.state = Recheck::Idle;
-                if is_waiting && self.focus_is_unknown() {
-                    let recheck = &mut self.announcement.rescue_focus.recheck;
-                    recheck.retry(RETRY_DELAY, MAXIMUM_REFUSALS);
-                }
-            }
-        }
-        true
+            Ok(StateBatchFocus::Completed(_)) | Err(_) => FocusReply::Ended,
+        };
+        let is_unknown = self.focus_is_unknown();
+        let questions = &mut self.announcement.rescue_focus.recheck.questions;
+        questions.follow(reply, is_unknown, Instant::now())
     }
 
     // Tell whether the data of the focus is still on its way.
     pub(super) fn focus_is_being_asked(&self) -> bool {
-        self.announcement.rescue_focus.recheck.state != Recheck::Idle
+        self.announcement.rescue_focus.recheck.questions.is_asked()
     }
 
     // Tell whether the focus is the same and only waits for the data that a loss took away.
     pub(super) fn focus_is_being_confirmed(&self) -> bool {
-        self.focus_is_being_asked() && self.announcement.rescue_focus.recheck.after_loss
+        self.announcement
+            .rescue_focus
+            .recheck
+            .questions
+            .is_confirming()
     }
 
     // Drop the query when another object takes the focus.
     pub(super) fn discard_focus_recheck(&mut self) {
+        self.cancel_focus_question();
+        self.announcement.rescue_focus.recheck.questions = FocusQuestions::default();
+    }
+
+    // Cancel the question that is in flight, if there is one.
+    fn cancel_focus_question(&mut self) {
         let recheck = &mut self.announcement.rescue_focus.recheck;
-        if recheck.state == Recheck::Asking {
+        if recheck.questions.turn(Instant::now()) == QuestionTurn::Collect {
             self.live.service().cancel_batch_focus(&mut recheck.request);
         }
-        recheck.state = Recheck::Idle;
-        recheck.attempts = 0;
-        recheck.unannounced = false;
-        recheck.after_loss = false;
-        recheck.without_attributes = false;
     }
 }
 
@@ -254,28 +204,9 @@ mod tests {
         ] {
             let mirror = mirror_with(":1.7", "/object", name, role);
             let view = mirror
-                .accessible_object(mirror.id_de(":1.7", "/object").unwrap())
+                .accessible_object(mirror.id_of(":1.7", "/object").unwrap())
                 .unwrap();
             assert_eq!(is_blank(&view), expected, "{name} {role:?}");
         }
-    }
-
-    // A busy application is asked several times, but not forever.
-    #[test]
-    fn retries_end() {
-        let mut recheck = FocusRecheck::new();
-        for _ in 0..MAXIMUM_RETRIES {
-            recheck.retry(RETRY_DELAY, MAXIMUM_RETRIES);
-            assert!(matches!(recheck.state, Recheck::Waiting(_)));
-        }
-        recheck.retry(RETRY_DELAY, MAXIMUM_RETRIES);
-        assert!(recheck.state == Recheck::Idle);
-        // one that refuses ends sooner
-        let mut recheck = FocusRecheck::new();
-        while recheck.attempts < MAXIMUM_REFUSALS {
-            recheck.retry(RETRY_DELAY, MAXIMUM_REFUSALS);
-        }
-        recheck.retry(RETRY_DELAY, MAXIMUM_REFUSALS);
-        assert!(recheck.state == Recheck::Idle);
     }
 }

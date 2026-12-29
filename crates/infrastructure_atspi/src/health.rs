@@ -3,10 +3,10 @@
 //! AT-SPI marks as "hung" the application whose request expires and stops waiting for it; here the
 //! same, with three states and without querying anything:
 //!
-//! - `Responde`: no request has ever expired, or it has shown signs of life again.
-//! - `Omitida`: it expired recently. Nothing is requested from it until the pause is over.
-//! - `APrueba`: the pause is over. One attempt is allowed; if it expires again, the pause doubles
-//!   (up to a cap), and if it answers it goes back to `Responde`.
+//! - `Responds`: no request has ever expired, or it has shown signs of life again.
+//! - `Omitted`: it expired recently. Nothing is requested from it until the pause is over.
+//! - `TOTest`: the pause is over. One attempt is allowed; if it expires again, the pause doubles
+//!   (up to a cap), and if it answers it goes back to `Responds`.
 //!
 //! Signs of life also come on their own: a signal from the application takes it out of the skip
 //! without waiting for the pause. The state machine reserves no memory and does not block; the
@@ -32,25 +32,25 @@ pub enum StateHealth {
 pub struct HealthApplication {
     /// Expirations in a row, without a reply or a signal in between.
     expirations_consecutive: u32,
-    hasta: Option<Instant>,
+    until: Option<Instant>,
 }
 
 impl HealthApplication {
     /// A healthy application.
     #[must_use]
-    pub const fn new_instance() -> Self {
+    pub const fn new() -> Self {
         Self {
             expirations_consecutive: 0,
-            hasta: None,
+            until: None,
         }
     }
 
-    /// estado a la hora `ahora`.
+    /// estado a la hora `currently`.
     #[must_use]
     pub fn current_status(&self, currently: Instant) -> StateHealth {
-        match self.hasta {
+        match self.until {
             None => StateHealth::Responds,
-            Some(hasta) if currently < hasta => StateHealth::Omitted,
+            Some(until) if currently < until => StateHealth::Omitted,
             Some(_) => StateHealth::TOTest,
         }
     }
@@ -68,13 +68,13 @@ impl HealthApplication {
         let pause = pause_base.saturating_mul(1_u32 << duplications);
         // A clock that does not support addition leaves the mark without a deadline: it is not
         // skipped.
-        self.hasta = currently.checked_add(pause);
+        self.until = currently.checked_add(pause);
     }
 
     /// It answered a request or sent a signal. Returns `true` if it was marked.
     pub fn to_the_give_life(&mut self) -> bool {
         let was = self.flagged();
-        *self = Self::new_instance();
+        *self = Self::new();
         was
     }
 }
@@ -86,14 +86,14 @@ mod test_suite {
 
     const BASE: Duration = Duration::from_secs(2);
 
-    fn en(startup_state: Instant, seconds: u64) -> Instant {
+    fn after(startup_state: Instant, seconds: u64) -> Instant {
         startup_state + Duration::from_secs(seconds)
     }
 
     #[test]
     fn new_application_gets_a_reply() {
         let currently = Instant::now();
-        let health = HealthApplication::new_instance();
+        let health = HealthApplication::new();
         assert_eq!(health.current_status(currently), StateHealth::Responds);
         assert!(!health.flagged());
     }
@@ -101,12 +101,12 @@ mod test_suite {
     #[test]
     fn expired_request_is_skipped_then_pause_and_test_continue() {
         let t0 = Instant::now();
-        let mut health = HealthApplication::new_instance();
+        let mut health = HealthApplication::new();
         health.to_the_expire(t0, BASE);
         assert!(health.flagged());
         assert_eq!(health.current_status(t0), StateHealth::Omitted);
-        assert_eq!(health.current_status(en(t0, 1)), StateHealth::Omitted);
-        assert_eq!(health.current_status(en(t0, 2)), StateHealth::TOTest);
+        assert_eq!(health.current_status(after(t0, 1)), StateHealth::Omitted);
+        assert_eq!(health.current_status(after(t0, 2)), StateHealth::TOTest);
         // On trial, it stays marked until it answers.
         assert!(health.flagged());
     }
@@ -114,7 +114,7 @@ mod test_suite {
     #[test]
     fn test_reply_recovers_application() {
         let t0 = Instant::now();
-        let mut health = HealthApplication::new_instance();
+        let mut health = HealthApplication::new();
         health.to_the_expire(t0, BASE);
         assert!(health.to_the_give_life());
         assert_eq!(health.current_status(t0), StateHealth::Responds);
@@ -126,24 +126,24 @@ mod test_suite {
     #[test]
     fn alive_transition_exits_default_without_waiting_for_pause() {
         let t0 = Instant::now();
-        let mut health = HealthApplication::new_instance();
+        let mut health = HealthApplication::new();
         health.to_the_expire(t0, BASE);
-        assert_eq!(health.current_status(en(t0, 1)), StateHealth::Omitted);
+        assert_eq!(health.current_status(after(t0, 1)), StateHealth::Omitted);
         assert!(health.to_the_give_life());
-        assert_eq!(health.current_status(en(t0, 1)), StateHealth::Responds);
+        assert_eq!(health.current_status(after(t0, 1)), StateHealth::Responds);
     }
 
     #[test]
     fn test_expiry_doubles_pause_up_to_limit() {
         let t0 = Instant::now();
-        let mut health = HealthApplication::new_instance();
+        let mut health = HealthApplication::new();
         let mut currently = t0;
         let mut expected_items = Vec::new();
         for _ in 0..7 {
             health.to_the_expire(currently, BASE);
-            let hasta = health.hasta.unwrap();
-            expected_items.push(hasta.duration_since(currently).as_secs());
-            currently = hasta;
+            let until = health.until.unwrap();
+            expected_items.push(until.duration_since(currently).as_secs());
+            currently = until;
             assert_eq!(health.current_status(currently), StateHealth::TOTest);
         }
         // 2, 4, 8, 16, 32, and the cap stays the same.
@@ -153,12 +153,12 @@ mod test_suite {
     #[test]
     fn pause_returns_to_baseline_after_recovery() {
         let t0 = Instant::now();
-        let mut health = HealthApplication::new_instance();
+        let mut health = HealthApplication::new();
         health.to_the_expire(t0, BASE);
-        health.to_the_expire(en(t0, 2), BASE);
+        health.to_the_expire(after(t0, 2), BASE);
         health.to_the_give_life();
-        health.to_the_expire(en(t0, 10), BASE);
-        assert_eq!(health.current_status(en(t0, 11)), StateHealth::Omitted);
-        assert_eq!(health.current_status(en(t0, 12)), StateHealth::TOTest);
+        health.to_the_expire(after(t0, 10), BASE);
+        assert_eq!(health.current_status(after(t0, 11)), StateHealth::Omitted);
+        assert_eq!(health.current_status(after(t0, 12)), StateHealth::TOTest);
     }
 }

@@ -61,7 +61,7 @@ pub(super) struct HoursOrder {
 }
 
 impl HoursOrder {
-    pub(super) fn new_instance() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             version: AtomicU64::new(0),
             order: AtomicU64::new(WITHOUT_TIME),
@@ -113,7 +113,7 @@ pub(super) fn make(buffer_capacity: usize) -> Result<Box<[HoursOrder]>, ErrorEng
     hours
         .try_reserve_exact(buffer_capacity)
         .map_err(|_| ErrorEngineSpeech::Ring(ErrorCreationRing::ReserveFailed))?;
-    hours.resize_with(buffer_capacity, HoursOrder::new_instance);
+    hours.resize_with(buffer_capacity, HoursOrder::new);
     Ok(hours.into_boxed_slice())
 }
 
@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn a_slot_that_changes_its_order_is_not_read() {
         let base = Instant::now();
-        let slot = HoursOrder::new_instance();
+        let slot = HoursOrder::new();
         assert!(slot.read(base).is_none());
         slot.begin_order(3);
         slot.finish_order();

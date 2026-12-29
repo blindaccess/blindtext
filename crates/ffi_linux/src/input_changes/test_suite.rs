@@ -13,7 +13,7 @@ struct DirectoryTemporary {
 }
 
 impl DirectoryTemporary {
-    fn new_item() -> Self {
+    fn new() -> Self {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let root =
             std::env::temp_dir().join(format!("blindtext-inotify-{}-{number}", std::process::id()));
@@ -32,7 +32,7 @@ impl Drop for DirectoryTemporary {
 
 #[test]
 fn creation_removal_and_moves_invalidate_inventory_without_waiting() {
-    let temporary = DirectoryTemporary::new_item();
+    let temporary = DirectoryTemporary::new();
     let mut observer = ObserverChangesInput::open_in(&temporary.input_entry).unwrap();
     assert_eq!(observer.read_from(), Ok(StateChangesInput::WithoutChanges));
     assert!(observer.check_validity_directory().unwrap());
@@ -49,7 +49,7 @@ fn creation_removal_and_moves_invalidate_inventory_without_waiting() {
 
 #[test]
 fn directory_replacement_is_detected_before_read_and_closed() {
-    let temporary = DirectoryTemporary::new_item();
+    let temporary = DirectoryTemporary::new();
     let mut observer = ObserverChangesInput::open_in(&temporary.input_entry).unwrap();
     fs::rename(&temporary.input_entry, temporary.root.join("anterior")).unwrap();
     fs::create_dir(&temporary.input_entry).unwrap();
@@ -63,7 +63,7 @@ fn directory_replacement_is_detected_before_read_and_closed() {
 
 #[test]
 fn watch_removal_invalidates_and_explicit_shutdown_is_idempotent() {
-    let temporary = DirectoryTemporary::new_item();
+    let temporary = DirectoryTemporary::new();
     let mut observer = ObserverChangesInput::open_in(&temporary.input_entry).unwrap();
     let resources = observer.resources.as_ref().unwrap();
     inotify::remove_watch(&resources.notices, resources.monitoring).unwrap();
@@ -79,7 +79,7 @@ fn watch_removal_invalidates_and_explicit_shutdown_is_idempotent() {
 
 #[test]
 fn missing_directory_and_symlink_do_not_become_current() {
-    let temporary = DirectoryTemporary::new_item();
+    let temporary = DirectoryTemporary::new();
     let observer = ObserverChangesInput::open_in(&temporary.input_entry).unwrap();
     fs::rename(&temporary.input_entry, temporary.root.join("anterior")).unwrap();
     assert_eq!(observer.check_validity_directory(), Err(Errno::NOENT));

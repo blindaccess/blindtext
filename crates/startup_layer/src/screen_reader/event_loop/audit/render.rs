@@ -12,9 +12,9 @@ use messages::speak_focus::CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS;
 
 use super::super::super::speech_output::{self, TurnOfReading};
 use super::super::CAPACITY_TEXT;
-use super::super::commands::write_part;
 use super::web_context::WebContextOrigin;
 use super::{AuditResponse, ReaderLoop, ReviewAction, ReviewFlat, action};
+use application_layer::continuous_reading::write_part;
 
 /// What the change of context can take of a phrase, so that the reviewed text always has room.
 const CAPACITY_CONTEXT: usize = CAPACITY_TEXT / 2;
@@ -113,7 +113,7 @@ impl ReaderLoop {
         if let Some(origin) = audit.web_origin(&audit.cursor) {
             let language = self.voice.language();
             let mirror = self.live.service_ref().mirror();
-            let mut context = TextFixed::<CAPACITY_CONTEXT>::new_item();
+            let mut context = TextFixed::<CAPACITY_CONTEXT>::new();
             audit
                 .web_context
                 .write_transition(&mut context, mirror, origin, language)?;
@@ -214,7 +214,7 @@ impl ReaderLoop {
             return;
         };
         let language = self.voice.language();
-        let mut phrase = TextFixed::<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>::new_item();
+        let mut phrase = TextFixed::<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>::new();
         if let Some(origin) = audit.web_origin(&cursor) {
             let mirror = self.live.service_ref().mirror();
             if audit
@@ -238,9 +238,9 @@ mod tests {
     // A list with an endless name leaves room for the line that is read in it.
     #[test]
     fn a_long_context_does_not_take_the_place_of_the_text() {
-        let mut context = TextFixed::new_item();
+        let mut context = TextFixed::new();
         let _ = context.write_str(&"name ".repeat(CAPACITY_TEXT));
-        let mut phrase = TextFixed::new_item();
+        let mut phrase = TextFixed::new();
         write_context(&mut phrase, context, SessionLanguage::English).unwrap();
         assert!(phrase.as_str().ends_with("name. Text shortened. "));
         let part = write_part(&mut phrase, "10", (SessionLanguage::English, false));

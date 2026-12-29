@@ -61,7 +61,7 @@ pub(super) fn models_installed(
         return None;
     };
     let bytes = ffi_linux::read_regular(json, MAX_BYTES_JSON as u64).ok()?;
-    let voice = ConfigurationPiper::desde_json(&bytes).ok()?;
+    let voice = ConfigurationPiper::from_json(&bytes).ok()?;
     let parts = match source.clone() {
         VoiceSource::Piper { model, speaker, .. } => {
             // the card may be another one since the voices were listed

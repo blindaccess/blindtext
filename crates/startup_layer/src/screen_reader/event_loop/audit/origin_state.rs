@@ -40,7 +40,7 @@ impl AuditOrigin {
     ) -> Option<Self> {
         let mirror = service.mirror();
         let view = mirror.accessible_object(
-            mirror.id_de(accessible_object.sender, accessible_object.file_path)?,
+            mirror.id_of(accessible_object.sender, accessible_object.file_path)?,
         )?;
         match view.role {
             Role::Terminal => Self::terminal(&view),

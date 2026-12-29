@@ -43,7 +43,7 @@ impl SpeechRate {
         let shortened = u8::try_from(30 + 7000 / percentage.max(100)).unwrap_or(100);
         (
             DanielaSpeed::from_percentage(percentage.min(percentage.midpoint(100))),
-            DanielaDuration::new_item(shortened).unwrap_or_default(),
+            DanielaDuration::new(shortened).unwrap_or_default(),
         )
     }
 }

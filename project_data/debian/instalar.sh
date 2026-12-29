@@ -371,8 +371,9 @@ if ! install_version; then
     say "Para ver qué falló: journalctl --user -u blindtext -n 40."
     exit 1
   fi
-  # A reader that the user had closed stays closed, and it comes back in the next session as before.
-  if [ "$restored" -eq 1 ] && [ "$was_active" != active ]; then
+  # A reader that the user had closed stays closed, and it comes back in the next session as before. Without
+  # its service there was no reader, and what came back is something else of the user.
+  if [ "$restored" -eq 1 ] && [ "$was_active" != active ] && is_there "$saved/${destination_unit##*/}"; then
     administrator stop blindtext.service >/dev/null 2>&1
     administrator daemon-reload >/dev/null 2>&1 || true
     say "Volví a la versión que tenías, que estaba cerrada. Va a arrancar cuando vuelvas a entrar."

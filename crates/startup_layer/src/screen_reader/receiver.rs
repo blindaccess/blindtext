@@ -4,7 +4,7 @@
 //! Counts how many samples left the ring toward the `PipeWire` buffer. It is the proof that the
 //! written audio reached the callback; it says nothing about what happens later in the graph. The
 //! counters are atomic and the mark uses its own ring: the callback does not block or reserve. If
-//! the loop was waiting for room in the ring, the processor wakes it (`procesar_y_avisar`).
+//! the loop was waiting for room in the ring, the processor wakes it (`process_and_notify`).
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -72,12 +72,12 @@ pub struct ReceiverAudio {
 impl ReceiverAudio {
     /// Wraps the processor and also returns the counters, to read them from outside the callback.
     #[must_use]
-    pub fn new_item(
+    pub fn new(
         processor: ProcessorAudio<BLOCK_AUDIO>,
         frame_state: MarkFrame,
         cutoff: Option<CutoffFrame>,
     ) -> (Self, Arc<CountersAudio>) {
-        let counters = Arc::new(CountersAudio::new_entries());
+        let counters = Arc::new(CountersAudio::new());
         let receiver = Self {
             processor,
             mono: [0.0; MAXIMUM_FRAMES],

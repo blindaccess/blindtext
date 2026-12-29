@@ -20,7 +20,7 @@ pub struct Writer<'a> {
     depth: u8,
 }
 
-/// Open array. It is handed to [`Escritor::cerrar_lista`], which fills in its length.
+/// Open array. It is handed to [`Writer::close_list`], which fills in its length.
 #[derive(Debug)]
 #[must_use]
 pub struct MarkList {
@@ -34,7 +34,7 @@ macro_rules! writes_numeric {
         /// Aligns and writes a number in the message's byte order.
         ///
         /// # Errors
-        /// [`ErrorCable::BuferInsuficiente`] if it does not fit.
+        /// [`ErrorCable::BufferInsufficient`] if it does not fit.
         pub fn $object_name(&mut self, input_value: $value_type) -> Result<(), ErrorCable> {
             self.write_number(input_value)
         }
@@ -42,9 +42,9 @@ macro_rules! writes_numeric {
 }
 
 impl<'a> Writer<'a> {
-    /// Writer at the start of `bufer`, which will be the first byte of the message.
+    /// Writer at the start of `buffer_data`, which will be the first byte of the message.
     #[must_use]
-    pub fn new_item(buffer_data: &'a mut [u8], order: OrderBytes) -> Self {
+    pub fn new(buffer_data: &'a mut [u8], order: OrderBytes) -> Self {
         Self {
             buffer_data,
             item_position: 0,
@@ -75,7 +75,7 @@ impl<'a> Writer<'a> {
 
     /// Delivers what was written, with the buffer's lifetime.
     #[must_use]
-    pub fn en_bytes(self) -> &'a [u8] {
+    pub fn into_bytes(self) -> &'a [u8] {
         self.buffer_data
             .get(..self.item_position)
             .unwrap_or_default()
@@ -84,7 +84,7 @@ impl<'a> Writer<'a> {
     /// Writes NUL padding up to the next boundary, counted from the start of the message.
     ///
     /// # Errors
-    /// [`ErrorCable::BuferInsuficiente`] if it does not fit.
+    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
     #[inline]
     pub fn line_up(&mut self, alignment: Alignment) -> Result<(), ErrorCable> {
         let padding = alignment.padding(self.item_position);
@@ -93,10 +93,10 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    /// escribe un byte.
+    /// writes a byte.
     ///
     /// # Errors
-    /// [`ErrorCable::BuferInsuficiente`] if it does not fit.
+    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
     pub fn write_byte(&mut self, input_value: u8) -> Result<(), ErrorCable> {
         self.book(1)?.fill(input_value);
         Ok(())
@@ -115,7 +115,7 @@ impl<'a> Writer<'a> {
     /// Aligns and writes a descriptor index, which travels as a `UINT32`.
     ///
     /// # Errors
-    /// [`ErrorCable::BuferInsuficiente`] if it does not fit.
+    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
     pub fn write_descriptor(&mut self, item_index: u32) -> Result<(), ErrorCable> {
         self.write_number(item_index)
     }
@@ -123,7 +123,7 @@ impl<'a> Writer<'a> {
     /// Aligns and writes a boolean: 32 bits that are 0 or 1.
     ///
     /// # Errors
-    /// [`ErrorCable::BuferInsuficiente`] if it does not fit.
+    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
     pub fn write_boolean(&mut self, input_value: bool) -> Result<(), ErrorCable> {
         self.write_number(u32::from(input_value))
     }
@@ -131,7 +131,7 @@ impl<'a> Writer<'a> {
     /// Writes a `STRING`. The text is already valid UTF-8, but it cannot contain a NUL inside.
     ///
     /// # Errors
-    /// [`ErrorCable::NulEnCadena`] o [`ErrorCable::BuferInsuficiente`].
+    /// [`ErrorCable::NulInString`] o [`ErrorCable::BufferInsufficient`].
     pub fn write_string(&mut self, spoken_text: &str) -> Result<(), ErrorCable> {
         if spoken_text.as_bytes().contains(&0) {
             return Err(ErrorCable::NulInString);
@@ -142,7 +142,7 @@ impl<'a> Writer<'a> {
     /// escribe un `OBJECT_PATH`.
     ///
     /// # Errors
-    /// [`ErrorCable::BuferInsuficiente`] if it does not fit.
+    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
     pub fn write_path(&mut self, file_path: DirectoryPath<'_>) -> Result<(), ErrorCable> {
         self.write_text_with_long_u32(file_path.bytes())
     }
@@ -150,7 +150,7 @@ impl<'a> Writer<'a> {
     /// Writes a `SIGNATURE`.
     ///
     /// # Errors
-    /// [`ErrorCable::BuferInsuficiente`] if it does not fit.
+    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
     pub fn write_signature(&mut self, signature: MethodSignature<'_>) -> Result<(), ErrorCable> {
         self.write_signature_raw(signature.bytes())
     }
@@ -158,7 +158,7 @@ impl<'a> Writer<'a> {
     /// Writes bytes as they are, without aligning. Useful for the contents of an `ay`.
     ///
     /// # Errors
-    /// [`ErrorCable::BuferInsuficiente`] if it does not fit.
+    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
     pub fn emit_bytes(&mut self, bytes: &[u8]) -> Result<(), ErrorCable> {
         self.book(bytes.len())?.copy_from_slice(bytes);
         Ok(())
@@ -168,7 +168,7 @@ impl<'a> Writer<'a> {
     /// padding of the element, which is written even if the array ends up empty.
     ///
     /// # Errors
-    /// [`ErrorCable::ProfundidadTotalExcedida`] o [`ErrorCable::BuferInsuficiente`].
+    /// [`ErrorCable::DepthTotalExceeded`] o [`ErrorCable::BufferInsufficient`].
     pub fn open_list(&mut self, element: TypeUnique<'_>) -> Result<MarkList, ErrorCable> {
         self.raise_depth()?;
         self.write_number(0_u32)?;
@@ -184,7 +184,7 @@ impl<'a> Writer<'a> {
     /// Closes an array and fills in its length, which does not count the initial padding.
     ///
     /// # Errors
-    /// [`ErrorCable::ListaDemasiadoLarga`] if the limit is exceeded.
+    /// [`ErrorCable::ListTooMuchLong`] if the limit is exceeded.
     pub fn close_list(
         &mut self,
         MarkList {
@@ -204,7 +204,7 @@ impl<'a> Writer<'a> {
     /// Opens a struct or a dictionary entry, which are written the same way.
     ///
     /// # Errors
-    /// [`ErrorCable::ProfundidadTotalExcedida`] o [`ErrorCable::BuferInsuficiente`].
+    /// [`ErrorCable::DepthTotalExceeded`] o [`ErrorCable::BufferInsufficient`].
     pub fn open_structure(&mut self) -> Result<(), ErrorCable> {
         self.raise_depth()?;
         self.line_up(Alignment::Eight)
@@ -218,7 +218,7 @@ impl<'a> Writer<'a> {
     /// Opens a variant of the requested type: writes its signature. The value follows.
     ///
     /// # Errors
-    /// [`ErrorCable::ProfundidadTotalExcedida`] o [`ErrorCable::BuferInsuficiente`].
+    /// [`ErrorCable::DepthTotalExceeded`] o [`ErrorCable::BufferInsufficient`].
     pub fn open_variant(&mut self, value_type: TypeUnique<'_>) -> Result<(), ErrorCable> {
         self.raise_depth()?;
         self.write_signature_raw(value_type.bytes())
@@ -229,7 +229,7 @@ impl<'a> Writer<'a> {
         self.lower_depth();
     }
 
-    /// escribe largo, texto y nul.
+    /// escribe length, text and nul.
     pub(crate) fn write_text_with_long_u32(
         &mut self,
         spoken_text: &[u8],
@@ -315,7 +315,7 @@ mod test_suite {
     fn aligns_like_reader_in_both_byte_orders() {
         for order in [OrderBytes::Small, OrderBytes::Large] {
             let mut buffer_data = [0xee_u8; 32];
-            let mut output_writer = Writer::new_item(&mut buffer_data, order);
+            let mut output_writer = Writer::new(&mut buffer_data, order);
             output_writer.write_byte(1).unwrap();
             output_writer.write_u16(2).unwrap();
             output_writer.write_u32(3).unwrap();
@@ -326,7 +326,7 @@ mod test_suite {
             let length = output_writer.item_position();
             assert_eq!(length, 32);
 
-            let mut reader = Reader::new_item(&buffer_data, order);
+            let mut reader = Reader::new(&buffer_data, order);
             assert_eq!(reader.read_byte(), Ok(1));
             assert_eq!(reader.read_u16(), Ok(2));
             assert_eq!(reader.read_u32(), Ok(3));
@@ -341,7 +341,7 @@ mod test_suite {
     #[test]
     fn overwrites_buffer_garbage_with_nul_padding() {
         let mut buffer_data = [0xee_u8; 8];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Large);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Large);
         output_writer.write_byte(1).unwrap();
         output_writer.write_u32(2).unwrap();
         assert_eq!(output_writer.written(), [1, 0, 0, 0, 0, 0, 0, 2]);
@@ -350,7 +350,7 @@ mod test_suite {
     #[test]
     fn fails_without_growing_when_data_does_not_fit() {
         let mut buffer_data = [0_u8; 3];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
         assert_eq!(
             output_writer.write_u32(1),
             Err(ErrorCable::BufferInsufficient {
@@ -364,18 +364,18 @@ mod test_suite {
     #[test]
     fn padding_is_also_excluded() {
         let mut buffer_data = [0_u8; 2];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
         output_writer.write_byte(1).unwrap();
         assert!(output_writer.line_up(Alignment::Eight).is_err());
     }
     fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-        TypeUnique::new_item(spoken_text.as_bytes()).unwrap()
+        TypeUnique::new(spoken_text.as_bytes()).unwrap()
     }
 
     #[test]
     fn writes_specification_string_example() {
         let mut buffer_data = [0xee_u8; 24];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
         output_writer.write_string("foo").unwrap();
         output_writer.write_string("+").unwrap();
         output_writer.write_string("bar").unwrap();
@@ -383,7 +383,7 @@ mod test_suite {
             output_writer.written(),
             [
                 0x03, 0x00, 0x00, 0x00, b'f', b'o', b'o', 0x00, // foo
-                0x01, 0x00, 0x00, 0x00, b'+', 0x00, 0x00, 0x00, // + y dos de relleno
+                0x01, 0x00, 0x00, 0x00, b'+', 0x00, 0x00, 0x00, // + y and two of padding
                 0x03, 0x00, 0x00, 0x00, b'b', b'a', b'r', 0x00, // bar
             ]
         );
@@ -392,7 +392,7 @@ mod test_suite {
     #[test]
     fn writes_specification_list_example() {
         let mut buffer_data = [0xee_u8; 16];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Large);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Large);
         let listing = output_writer.open_list(value_type("t")).unwrap();
         output_writer.write_u64(5).unwrap();
         output_writer.close_list(listing).unwrap();
@@ -405,7 +405,7 @@ mod test_suite {
     #[test]
     fn writes_specification_variant_example() {
         let mut buffer_data = [0xee_u8; 16];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Large);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Large);
         output_writer.open_variant(value_type("t")).unwrap();
         output_writer.write_u64(5).unwrap();
         output_writer.close_variant();
@@ -418,7 +418,7 @@ mod test_suite {
     #[test]
     fn empty_list_has_padding_and_zero_length() {
         let mut buffer_data = [0xee_u8; 8];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
         let listing = output_writer.open_list(value_type("(ii)")).unwrap();
         output_writer.close_list(listing).unwrap();
         assert_eq!(output_writer.written(), [0; 8]);
@@ -427,7 +427,7 @@ mod test_suite {
     #[test]
     fn list_length_includes_padding_between_elements() {
         let mut buffer_data = [0_u8; 32];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
         let listing = output_writer.open_list(value_type("(y)")).unwrap();
         for input_value in [1, 2] {
             output_writer.open_structure().unwrap();
@@ -442,7 +442,7 @@ mod test_suite {
     #[test]
     fn refuses_to_write_string_containing_nul() {
         let mut buffer_data = [0_u8; 16];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
         assert_eq!(
             output_writer.write_string("a\0b"),
             Err(ErrorCable::NulInString)
@@ -453,7 +453,7 @@ mod test_suite {
     #[test]
     fn respects_depth_limit_and_releases_it_on_close() {
         let mut buffer_data = [0_u8; 1024];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
         for _ in 0..64 {
             output_writer.open_variant(value_type("v")).unwrap();
         }
@@ -469,7 +469,7 @@ mod test_suite {
     #[test]
     fn respects_list_length_limit() {
         let mut buffer_data = vec![0_u8; LONG_MAXIMUM_LIST + 16];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
         let listing = output_writer.open_list(value_type("y")).unwrap();
         output_writer
             .emit_bytes(&vec![1; LONG_MAXIMUM_LIST])
@@ -486,7 +486,7 @@ mod test_suite {
     #[test]
     fn list_at_exact_limit_is_accepted() {
         let mut buffer_data = vec![0_u8; LONG_MAXIMUM_LIST + 16];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
         let listing = output_writer.open_list(value_type("y")).unwrap();
         output_writer
             .emit_bytes(&vec![1; LONG_MAXIMUM_LIST])
@@ -497,8 +497,8 @@ mod test_suite {
     #[test]
     fn returns_exactly_written_bytes() {
         let mut buffer_data = [0_u8; 8];
-        let mut output_writer = Writer::new_item(&mut buffer_data, OrderBytes::Small);
+        let mut output_writer = Writer::new(&mut buffer_data, OrderBytes::Small);
         output_writer.write_byte(1).unwrap();
-        assert_eq!(output_writer.en_bytes(), [1]);
+        assert_eq!(output_writer.into_bytes(), [1]);
     }
 }

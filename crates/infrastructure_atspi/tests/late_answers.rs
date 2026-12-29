@@ -15,7 +15,7 @@ use infrastructure_dbus::MessageText;
 const FIELD: &str = "/field";
 
 fn mirror_with_question(file_path: &str) -> (Mirror, Question) {
-    let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+    let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
     mirror.register_application(BUS).unwrap();
     let question = ask(&mut mirror, file_path);
     (mirror, question)
@@ -32,13 +32,13 @@ fn apply(mirror: &mut Mirror, bytes: &[u8]) {
 }
 
 fn cached(role: Role) -> Vec<u8> {
-    let mut entry = EntryRecord::new_instance(FIELD, ROOT);
+    let mut entry = EntryRecord::new(FIELD, ROOT);
     entry.role = role.input_value();
     armed::add_to_end(&entry)
 }
 
 fn role_of(mirror: &Mirror) -> Role {
-    let id = mirror.id_de(BUS, FIELD).unwrap();
+    let id = mirror.id_of(BUS, FIELD).unwrap();
     mirror.accessible_object(id).unwrap().as_domain().role
 }
 
@@ -85,18 +85,18 @@ fn a_late_card_does_not_undo_the_count_of_children() {
     for (detail, child, expected) in [("add", "/third", 3), ("remove", "/second", 1)] {
         let (mut mirror, _) = mirror_with_question("/list");
         for (path, parent, children) in [("/list", ROOT, 2), ("/second", "/list", 0)] {
-            let mut entry = EntryRecord::new_instance(path, parent);
+            let mut entry = EntryRecord::new(path, parent);
             entry.children = children;
             entry.role = Role::List.input_value();
             apply(&mut mirror, &armed::add_to_end(&entry));
         }
         let question = ask(&mut mirror, "/list");
         let change = EventTest::accessible_object("/list", "Object", "ChildrenChanged", detail)
-            .con(1, ValueEvent::Reference(BUS, child));
+            .with(1, ValueEvent::Reference(BUS, child));
         apply(&mut mirror, &armed::input_event(&change));
         let mut list = mirror.edit(BUS, "/list").unwrap().of_question(question);
         list.index_card("", "", 2, Some((BUS, ROOT)));
-        let list = mirror.id_de(BUS, "/list").unwrap();
+        let list = mirror.id_of(BUS, "/list").unwrap();
         let view = mirror.accessible_object(list).unwrap();
         assert_eq!(view.amount_children, Some(expected), "{detail}");
         assert!(mirror.plan_query(BUS, "/list", false).index_card);
@@ -114,7 +114,7 @@ fn a_page_that_loads_again_is_asked_again() {
     for (value_type, is_named) in [("Reload", true), ("ContentChanged", false)] {
         for new_goes_first in [false, true] {
             let (mut mirror, before) = mirror_with_question(FIELD);
-            let mut entry = EntryRecord::new_instance(FIELD, ROOT);
+            let mut entry = EntryRecord::new(FIELD, ROOT);
             entry.role = Role::DocumentWeb.input_value();
             apply(&mut mirror, &armed::add_to_end(&entry));
             apply(&mut mirror, &change(FIELD, "Document", value_type, ""));
@@ -129,7 +129,7 @@ fn a_page_that_loads_again_is_asked_again() {
                 let is_asked = mirror.plan_query(BUS, FIELD, true).index_card;
                 assert_eq!(is_asked, question == before && !new_goes_first);
             }
-            let id = mirror.id_de(BUS, FIELD).unwrap();
+            let id = mirror.id_of(BUS, FIELD).unwrap();
             let view = mirror.accessible_object(id).unwrap().as_domain();
             assert_eq!(view.amount_children, Some(3), "{value_type}");
             assert!(!is_named || view.object_name == Some("After"));
@@ -162,11 +162,11 @@ fn only_a_public_name_is_lent() {
         (Role::FieldOfPassword, None),
         (Role::Invalid, None),
     ] {
-        let mut entry = EntryRecord::new_instance(FIELD, ROOT);
+        let mut entry = EntryRecord::new(FIELD, ROOT);
         entry.role = role.input_value();
         entry.object_name = "Label";
         apply(&mut mirror, &armed::add_to_end(&entry));
-        let id = mirror.id_de(BUS, FIELD).unwrap();
+        let id = mirror.id_of(BUS, FIELD).unwrap();
         assert_eq!(mirror.accessible_object(id).unwrap().lent_name(), expected);
     }
     apply(&mut mirror, &cached(Role::Caption));
@@ -174,7 +174,7 @@ fn only_a_public_name_is_lent() {
         &mut mirror,
         &change(FIELD, "Object", "PropertyChange", "accessible-role"),
     );
-    let id = mirror.id_de(BUS, FIELD).unwrap();
+    let id = mirror.id_of(BUS, FIELD).unwrap();
     assert_eq!(mirror.accessible_object(id).unwrap().lent_name(), None);
 }
 
@@ -183,12 +183,12 @@ fn only_a_public_name_is_lent() {
 fn a_parent_without_a_name_is_not_the_one_before() {
     let (mut mirror, _) = mirror_with_question(FIELD);
     for path in [ROOT, FIELD] {
-        let entry = EntryRecord::new_instance(path, ROOT);
+        let entry = EntryRecord::new(path, ROOT);
         apply(&mut mirror, &armed::add_to_end(&entry));
     }
-    let field = mirror.id_de(BUS, FIELD).unwrap();
+    let field = mirror.id_of(BUS, FIELD).unwrap();
     let parent = |mirror: &Mirror| mirror.accessible_object(field).unwrap().parent_node;
-    assert_eq!(parent(&mirror), mirror.id_de(BUS, ROOT));
+    assert_eq!(parent(&mirror), mirror.id_of(BUS, ROOT));
     let moved = change(FIELD, "Object", "PropertyChange", "accessible-parent");
     apply(&mut mirror, &moved);
     assert_eq!(parent(&mirror), None);

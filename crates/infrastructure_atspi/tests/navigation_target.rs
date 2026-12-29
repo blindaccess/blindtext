@@ -18,7 +18,7 @@ const FOCUSED: u32 = 1 << 12;
 const DEFUNCT: u32 = 1 << 6;
 
 fn mirror_empty() -> Mirror {
-    let mut mirror = Mirror::new_item(LimitsMirror {
+    let mut mirror = Mirror::new(LimitsMirror {
         applications: 4,
         objects_per_application: 64,
         bytes_arena: 64 * 1024,
@@ -45,16 +45,16 @@ fn cards<'a>(
     states_sheet: u32,
     name_sheet: &'a str,
 ) -> [EntryRecord<'a>; 3] {
-    let mut root = EntryRecord::new_instance(ROOT, armed::NULL);
+    let mut root = EntryRecord::new(ROOT, armed::NULL);
     root.bus = bus;
     root.bus_parent = "org.a11y.atspi.Registry";
     root.role = 75;
-    let mut window_frame = EntryRecord::new_instance("/marco", ROOT);
+    let mut window_frame = EntryRecord::new("/marco", ROOT);
     window_frame.bus = bus;
     window_frame.bus_parent = bus;
     window_frame.role = 23;
     window_frame.states = [states_frame, 0];
-    let mut sheet = EntryRecord::new_instance("/hoja", "/marco");
+    let mut sheet = EntryRecord::new("/hoja", "/marco");
     sheet.bus = bus;
     sheet.bus_parent = bus;
     sheet.role = 43;
@@ -64,7 +64,7 @@ fn cards<'a>(
 }
 
 fn id(mirror: &Mirror, bus: &str, file_path: &str) -> ObjectId {
-    mirror.id_de(bus, file_path).unwrap()
+    mirror.id_of(bus, file_path).unwrap()
 }
 
 #[test]
@@ -164,24 +164,24 @@ fn document_lookup_crosses_deep_wrappers() {
 
     let mut mirror = mirror_empty();
     let paths: Vec<_> = (0..16).map(|index| format!("/section{index}")).collect();
-    let mut document = EntryRecord::new_instance("/document", armed::NULL);
+    let mut document = EntryRecord::new("/document", armed::NULL);
     document.role = Role::DocumentWeb.input_value();
     document.children = 1;
     let mut records = vec![document];
     let mut parent = "/document";
     for path in &paths {
-        let mut record = EntryRecord::new_instance(path, parent);
+        let mut record = EntryRecord::new(path, parent);
         record.role = Role::Section.input_value();
         record.children = 1;
         records.push(record);
         parent = path;
     }
-    records.push(EntryRecord::new_instance("/paragraph", parent));
+    records.push(EntryRecord::new("/paragraph", parent));
     load_data(&mut mirror, BUS, &records);
 
     // Resolve the actual root and keep an unrelated application separate.
-    let paragraph = mirror.id_de(BUS, "/paragraph").unwrap();
-    let root = mirror.id_de(BUS, "/document").unwrap();
+    let paragraph = mirror.id_of(BUS, "/paragraph").unwrap();
+    let root = mirror.id_of(BUS, "/document").unwrap();
     assert_eq!(web_document(&mirror, paragraph), Some(root));
-    assert_eq!(mirror.id_de(OTHER_BUS, "/paragraph"), None);
+    assert_eq!(mirror.id_of(OTHER_BUS, "/paragraph"), None);
 }

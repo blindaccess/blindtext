@@ -6,7 +6,7 @@ use super::*;
 
 #[test]
 fn positive_signal_does_not_stop_receiver_and_requires_full_shutdown() {
-    let mut probe = ProbePcm::new_instance(2);
+    let mut probe = ProbePcm::new(2);
     assert!(probe.receive(&[0, 7]));
     assert!(probe.receive(&[0, 0]));
     assert!(probe.receive(&[]));
@@ -16,13 +16,13 @@ fn positive_signal_does_not_stop_receiver_and_requires_full_shutdown() {
 
 #[test]
 fn no_samples_and_silent_pcm_are_distinct_failures() {
-    let mut empties = ProbePcm::new_instance(1);
+    let mut empties = ProbePcm::new(1);
     assert!(empties.receive(&[]));
     assert!(matches!(
         empties.shut(ResultSynthesis::Finished),
         Err(ErrorHealthPcmEspeak::WithoutSamples)
     ));
-    let mut quiet_mode = ProbePcm::new_instance(1);
+    let mut quiet_mode = ProbePcm::new(1);
     assert!(quiet_mode.receive(&[0, 0, 0]));
     assert!(matches!(
         quiet_mode.shut(ResultSynthesis::Finished),
@@ -32,11 +32,11 @@ fn no_samples_and_silent_pcm_are_distinct_failures() {
 
 #[test]
 fn accepts_exact_limit_and_rejects_next_sample_without_reopening() {
-    let mut exact_match = ProbePcm::new_instance(1);
+    let mut exact_match = ProbePcm::new(1);
     assert!(exact_match.receive(&[1, 0]));
     assert!(exact_match.receive(&[0, 0, 0]));
     assert!(exact_match.shut(ResultSynthesis::Finished).is_ok());
-    let mut over_threshold = ProbePcm::new_instance(1);
+    let mut over_threshold = ProbePcm::new(1);
     assert!(over_threshold.receive(&[1, 0, 0, 0, 0]));
     assert!(!over_threshold.receive(&[0]));
     assert!(!over_threshold.receive(&[]));
@@ -49,7 +49,7 @@ fn accepts_exact_limit_and_rejects_next_sample_without_reopening() {
 
 #[test]
 fn overlarge_block_is_rejected_atomically() {
-    let mut probe = ProbePcm::new_instance(1);
+    let mut probe = ProbePcm::new(1);
     assert!(!probe.receive(&[1, 1, 1, 1, 1, 1]));
     assert_eq!(probe.quantity, 0);
     assert!(!probe.no_null);
@@ -61,7 +61,7 @@ fn overlarge_block_is_rejected_atomically() {
 
 #[test]
 fn maximum_frequency_does_not_overflow_sample_limit() {
-    let mut probe = ProbePcm::new_instance(u32::MAX);
+    let mut probe = ProbePcm::new(u32::MAX);
     assert_eq!(probe.greatest, 21_474_836_475);
     assert!(probe.receive(&[i16::MIN, i16::MAX]));
     assert!(probe.shut(ResultSynthesis::Finished).is_ok());
@@ -73,7 +73,7 @@ fn cancellation_and_stop_are_not_health_even_with_signal() {
         ResultSynthesis::CancelledItem,
         ResultSynthesis::StoppedPerReceiver,
     ] {
-        let mut probe = ProbePcm::new_instance(1);
+        let mut probe = ProbePcm::new(1);
         assert!(probe.receive(&[-1]));
         assert!(matches!(
             probe.shut(outcome),

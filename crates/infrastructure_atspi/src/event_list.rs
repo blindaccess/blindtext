@@ -27,7 +27,7 @@ pub const RULES_ADD_MATCH: [&str; 11] = [
     "type='signal',interface='org.a11y.atspi.Socket',member='Available'",
 ];
 
-/// Events requested at startup, in the form `clase:tipo:detalle` of `RegisterEvent`. An event
+/// Events requested at startup, in the form `class_kind:value_type:detail` of `RegisterEvent`. An event
 /// without detail covers all its details.
 pub const EVENTS_INITIAL: [&str; 56] = [
     "object:state-changed",

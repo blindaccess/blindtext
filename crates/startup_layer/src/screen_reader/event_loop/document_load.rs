@@ -18,7 +18,7 @@ use messages::speak_focus::CAPACITY_PHRASE_FOCUS;
 use messages::web::write_page_summary;
 
 use super::ReaderLoop;
-use super::source_items::unsaid::Scope;
+use application_layer::waiting_speech::{Occupancy, Scope};
 use deferred::DeferredLoads;
 
 #[derive(Clone, Copy)]
@@ -136,7 +136,7 @@ impl ReaderLoop {
         );
         let changes = changes.filter_map(|(origin_state, change_event)| {
             mirror
-                .id_de(origin_state.sender, origin_state.file_path)
+                .id_of(origin_state.sender, origin_state.file_path)
                 .map(|id| (id, change_event))
         });
         let loading = &mut self.commands.loading;
@@ -204,7 +204,7 @@ impl ReaderLoop {
             pending.summary = Some(summary);
         }
         // Without room it would be lost, and the reading of the page with it.
-        if !self.announcement.unsaid.has_room() {
+        if self.announcement.unsaid.occupancy() == Occupancy::Full {
             return Ok(());
         }
         let Some(summary) = pending.summary.take() else {
@@ -294,9 +294,9 @@ impl ReaderLoop {
         let window_title = mirror
             .accessible_object(document_value)
             .and_then(|view| view.as_domain().object_name);
-        let mut title = TextFixed::<CAPACITY_PHRASE_FOCUS>::new_item();
+        let mut title = TextFixed::<CAPACITY_PHRASE_FOCUS>::new();
         write_summary_load(&mut title, window_title, self.voice.language())?;
-        let mut phrase = TextFixed::<{ CAPACITY_PHRASE_FOCUS * 2 }>::new_item();
+        let mut phrase = TextFixed::<{ CAPACITY_PHRASE_FOCUS * 2 }>::new();
         phrase.write_str(title.as_str())?;
         if let Some(summary) = summary {
             write_page_summary(&mut phrase, self.voice.language(), summary)?;
@@ -347,7 +347,7 @@ fn is_document(role: Role) -> bool {
         role,
         Role::DocumentWeb
             | Role::DocumentOfText
-            | Role::SheetOfCalculo
+            | Role::Spreadsheet
             | Role::Presentation
             | Role::Mail
     )
@@ -360,8 +360,8 @@ mod test_suite {
 
     #[test]
     fn restart_enables_notice_and_cancel_discards_late_completion() {
-        let active_state = ObjectId::new_item(1).unwrap();
-        let unrelated = ObjectId::new_item(2).unwrap();
+        let active_state = ObjectId::new(1).unwrap();
+        let unrelated = ObjectId::new(2).unwrap();
         let mut memory = MemoryLoad::default();
         assert!(!memory.decide(
             [(unrelated, ChangeLoad::CompleteState)].into_iter(),
@@ -398,8 +398,8 @@ mod test_suite {
     // comes back.
     #[test]
     fn a_page_that_loads_again_without_focus_is_said_again() {
-        let page = ObjectId::new_item(1).unwrap();
-        let other = ObjectId::new_item(2).unwrap();
+        let page = ObjectId::new(1).unwrap();
+        let other = ObjectId::new(2).unwrap();
         let ends = || [(page, ChangeLoad::CompleteState)].into_iter();
         let mut memory = MemoryLoad::default();
         assert!(memory.decide(ends(), page));

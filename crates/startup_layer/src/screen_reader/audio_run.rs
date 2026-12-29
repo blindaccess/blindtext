@@ -32,7 +32,7 @@ pub(super) struct AudioStatus {
 
 impl AudioRun {
     // Assemble playback and the state needed by the shutdown hook.
-    pub(super) fn new_item(
+    pub(super) fn new(
         audio_stream: Playback,
         control: ControlAudio,
         counters: Arc<CountersAudio>,

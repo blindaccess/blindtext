@@ -1,6 +1,7 @@
 """Check the installers that change the session or the login screen, with substitute programs."""
 
 import fcntl
+import hashlib
 import os
 import shutil
 import signal
@@ -93,6 +94,10 @@ class UninstallerTests(ScriptTests):
                      "recorded-files.sh", "voices.sh", "login-voice.sh", "vscode-accessibility.py"):
             shutil.copy(DEBIAN / name, self.package)
         shutil.copy(PLASMA, self.package)
+        # the program of this account is one that some version published
+        functions = self.package / "recorded-files.sh"
+        known = f'older_program="{hashlib.sha256(b"reader").hexdigest()}\n'
+        functions.write_text(functions.read_text().replace('older_program="', known, 1))
         self.reader = self.home / ".local/bin/blindtext"
         self.autostart = self.home / ".config/autostart/orca-autostart.desktop"
         self.write(self.reader, "reader")
@@ -145,6 +150,13 @@ echo "(uint32 $answer,)"
         self.assertEqual((self.home / "cinnamon-switch").read_text().strip(), "true")
         self.assertEqual((self.home / "gnome").read_text().strip(), "false")
         self.assertFalse(self.reader.exists())
+
+    # Without a record, a program that nobody published is of the user, whatever its name.
+    def test_an_unknown_program_stays(self) -> None:
+        self.write(self.reader, "mine")
+        output = self.uninstall("false", ["false"])
+        self.assertEqual(self.reader.read_text(), "mine")
+        self.assertIn(f"lo dejo: {self.reader}", output)
 
     # Orca reads before the other reader goes away, and its entry is the one of the user.
     def test_orca_comes_back_first(self):
@@ -830,9 +842,10 @@ esac""")
         later = ("# A reader that fails again", "RestartSteps=", "RestartMaxDelaySec=")
         unit.write_text("".join(line for line in service if not line.startswith(later)))
         output = self.install(0)
-        # nobody published that start, so somebody had changed it
-        self.assertEqual(output.count("Lo guardé en "), 1)
-        self.assertIn(f"Lo guardé en {start}.propio.", output)
+        # nobody published that start nor that program, so they may be of the user
+        self.assertEqual(output.count("Lo guardé en "), 2)
+        for own in (start, self.reader):
+            self.assertIn(f"Lo guardé en {own}.propio.", output)
         self.assert_installed("new", 8)
         self.run_script(self.package / "desinstalar.sh", status=0)
         self.assertFalse([path for path in self.installed if path.exists()])
@@ -875,6 +888,20 @@ esac""")
                 self.assertEqual((start.read_text(), start.stat().st_mode & 0o777), ("old", 0o600))
                 left = [*self.reader.parent.iterdir(), *self.installed[1].parent.iterdir()]
                 self.assertEqual([path.name for path in left if path.is_file()], [])
+
+    # A program of the user is not a reader that was closed, so Orca starts in the next session.
+    def test_a_program_of_the_user_is_not_a_closed_reader(self) -> None:
+        self.program("orca", "exit 0")
+        self.program("gdbus", 'echo "(uint32 1,)"')
+        for path in self.installed[1:]:
+            path.unlink()
+        self.write(self.reader, "mine")
+        self.write(self.home / "service", "inactive\n")
+        self.manager("exit 1")
+        self.assertIn("Tus archivos están como antes", self.install(1))
+        self.assertEqual(self.reader.read_text(), "mine")
+        hidden = self.home / ".config/autostart/orca-autostart.desktop"
+        self.assertFalse(hidden.exists() and "X-BlindText" in hidden.read_text())
 
     # The entry of Xfce is of the user, so it is told that the reader does not start there.
     def test_an_entry_of_the_user_in_xfce_is_told(self) -> None:
@@ -1333,6 +1360,7 @@ esac''')
         for name in ("es_AR-daniela-high.onnx.json", "transmision/es_AR-daniela-high.encoder.onnx",
                      "transmision/es_AR-daniela-high.decoder.onnx", "transmision/mine"):
             self.write(voice / name, name)
+        self.publish(*voice.rglob("*high*"))
         self.run_script(self.package / "desinstalar.sh", status=0)
         self.assertEqual(set(contents(voice)), {"transmision/mine"})
         (voice / "transmision/mine").unlink()
@@ -1344,6 +1372,7 @@ esac''')
         self.manager("exit 0")
         library = self.home / ".local/lib/blindtext/libonnxruntime.so"
         self.write(library, "library")
+        self.publish(library)
         record = self.home / ".config/blindtext/voice-files"
         self.write(record, f"sum  {library}\n")
         self.run_script(self.package / "desinstalar.sh", status=0)
@@ -1360,6 +1389,12 @@ exec {shutil.which("grep")} "$@\"""")
         (record.parent / "daniela-files").unlink()
         self.run_script(self.package / "desinstalar.sh", status=0)
         self.assertFalse(library.exists())
+
+    # Take these files for the ones of a version that had no record.
+    def publish(self, *paths: Path) -> None:
+        older = "".join(
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in paths)
+        self.write(self.package / "older-files", older)
 
     # Note a file as the installer of the voice does.
     def note(self, path: Path, package: str = "daniela") -> None:
@@ -1378,7 +1413,13 @@ exec {shutil.which("grep")} "$@\"""")
             for name in (*names, "daniela/notes", "daniela/.daniela-stage-a/old", "openvino/mine"):
                 self.write(library / name, name)
             expected = {"daniela/notes", "daniela/.daniela-stage-a/old", "openvino/mine"}
-            if recorded:
+            if not recorded:
+                # what some version published is known by its contents, and never by its name
+                self.publish(*(library / name for name in names))
+                for name in ("daniela/piper_benchmark", "openvino/libopenvino.so.2651"):
+                    (library / name).write_text("mine")
+                    expected.add(name)
+            else:
                 self.write(self.home / ".config/blindtext/daniela-files", "")
                 self.write(self.home / ".config/blindtext/openvino-files", "")
                 for name in names:
@@ -1712,6 +1753,20 @@ exec {shutil.which("mv")} "$@\"""")
         self.assertEqual(copy.read_text(), "old")
         self.assertIn(str(copy), output)
 
+    # A copy that another run could not put back stays, also with the same process number.
+    def test_a_copy_of_another_run_stays(self) -> None:
+        binary, _, command = self.prepare_update()
+        self.program("install", "exit 1")
+        script = self.home / "same-number.sh"
+        self.write(script, """echo before >"$HOME/.local/bin/blindtext.old.$$"
+exec sh "$@"
+""")
+        self.run_script(script, *map(str, command), status=1)
+        [copy] = binary.parent.glob("blindtext.old.*")
+        self.assertEqual(copy.read_text(), "before\n")
+        self.assertEqual(sorted(path.name for path in binary.parent.iterdir()),
+                         ["blindtext", copy.name])
+
     # A removal that ends half way can be tried again, and what somebody has put there since stays.
     def test_half_a_removal_can_be_finished(self) -> None:
         binary, unit, command = self.prepare_update()
@@ -1974,6 +2029,43 @@ exit 7""")
         self.write(self.home / name, f"#!/bin/sh\n{body}\n", mode=0o755)
         return self.home / name
 
+    # An older installation was cut between the entry of LightDM and the end of the list.
+    def test_an_entry_without_its_list_is_not_left_alone(self) -> None:
+        self.install("first")
+        runtime = self.system / "usr/local/libexec/blindtext-login"
+        entry = self.system / "etc/lightdm/lightdm.conf.d/90-blindtext.conf"
+        script = self.package / "install-login-reader.sh"
+        whole = (runtime / "installed-files").read_text()
+        shutil.copytree(self.system, self.home / "whole", symlinks=True)
+        # the first line is the entry of LightDM, without the program that it calls
+        for listed, changed, stays in (
+            (None, False, False), (None, True, True),
+            (whole.partition("\n")[0] + "\n", False, False),
+        ):
+            with self.subTest(listed=bool(listed), changed=changed):
+                shutil.rmtree(self.system)
+                shutil.copytree(self.home / "whole", self.system, symlinks=True)
+                (runtime / "installed-files").unlink()
+                if listed:
+                    (runtime / "installed-files").write_text(listed)
+                if changed:
+                    entry.write_text(entry.read_text() + "# mine\n")
+                self.run_script(script, "disable", "all", status=int(stays),
+                                DESTDIR=str(self.system))
+                # an entry that stays has its programs, and one that goes away leaves nothing
+                self.assertEqual(entry.exists(), stays)
+                self.assertEqual((runtime / "lightdm-greeter.sh").exists(), stays)
+                self.assertEqual((runtime / "blindtext").exists(), stays)
+
+    # The list is whole before a login screen can call the reader.
+    def test_the_list_goes_before_the_entries(self) -> None:
+        listed = self.system / "usr/local/libexec/blindtext-login/installed-files"
+        self.program("mv", f"""case "$*" in *90-blindtext.conf)
+  cp "{listed}" "$HOME/seen" || exit 1 ;; esac
+exec {shutil.which("mv")} "$@\"""")
+        self.install("first")
+        self.assertEqual((self.home / "seen").read_text(), listed.read_text())
+
     # An installation from before has no list, and it is still removed whole.
     def test_an_installation_without_a_list_is_removed(self):
         shutil.rmtree(self.system / "etc/lightdm")
@@ -2165,6 +2257,15 @@ esac""")
             self.run_script(script, action, status=0, DESTDIR=str(self.system))
             self.assertEqual(switch.read_text(), said)
         self.assertFalse(self.runtime.exists())
+        # an installation from before left no mark, so nobody knows whose it is
+        for known in (False, True):
+            self.write(switch, said)
+            self.run_script(script, "enable", status=0, DESTDIR=str(self.system))
+            (self.runtime / "switch-found").unlink()
+            if known:
+                self.write(self.runtime / "switch-created", "")
+            output = self.run_script(script, "disable", status=0, DESTDIR=str(self.system))
+            self.assertEqual((switch.exists(), "lo dejo" in output), (not known, not known))
         # a setting of the administrator, and what is beside it, are not of the installer
         beside = switch.with_name(f"{switch.name}.new")
         for path in (switch, beside):

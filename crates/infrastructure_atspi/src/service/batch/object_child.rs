@@ -16,7 +16,7 @@ use crate::service::{ErrorService, ServiceMirror};
 
 use super::CAPACITY_REFERENCE;
 use super::hyperlink::read_path;
-use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
+use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, only_value};
 
 // Accept any object path, because GTK4 publishes its own instead of the AT-SPI prefix.
 pub(super) fn names_object(path: &str) -> bool {
@@ -41,28 +41,45 @@ pub(super) const fn child_method(index: i32) -> MethodIndividual<'static> {
     }
 }
 
-// Copies the full paths from the same emitter and indicates whether others remain.
+// What became of the children of an answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct CopiedChildren {
+    /// Some child had no place.
+    pub(super) lacks_place: bool,
+    /// Some reference is null, or is of another application.
+    has_strange: bool,
+}
+
+impl CopiedChildren {
+    // Whether every child was copied.
+    pub(super) const fn is_whole(self) -> bool {
+        !self.lacks_place && !self.has_strange
+    }
+}
+
+// Copies the full paths from the same emitter, while there is place for them.
 pub(super) fn copy_children(
     message: &MessageText<'_>,
     sender: &str,
     paths: &mut [TextFixed<CAPACITY_REFERENCE>],
-) -> Option<bool> {
+) -> Option<CopiedChildren> {
     let children = child_references(message)?;
     let mut count = 0;
-    let mut incomplete = false;
-    for (index, child) in children.enumerate() {
-        if index == paths.len() {
-            return Some(true);
-        }
+    let mut copied = CopiedChildren::default();
+    for child in children {
         let (bus, path) = reference(child.ok()?)?;
-        if bus == sender && path.len() <= CAPACITY_REFERENCE && names_object(path) {
-            paths[count].write_str(path).ok()?;
-            count += 1;
-        } else {
-            incomplete = true;
+        if bus != sender || path.len() > CAPACITY_REFERENCE || !names_object(path) {
+            copied.has_strange = true;
+            continue;
         }
+        let Some(place) = paths.get_mut(count) else {
+            copied.lacks_place = true;
+            break;
+        };
+        place.write_str(path).ok()?;
+        count += 1;
     }
-    Some(incomplete)
+    Some(copied)
 }
 
 // Checks the type of the GetChildren reply.
@@ -70,7 +87,7 @@ fn child_references<'a>(message: &MessageText<'a>) -> Option<List<'a>> {
     if message.masthead().data_fields.signature_body().bytes() != b"a(so)" {
         return None;
     }
-    match message.input_values().next()?.ok()? {
+    match only_value(message)? {
         Amount::List(children) => Some(children),
         _ => None,
     }
@@ -86,11 +103,17 @@ pub enum ObjectChildReply {
 
 pub struct RequestObjectChild(RequestIndividual);
 
+impl Default for RequestObjectChild {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestObjectChild {
     /// Prepares a query with no active connection.
     #[must_use]
-    pub fn new_item() -> Self {
-        Self(RequestIndividual::new_item())
+    pub fn new() -> Self {
+        Self(RequestIndividual::new())
     }
 }
 
@@ -136,7 +159,46 @@ impl ServiceMirror {
 
 #[cfg(test)]
 mod test_suite {
+    use infrastructure_dbus::{DirectoryPath, TypeUnique};
+
+    use super::super::individual_query::test_suite::answer;
     use super::*;
+
+    // The answer with these children of an application.
+    fn children(paths: &[&str]) -> Vec<u8> {
+        answer("a(so)", None, |body| {
+            let mark = body.open_list(TypeUnique::new(b"(so)").unwrap()).unwrap();
+            for path in paths {
+                body.open_structure().unwrap();
+                body.write_string(":1.7").unwrap();
+                body.write_path(DirectoryPath::new(path.as_bytes()).unwrap())
+                    .unwrap();
+                body.close_structure();
+            }
+            body.close_list(mark).unwrap();
+        })
+    }
+
+    // A child that does not exist takes the place of no other one, wherever it comes.
+    #[test]
+    fn a_null_child_leaves_its_place_to_the_others() {
+        for (paths, lacks_place) in [
+            (["/one", "/two", PATH_NULL], false),
+            ([PATH_NULL, "/one", "/two"], false),
+            (["/one", "/two", "/three"], true),
+        ] {
+            let bytes = children(&paths);
+            let message = MessageText::decode_message(&bytes).unwrap();
+            let mut places = [TextFixed::new(); 2];
+            let copied = copy_children(&message, ":1.7", &mut places).unwrap();
+            assert_eq!(
+                places.map(|path| path.as_str().to_owned()),
+                ["/one", "/two"]
+            );
+            assert_eq!(copied.lacks_place, lacks_place, "{paths:?}");
+            assert!(!copied.is_whole());
+        }
+    }
 
     #[test]
     fn accepts_gtk4_paths_and_rejects_the_null_object() {

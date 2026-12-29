@@ -223,11 +223,11 @@ mod tests {
             ..crate::DataFields::default()
         };
         if serial_response.is_none() {
-            fields.file_path = Some(crate::DirectoryPath::new_instance(b"/").unwrap());
+            fields.file_path = Some(crate::DirectoryPath::new(b"/").unwrap());
             fields.member = Some(crate::StringValue::of_text("Ping"));
         }
         let (order, flags) = (crate::OrderBytes::Small, crate::Flags::default());
-        let message = crate::WriterMessage::new_item(output, order, kind, flags, serial, &fields)?;
+        let message = crate::WriterMessage::new(output, order, (kind, flags), serial, &fields)?;
         Ok(message.complete()?.len())
     }
 
@@ -244,10 +244,10 @@ mod tests {
         let (peer, _) = server.accept().unwrap();
         assert!(connection.confirm_connection().unwrap());
         let mut storage = [0_u8; 256];
-        let reception = crate::Reception::new_instance(&mut storage);
-        let input = crate::InputConnection::new_instance(reception, false);
+        let reception = crate::Reception::new(&mut storage);
+        let input = crate::InputConnection::new(reception, false);
         let configuration = super::super::ConfigurationLoop::default();
-        let (event_loop, client) = LoopDbus::new_item(configuration, connection, &input).unwrap();
+        let (event_loop, client) = LoopDbus::new(configuration, connection, &input).unwrap();
         (event_loop, client, peer)
     }
 
@@ -355,10 +355,10 @@ mod tests {
         for serial in calls.clone() {
             let mut fields = crate::DataFields::call_method(
                 None,
-                crate::DirectoryPath::new_instance(b"/").unwrap(),
+                crate::DirectoryPath::new(b"/").unwrap(),
                 "org.example.Test",
                 "Ping",
-                crate::MethodSignature::new_instance(b"").unwrap(),
+                crate::MethodSignature::new(b"").unwrap(),
             );
             fields.sender = Some(crate::StringValue::of_text(":1.9"));
             let order = crate::OrderBytes::Small;

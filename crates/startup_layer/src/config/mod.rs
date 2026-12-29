@@ -1,5 +1,5 @@
 //! the preferences file in the binary (decision 0062): what the reader reads at startup and the
-//! commands `blindtext config ver`, `poner` and `lista` (f31.005).
+//! commands `blindtext config show`, `put` and `listing` (f31.005).
 //!
 //! all of this runs before the reader is mounted or in a separate command: nothing goes through the
 //! fast path.
@@ -82,7 +82,7 @@ impl fmt::Display for ConfigError {
 
 impl Error for ConfigError {}
 
-/// corre `blindtext config`.
+/// Runs `blindtext config`.
 ///
 /// # Errors
 /// [`ConfigError`] if the key or the value is not usable or could not be saved; fails when writing

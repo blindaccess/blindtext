@@ -1,7 +1,7 @@
 //! character echo: speaking what the user types in an editable field.
 //!
-//! two modes. In `inmediato` the character goes out as soon as the input thread delivers the key;
-//! in `confirmado` it goes out when the `object:text-changed:insert` event of the focused object
+//! two modes. In `immediate` the character goes out as soon as the input thread delivers the key;
+//! in `confirmed` it goes out when the `object:text-changed:insert` event of the focused object
 //! arrives. the two paths are exclusive, so a character is not said twice. there is never echo in a
 //! password field. the character travels in a fixed buffer and the waiting queue is a preallocated
 //! array: the path does not reserve memory.
@@ -10,6 +10,7 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::Instant;
 
+use application_layer::typed_letters::ConfirmedLetter;
 use domain::{AccessibleObject, EchoMode, Role, State, object_current};
 use infrastructure_atspi::generated::constants::INTERFACE_ORG_A11Y_ATSPI_TEXT;
 use infrastructure_atspi::input_event::ReferenceObject;
@@ -24,14 +25,13 @@ use super::super::input_entry::EventOfInput;
 use super::ReaderLoop;
 use super::batch::object_of_mirror;
 use super::commands::voice_choice::VoiceChoice;
-use super::confirmed_echo::Field;
-use super::confirmed_echo::{EchoVerified, TextEvent};
+use super::confirmed_echo::{Field, change_of};
 use super::text_cursor::{MASK_CONTROL, event_in_focus};
 
 // Require a known public role before using provider text.
 pub(super) fn allows_provider_text(mirror: &Mirror, source: ReferenceObject<'_>) -> bool {
     mirror
-        .id_de(source.sender, source.file_path)
+        .id_of(source.sender, source.file_path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some_and(|view| {
             object_current(view.states)
@@ -43,7 +43,7 @@ pub(super) fn allows_provider_text(mirror: &Mirror, source: ReferenceObject<'_>)
 // Tell whether the mirror has the card of an object.
 fn is_known_object(mirror: &Mirror, source: ReferenceObject<'_>) -> bool {
     mirror
-        .id_de(source.sender, source.file_path)
+        .id_of(source.sender, source.file_path)
         .is_some_and(|id| mirror.accessible_object(id).is_some())
 }
 
@@ -100,7 +100,7 @@ impl ReaderLoop {
     // Tell whether the text that "say all" reads now can be said.
     pub(super) fn reading_source_allowed(&self) -> bool {
         self.commands.say_all.as_ref().is_some_and(|reading| {
-            let source = reading.traversal.current_item().reference();
+            let source = reading.course.object().as_reference();
             allows_provider_text(self.live.service_ref().mirror(), source)
         })
     }
@@ -111,7 +111,7 @@ impl ReaderLoop {
         configuration: &ReaderConfig,
         notice: Arc<NoticeFrame>,
     ) -> Self {
-        self.reverberation = configuration.reverberation;
+        self.writing.mode = configuration.reverberation;
         self.spoken_text.indentation = configuration.indentation;
         self.spoken_text.programming_profile = configuration.programming_profile;
         self.spoken_text.capitals = configuration.capitals;
@@ -123,14 +123,14 @@ impl ReaderLoop {
             .terminal
             .configure(configuration.adaptive_terminal_output);
         self.voice.watch_first_sound(Arc::clone(&notice));
-        self.notice_echo = notice;
+        self.writing.notice = notice;
         self
     }
 
     /// a key's character is spoken or saved to confirm. it is called by the input thread's drain,
     /// after adopting that key's cut.
     pub(super) fn echo_of_key(&mut self, input_event: &EventOfInput) -> Result<(), Box<dyn Error>> {
-        if self.reverberation == EchoMode::No
+        if self.writing.mode == EchoMode::No
             || super::confirmed_echo::is_dead_key(input_event.input_event.symbol)
         {
             return Ok(());
@@ -138,7 +138,7 @@ impl ReaderLoop {
         let Some(character) = character_of_echo(
             input_event.input_event.character(),
             input_event.input_event.current_status,
-            self.reverberation,
+            self.writing.mode,
         ) else {
             return Ok(());
         };
@@ -147,7 +147,7 @@ impl ReaderLoop {
             // marked only once, without counting keys: the number would reveal the length
             self.counters.echoes_in_password = 1;
         }
-        let immediate = self.reverberation == EchoMode::Immediate;
+        let immediate = self.writing.mode == EchoMode::Immediate;
         if !field.keeps_key() || (immediate && field != Field::Open) {
             return Ok(());
         }
@@ -162,11 +162,10 @@ impl ReaderLoop {
             return self.say_echo_at_once(character, cause);
         }
         let arrival = key.map(|key_button| key_button.arrival_ns);
-        self.confirmed_echo
-            .save_key(character, cause, Instant::now(), arrival);
-        if field.lets_key_travel() {
-            self.confirmed_echo.let_last_key_travel();
-        }
+        let travels = field.lets_key_travel();
+        self.writing
+            .confirmed
+            .save_key((character, cause), Instant::now(), (arrival, travels));
         Ok(())
     }
 
@@ -176,7 +175,7 @@ impl ReaderLoop {
         if self.focus_current().is_none() {
             return Ok(());
         }
-        self.confirmed_echo.forget_refusal();
+        self.writing.confirmed.forget_refusal();
         self.say_echo(character, cause)?;
         self.keep_refused_echo();
         Ok(())
@@ -189,7 +188,7 @@ impl ReaderLoop {
             return Ok(());
         }
         self.advance_letter_typed_over()?;
-        if !self.confirmed_echo.there_is_pairs() && !self.confirmed_echo.waits_for_letter() {
+        if !self.writing.confirmed.has_work() {
             return Ok(());
         }
         match self.field_of_echo() {
@@ -206,47 +205,50 @@ impl ReaderLoop {
             .verification_batch
             .backlog_clock()
             .unwrap_or_else(Instant::now);
-        while let Some(reverberation) = self.confirmed_echo.record(currently) {
-            self.confirmed_echo.forget_refusal();
+        while let Some(reverberation) = self.writing.confirmed.take_next(currently) {
+            self.writing.confirmed.forget_refusal();
             self.say_verified_echo(&reverberation)?;
-            if self.confirmed_echo.hold_refused(reverberation) {
+            if self.writing.confirmed.hold_refused(&reverberation) {
                 break;
             }
         }
         self.ask_letter_typed_over();
-        let (keycaps, insertions) = self.confirmed_echo.take_discarded();
-        self.counters.echoes_discarded += keycaps;
-        self.counters.echoes_without_key += insertions;
+        let lost = std::mem::take(&mut self.writing.confirmed.letters.lost);
+        self.counters.echoes_discarded += lost.keys;
+        self.counters.echoes_without_key += lost.insertions;
         Ok(())
     }
 
     // No key stays in memory longer than it may be said, nor in a field that is a password.
     fn forget_old_letters(&mut self) {
-        if !self.confirmed_echo.has_letters() {
+        if !self.writing.confirmed.has_letters() {
             return;
         }
         if matches!(self.field_of_echo(), Field::Closed | Field::Password) {
             self.discard_echo_pending();
         } else {
-            self.confirmed_echo.forget_old_keys(Instant::now());
+            self.writing
+                .confirmed
+                .letters
+                .forget_old_keys(Instant::now());
         }
     }
 
     // Say the character that the application wrote, or ask for the word or sentence that it ends.
     pub(super) fn say_verified_echo(
         &mut self,
-        reverberation: &EchoVerified,
+        reverberation: &ConfirmedLetter,
     ) -> Result<(), Box<dyn Error>> {
         // the text may have become a password since it was written
         let mirror = self.live.service_ref().mirror();
-        let source = reverberation.source.reference();
+        let source = reverberation.source.as_reference();
         if is_known_object(mirror, source) && !allows_provider_text(mirror, source) {
             return Ok(());
         }
-        let hour = self.indicator.nanos_de(reverberation.hour);
+        let hour = self.indicator.nanos_of(reverberation.hour);
         self.indicator
             .mark_number_in(StageEcho::TextInserted.number(), reverberation.cause, hour);
-        if self.reverberation == EchoMode::ConfirmedItem {
+        if self.writing.mode == EchoMode::ConfirmedItem {
             return self.say_echo(reverberation.character, reverberation.cause);
         }
         self.request_echo_of_fragment(reverberation);
@@ -281,7 +283,7 @@ impl ReaderLoop {
         follows: bool,
     ) -> Result<(), Box<dyn Error>> {
         if !follows {
-            self.notice_echo.assemble(cause);
+            self.writing.notice.assemble(cause);
         }
         self.voice.assign_cause(cause);
         let ordered = if follows {
@@ -291,11 +293,11 @@ impl ReaderLoop {
         };
         match ordered {
             Ok(()) => {
-                self.counters.echoes_sayings += 1;
+                self.counters.echoes_said += 1;
                 self.indicator
                     .mark_number(StageEcho::OrderTOSpeech.number(), cause);
                 self.journal.note(cause, self.phrase.as_str());
-                self.last_order = Instant::now();
+                self.awaited.note_order(Instant::now());
                 self.note_letter_said();
                 // what the key brings, such as a proposal, goes after its echo
                 if let Some(arrival_ns) = self.origin_state.arrival_of(cause) {
@@ -304,17 +306,17 @@ impl ReaderLoop {
             }
             Err(ErrorEngineSpeech::QueueFull) => {
                 if !follows {
-                    self.notice_echo.disarm();
+                    self.writing.notice.disarm();
                 }
                 self.counters.rejections_queue += u32::from(!follows);
                 self.refuse_letter();
             }
             Err(ErrorEngineSpeech::TextLong | ErrorEngineSpeech::TextWithNul) => {
-                self.notice_echo.disarm();
+                self.writing.notice.disarm();
                 self.counters.declined_items += 1;
             }
             Err(error) => {
-                self.notice_echo.disarm();
+                self.writing.notice.disarm();
                 return Err(error.into());
             }
         }
@@ -326,23 +328,23 @@ impl ReaderLoop {
     pub(super) fn discard_echo_pending(&mut self) {
         self.cancel_echo_of_fragment();
         self.cancel_letter_typed_over();
-        self.confirmed_echo.discard_item();
+        self.writing.confirmed.discard_item();
     }
 
     /// The focus is another one: what waited for the field before goes away.
     pub(super) fn move_echo_to_new_focus(&mut self) {
         self.cancel_echo_of_fragment();
         self.cancel_letter_typed_over();
-        self.confirmed_echo.move_to_new_focus();
+        self.writing.confirmed.move_to_new_focus();
     }
 
     /// Keeps the focused object's text events to match them against the keyboard.
     pub(super) fn save_echo_of_the_batch(&mut self) {
-        if self.reverberation == EchoMode::No {
+        if self.writing.mode == EchoMode::No {
             return;
         }
         self.save_echo_inserted();
-        if self.reverberation != EchoMode::Immediate {
+        if self.writing.mode != EchoMode::Immediate {
             self.note_typed_over();
         }
         self.save_edition_of_the_batch();
@@ -350,7 +352,7 @@ impl ReaderLoop {
 
     /// Keeps the insertions of the focused field until they are matched with the keys.
     pub(super) fn save_echo_inserted(&mut self) {
-        if matches!(self.reverberation, EchoMode::No | EchoMode::Immediate) {
+        if matches!(self.writing.mode, EchoMode::No | EchoMode::Immediate) {
             return;
         }
         let bus = self.bus.as_str();
@@ -377,9 +379,11 @@ impl ReaderLoop {
         let writers = &mut self.spoken_text.inner;
         for (event, _, hour) in std::iter::once(first_element).chain(changes) {
             if let Some(author) = writers.author(mirror, focus, event.accessible_object) {
-                let times = (hour, self.indicator.nanos_de(hour));
-                self.confirmed_echo
-                    .save_change(TextEvent::from(&event), author, times);
+                let times = (hour, self.indicator.nanos_of(hour));
+                self.writing
+                    .confirmed
+                    .letters
+                    .save_change(change_of(&event), author, times);
             }
         }
     }
@@ -432,7 +436,7 @@ mod test_suite {
             item_set.insert_item(*current_status);
         }
         AccessibleObject {
-            id: ObjectId::new_item(1).unwrap(),
+            id: ObjectId::new(1).unwrap(),
             role,
             states: item_set,
             object_name: None,

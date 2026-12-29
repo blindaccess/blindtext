@@ -5,14 +5,14 @@
 use std::sync::atomic::AtomicBool;
 
 #[path = "support/parameters.rs"]
-mod soporte_parameters;
-use soporte_parameters::parameters_current;
+mod support_parameters;
+use support_parameters::parameters_current;
 
 use ffi_espeak::{CatalogVoicesEspeak, EngineEspeak, PreparationEspeak, ResultSynthesis};
 
 #[test]
 fn real_snapshot_survives_queries_adoption_and_shutdown() {
-    let mut preparation = PreparationEspeak::new_instance().unwrap();
+    let mut preparation = PreparationEspeak::new().unwrap();
     let parameters = parameters_current();
     assert_eq!(parameters, [175, 50, 100]);
     let first_entry = preparation.catalog_voices().unwrap();

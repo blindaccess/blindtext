@@ -177,7 +177,7 @@ fn numeric_dictionary_precedes_feminine_context() {
         original: "21",
         pronunciation: "personalizado",
     }];
-    let dictionary = PronunciationDictionary::new_item(&entries);
+    let dictionary = PronunciationDictionary::new(&entries);
     let options = NormalizationOptions {
         dictionary_application: &dictionary,
         ..NormalizationOptions::default()

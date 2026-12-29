@@ -21,7 +21,7 @@ const ROLE_NAMES: [(&str, &str); ROLE_COUNT] = {
         ("casilla de verificación", "checkbox");
     labels[Role::ElementOfMenuWithCheckbox.input_value() as usize] =
         ("elemento de menú con casilla", "check menu item");
-    labels[Role::SelectorDeColor.input_value() as usize] = ("selector de color", "color chooser");
+    labels[Role::ColorSelector.input_value() as usize] = ("selector de color", "color chooser");
     labels[Role::HeaderOfColumn.input_value() as usize] =
         ("encabezado de columna", "column header");
     labels[Role::HeaderOfColumnOfTable.input_value() as usize] =
@@ -96,7 +96,7 @@ const ROLE_NAMES: [(&str, &str); ROLE_COUNT] = {
     labels[Role::Paragraph.input_value() as usize] = ("párrafo", "paragraph");
     labels[Role::Rule.input_value() as usize] = ("regla", "ruler");
     labels[Role::ApplicationInstance.input_value() as usize] = ("aplicación", "application");
-    labels[Role::Autocompletado.input_value() as usize] = ("autocompletado", "autocomplete");
+    labels[Role::Autocomplete.input_value() as usize] = ("autocompletado", "autocomplete");
     labels[Role::BarOfEdition.input_value() as usize] = ("barra de edición", "edit bar");
     labels[Role::ObjectEmbedded.input_value() as usize] = ("objeto incrustado", "embedded object");
     labels[Role::FieldOfText.input_value() as usize] = ("campo de texto", "text field");
@@ -114,7 +114,7 @@ const ROLE_NAMES: [(&str, &str); ROLE_COUNT] = {
         ("ventana de método de entrada", "input method window");
     labels[Role::Row.input_value() as usize] = ("fila", "row");
     labels[Role::ElementOfTree.input_value() as usize] = ("elemento de árbol", "tree item");
-    labels[Role::SheetOfCalculo.input_value() as usize] = ("hoja de cálculo", "spreadsheet");
+    labels[Role::Spreadsheet.input_value() as usize] = ("hoja de cálculo", "spreadsheet");
     labels[Role::Presentation.input_value() as usize] = ("presentación", "presentation");
     labels[Role::DocumentOfText.input_value() as usize] = ("documento de texto", "text document");
     labels[Role::DocumentWeb.input_value() as usize] = ("documento web", "web document");

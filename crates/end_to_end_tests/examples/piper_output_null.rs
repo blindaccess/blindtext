@@ -107,7 +107,7 @@ mod linux {
     pub(super) fn execute() -> Outcome<()> {
         check_session_private()?;
         let call_arguments = super::input_entry::call_arguments()?;
-        let configuration = ConfigurationPiper::desde_json(&fs::read(call_arguments.json)?)?;
+        let configuration = ConfigurationPiper::from_json(&fs::read(call_arguments.json)?)?;
         if configuration.frequency_hz() != 22_050 {
             return Err(io::Error::other("piper.sonda_frecuencia_distinta_de_daniela").into());
         }
@@ -169,23 +169,18 @@ mod linux {
         phonemes: &str,
         ids: &mut [i64],
     ) -> Outcome<()> {
-        let generations = CounterGeneration::new_item();
+        let generations = CounterGeneration::new();
         let validity = ValidityPiper::of_order(&generations, generations.current_item());
-        let mut area = AreaEncodingPiper::new_instance(ids);
+        let mut area = AreaEncodingPiper::new(ids);
         let mut space = vec![0.0; message_decoder.capacity_area(MAXIMUM_SEGMENT)?];
         let cost = warm_daniela(serializer, message_decoder, &mut area, &mut space)?;
         let frequency_hz = configuration.frequency_hz();
         let duration = domain::DanielaDuration::default();
-        let pace = PacePiper::new_item(frequency_hz, duration, MAXIMUM_SEGMENT, cost);
+        let pace = PacePiper::new(frequency_hz, duration, MAXIMUM_SEGMENT, cost);
         let latent = serializer.serialize(phonemes, &mut area)?;
-        let (mut piper, _cancellation) = StreamSegmentsPiper::new_item(
-            message_decoder,
-            &latent,
-            pace,
-            Duration::ZERO,
-            validity,
-        )?;
-        let mut audio = ProbeAudio::new_instance(frequency_hz)?;
+        let (mut piper, _cancellation) =
+            StreamSegmentsPiper::new(message_decoder, &latent, pace, Duration::ZERO, validity)?;
+        let mut audio = ProbeAudio::new(frequency_hz)?;
         let outcome = audio.check_delivery(&mut piper, &mut space);
         if outcome.is_err() {
             // Invalidates the prefix still in the ring and exits without retrying the run.
@@ -281,7 +276,7 @@ mod linux {
     }
 
     impl ProbeAudio {
-        fn new_instance(frequency_hz: u32) -> Outcome<Self> {
+        fn new(frequency_hz: u32) -> Outcome<Self> {
             let library = LibraryPipewire::load_data()?;
             let (control, mut producer, processor) = create_stream_audio::<BLOCK>(BLOCKS_RING)?;
             let mark = control
@@ -293,8 +288,8 @@ mod linux {
                 processor,
                 observation: Arc::clone(&observation),
             };
-            let configuration = ConfigurationOutput::new_instance(frequency_hz, 128, 4096)?;
-            let audio_stream = StreamOutput::new_item(&library, configuration, receiver)?;
+            let configuration = ConfigurationOutput::new(frequency_hz, 128, 4096)?;
+            let audio_stream = StreamOutput::new(&library, configuration, receiver)?;
             Ok(Self {
                 audio_stream,
                 producer,

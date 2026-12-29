@@ -17,13 +17,13 @@ fn engine_with_hints() -> (Piper, Consumer<Order>, Consumer<Order>, pcm::WriterP
     let (hint_orders, hints_receiver) = create_ring(2).unwrap();
     let (orders, receiver) = create_ring(2).unwrap();
     let (output_writer, pcm) = pcm::create_pcm().unwrap();
-    let generations = Arc::new(CounterGeneration::new_item());
+    let generations = Arc::new(CounterGeneration::new());
     let mark_audio = generations.current_item();
     (
         Piper {
             orders,
             hint_orders,
-            hints: Arc::new(CounterGeneration::new_item()),
+            hints: Arc::new(CounterGeneration::new()),
             operation_mode: ModeInput::TextContent,
             pcm,
             generations,

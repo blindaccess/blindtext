@@ -26,7 +26,7 @@ const TYPE_KEY: u16 = 1;
 const TYPE_RELATIVE: u16 = 2;
 /// The vertical wheel and the horizontal one.
 const WHEELS: [u16; 2] = [0x08, 0x06];
-const TYPE_SINCRONIZACION: u16 = 0;
+const SYNCHRONIZATION_TYPE: u16 = 0;
 const REPORT_SYNCHRONIZED: u16 = 0;
 // input_event: timeval of two 64-bit integers, u16, u16 and i32.
 const BYTES_EVENT: usize = 24;
@@ -72,7 +72,7 @@ impl ConfigurationKeyboardVirtual {
     ///
     /// # Errors
     /// Returns `EINVAL` for invalid names or lists. Never truncates data.
-    pub fn new_instance(object_name: &str, codes: &[u16]) -> rustix::io::Result<Self> {
+    pub fn new(object_name: &str, codes: &[u16]) -> rustix::io::Result<Self> {
         if object_name.is_empty()
             || object_name.len() >= MAX_NAME
             || object_name.chars().any(char::is_control)
@@ -135,7 +135,7 @@ pub enum StateKeyVirtual {
 /// State of the report after a single write attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResultEmptyingVirtual {
-    /// No quedan bytes pendientes.
+    /// No bytes are pending.
     CompleteItem,
     /// A suffix remains; the caller must flush it again later.
     Pending,
@@ -159,7 +159,7 @@ pub enum ErrorEmptyingVirtual {
 
 impl Display for ErrorEmptyingVirtual {
     fn fmt(&self, value_format: &mut Formatter<'_>) -> std::fmt::Result {
-        // Technical diagnostic; presentacion must translate it through messages.
+        // Technical diagnostic; the presentation must translate it through messages.
         write!(value_format, "{self:?}")
     }
 }
@@ -229,7 +229,7 @@ impl KeyboardVirtual {
             sysname: String::new(),
             keycaps: configuration.keycaps,
             wheels: configuration.wheels,
-            pending: ReportPending::new_item(),
+            pending: ReportPending::new(),
         };
         keyboard.sysname = query_sysname(&keyboard.descriptor)?;
         Ok(keyboard)
@@ -395,7 +395,7 @@ fn validate_sysname(object_name: &[u8; MAX_SYSNAME]) -> rustix::io::Result<&str>
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)] // Las entradas válidas son datos fijos de cada prueba.
+#[allow(clippy::unwrap_used)] // The valid inputs are fixed data of each test.
 mod test_suite {
     use super::*;
 
@@ -403,7 +403,7 @@ mod test_suite {
     fn boundary_name_is_kept_whole_and_config_has_no_padding() {
         let object_name = "a".repeat(79);
         let configuration =
-            ConfigurationKeyboardVirtual::new_instance(&object_name, &[1, 31, 64, 767]).unwrap();
+            ConfigurationKeyboardVirtual::new(&object_name, &[1, 31, 64, 767]).unwrap();
         assert_eq!(
             &configuration.configuration.object_name[..79],
             object_name.as_bytes()
@@ -428,17 +428,17 @@ mod test_suite {
     fn invalid_names_and_capacities_are_not_truncated_or_adjusted() {
         for object_name in ["", "nombre\0oculto", "nombre\n", "nombre\u{7f}"] {
             assert_eq!(
-                ConfigurationKeyboardVirtual::new_instance(object_name, &[30]),
+                ConfigurationKeyboardVirtual::new(object_name, &[30]),
                 Err(Errno::INVAL)
             );
         }
         for object_name in ["a".repeat(80), "ñ".repeat(40)] {
             assert_eq!(
-                ConfigurationKeyboardVirtual::new_instance(&object_name, &[30]),
+                ConfigurationKeyboardVirtual::new(&object_name, &[30]),
                 Err(Errno::INVAL)
             );
         }
-        assert!(ConfigurationKeyboardVirtual::new_instance("Teclado ñ", &[30]).is_ok());
+        assert!(ConfigurationKeyboardVirtual::new("Teclado ñ", &[30]).is_ok());
         for codes in [
             &[][..],
             &[0][..],
@@ -447,7 +447,7 @@ mod test_suite {
             &[30, 30][..],
         ] {
             assert_eq!(
-                ConfigurationKeyboardVirtual::new_instance("Prueba", codes),
+                ConfigurationKeyboardVirtual::new("Prueba", codes),
                 Err(Errno::INVAL)
             );
         }

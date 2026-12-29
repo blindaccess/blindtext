@@ -17,7 +17,7 @@ def measure_process(binary, csv, widened):
     path_record = csv.with_suffix(".log")
     call_arguments = [str(binary), str(csv)]
     if widened:
-        call_arguments.append("--ampliado")
+        call_arguments.append("--extended")
     with path_record.open("xb") as registration:
         output_result = subprocess.run(
             call_arguments, cwd=csv.parent, stdin=subprocess.DEVNULL, stdout=registration,
@@ -54,7 +54,7 @@ def main():
     except OSError as error:
         print(f"Banco de normalización: {error}", file=sys.stderr)
         return 2
-    operation_mode = [] if options.historic else ["--ampliado"]
+    operation_mode = [] if options.historic else ["--extended"]
     if options.only_e4:
         operation_mode.append("--solo-e4")
     return compare(["comparar", *operation_mode, *map(str, routes)])

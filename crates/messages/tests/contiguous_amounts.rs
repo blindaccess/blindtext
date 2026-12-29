@@ -86,7 +86,7 @@ fn suffix_preserves_punctuation_and_numeric_style() {
 
 #[test]
 fn dictionaries_and_addresses_preserve_precedence() {
-    let dictionary = PronunciationDictionary::new_item(&[DictionaryEntry {
+    let dictionary = PronunciationDictionary::new(&[DictionaryEntry {
         original: "21USD",
         pronunciation: "monto configurado",
     }]);

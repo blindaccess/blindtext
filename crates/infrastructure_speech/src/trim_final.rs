@@ -61,7 +61,7 @@ impl TrimSilenceFinal {
         }
     }
 
-    /// Trims the trailing silence and leaves `pausa_muestras` as the tail.
+    /// Trims the trailing silence and leaves `pause_samples` as the tail.
     #[must_use]
     pub const fn trimming(pause_samples: usize) -> Self {
         Self {
@@ -83,7 +83,7 @@ impl TrimSilenceFinal {
         }
     }
 
-    /// Limits each run of zeros following a signal sample to `maximo_muestras` (eSpeak's clause
+    /// Limits each run of zeros following a signal sample to `maximum_samples` (eSpeak's clause
     /// pause). `None` leaves the natural pause. Works with the final trimming active or not. A
     /// maximum of zero means no cap, so that the separation between words is not eaten.
     #[must_use]
@@ -101,8 +101,8 @@ impl TrimSilenceFinal {
         self.pending_items
     }
 
-    /// What to do with `muestra`. If it returns [`PasoFinal::Soltar`], whoever writes must call
-    /// [`RecorteSilencioFinal::tomar_pendientes`] and write those zeros before the sample.
+    /// What to do with `demonstration`. If it returns [`StepFinal::ReleaseKey`], whoever writes must call
+    /// [`TrimSilenceFinal::take_pending`] and write those zeros before the sample.
     pub fn receive(&mut self, demonstration: i16) -> StepFinal {
         if !self.active_state && self.greatest == usize::MAX {
             return StepFinal::Store;
@@ -150,7 +150,7 @@ impl TrimSilenceFinal {
 mod test_suite {
     use super::{StepFinal, TrimSilenceFinal};
 
-    /// Passes `muestras` through the trimming and returns what would be written, with the close
+    /// Passes `samples` through the trimming and returns what would be written, with the close
     /// included.
     fn written(mut clipping: TrimSilenceFinal, samples: &[i16]) -> Vec<i16> {
         let mut output_result = Vec::new();
@@ -171,9 +171,9 @@ mod test_suite {
     #[test]
     fn internal_limit_shortens_clause_pause_but_preserves_word_pause() {
         let mut samples = vec![5];
-        samples.extend([0; 3]); // pausa entre palabras: queda
+        samples.extend([0; 3]); // pause between words: it stays
         samples.push(6);
-        samples.extend([0; 50]); // pausa de cláusula: se acorta
+        samples.extend([0; 50]); // pause of a clause: it is shortened
         samples.push(7);
         let clipping = TrimSilenceFinal::trimming(0).with_maximum_interior(Some(10));
         let mut anticipated = vec![5, 0, 0, 0, 6];
@@ -200,7 +200,7 @@ mod test_suite {
                 }
             }
         }
-        // 4 ceros iniciales intactos, 5 interiores reducidos a 2
+        // the 4 zeros at the start stay, and the 5 inside are cut to 2
         assert_eq!(output_result, [0, 0, 0, 0, 9, 0, 0, 8]);
     }
 

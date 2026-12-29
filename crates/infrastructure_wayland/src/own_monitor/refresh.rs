@@ -20,7 +20,7 @@ pub(super) struct Refresh {
 impl Refresh {
     pub(super) fn new() -> io::Result<Self> {
         Ok(Self {
-            ready: Arc::new(Alarm::new_item()?),
+            ready: Arc::new(Alarm::new()?),
             answer: None,
             is_old: false,
         })

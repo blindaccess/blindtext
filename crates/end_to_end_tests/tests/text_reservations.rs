@@ -34,7 +34,7 @@ fn normalization_does_not_reserve_and_propagates_capacity_errors() {
         original: "orca",
         pronunciation: "lector anterior",
     }];
-    let dictionary = PronunciationDictionary::new_item(&entries);
+    let dictionary = PronunciationDictionary::new(&entries);
     let options = NormalizationOptions {
         threshold_repetition: 3,
         separate_identifiers: true,
@@ -171,7 +171,7 @@ fn loaded_dictionary_preserves_duplicate_silences_and_does_not_reserve_on_speech
         })
         .collect();
     assert_eq!(entries.len(), 4);
-    let dictionary = PronunciationDictionary::new_item(&entries);
+    let dictionary = PronunciationDictionary::new(&entries);
     let options = NormalizationOptions {
         dictionary_global: &dictionary,
         ..NormalizationOptions::default()

@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn only_the_space_of_a_key_counts() {
         let mut keys = TerminalKeys::default();
-        let focus = ObjectId::new_item(1).unwrap();
+        let focus = ObjectId::new(1).unwrap();
         assert_eq!(keys.consume_space(" ", 10), None);
         keys.record(focus, Some(' '), key(1, 100_000_000));
         keys.record(focus, Some(' '), key(2, 110_000_000));
@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn only_suppresses_one_nearby_single_character() {
         let mut keys = TerminalKeys::default();
-        let focus = ObjectId::new_item(1).unwrap();
+        let focus = ObjectId::new(1).unwrap();
         keys.record(focus, Some('m'), key(1, 200_000_000));
         assert!(!keys.consume_echo("m\n", 201_000_000));
         assert!(!keys.consume_echo("m", 400_000_000));
@@ -125,12 +125,8 @@ mod tests {
     #[test]
     fn a_key_does_not_follow_focus_to_another_terminal() {
         let mut keys = TerminalKeys::default();
-        keys.record(
-            ObjectId::new_item(1).unwrap(),
-            Some('x'),
-            key(1, 200_000_000),
-        );
-        keys.keep_focus(ObjectId::new_item(2));
+        keys.record(ObjectId::new(1).unwrap(), Some('x'), key(1, 200_000_000));
+        keys.keep_focus(ObjectId::new(2));
         assert!(!keys.consume_echo("x", 201_000_000));
     }
 }

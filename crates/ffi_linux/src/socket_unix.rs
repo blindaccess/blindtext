@@ -22,13 +22,13 @@ impl SocketUnix {
     /// Opens a socket and starts the connection to a filesystem path.
     ///
     /// If the server has its connection queue full, the kernel responds `EAGAIN`; it is retried
-    /// with short waits until `limite`, an absolute instant. The connection may remain in progress.
+    /// with short waits until `upper_bound`, an absolute instant. The connection may remain in progress.
     /// After the socket is ready for writing, it is checked with
-    /// [`confirmar_conexion`](Self::confirmar_conexion).
+    /// [`confirm_connection`](Self::confirmar_conexion).
     ///
     /// # Errors
     /// Returns the system error if the socket cannot be created or the connection cannot start, and
-    /// `ETIMEDOUT` if the queue stayed full when `limite` expired.
+    /// `ETIMEDOUT` if the queue stayed full when `upper_bound` expired.
     pub fn establish_connection(
         file_path: &Path,
         upper_bound: Instant,
@@ -40,12 +40,12 @@ impl SocketUnix {
     /// Opens a socket and starts the connection to a Linux abstract name.
     ///
     /// The name does not include the leading null byte; it creates no files. It retries `EAGAIN`
-    /// until `limite`, as [`conectar`](Self::conectar) does, and the connection may remain in
-    /// progress: it is completed with [`confirmar_conexion`](Self::confirmar_conexion).
+    /// until `upper_bound`, as [`establish_connection`](Self::conectar) does, and the connection may remain in
+    /// progress: it is completed with [`confirm_connection`](Self::confirmar_conexion).
     ///
     /// # Errors
     /// Returns the system error if the name exceeds the limit or the connection fails, and
-    /// `ETIMEDOUT` if the queue stayed full when `limite` expired.
+    /// `ETIMEDOUT` if the queue stayed full when `upper_bound` expired.
     pub fn connect_abstract(object_name: &[u8], upper_bound: Instant) -> rustix::io::Result<Self> {
         let direction_value = SocketAddrUnix::new_abstract_name(object_name)?;
         Self::connect_direction(&direction_value, upper_bound)

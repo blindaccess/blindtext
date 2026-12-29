@@ -181,7 +181,7 @@ impl ReaderLoop {
     fn navigated_object(&self, direction: ObjectMove) -> Option<ViewObject<'_>> {
         let mirror = self.live.service_ref().mirror();
         let focused = || {
-            let id = mirror.id_de(self.bus.as_str(), self.file_path.as_str())?;
+            let id = mirror.id_of(self.bus.as_str(), self.file_path.as_str())?;
             mirror.accessible_object(id).filter(safe_view)
         };
         if matches!(direction, ObjectMove::Current) {
@@ -238,7 +238,7 @@ impl ReaderLoop {
             }
             DestinationQuery::Indexed { parent, index } => {
                 if let Some((bus, path)) = reference(parent) {
-                    let mut request = Box::new(RequestObjectChild::new_item());
+                    let mut request = Box::new(RequestObjectChild::new());
                     let target = ReferenceObject {
                         sender: &bus,
                         file_path: &path,
@@ -270,7 +270,7 @@ impl ReaderLoop {
         cause: u32,
     ) -> Result<(), Box<dyn Error>> {
         let mirror = self.live.service_ref().mirror();
-        let known = mirror.id_de(&bus, &path).filter(|id| {
+        let known = mirror.id_of(&bus, &path).filter(|id| {
             mirror
                 .accessible_object(*id)
                 .is_some_and(|view| safe_view(&view))
@@ -301,7 +301,7 @@ impl ReaderLoop {
                 bus,
                 cause,
             } => {
-                let mut path = TextFixed::<REFERENCE_BYTES>::new_item();
+                let mut path = TextFixed::<REFERENCE_BYTES>::new();
                 let service = self.live.service();
                 match service.advance_object_child(request, bus, &mut path) {
                     Ok(ObjectChildReply::Found) => {
@@ -319,7 +319,7 @@ impl ReaderLoop {
                 cause,
             } => match self.live.service().advance_batch_focus(batch) {
                 Ok(StateBatchFocus::Completed(_)) => {
-                    let item = self.live.service_ref().mirror().id_de(bus, path);
+                    let item = self.live.service_ref().mirror().id_of(bus, path);
                     return self.present_object(item, *cause);
                 }
                 Ok(StateBatchFocus::InProgress) => {}
@@ -377,6 +377,7 @@ impl ReaderLoop {
             {
                 let _ = write!(self.phrase, "{role}");
             }
+            self.forget_table_cell();
         } else {
             let _ = self
                 .phrase

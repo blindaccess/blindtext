@@ -30,7 +30,7 @@ impl TrimSilenceInitial {
         Self { searching: false }
     }
 
-    /// Trimming enabled or disabled according to `activado`.
+    /// Trimming enabled or disabled according to `on`.
     #[must_use]
     pub const fn according_to(on: bool) -> Self {
         if on { Self::on() } else { Self::inactive() }
@@ -43,7 +43,7 @@ impl TrimSilenceInitial {
     }
 
     /// Returns what is left of the chunk: empty if it was all initial silence, or the suffix from
-    /// the first non-zero sample. It does not copy or allocate: it is a portion of `muestras`.
+    /// the first non-zero sample. It does not copy or allocate: it is a portion of `samples`.
     pub fn crop<'a>(&mut self, samples: &'a [i16]) -> &'a [i16] {
         if !self.searching {
             return samples;

@@ -82,7 +82,7 @@ pub fn collapsible_review_container(object: &AccessibleObject<'_>) -> bool {
 }
 
 /// Says whether the role is a window that orients (the same list that announces
-/// `debe_anunciar_ancestro`).
+/// `must_announce_ancestor`).
 #[must_use]
 pub const fn is_role_window(role: Role) -> bool {
     matches!(
@@ -115,8 +115,8 @@ pub const fn carries_amount_of_children(role: Role) -> bool {
 
 /// Says whether a focus repeats the last announcement.
 ///
-/// `anterior` is the last announcement as (window, object) and `actual` is the new focus as
-/// (window, object, `es_ventana`). It repeats when:
+/// `previous` is the last announcement as (window, object) and `current_item` is the new focus as
+/// (window, object, `is_window`). It repeats when:
 ///
 /// - the new object is the same one in the same window: focus left and came back in one movement
 ///   —the compositor delivers focus events from its own frame in between— and the user would hear
@@ -147,8 +147,8 @@ pub const fn repeats_focus(
 
 /// Says whether a window activation invalidates the last focus announcement.
 ///
-/// `anuncio` is the window of the last announcement and `ventana` the one being activated.
-/// `venia_desactivada` says that same window had been deactivated before, and `relevo` that the
+/// `announcement` is the window of the last announcement and `pane` the one being activated.
+/// `was_disabled` says that same window had been deactivated before, and `handoff` that the
 /// change happened within the handover window in which the compositor deactivates and reactivates
 /// in one movement.
 ///
@@ -177,7 +177,7 @@ pub const fn forgets_announcement(
 
 /// Returns the current ancestors, starting from the first one that differs from the previous focus.
 ///
-/// `anteriores` and `actuales` are chains of parents, ordered from the root down to the parent, and
+/// `preceding` and `current_items` are chains of parents, ordered from the root down to the parent, and
 /// always exclude the corresponding focus. A visual parent is not considered a logical ancestor
 /// unless the calling layer has set it.
 #[must_use]
@@ -195,7 +195,7 @@ pub fn ancestors_new<'a>(preceding: &[ObjectId], current_items: &'a [ObjectId]) 
     &current_items[start + common..]
 }
 
-/// Removes `seleccionado` when it is redundant: selection follows focus, and this one has focus.
+/// Removes `selected` when it is redundant: selection follows focus, and this one has focus.
 ///
 /// Only modifies the received copy; other states and unknown bits are kept.
 #[must_use]
@@ -299,7 +299,7 @@ mod test_suite {
     use crate::{ObjectId, Role, State, StateSet};
 
     fn id(input_value: u32) -> ObjectId {
-        ObjectId::new_item(input_value).unwrap()
+        ObjectId::new(input_value).unwrap()
     }
 
     #[test]
@@ -365,7 +365,7 @@ mod test_suite {
     #[test]
     fn preserves_independent_or_unfocused_object_selection() {
         let bit_unknown = 1_u64 << 60;
-        let mut states = StateSet::desde_bits(bit_unknown);
+        let mut states = StateSet::from_bits(bit_unknown);
         states.insert_item(State::Picked);
         states.insert_item(State::Focused);
 
@@ -374,7 +374,7 @@ mod test_suite {
         assert!(selection_independent.includes(State::Focused));
         assert_eq!(selection_independent, states);
 
-        let without_focus = StateSet::desde_bits(bit_unknown | (1_u64 << 23));
+        let without_focus = StateSet::from_bits(bit_unknown | (1_u64 << 23));
         let filtered_items = filter_state_selected(without_focus, true);
         assert!(filtered_items.includes(State::Picked));
         assert_eq!(filtered_items, without_focus);
@@ -383,7 +383,7 @@ mod test_suite {
     #[test]
     fn skips_redundant_selection_without_changing_mirror_copy() {
         let bit_unknown = 1_u64 << 60;
-        let mut states = StateSet::desde_bits(bit_unknown);
+        let mut states = StateSet::from_bits(bit_unknown);
         states.insert_item(State::Picked);
         states.insert_item(State::Focused);
         let presented_items = filter_state_selected(states, true);
@@ -402,10 +402,10 @@ mod test_suite {
 
     #[test]
     fn returning_focus_to_same_object_is_not_repeated() {
-        let accessible_object = ObjectId::new_item(7).expect("id no nulo");
-        let pane = ObjectId::new_item(3).expect("id no nulo");
-        let other_item = ObjectId::new_item(8).expect("id no nulo");
-        let other_window = ObjectId::new_item(4).expect("id no nulo");
+        let accessible_object = ObjectId::new(7).expect("id no nulo");
+        let pane = ObjectId::new(3).expect("id no nulo");
+        let other_item = ObjectId::new(8).expect("id no nulo");
+        let other_window = ObjectId::new(4).expect("id no nulo");
         // Without a previous announcement, it is never a repeat
         assert!(!repeats_focus(None, (pane, accessible_object, false)));
         // Same object in the same window: it is the same phrase
@@ -439,8 +439,8 @@ mod test_suite {
 
     #[test]
     fn reentering_same_window_after_deactivation_is_announced() {
-        let pane = ObjectId::new_item(3).expect("id no nulo");
-        let data_field = ObjectId::new_item(7).expect("id no nulo");
+        let pane = ObjectId::new(3).expect("id no nulo");
+        let data_field = ObjectId::new(7).expect("id no nulo");
         // The user went to another application and came back: the announcement is forgotten and the
         // new focus is not treated as a repeat
         assert!(forgets_announcement(Some(pane), pane, true, false));
@@ -455,8 +455,8 @@ mod test_suite {
 
     #[test]
     fn compositor_handoff_and_same_window_preserve_announcement() {
-        let pane = ObjectId::new_item(3).expect("id no nulo");
-        let another_item = ObjectId::new_item(4).expect("id no nulo");
+        let pane = ObjectId::new(3).expect("id no nulo");
+        let another_item = ObjectId::new(4).expect("id no nulo");
         // Within the handover window nothing is forgotten: it is the same compositor movement
         assert!(!forgets_announcement(Some(pane), pane, true, true));
         assert!(!forgets_announcement(Some(pane), another_item, false, true));
@@ -540,7 +540,7 @@ mod tests_of_view_general {
             Role::Pane,
             Some("Overview")
         ));
-        // otro nombre tampoco
+        // another name does not either
         assert!(!is_view_general(
             Some("gnome-shell"),
             Role::Panel,
@@ -564,7 +564,7 @@ mod tests_of_review_containers {
     // The navigator keeps named groups, controls, and groups with several children.
     #[test]
     fn collapses_only_an_unnamed_layout_wrapper() {
-        let Some(id) = ObjectId::new_item(1) else {
+        let Some(id) = ObjectId::new(1) else {
             unreachable!("identificador de prueba");
         };
         let mut object = AccessibleObject {

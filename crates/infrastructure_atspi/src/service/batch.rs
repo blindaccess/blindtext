@@ -1,12 +1,12 @@
 //! The focus batch that advances without blocking the thread that presents (f11.031).
 //!
 //! The batch requests in rounds what is missing of the focused object and its ancestors, and
-//! applies each reply to the mirror as soon as it arrives. `avanzar_lote_foco` does not wait: it
+//! applies each reply to the mirror as soon as it arrives. `advance_batch_focus` does not wait: it
 //! sends what fits, collects what there is, and opens the next round when the previous one has
-//! finished. The blocking `lote_foco` uses these same pieces and only adds the wait.
+//! finished. The blocking `batch_focus` uses these same pieces and only adds the wait.
 //!
 //! The storage lives in [`BatchFocus`] and is reused: the tasks and their texts, the targets and
-//! the requests fit in fixed arrays and buffers, and `reiniciar_lote_foco` leaves a batch ready for
+//! the requests fit in fixed arrays and buffers, and `restart_batch_focus` leaves a batch ready for
 //! another focus without reserving memory.
 
 mod character_attributes;
@@ -73,7 +73,7 @@ pub use table_row::RequestTableRow;
 pub use window_review::{RequestPageSummary, RequestWindowReview};
 
 mod spoken_text;
-pub use spoken_text::{RequestText, StateText, TextGranularity};
+pub use spoken_text::{RequestText, StateText};
 mod selection_document;
 pub use selection_document::SelectionDocument;
 mod visited_link;

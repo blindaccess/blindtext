@@ -1,4 +1,4 @@
-//! Texts of `blindtext diagnostico ajustes` and of the options that touch gsettings.
+//! Texts of `blindtext diagnostics settings` and of the options that touch gsettings.
 
 use domain::ReasonOmission;
 

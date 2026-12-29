@@ -16,7 +16,7 @@ proptest! {
     ) {
         let current_status = State::from_value(item_index).unwrap();
         let mask = 1_u64 << current_status.item_index();
-        let mut item_set = StateSet::desde_bits(bits);
+        let mut item_set = StateSet::from_bits(bits);
 
         item_set.insert_item(current_status);
         prop_assert!(item_set.includes(current_status));
@@ -31,7 +31,7 @@ proptest! {
     fn id_object_preserves_each_value_no_null_and_reserve_zero(
         input_value in any::<u32>(),
     ) {
-        let outcome = ObjectId::new_item(input_value).map(ObjectId::input_value);
+        let outcome = ObjectId::new(input_value).map(ObjectId::input_value);
         let anticipated = if input_value == 0 { None } else { Some(input_value) };
         prop_assert_eq!(outcome, anticipated);
     }
@@ -46,7 +46,7 @@ proptest! {
         prop_assume!(end_point.is_some());
         let end_point = end_point.unwrap();
         let upper_bound = end_point.saturating_add(margin);
-        let range_extent = RangeText::new_item(startup_state, end_point, upper_bound).unwrap();
+        let range_extent = RangeText::new(startup_state, end_point, upper_bound).unwrap();
 
         prop_assert_eq!(range_extent.startup_state(), startup_state);
         prop_assert_eq!(range_extent.end_point(), end_point);
@@ -67,7 +67,7 @@ proptest! {
         let upper_bound = end_point - 1;
 
         prop_assert_eq!(
-            RangeText::new_item(startup_state, end_point, upper_bound),
+            RangeText::new(startup_state, end_point, upper_bound),
             Err(ErrorPositionText::OutsideOfText),
         );
     }
@@ -78,7 +78,7 @@ proptest! {
         upper_bound in any::<usize>(),
     ) {
         prop_assert_eq!(
-            RangeText::new_item(startup_state, startup_state - 1, upper_bound),
+            RangeText::new(startup_state, startup_state - 1, upper_bound),
             Err(ErrorPositionText::StartGreaterThatEnd),
         );
     }
@@ -89,7 +89,7 @@ proptest! {
         margin in 0_usize..=4096,
     ) {
         let upper_bound = item_position.saturating_add(margin);
-        let cursor = PositionCursor::new_instance(item_position, upper_bound).unwrap();
+        let cursor = PositionCursor::new(item_position, upper_bound).unwrap();
         prop_assert_eq!(cursor.offset(), item_position);
         prop_assert!(cursor.offset() <= upper_bound);
     }
@@ -101,10 +101,10 @@ proptest! {
     ) {
         let preceding: Vec<ObjectId> = name_prefix
             .iter()
-            .map(|input_value| ObjectId::new_item(*input_value).unwrap())
+            .map(|input_value| ObjectId::new(*input_value).unwrap())
             .collect();
         let mut current_items = preceding.clone();
-        current_items.extend(new_entries.into_iter().map(|input_value| ObjectId::new_item(input_value).unwrap()));
+        current_items.extend(new_entries.into_iter().map(|input_value| ObjectId::new(input_value).unwrap()));
 
         prop_assert_eq!(
             ancestors_new(&preceding, &current_items),
@@ -123,16 +123,16 @@ proptest! {
         prop_assume!(!common.is_empty() || !pending_queue.contains(&previous));
         let mut preceding: Vec<ObjectId> = common
             .iter()
-            .map(|input_value| ObjectId::new_item(*input_value).unwrap())
+            .map(|input_value| ObjectId::new(*input_value).unwrap())
             .collect();
-        preceding.push(ObjectId::new_item(previous).unwrap());
+        preceding.push(ObjectId::new(previous).unwrap());
 
         let mut current_items: Vec<ObjectId> = common
             .iter()
-            .map(|input_value| ObjectId::new_item(*input_value).unwrap())
+            .map(|input_value| ObjectId::new(*input_value).unwrap())
             .collect();
-        current_items.push(ObjectId::new_item(current_item).unwrap());
-        current_items.extend(pending_queue.into_iter().map(|input_value| ObjectId::new_item(input_value).unwrap()));
+        current_items.push(ObjectId::new(current_item).unwrap());
+        current_items.extend(pending_queue.into_iter().map(|input_value| ObjectId::new(input_value).unwrap()));
 
         prop_assert_eq!(
             ancestors_new(&preceding, &current_items),

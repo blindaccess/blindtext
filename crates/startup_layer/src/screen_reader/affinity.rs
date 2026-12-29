@@ -100,7 +100,7 @@ mod linux {
     }
 
     impl Scheduling {
-        /// reads the thread's mask and chooses the CPU; no affinity with `--afinidad no`.
+        /// reads the thread's mask and chooses the CPU; no affinity with `--affinity no`.
         ///
         /// # Errors
         /// the mask could not be read, or the requested CPU is not allowed.
@@ -165,7 +165,7 @@ mod linux {
         }
     }
 
-    /// the requested affinity, or `None` with `--afinidad no` or with no allowed CPUs.
+    /// the requested affinity, or `None` with `--affinity no` or with no allowed CPUs.
     fn prepare_affinity(config: &ReaderConfig) -> Result<Option<Affinity>, Box<dyn Error>> {
         let with_speech = match config.affinity {
             CoreAffinity::No => return Ok(None),

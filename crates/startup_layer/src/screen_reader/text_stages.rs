@@ -1,5 +1,5 @@
 //! The cursor text stages (f11.012). They are numbered after the voice worker's so that
-//! `diagnostico latencia` summarizes the text in its own section.
+//! `diagnostics latency` summarizes the text in its own section.
 
 use messages::speak_focus::{
     FIRST_STAGE_TEXT, STAGE_TEXT_CURSOR, STAGE_TEXT_FIRST_FRAME, STAGE_TEXT_KEY,

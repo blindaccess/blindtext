@@ -40,7 +40,7 @@ impl Capture {
 }
 
 impl CacheEspeak {
-    pub(super) fn new_instance() -> Option<Self> {
+    pub(super) fn new() -> Option<Self> {
         let mut entries = Vec::new();
         entries.try_reserve_exact(ENTRIES).ok()?;
         for _ in 0..ENTRIES {
@@ -149,10 +149,10 @@ mod test_suite {
     use super::*;
 
     fn order(spoken_text: &str) -> OrderText {
-        OrderText::new_instance(
+        OrderText::new(
             1,
             spoken_text,
-            CounterGeneration::new_item().current_item(),
+            CounterGeneration::new().current_item(),
             ModeSynthesis::TextContent,
         )
         .unwrap()
@@ -160,7 +160,7 @@ mod test_suite {
 
     #[test]
     fn discards_excess_pcm_and_evicts_oldest_input_first() {
-        let mut cache = CacheEspeak::new_instance().unwrap();
+        let mut cache = CacheEspeak::new().unwrap();
         let old_item = order("primera");
         cache
             .begin_operation(&old_item)

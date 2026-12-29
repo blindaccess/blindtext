@@ -100,7 +100,7 @@ fn real_phonemes_do_not_block_frontend_or_invalidate_speech() {
 }
 
 fn prepare_and_check_ipa() -> Espeak {
-    let preparation = PreparationEspeak::new_instance().unwrap();
+    let preparation = PreparationEspeak::new().unwrap();
     let mut engine = Espeak::make(preparation, ConfigurationEspeak::default()).unwrap();
     engine.register_consumer(std::thread::current()).unwrap();
     let id = request_ipa_daniela(&mut engine, "Sí, no.", deadline()).unwrap();

@@ -16,7 +16,7 @@ pub struct ControlMixed {
 }
 
 impl ControlMixed {
-    pub(super) fn new_item(
+    pub(super) fn new(
         espeak: ControlSpeech,
         piper: ControlPiper,
         navigation: Option<ControlPiper>,
@@ -25,7 +25,7 @@ impl ControlMixed {
             espeak,
             piper,
             navigation,
-            generations: Arc::new(CounterGeneration::new_item()),
+            generations: Arc::new(CounterGeneration::new()),
         }
     }
 

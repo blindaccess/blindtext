@@ -24,21 +24,21 @@ enum ContentTable {
 pub(super) struct ChangesTable {
     origin_state: Option<ObjectId>,
     pending_items: [Option<ContentTable>; FIELDS],
-    sayings: [TextTable; FIELDS],
+    spoken: [TextTable; FIELDS],
     request: RequestNameRelated,
     querying: Option<FieldTable>,
     response: TextTable,
 }
 
 impl ChangesTable {
-    pub(super) fn new_entries() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             origin_state: None,
             pending_items: [None; FIELDS],
-            sayings: [TextTable::new_item(); FIELDS],
-            request: RequestNameRelated::new_item(),
+            spoken: [TextTable::new(); FIELDS],
+            request: RequestNameRelated::new(),
             querying: None,
-            response: TextTable::new_item(),
+            response: TextTable::new(),
         }
     }
 }
@@ -55,7 +55,7 @@ fn contents_value(
     data_record: DataVariant<'_>,
     bus: &str,
 ) -> Option<ContentTable> {
-    let mut spoken_text = TextTable::new_item();
+    let mut spoken_text = TextTable::new();
     match data_record {
         DataVariant::TextContent(input_value)
             if data_field.describe() || data_field == FieldTable::Title =>
@@ -122,11 +122,11 @@ impl ReaderLoop {
             service.cancel_name_related(&mut changes_table.request);
             changes_table.origin_state = Some(origin_state);
             changes_table.pending_items = [None; FIELDS];
-            changes_table.sayings = [TextTable::new_item(); FIELDS];
+            changes_table.spoken = [TextTable::new(); FIELDS];
             changes_table.querying = None;
         }
         for (data_field, input_event) in changes {
-            if service.mirror().id_de(
+            if service.mirror().id_of(
                 input_event.accessible_object.sender,
                 input_event.accessible_object.file_path,
             ) != Some(origin_state)
@@ -140,7 +140,7 @@ impl ReaderLoop {
             let record = classify(&input_event.input_value).ok();
             // a header that goes away may come back with the same name
             if record.as_ref().is_some_and(is_null_reference) {
-                changes_table.sayings[data_field.item_index()] = TextTable::new_item();
+                changes_table.spoken[data_field.item_index()] = TextTable::new();
             }
             changes_table.pending_items[data_field.item_index()] = record.and_then(|record| {
                 contents_value(data_field, record, input_event.accessible_object.sender)
@@ -173,7 +173,7 @@ impl ReaderLoop {
             self.discard_changes_table();
             return Ok(());
         }
-        if self.batch.is_some() || self.retry.pending().is_some() || self.voice.active() {
+        if self.details.pending.is_some() || self.retry.pending().is_some() || self.voice.active() {
             return Ok(());
         }
         let Some((data_field, spoken_text)) = self.resolve_change_table() else {
@@ -183,7 +183,7 @@ impl ReaderLoop {
         if !self.say_change_table(data_field, &spoken_text)? {
             return Ok(());
         }
-        self.announcement.table.sayings[item_index] = spoken_text;
+        self.announcement.table.spoken[item_index] = spoken_text;
         self.announcement.table.pending_items[item_index] = None;
         Ok(())
     }
@@ -193,7 +193,7 @@ impl ReaderLoop {
         data_field: FieldTable,
         spoken_text: &TextTable,
     ) -> Result<bool, Box<dyn Error>> {
-        let previous = &self.announcement.table.sayings[data_field.item_index()];
+        let previous = &self.announcement.table.spoken[data_field.item_index()];
         if spoken_text.is_empty() || spoken_text.as_str() == previous.as_str() {
             return Ok(true);
         }

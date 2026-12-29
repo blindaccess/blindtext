@@ -8,9 +8,9 @@ use crate::Relation;
 /// Direction in which the reading flow chain is walked (`f17.055` and `f17.056`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirectionStream {
-    /// Moves forward to the next object through `Relacion::FlujoHacia` (`f17.055`).
+    /// Moves forward to the next object through `Relation::StreamToward` (`f17.055`).
     Forward,
-    /// Moves back to the previous object through `Relacion::FlujoDesde` (`f17.056`).
+    /// Moves back to the previous object through `Relation::StreamFrom` (`f17.056`).
     Back,
 }
 
@@ -40,7 +40,7 @@ pub struct TraversalStream<I, const N: usize> {
 impl<I: Copy + Eq, const N: usize> TraversalStream<I, N> {
     /// Start at an object.
     #[must_use]
-    pub const fn new_item(starting: I) -> Self {
+    pub const fn new(starting: I) -> Self {
         Self {
             starting,
             current_item: starting,
@@ -87,7 +87,7 @@ mod test_suite {
 
     // Follow a chain until it ends or repeats an object, and count its objects.
     fn traverse(next: impl Fn(u32) -> Option<u32>) -> (u32, bool) {
-        let mut reading = TraversalStream::<u32, 4>::new_item(1);
+        let mut reading = TraversalStream::<u32, 4>::new(1);
         for count in 1..=5_000 {
             let Some(following) = next(*reading.current_item()) else {
                 return (count, false);

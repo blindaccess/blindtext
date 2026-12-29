@@ -12,11 +12,7 @@ pub(super) struct Resource<'api, T> {
 }
 
 impl<'api, T> Resource<'api, T> {
-    pub(super) fn new_item(
-        pointer: NonNull<T>,
-        release_input: ReleaseKey<T>,
-        api: &'api Api,
-    ) -> Self {
+    pub(super) fn new(pointer: NonNull<T>, release_input: ReleaseKey<T>, api: &'api Api) -> Self {
         Self {
             pointer,
             release_input,
@@ -46,7 +42,7 @@ impl Api {
         let Some(current_status) = NonNull::new(current_status) else {
             return Ok(());
         };
-        let current_status = Resource::new_item(current_status, self.release_state, self);
+        let current_status = Resource::new(current_status, self.release_state, self);
         // SAFETY: the state returned by this API stays alive until the error is returned.
         let (source_code, correspondence) = unsafe {
             (
@@ -78,6 +74,6 @@ impl Api {
         let mut pointer = ptr::null_mut();
         self.verify_project(operation, make(&raw mut pointer))?;
         let pointer = NonNull::new(pointer).ok_or(ErrorOnnx::ResultNull(operation))?;
-        Ok(Resource::new_item(pointer, release_input, self))
+        Ok(Resource::new(pointer, release_input, self))
     }
 }

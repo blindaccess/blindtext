@@ -31,7 +31,7 @@ pub fn policy_of_thread() -> io::Result<PolicyThread> {
         return Err(io::Error::last_os_error());
     }
     let mut parameters = libc::sched_param { sched_priority: 0 };
-    // SAFETY: parametros is a valid, writable sched_param; the kernel initializes it entirely
+    // SAFETY: parameters is a valid, writable sched_param; the kernel initializes it entirely
     // before returning, and it is only read after the result is checked.
     let outcome = unsafe { libc::sched_getparam(0, &raw mut parameters) };
     if outcome < 0 {

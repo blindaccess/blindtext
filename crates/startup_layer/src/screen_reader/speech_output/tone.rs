@@ -93,7 +93,7 @@ impl SpeechOutput {
 
     /// Sounds the tone if the phrase in progress has ended and no other is running.
     pub(super) fn tone_at_boundary(&mut self) -> Result<Option<Progress>, Box<dyn Error>> {
-        let idle = self.desde == self.hasta && (self.completed_record || !self.active);
+        let idle = self.from == self.until && (self.completed_record || !self.active);
         if self.tone.is_none() || !idle {
             return Ok(None);
         }

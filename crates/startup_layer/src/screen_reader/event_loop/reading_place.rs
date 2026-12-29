@@ -60,7 +60,7 @@ mod tests {
 
     // Two windows of a browser: one with two pages, and both with an address bar.
     fn browser() -> Mirror {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(SENDER).unwrap();
         for (path, parent, role) in [
             ("/one", "/root", Role::Pane),
@@ -90,7 +90,7 @@ mod tests {
     #[test]
     fn a_place_is_a_page_or_else_a_window() {
         let mirror = browser();
-        let place = |path| ReadingPlace::of(&mirror, mirror.id_de(SENDER, path).unwrap());
+        let place = |path| ReadingPlace::of(&mirror, mirror.id_of(SENDER, path).unwrap());
         let field = place("/one/page/field");
         assert!(!field.differs(place("/one/page")));
         assert!(!field.differs(place("/one/bar")));
@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn pages_in_a_circle_have_no_outer_page() {
         let mirror = browser();
-        let text = mirror.id_de(SENDER, "/circle/a/text").unwrap();
+        let text = mirror.id_of(SENDER, "/circle/a/text").unwrap();
         assert!(ReadingPlace::of(&mirror, text).page.is_some());
         assert!(ReadingPlace::of_text(&mirror, text).page.is_none());
     }
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn a_frame_is_part_of_its_page_for_a_reading() {
         let mirror = browser();
-        let object = |path| mirror.id_de(SENDER, path).unwrap();
+        let object = |path| mirror.id_of(SENDER, path).unwrap();
         let place = |path| ReadingPlace::of_text(&mirror, object(path));
         let text = place("/one/page/frame/text");
         assert!(!text.differs(place("/one/page/field")));

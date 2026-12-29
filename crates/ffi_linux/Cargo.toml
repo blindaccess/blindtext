@@ -8,7 +8,7 @@ publish.workspace = true
 
 [features]
 default = []
-medicion_asignaciones = []
+measure_allocations = []
 
 [lints]
 workspace = true

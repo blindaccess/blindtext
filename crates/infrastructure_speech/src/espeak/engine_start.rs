@@ -170,7 +170,7 @@ fn start_thread(
     {
         return;
     }
-    let outputs = OutputsWorker::new_instance(
+    let outputs = OutputsWorker::new(
         output_result.pcm,
         output_result.failures,
         config,

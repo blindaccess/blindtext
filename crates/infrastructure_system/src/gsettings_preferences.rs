@@ -1,8 +1,8 @@
-//! Adapter of `AjustesSesion` with the `gsettings` tool, without a shell and with a deadline
+//! Adapter of `SettingsSession` with the `gsettings` tool, without a shell and with a deadline
 //! (f04.005).
 //!
 //! This is a rare operation outside the fast path: one process is launched per read or write. The
-//! arguments are fixed (schema and key come from `ClaveAjuste`, the value is `true` or `false`), so
+//! arguments are fixed (schema and key come from `KeySetting`, the value is `true` or `false`), so
 //! nothing from outside reaches the command line.
 
 use std::io::{self, Read as _};
@@ -31,7 +31,7 @@ pub struct OutputOrder {
 /// Runs a program with fixed arguments; replaced in tests.
 pub trait ExecutorOrder {
     /// # Errors
-    /// `Plazo` if it does not finish in time, `NoDisponible` if the program does not exist, `Fallo`
+    /// `Deadline` if it does not finish in time, `NoAvailable` if the program does not exist, `Failure`
     /// if it cannot be launched or read.
     fn execute(&self, program: &str, call_arguments: &[&str])
     -> Result<OutputOrder, ErrorSettings>;
@@ -178,7 +178,7 @@ fn follow(
     }
 }
 
-/// `AjustesSesion` sobre `gsettings get` y `gsettings set`.
+/// `SettingsSession` over `gsettings get` and `gsettings set`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SettingsGsettings<E: ExecutorOrder = ExecutorProcess> {
     executor: E,
@@ -233,7 +233,7 @@ mod test_suite {
     }
 
     impl Record {
-        fn con(win: bool, output_result: &str) -> Self {
+        fn with(win: bool, output_result: &str) -> Self {
             Self {
                 response: Ok(OutputOrder {
                     win,
@@ -259,7 +259,7 @@ mod test_suite {
 
     #[test]
     fn reads_true_and_false_with_fixed_arguments() {
-        let settings = SettingsGsettings::with_executor(Record::con(true, "true\n"));
+        let settings = SettingsGsettings::with_executor(Record::with(true, "true\n"));
         assert_eq!(
             settings.read_from(KeySetting::ToolkitAccessibility),
             Ok(true)
@@ -273,7 +273,7 @@ mod test_suite {
                 "toolkit-accessibility"
             ]
         );
-        let settings = SettingsGsettings::with_executor(Record::con(true, "false\n"));
+        let settings = SettingsGsettings::with_executor(Record::with(true, "false\n"));
         assert_eq!(
             settings.read_from(KeySetting::ScreenReaderEnabled),
             Ok(false)
@@ -282,12 +282,12 @@ mod test_suite {
 
     #[test]
     fn unusual_output_and_error_codes_are_not_taken_at_face_value() {
-        let unusual = SettingsGsettings::with_executor(Record::con(true, "uint32 3\n"));
+        let unusual = SettingsGsettings::with_executor(Record::with(true, "uint32 3\n"));
         assert_eq!(
             unusual.read_from(KeySetting::ToolkitAccessibility),
             Err(ErrorSettings::ValueUnexpected)
         );
-        let poor = SettingsGsettings::with_executor(Record::con(false, ""));
+        let poor = SettingsGsettings::with_executor(Record::with(false, ""));
         assert_eq!(
             poor.read_from(KeySetting::ToolkitAccessibility),
             Err(ErrorSettings::Failure)
@@ -296,7 +296,7 @@ mod test_suite {
 
     #[test]
     fn writes_set_and_value_as_text() {
-        let settings = SettingsGsettings::with_executor(Record::con(true, ""));
+        let settings = SettingsGsettings::with_executor(Record::with(true, ""));
         settings
             .author(KeySetting::ScreenReaderEnabled, true)
             .unwrap();
@@ -319,7 +319,7 @@ mod test_suite {
 
     #[test]
     fn timeout_or_missing_program_error_is_propagated() {
-        let mut registration = Record::con(true, "");
+        let mut registration = Record::with(true, "");
         registration.response = Err(ErrorSettings::Deadline);
         let settings = SettingsGsettings::with_executor(registration);
         assert_eq!(

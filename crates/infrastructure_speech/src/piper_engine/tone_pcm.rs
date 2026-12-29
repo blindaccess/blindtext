@@ -1,6 +1,6 @@
 //! Per-order mono PCM adapter. The DSP is built before serving orders.
 //!
-//! The caller keeps the mark and ID in `Publicador` and checks validity on each call; it never
+//! The caller keeps the mark and ID in `Publisher` and checks validity on each call; it never
 //! reuses a publisher from another order. The total input of an order must be a multiple of 256, as
 //! in the project's PCM transport.
 
@@ -78,7 +78,7 @@ pub(super) struct TonePcm<D> {
 }
 
 impl<D: DspTone> TonePcm<D> {
-    pub fn new_item(dsp: D, percentage_duration: u8) -> Self {
+    pub fn new(dsp: D, percentage_duration: u8) -> Self {
         debug_assert!((55..=150).contains(&percentage_duration));
         Self {
             dsp,

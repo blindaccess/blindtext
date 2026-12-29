@@ -24,7 +24,7 @@ pub(super) fn explore() -> Result<Vec<ObservationInput>, CauseErrorMonitorKeyboa
         let Some(item_index) = index_event(&input_entry.file_name()) else {
             continue;
         };
-        let current_status = sondear(item_index);
+        let current_status = probe(item_index);
         if matches!(current_status, StatePolling::Keyboard { .. }) {
             keyboards += 1;
             if keyboards > MAX_KEYBOARDS_DETECTED {
@@ -40,7 +40,7 @@ pub(super) fn explore() -> Result<Vec<ObservationInput>, CauseErrorMonitorKeyboa
     Ok(observations)
 }
 
-fn sondear(item_index: u32) -> StatePolling<DeviceInput, IdentityInput> {
+fn probe(item_index: u32) -> StatePolling<DeviceInput, IdentityInput> {
     let device = match DeviceInput::open_resource(item_index) {
         Ok(device) => device,
         Err(error) => return StatePolling::Uncertain(classify_error(error)),

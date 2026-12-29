@@ -79,7 +79,7 @@ impl std::error::Error for ErrorCreationRing {}
 /// send error that keeps the rejected element.
 #[derive(Debug, Eq, PartialEq)]
 pub enum ErrorSending<T> {
-    /// no queda espacio disponible.
+    /// no room is left.
     Filled(T),
     /// the consumer closed its end before accepting the send.
     ConsumerClosed(T),
@@ -142,9 +142,9 @@ impl<T> Producer<T> {
         }
 
         let slot_index = &self.shared_value.elements[self.pending_queue];
-        // SAFETY: siguiente(cola) differs from cabeza: a sentinel slot remains, and the tail slot
+        // SAFETY: following(pending_queue) differs from list_head: a sentinel slot remains, and the tail slot
         // is uninitialized or the consumer has already released it. &mut self guarantees a single
-        // writer; the consumer waits for the Release publication of cola.
+        // writer; the consumer waits for the Release publication of pending_queue.
         unsafe { (*slot_index.get()).write(element) };
         self.pending_queue = following;
         self.shared_value
@@ -220,7 +220,7 @@ impl<T> Consumer<T> {
     /// Tries to take out an item without waiting or reserving memory.
     ///
     /// When the producer has disconnected, drains the items already published before returning
-    /// `Desconectado`.
+    /// `Disconnected`.
     pub fn receive(&mut self) -> Reading<T> {
         let mut pending_queue = self.shared_value.pending_queue.0.load(Ordering::Acquire);
         if self.list_head == pending_queue {
@@ -237,10 +237,10 @@ impl<T> Consumer<T> {
         }
 
         let slot_index = &self.shared_value.elements[self.list_head];
-        // SAFETY: the Acquire load of cola observed the Release publication of the producer; cabeza
-        // different from cola attests an initialized slot, and &mut self gives exclusive access to
+        // SAFETY: the Acquire load of pending_queue saw the Release of the producer; a list_head
+        // different from it attests an initialized slot, and &mut self gives exclusive access to
         // the single consumer. The producer does not reuse it until it acquires the Release
-        // publication of the new cabeza.
+        // publication of the new list_head.
         let element = unsafe { (*slot_index.get()).assume_init_read() };
         self.list_head = self.shared_value.following(self.list_head);
         self.shared_value

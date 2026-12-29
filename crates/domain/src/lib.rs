@@ -5,6 +5,7 @@
 mod accessible_object;
 mod braille_style;
 mod cell_name;
+mod change_text;
 pub use cell_name::is_cell_coordinate;
 mod character_format;
 mod clip_key;
@@ -13,6 +14,7 @@ mod daniela_duration;
 mod electron;
 mod inference_device;
 mod live_region;
+mod object_address;
 mod page_summary;
 mod paragraph_format;
 mod relation;
@@ -26,18 +28,19 @@ mod speed_daniela;
 mod spelling;
 mod spoken_text;
 mod stream_reader;
-mod text_fijo;
+mod text_fixed;
 mod tone_daniela;
 
 pub use accessible_object::{
     AccessibleObject, ApplicationActive, Attributes, Focus, ObjectId, WindowActive,
 };
 pub use braille_style::BrailleRoleStyle;
+pub use change_text::ChangeText;
 pub use character_format::{
     BaselinePosition, CharacterColor, CharacterColors, CharacterFormat, CharacterLanguage,
     CharacterLayout, CharacterTypography, CharacterValidity, DimensionsCharacter, FontEffect,
-    FontStretch, FontStretchDegree, FontStyle, SmallCapsScope, TextAlignment, TextDecoration,
-    TextDirection, TextWrapMode, UnderlineStyle, VariantCharacter,
+    FontStretch, FontStretchDegree, FontStyle, SmallCapsScope, StrikeThrough, TextAlignment,
+    TextDecoration, TextDirection, TextWrapMode, UnderlineStyle, VariantCharacter,
 };
 pub use clip_key::KeyClipCharacter;
 pub use current_status::{State, StateSet};
@@ -47,6 +50,7 @@ mod web_metadata;
 pub use daniela_duration::DanielaDuration;
 pub use inference_device::InferenceDevice;
 pub use live_region::{LiveChange, LivePoliteness, LiveRegion, LiveRelevance};
+pub use object_address::{ObjectAddress, ReferenceObject};
 pub use page_summary::PageSummary;
 pub use paragraph_format::{
     DecorationLines, LineHeight, ParagraphFormat, VerticalAlign, WritingMode,
@@ -69,7 +73,7 @@ pub use spoken_text::{
     ChangeSelectionText, EditionConfirmed, ErrorPositionText, PositionCursor, RangeText, UnitText,
 };
 pub use stream_reader::{DirectionStream, TraversalStream};
-pub use text_fijo::{TextFixed, say_if_cut, whole_words};
+pub use text_fixed::{TextFixed, say_if_cut, whole_words};
 pub use tone_daniela::DanielaPitch;
 pub use web_container::{Landmark, WebContainer};
 pub use web_metadata::{AriaCurrent, AriaInvalid, AriaPopup, WebMetadata};
@@ -143,7 +147,7 @@ pub use policy_output_awake::{PolicyOutputAwake, SourceEnergy};
 
 mod accessibility_settings;
 pub use accessibility_settings::{
-    ChangeSetting, KeySetting, PlanSettings, ReasonOmission, RequestSettings, SituacionSettings,
+    ChangeSetting, KeySetting, PlanSettings, ReasonOmission, RequestSettings, SettingsSituation,
     decide_settings,
 };
 
@@ -163,7 +167,11 @@ pub use preferences::{
 
 mod voice_name;
 pub use voice_name::VoiceName;
+mod text_granularity;
 mod voice_settings;
+mod web_place;
 mod web_settings;
+pub use text_granularity::TextGranularity;
 pub use voice_settings::{ReaderVoice, VoiceKey, VoiceValue};
+pub use web_place::WebPlace;
 pub use web_settings::{WebKey, WebModeNotice, WebValue};

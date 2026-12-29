@@ -9,11 +9,11 @@ use crate::Errno;
 /// Bytes of the name the kernel stores, without the terminator.
 pub const MAXIMUM_BYTES_NAME: usize = 15;
 
-/// Sets `nombre` as the name of the calling thread. Threads it creates later inherit it at birth
+/// Sets `object_name` as the name of the calling thread. Threads it creates later inherit it at birth
 /// and can change it with this same function.
 ///
 /// # Errors
-/// `EINVAL` if the name exceeds [`MAXIMO_BYTES_NOMBRE`] bytes or contains a null byte; the system
+/// `EINVAL` if the name exceeds [`MAXIMUM_BYTES_NAME`] bytes or contains a null byte; the system
 /// error if `prctl` fails for another reason.
 pub fn name_a_thread(object_name: &str) -> Result<(), Errno> {
     let bytes = object_name.as_bytes();

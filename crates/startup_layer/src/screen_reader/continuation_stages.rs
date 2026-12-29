@@ -1,5 +1,5 @@
 //! the stages of a focus continuation. numbered apart from the focus ones (starting at 121) so that
-//! `diagnostico latencia` and the gap measurement find them by number.
+//! `diagnostics latency` and the gap measurement find them by number.
 //!
 //! the continuation is the second order of a presentation: it is queued when the focus batch ends,
 //! and its first pcm enters the audio ring after the first part. the difference between those two

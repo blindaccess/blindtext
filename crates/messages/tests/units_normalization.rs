@@ -155,7 +155,7 @@ fn dictionaries_units() -> (
     PronunciationDictionary<'static>,
     PronunciationDictionary<'static>,
 ) {
-    let global = PronunciationDictionary::new_item(&[
+    let global = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "1kg",
             pronunciation: "global",
@@ -169,7 +169,7 @@ fn dictionaries_units() -> (
             pronunciation: "",
         },
     ]);
-    let application_layer = PronunciationDictionary::new_item(&[
+    let application_layer = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "1kg",
             pronunciation: "local",
@@ -251,7 +251,7 @@ fn digit_and_identifier_styles_preserve_existing_contract() {
 
 #[test]
 fn explicit_addresses_bypass_units_and_dictionaries() {
-    let dictionary = PronunciationDictionary::new_item(&[DictionaryEntry {
+    let dictionary = PronunciationDictionary::new(&[DictionaryEntry {
         original: "1kg",
         pronunciation: "peso personalizado",
     }]);

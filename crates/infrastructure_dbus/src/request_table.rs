@@ -18,7 +18,7 @@ use crate::masthead::{Header, MessageText, TypeMessage};
 pub enum EndRequest {
     /// The `METHOD_RETURN` arrived; the body is decoded with the reply decoders.
     Response,
-    /// The other end replied with a D-Bus `ERROR`, named in `campos.nombre_error`. It is the result
+    /// The other end replied with a D-Bus `ERROR`, named in `data_fields.name_error`. It is the result
     /// of this request and does not affect the connection or the other requests.
     ErrorRemote,
     /// The request's deadline expired before the reply arrived.
@@ -46,7 +46,7 @@ impl IdentifierRequest {
 
     /// Identifier of a serial received from the wire or from another party.
     #[must_use]
-    pub const fn desde_serial(serial: u32) -> Self {
+    pub const fn from_serial(serial: u32) -> Self {
         Self(serial)
     }
 }
@@ -90,7 +90,7 @@ fn decompose(serial: u32, buffer_capacity: u32) -> Option<(usize, u32)> {
 pub struct EmitterSerials {
     generations: Box<[u32]>,
     occupied_items: Box<[bool]>,
-    /// Stack of free indices; the first `cantidad_libres` are valid.
+    /// Stack of free indices; the first `amount_free` are valid.
     available: Box<[u32]>,
     amount_free: usize,
     buffer_capacity: u32,
@@ -101,8 +101,8 @@ impl EmitterSerials {
     /// Creates the emitter with all its slots. It is the only memory reservation of its life.
     ///
     /// # Errors
-    /// `CapacidadInvalida` if it is zero or does not fit in a `u32`.
-    pub fn new_item(buffer_capacity: usize) -> Result<Self, ErrorRequests> {
+    /// `CapacityInvalidates` if it is zero or does not fit in a `u32`.
+    pub fn new(buffer_capacity: usize) -> Result<Self, ErrorRequests> {
         let (capacity_u32, rounds) = validate_capacity(buffer_capacity)?;
         // Pushed in reverse so that the first slot used is zero.
         Ok(Self {
@@ -194,8 +194,8 @@ impl<C> TableRequests<C> {
     /// Creates the table with all its slots. It is the only memory reservation of its life.
     ///
     /// # Errors
-    /// `CapacidadInvalida` if it is zero or does not fit in a `u32`.
-    pub fn new_instance(buffer_capacity: usize) -> Result<Self, ErrorRequests> {
+    /// `CapacityInvalidates` if it is zero or does not fit in a `u32`.
+    pub fn new(buffer_capacity: usize) -> Result<Self, ErrorRequests> {
         let (capacity_u32, _) = validate_capacity(buffer_capacity)?;
         let slots = (0..capacity_u32)
             .map(|_| Slot {
@@ -217,12 +217,12 @@ impl<C> TableRequests<C> {
         self.occupied_items
     }
 
-    /// Registers the request for that serial, which is handed out by an [`EmisorSeriales`] of the
-    /// same capacity. With `vencimiento`, after that instant
-    /// [`extraer_vencido`](Self::extraer_vencido) delivers it.
+    /// Registers the request for that serial, which is handed out by an [`EmitterSerials`] of the
+    /// same capacity. With `expiry`, after that instant
+    /// [`extract_expired`](Self::extraer_vencido) delivers it.
     ///
     /// # Errors
-    /// `SerialInvalido` if the serial is zero or its slot is already occupied. The table does not
+    /// `SerialInvalid` if the serial is zero or its slot is already occupied. The table does not
     /// grow, and the payload is returned in the rejection.
     pub fn register_entry(
         &mut self,
@@ -287,7 +287,7 @@ impl<C> TableRequests<C> {
             .min()
     }
 
-    /// Removes a request whose deadline expired at `ahora`. Called until it returns `None`. A reply
+    /// Removes a request whose deadline expired at `currently`. Called until it returns `None`. A reply
     /// that arrives later finds the slot free and is ignored.
     pub fn extract_expired(&mut self, currently: Instant) -> Option<(u32, C)> {
         let item_index = self.slots.iter().position(|slot_index| {
@@ -317,7 +317,7 @@ pub fn classify_response(correspondence: &MessageText<'_>) -> Option<(u32, EndRe
     classify_header(correspondence.masthead())
 }
 
-/// Same as [`clasificar_respuesta`] but with only the header: used for a message that cannot be
+/// Same as [`classify_response`] but with only the header: used for a message that cannot be
 /// received whole.
 #[must_use]
 pub fn classify_header(masthead: &Header<'_>) -> Option<(u32, EndRequest)> {
@@ -351,11 +351,10 @@ pub(crate) mod tests_common {
         } else {
             TypeMessage::ReturnMethod
         };
-        WriterMessage::new_item(
+        WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            value_type,
-            Flags::default(),
+            (value_type, Flags::default()),
             1,
             &data_fields,
         )
@@ -390,8 +389,8 @@ mod test_suite {
     /// Emitter and table of the same capacity.
     fn couple(buffer_capacity: usize) -> (EmitterSerials, TableRequests<u64>) {
         (
-            EmitterSerials::new_item(buffer_capacity).unwrap(),
-            TableRequests::new_instance(buffer_capacity).unwrap(),
+            EmitterSerials::new(buffer_capacity).unwrap(),
+            TableRequests::new(buffer_capacity).unwrap(),
         )
     }
 
@@ -410,15 +409,15 @@ mod test_suite {
     #[test]
     fn rejects_invalid_capacities() {
         assert_eq!(
-            EmitterSerials::new_item(0).err(),
+            EmitterSerials::new(0).err(),
             Some(ErrorRequests::CapacityInvalidates)
         );
         assert_eq!(
-            TableRequests::<u64>::new_instance(0).err(),
+            TableRequests::<u64>::new(0).err(),
             Some(ErrorRequests::CapacityInvalidates)
         );
-        assert!(TableRequests::<u64>::new_instance(usize::MAX).is_err());
-        assert!(EmitterSerials::new_item(usize::MAX).is_err());
+        assert!(TableRequests::<u64>::new(usize::MAX).is_err());
+        assert!(EmitterSerials::new(usize::MAX).is_err());
     }
 
     #[test]
@@ -480,7 +479,7 @@ mod test_suite {
         let (_, id) = register_entry(&mut emitter, &mut table, 30, None);
         // both say that they answer the request that waits, and neither can
         let fields = crate::DataFields {
-            file_path: Some(crate::DirectoryPath::new_instance(b"/").unwrap()),
+            file_path: Some(crate::DirectoryPath::new(b"/").unwrap()),
             interface: Some(crate::StringValue::of_text("org.example.I")),
             member: Some(crate::StringValue::of_text("Ping")),
             serial_response: Some(id.serial()),
@@ -490,8 +489,7 @@ mod test_suite {
             let mut buffer = [0_u8; 256];
             let (order, flags) = (crate::OrderBytes::Small, crate::Flags::default());
             let message =
-                crate::WriterMessage::new_item(&mut buffer, order, kind, flags, 5, &fields)
-                    .unwrap();
+                crate::WriterMessage::new(&mut buffer, order, (kind, flags), 5, &fields).unwrap();
             assert_eq!(dispatch(&mut table, message.complete().unwrap()), None);
         }
         let answer = response_to(id.serial(), false);
@@ -503,7 +501,7 @@ mod test_suite {
 
     #[test]
     fn emitter_with_no_free_slots_does_not_dispatch_and_frees_on_return() {
-        let mut emitter = EmitterSerials::new_item(3).unwrap();
+        let mut emitter = EmitterSerials::new(3).unwrap();
         let acquired: Vec<_> = (0..3).map(|_| emitter.record().unwrap()).collect();
         assert!(emitter.record().is_none(), "no crece");
         assert_eq!(emitter.in_flight(), 3);
@@ -657,13 +655,13 @@ mod test_suite {
 
     #[test]
     fn emitter_recognizes_only_in_flight_requests() {
-        let mut emitter = EmitterSerials::new_item(2).unwrap();
+        let mut emitter = EmitterSerials::new(2).unwrap();
         let (item_index, id) = emitter.record().unwrap();
         assert_eq!(emitter.index_in_flight(id), Some(item_index));
         emitter.return_output(item_index);
         assert_eq!(emitter.index_in_flight(id), None, "ya terminó");
         assert_eq!(
-            emitter.index_in_flight(IdentifierRequest::desde_serial(0)),
+            emitter.index_in_flight(IdentifierRequest::from_serial(0)),
             None
         );
         // Releasing a slot that is not taken does not duplicate it in the stack.

@@ -2,25 +2,25 @@
 
 use std::error::Error;
 
+use domain::ObjectAddress;
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{RequestExtents, ServiceMirror, StateExtents};
 use messages::window_title::write_size_position;
 
 use super::super::ReaderLoop;
-use super::super::relations::Destination;
 
 /// the rectangle requested from the bus and the cause of the request.
 pub(in super::super) struct ExtentsRequest {
     request: RequestExtents,
     /// The control whose place was asked.
-    source: Option<Destination>,
+    source: Option<ObjectAddress>,
     cause: Option<u32>,
 }
 
 impl ExtentsRequest {
-    pub(in super::super) fn new_item() -> Self {
+    pub(in super::super) fn new() -> Self {
         Self {
-            request: RequestExtents::new_item(),
+            request: RequestExtents::new(),
             source: None,
             cause: None,
         }
@@ -56,8 +56,8 @@ impl ReaderLoop {
         self.say_extents(None, cause)
     }
 
-    pub(in super::super) fn focus_destination(&self) -> Option<Destination> {
-        Destination::desde(ReferenceObject {
+    pub(in super::super) fn focus_destination(&self) -> Option<ObjectAddress> {
+        ObjectAddress::from_reference(ReferenceObject {
             sender: self.bus.as_str(),
             file_path: self.file_path.as_str(),
         })

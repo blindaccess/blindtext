@@ -19,7 +19,7 @@ pub enum ErrorResponse {
     Cable(#[from] ErrorCable),
     #[error("el mensaje no es una respuesta de método")]
     NoIsResponse,
-    /// The other end replied with an `ERROR`. The name is in `campos.nombre_error` of the header,
+    /// The other end replied with an `ERROR`. The name is in `data_fields.name_error` of the header,
     /// and the text, if there is one, is in the body.
     #[error("el otro extremo contestó con un mensaje de error")]
     ErrorRemote,
@@ -122,7 +122,7 @@ pub fn decode_response_get_name_owner<'a>(
     read_name(correspondence)
 }
 
-/// respuesta a `NameHasOwner`.
+/// answer to `NameHasOwner`.
 ///
 /// # Errors
 /// The message is not a `METHOD_RETURN` with signature `b`, the boolean is invalid, or bytes are
@@ -136,7 +136,7 @@ pub fn decode_response_name_has_owner(
     Ok(has_owner)
 }
 
-/// respuesta a `RequestName`.
+/// answer to `RequestName`.
 ///
 /// # Errors
 /// The message is not a `METHOD_RETURN` with signature `u`, bytes are left over, or the code is not
@@ -153,7 +153,7 @@ pub fn decode_response_request_name(
     }
 }
 
-/// respuesta a `ReleaseName`.
+/// answer to `ReleaseName`.
 ///
 /// # Errors
 /// The message is not a `METHOD_RETURN` with signature `u`, bytes are left over, or the code is not
@@ -204,7 +204,7 @@ mod test_suite {
     use crate::signature::MethodSignature;
     use crate::string::DirectoryPath;
 
-    /// Builds a reply with the body written by `cuerpo`.
+    /// Builds a reply with the body written by `message_body`.
     fn response(
         order: OrderBytes,
         value_type: TypeMessage,
@@ -216,14 +216,13 @@ mod test_suite {
             serial_response: Some(7),
             name_error: (value_type == TypeMessage::Error)
                 .then(|| crate::string::StringValue::of_text("org.example.Error")),
-            signature: Some(MethodSignature::new_instance(signature).unwrap()),
+            signature: Some(MethodSignature::new(signature).unwrap()),
             ..DataFields::default()
         };
-        let mut correspondence = WriterMessage::new_item(
+        let mut correspondence = WriterMessage::new(
             &mut buffer_data,
             order,
-            value_type,
-            Flags::default(),
+            (value_type, Flags::default()),
             9,
             &data_fields,
         )
@@ -451,10 +450,10 @@ mod test_suite {
 
         let mut buffer_data = [0_u8; 256];
         let data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(b"/org/example").unwrap(),
+            DirectoryPath::new(b"/org/example").unwrap(),
             "org.example.I",
             "S",
-            MethodSignature::new_instance(b"s").unwrap(),
+            MethodSignature::new(b"s").unwrap(),
         );
         let mut event_signal =
             WriterMessage::event_signal(&mut buffer_data, OrderBytes::Small, 3, &data_fields)

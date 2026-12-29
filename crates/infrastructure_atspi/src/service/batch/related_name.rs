@@ -8,7 +8,7 @@ use crate::responses::text_of_the_variant;
 use crate::service::{ErrorService, ServiceMirror};
 
 use super::CAPACITY_REFERENCE;
-use super::individual_query::{EndIndividual, NameStep, RequestIndividual};
+use super::individual_query::{EndIndividual, NameStep, RequestIndividual, only_value};
 
 /// State of a related-name request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,13 +26,19 @@ pub struct RequestNameRelated {
     step: NameStep,
 }
 
+impl Default for RequestNameRelated {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestNameRelated {
     /// Creates an empty request.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            request: RequestIndividual::new_item(),
-            place: Box::new([TextFixed::new_item(); 2]),
+            request: RequestIndividual::new(),
+            place: Box::new([TextFixed::new(); 2]),
             step: NameStep::Refused,
         }
     }
@@ -91,7 +97,7 @@ impl ServiceMirror {
     ) -> bool {
         let name = self
             .mirror
-            .id_de(source.sender, source.file_path)
+            .id_of(source.sender, source.file_path)
             .and_then(|id| self.mirror.accessible_object(id))
             .filter(|view| !view.defunct() && !view.as_domain().role.is_private())
             .and_then(|view| view.as_domain().object_name);
@@ -165,7 +171,7 @@ pub(super) fn copy_name<const N: usize>(
     correspondence: &MessageText<'_>,
     destination: &mut TextFixed<N>,
 ) -> bool {
-    let Some(Ok(Amount::Alternative(variant))) = correspondence.input_values().next() else {
+    let Some(Amount::Alternative(variant)) = only_value(correspondence) else {
         return false;
     };
     let Ok(object_name) = text_of_the_variant(variant) else {
@@ -179,6 +185,7 @@ pub(super) fn copy_name<const N: usize>(
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 pub(super) mod test_suite {
+    use super::super::individual_query::test_suite::answer;
     use super::*;
     use infrastructure_dbus::{
         DataFields, Flags, MethodSignature, OrderBytes, TypeMessage, TypeUnique, WriterMessage,
@@ -191,21 +198,20 @@ pub(super) mod test_suite {
         let mut bytes = vec![0; 512];
         let data_fields = DataFields {
             serial_response: Some(1),
-            signature: Some(MethodSignature::new_instance(b"v").unwrap()),
+            signature: Some(MethodSignature::new(b"v").unwrap()),
             ..DataFields::default()
         };
-        let mut correspondence = WriterMessage::new_item(
+        let mut correspondence = WriterMessage::new(
             &mut bytes,
             OrderBytes::Small,
-            TypeMessage::ReturnMethod,
-            Flags::default(),
+            (TypeMessage::ReturnMethod, Flags::default()),
             1,
             &data_fields,
         )
         .unwrap();
         let message_body = correspondence.message_body();
         message_body
-            .open_variant(TypeUnique::new_item(signature_internal.as_bytes()).unwrap())
+            .open_variant(TypeUnique::new(signature_internal.as_bytes()).unwrap())
             .unwrap();
         author(message_body);
         message_body.close_variant();
@@ -217,11 +223,27 @@ pub(super) mod test_suite {
         response("s", |writer| writer.write_string(name).unwrap())
     }
 
+    // Another answer may begin with a name that is not the one that was asked.
+    #[test]
+    fn a_name_with_something_after_it_is_not_a_name() {
+        let bytes = answer("vs", None, |body| {
+            body.open_variant(TypeUnique::new(b"s").unwrap()).unwrap();
+            body.write_string("Before").unwrap();
+            body.close_variant();
+            body.write_string("more").unwrap();
+        });
+        let message = MessageText::decode_message(&bytes).unwrap();
+        let mut name = TextFixed::<16>::new();
+        let _ = std::fmt::Write::write_str(&mut name, "Total");
+        assert!(!copy_name(&message, &mut name));
+        assert_eq!(name.as_str(), "Total");
+    }
+
     #[test]
     fn copies_name_and_rejects_other_property() {
         let bytes = response("s", |e| e.write_string("árbol").unwrap());
         let correspondence = MessageText::decode_message(&bytes).unwrap();
-        let mut destination = TextFixed::<4>::new_item();
+        let mut destination = TextFixed::<4>::new();
         assert!(copy_name(&correspondence, &mut destination));
         assert_eq!(destination.as_str(), "árb");
         let bytes = response("u", |e| e.write_u32(3).unwrap());

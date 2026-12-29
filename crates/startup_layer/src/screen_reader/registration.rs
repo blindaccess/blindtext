@@ -1,12 +1,12 @@
-//! The adapter of the `RegistroLatencia` port over the `concurrencia` mark ring.
+//! The adapter of the `RecordLatency` port over the `concurrency` mark ring.
 //!
-//! Each thread that marks has its own preallocated ring and its own `RegistroEnAnillo`; marking
+//! Each thread that marks has its own preallocated ring and its own `RecordInRing`; marking
 //! neither blocks nor reserves memory (if the ring is full the mark is discarded and counted).
 
 use application_layer::RecordLatency;
 use concurrency::WriterMarks;
 
-/// The writer end of a mark ring, seen as the `RegistroLatencia` port.
+/// The writer end of a mark ring, seen as the `RecordLatency` port.
 pub struct RecordInRing {
     output_writer: WriterMarks,
 }
@@ -14,7 +14,7 @@ pub struct RecordInRing {
 impl RecordInRing {
     /// Wraps the writer of an already created ring.
     #[must_use]
-    pub const fn new_item(output_writer: WriterMarks) -> Self {
+    pub const fn new(output_writer: WriterMarks) -> Self {
         Self { output_writer }
     }
 }
@@ -41,7 +41,7 @@ mod test_suite {
     #[test]
     fn port_marks_reach_ring_in_order_with_their_causes() {
         let (output_writer, mut screen_reader) = create_marks(4).unwrap();
-        let mut registration = RecordInRing::new_item(output_writer);
+        let mut registration = RecordInRing::new(output_writer);
         registration.stamp(1, 9, 100);
         registration.stamp(2, 9, 250);
         let marks: Vec<_> = screen_reader.pending_items().collect();
@@ -60,7 +60,7 @@ mod test_suite {
     #[test]
     fn full_ring_discards_and_counts_without_blocking() {
         let (output_writer, _reader) = create_marks(2).unwrap();
-        let mut registration = RecordInRing::new_item(output_writer);
+        let mut registration = RecordInRing::new(output_writer);
         for i in 0..5_u8 {
             registration.stamp(i, 1, 0);
         }
@@ -76,7 +76,7 @@ mod test_suite {
     /// numbers of an unoptimized build say nothing.
     const BATCHES_IN_DEBUGGING: usize = 20;
 
-    /// A series of `tandas` batches: the average cost per mark of each, in hundredths of a
+    /// A series of `batches` batches: the average cost per mark of each, in hundredths of a
     /// nanosecond. Between batches it empties the ring untimed, as the reader would, and every mark
     /// has to be there.
     fn series_of_costs(
@@ -119,7 +119,7 @@ mod test_suite {
         );
     }
 
-    /// Measures the cost of a mark through the port, in two series: only the port (`marcar` with
+    /// Measures the cost of a mark through the port, in two series: only the port (`stamp` with
     /// the time already given) and the full marker (which also reads `CLOCK_MONOTONIC` via
     /// `Instant`). `cargo test --release -p arranque costo_de_una_marca -- --nocapture` (in debug
     /// it only checks that it runs, with few batches).
@@ -128,7 +128,7 @@ mod test_suite {
         use super::super::stages::{Marker, Stage};
         use std::time::Instant;
         let (output_writer, screen_reader) = create_marks(4096).unwrap();
-        let registration = RefCell::new(RecordInRing::new_item(output_writer));
+        let registration = RefCell::new(RecordInRing::new(output_writer));
         let screen_reader = RefCell::new(screen_reader);
         let batches = if cfg!(debug_assertions) {
             BATCHES_IN_DEBUGGING
@@ -146,8 +146,8 @@ mod test_suite {
         );
         explain("puerto RegistroLatencia", port);
         let (output_writer, screen_reader) = create_marks(4096).unwrap();
-        let indicator = RefCell::new(Marker::new_item(
-            RecordInRing::new_item(output_writer),
+        let indicator = RefCell::new(Marker::new(
+            RecordInRing::new(output_writer),
             Instant::now(),
         ));
         let screen_reader = RefCell::new(screen_reader);

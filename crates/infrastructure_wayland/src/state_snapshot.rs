@@ -167,7 +167,7 @@ mod test_suite {
     use infrastructure_dbus::{Amount, MessageText, TypeUnique};
 
     fn value_type(signature: &'static [u8]) -> TypeUnique<'static> {
-        TypeUnique::new_item(signature).unwrap()
+        TypeUnique::new(signature).unwrap()
     }
 
     fn contents_value(bytes: &[u8]) -> (Vec<u32>, Vec<(u32, u32)>) {
@@ -248,7 +248,7 @@ mod test_suite {
         state_snapshot
             .copy_from(&[1, 2], &[(97, 3)], Some(masks))
             .unwrap();
-        let modifiers_guardados = state_snapshot.modifiers().to_vec();
+        let saved_modifiers = state_snapshot.modifiers().to_vec();
         let keystrokes_saved = state_snapshot.keystrokes().to_vec();
 
         let too_many_modifiers = [7_u32; MAXIMUM_ENTRIES + 1];
@@ -260,7 +260,7 @@ mod test_suite {
                 greatest: MAXIMUM_ENTRIES,
             })
         );
-        assert_eq!(state_snapshot.modifiers(), modifiers_guardados);
+        assert_eq!(state_snapshot.modifiers(), saved_modifiers);
         assert_eq!(state_snapshot.keystrokes(), keystrokes_saved);
         assert_eq!(state_snapshot.masks(), Some(masks));
 
@@ -273,7 +273,7 @@ mod test_suite {
                 greatest: MAXIMUM_ENTRIES,
             })
         );
-        assert_eq!(state_snapshot.modifiers(), modifiers_guardados);
+        assert_eq!(state_snapshot.modifiers(), saved_modifiers);
         assert_eq!(state_snapshot.keystrokes(), keystrokes_saved);
         assert_eq!(state_snapshot.masks(), Some(masks));
     }

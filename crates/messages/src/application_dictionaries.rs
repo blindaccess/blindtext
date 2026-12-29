@@ -27,7 +27,7 @@ impl<'a> RecordDictionaries<'a> {
     ///
     /// # Errors
     /// Rejects repeated keys or more than 32 profiles.
-    pub fn new_item(
+    pub fn new(
         global: PronunciationDictionary<'a>,
         mut profiles: Vec<ProfileDictionary<'a>>,
     ) -> Result<Self, ErrorConfigurationDictionaries> {
@@ -148,15 +148,15 @@ mod test_suite {
     }];
 
     fn item_index<'a>(entries: &[DictionaryEntry<'a>]) -> PronunciationDictionary<'a> {
-        PronunciationDictionary::new_item(entries)
+        PronunciationDictionary::new(entries)
     }
 
     #[test]
     fn selects_by_key_and_preserves_options_and_precedence() {
-        let a = ApplicationDictionaryKey::new_item("a").unwrap();
-        let b = ApplicationDictionaryKey::new_item("b").unwrap();
-        let absent = ApplicationDictionaryKey::new_item("ausente").unwrap();
-        let registration = RecordDictionaries::new_item(
+        let a = ApplicationDictionaryKey::new("a").unwrap();
+        let b = ApplicationDictionaryKey::new("b").unwrap();
+        let absent = ApplicationDictionaryKey::new("ausente").unwrap();
+        let registration = RecordDictionaries::new(
             item_index(&GLOBAL),
             vec![
                 ProfileDictionary {
@@ -191,21 +191,21 @@ mod test_suite {
     #[test]
     fn rejects_duplicate_keys_and_too_many_profiles() {
         let key_codes: Vec<_> = (0..33)
-            .map(|i| ApplicationDictionaryKey::new_item(&i.to_string()).unwrap())
+            .map(|i| ApplicationDictionaryKey::new(&i.to_string()).unwrap())
             .collect();
         let make = |keycode| ProfileDictionary {
             keycode,
             dictionary: PronunciationDictionary::EMPTY,
         };
         assert!(matches!(
-            RecordDictionaries::new_item(
+            RecordDictionaries::new(
                 PronunciationDictionary::EMPTY,
                 vec![make(&key_codes[0]), make(&key_codes[0])]
             ),
             Err(ErrorConfigurationDictionaries::KeyDuplicate)
         ));
         assert!(matches!(
-            RecordDictionaries::new_item(
+            RecordDictionaries::new(
                 PronunciationDictionary::EMPTY,
                 key_codes.iter().map(make).collect()
             ),

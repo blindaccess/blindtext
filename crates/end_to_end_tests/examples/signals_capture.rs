@@ -23,7 +23,7 @@ mod linux {
     pub fn execute() -> Outcome<()> {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if let [operation_mode, item_index, sysname, object_name] = args.as_slice()
-            && operation_mode == "--hijo"
+            && operation_mode == "--child"
         {
             return child(item_index.parse()?, sysname, object_name);
         }
@@ -69,7 +69,7 @@ mod linux {
         let signals = SignalsTermination::install_project()?;
         validate_device(item_index, sysname, object_name)?;
         let capture = DeviceInput::open_resource(item_index)?.capture_record()?;
-        let mut wait_period = WaitEpoll::new_item()?;
+        let mut wait_period = WaitEpoll::new()?;
         wait_period.add_to_end(&signals, 1, false)?;
         println!("capturado");
         io::stdout().flush()?;
@@ -112,7 +112,7 @@ mod linux {
 
     fn fire(item_index: u32, sysname: &str, object_name: &str) -> Outcome<ChildNode> {
         let procedure = Command::new(std::env::current_exe()?)
-            .args(["--hijo", &item_index.to_string(), sysname, object_name])
+            .args(["--child", &item_index.to_string(), sysname, object_name])
             .stdout(Stdio::piped())
             .spawn()?;
         let mut child = ChildNode {

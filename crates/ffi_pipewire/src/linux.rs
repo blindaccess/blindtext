@@ -106,7 +106,7 @@ impl LoopThread {
     ///
     /// # Errors
     /// Returns an error if pipewire cannot create the loop.
-    pub fn new_item(library: &LibraryPipewire, object_name: &CStr) -> Result<Self, ErrorLoop> {
+    pub fn new(library: &LibraryPipewire, object_name: &CStr) -> Result<Self, ErrorLoop> {
         // SAFETY: name is a valid C string during the call and null properties are accepted by the
         // API; pipewire copies the name into the loop. The result is validated before use.
         let event_loop = unsafe { (library.0.make)(object_name.as_ptr(), ptr::null()) };
@@ -180,7 +180,7 @@ mod test_suite {
     fn real_cycle_requires_runtime() {
         let library = LibraryPipewire::load_data()
             .expect("la prueba real requiere libpipewire; consultar el error de carga");
-        let mut event_loop = LoopThread::new_item(&library, c"blindtext-prueba").unwrap();
+        let mut event_loop = LoopThread::new(&library, c"blindtext-prueba").unwrap();
         event_loop.launch().unwrap();
         event_loop.launch().unwrap();
         event_loop.halt();

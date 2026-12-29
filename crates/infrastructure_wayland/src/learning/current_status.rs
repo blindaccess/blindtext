@@ -26,7 +26,7 @@ pub(super) struct CycleLearning {
 }
 
 impl CycleLearning {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             current_status: StateLearning::Normal,
             presses: Pressures::default(),
@@ -73,7 +73,7 @@ impl CycleLearning {
         DecisionLearning::Describe(reader_command)
     }
 
-    pub(super) fn interpretar(
+    pub(super) fn parse(
         &mut self,
         processor: &mut ProcessorShortcuts<'_>,
         input_event: EventKeyboard,

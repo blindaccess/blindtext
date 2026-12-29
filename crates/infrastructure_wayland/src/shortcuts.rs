@@ -66,7 +66,7 @@ pub struct MasksLock {
 /// Produces the four variants in order and removes duplicates only per input press.
 ///
 /// Emits base, base with `NumLock`, base with `CapsLock`, and base with both. Repeated entries of
-/// `pulsaciones` are kept as they came. The keysym does not change: the caller must include in the
+/// `keystrokes` are kept as they came. The keysym does not change: the caller must include in the
 /// entry the alternative symbols it needs for `CapsLock` or `NumLock`.
 pub fn variants_with_locks(
     keystrokes: &[(u32, u32)],
@@ -98,7 +98,7 @@ pub fn variants_with_locks(
 
 /// Writes a complete `SetKeyGrabs` call with its original presses.
 ///
-/// `modificadores` are keysyms; `pulsaciones` are pairs `(keysym, máscara_xkb)`. Both slices are
+/// `modifiers` are keysyms; `keystrokes` are pairs `(keysym, xkb_mask)`. Both slices are
 /// borrowed and may be empty. No duplicate policy is imposed.
 ///
 /// # Errors
@@ -124,7 +124,7 @@ pub fn write_set_key_grabs<'a>(
 
 /// Writes `SetKeyGrabs` with the requested lock variants.
 ///
-/// `mascaras` is supplied explicitly because the adapter does not know the compositor's bits. The
+/// `masks` is supplied explicitly because the adapter does not know the compositor's bits. The
 /// keysym of each entry does not change; the caller must include alternative symbols when `CapsLock`
 /// or `NumLock` changes the desired key.
 ///
@@ -167,21 +167,21 @@ where
     }
     validate_name_bus(destination.as_bytes())?;
 
-    let file_path = DirectoryPath::new_instance(FILE_PATH)?;
-    let signature = MethodSignature::new_instance(SIGNATURE)?;
+    let file_path = DirectoryPath::new(FILE_PATH)?;
+    let signature = MethodSignature::new(SIGNATURE)?;
     let data_fields =
         DataFields::call_method(Some(destination), file_path, INTERFACE, MEMBER, signature);
     let mut correspondence = WriterMessage::call_method(buffer_data, order, serial, &data_fields)?;
     {
         let message_body = correspondence.message_body();
-        let type_u32 = TypeUnique::new_item(b"u")?;
+        let type_u32 = TypeUnique::new(b"u")?;
         let list_modifiers = message_body.open_list(type_u32)?;
         for modifier in modifiers {
             message_body.write_u32(*modifier)?;
         }
         message_body.close_list(list_modifiers)?;
 
-        let type_pair = TypeUnique::new_item(b"(uu)")?;
+        let type_pair = TypeUnique::new(b"(uu)")?;
         let list_keystrokes = message_body.open_list(type_pair)?;
         for (keysym, mask) in keystrokes {
             message_body.open_structure()?;
@@ -203,7 +203,7 @@ mod test_suite {
     #[test]
     fn measurement_uses_actual_length_with_distinct_targets_and_modifiers() {
         let length = format!(":1.{}", "a".repeat(252));
-        let entries = [(0xffc1, 0); 17]; // F4; las máscaras siguientes son solo de este fixture.
+        let entries = [(0xffc1, 0); 17]; // F4; the masks that follow are only of this fixture.
         for destination in [":1.42", length.as_str()] {
             for amount_modifiers in [0, 1, 2, 255, 256] {
                 let modifiers = vec![0xffe1; amount_modifiers];
@@ -296,7 +296,7 @@ mod test_suite {
     }
 
     fn value_type(signature: &'static [u8]) -> TypeUnique<'static> {
-        TypeUnique::new_item(signature).unwrap()
+        TypeUnique::new(signature).unwrap()
     }
 
     fn content_of_wire(bytes: &[u8]) -> (Vec<u32>, Vec<(u32, u32)>) {

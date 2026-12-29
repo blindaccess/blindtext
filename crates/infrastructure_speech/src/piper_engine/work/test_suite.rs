@@ -42,7 +42,7 @@ impl Shared {
 #[allow(clippy::unwrap_used)]
 fn reports_pending_pcm_only_for_current_generation() {
     let (mut producer, mut reader) = create_pcm().unwrap();
-    let generations = CounterGeneration::new_item();
+    let generations = CounterGeneration::new();
     let mark = generations.current_item();
     let shared = Shared::default();
     let mut current_status = shared.state(&mut producer, &generations);
@@ -104,7 +104,7 @@ fn borrows_maximum_text_and_order_until_its_terminator() {
     use super::{Order, text_c};
     use crate::piper_engine::TEXT_MAX;
 
-    let mut order = Order::blank(1, CounterGeneration::new_item().current_item());
+    let mut order = Order::blank(1, CounterGeneration::new().current_item());
     order.length = TEXT_MAX;
     order.spoken_text[..TEXT_MAX].fill(b'a');
     assert_eq!(text_c(&order).unwrap().to_bytes(), &[b'a'; TEXT_MAX]);
@@ -117,7 +117,7 @@ fn borrows_maximum_text_and_order_until_its_terminator() {
 fn rejects_embedded_nul_and_missing_terminator() {
     use super::{Order, text_c};
 
-    let mut order = Order::blank(1, CounterGeneration::new_item().current_item());
+    let mut order = Order::blank(1, CounterGeneration::new().current_item());
     order.length = 3;
     order.spoken_text[..3].copy_from_slice(b"a\0b");
     assert!(text_c(&order).is_err());
@@ -141,7 +141,7 @@ fn ipa_limit_does_not_add_excess_clause() {
 fn space_wait_failure_is_interrupted_by_cutoff() {
     for cancel in [false, true] {
         let (mut output_writer, mut reader) = create_pcm().unwrap();
-        let generations = CounterGeneration::new_item();
+        let generations = CounterGeneration::new();
         let mark = generations.current_item();
         let pictures = fill_ring(&mut output_writer, mark);
         let order = Order::blank(7, mark);

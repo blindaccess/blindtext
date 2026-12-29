@@ -266,7 +266,7 @@ impl CopyRule {
     }
 }
 
-/// The result of the request that corresponds to `contexto`; if this one is finished, it is its
+/// The result of the request that corresponds to `context`; if this one is finished, it is its
 /// own.
 pub(crate) fn resolve_value<R>(
     completed_record: &infrastructure_dbus::RequestFinished<'_>,
@@ -311,13 +311,10 @@ pub(crate) fn connect_bus<'a>(
         .map_err(ErrorWatcher::Uid)?
         .uid();
     let mut connection = ConnectionUnix::establish_connection(addresses, upper_bound)?;
-    let mut reception = Reception::new_instance(storage);
+    let mut reception = Reception::new(storage);
     let descriptors =
         authenticate_connection(&mut connection, uid, true, &mut reception, upper_bound)?;
-    Ok((
-        connection,
-        InputConnection::new_instance(reception, descriptors),
-    ))
+    Ok((connection, InputConnection::new(reception, descriptors)))
 }
 
 /// Connects to the session bus, subscribes to owner changes and finds out whether Orca is running

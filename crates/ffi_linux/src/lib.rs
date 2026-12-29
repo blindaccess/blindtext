@@ -1,7 +1,7 @@
 //! Binding to `dlopen` to detect libraries, the evdev ioctl, uinput and tty, mmap, `sched_setattr`
 //! (the thread's own slice), CPU affinity and prctl; and to `eventfd`, `epoll`, and a `timerfd` for
 //! deadlines; and to unix sockets: non-blocking connection, sending and receiving with
-//! `SCM_RIGHTS`, `poll` with an absolute deadline and, under the `medicion_asignaciones` feature,
+//! `SCM_RIGHTS`, `poll` with an absolute deadline and, under the `measure_allocations` feature,
 //! the counting allocator of the no-allocation tests.
 
 // each `unsafe` block has a `// SAFETY:` comment above it with the invariant that upholds it.
@@ -105,10 +105,10 @@ mod keyboard_leds;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use keyboard_leds::{KeyboardLeds, read_keyboard_leds};
 
-#[cfg(feature = "medicion_asignaciones")]
+#[cfg(feature = "measure_allocations")]
 mod counter_allocator;
 
-#[cfg(feature = "medicion_asignaciones")]
+#[cfg(feature = "measure_allocations")]
 pub use counter_allocator::{
     AllocatorCounter, GuardCountThread, count_reservations, start_count_thread,
 };

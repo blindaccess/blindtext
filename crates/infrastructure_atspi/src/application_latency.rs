@@ -41,7 +41,7 @@ pub struct LatencyApplication {
 impl LatencyApplication {
     /// An application with no history: its deadline is the ceiling.
     #[must_use]
-    pub fn new_instance(bus: &str, ceiling: Duration) -> Self {
+    pub fn new(bus: &str, ceiling: Duration) -> Self {
         Self {
             bus: bus.to_owned(),
             lots: 0,
@@ -51,8 +51,8 @@ impl LatencyApplication {
             skipped_cases: 0,
             recoveries: 0,
             timeout_next: ceiling,
-            health: HealthApplication::new_instance(),
-            deadline: EstimatorTimeout::new_item(),
+            health: HealthApplication::new(),
+            deadline: EstimatorTimeout::new(),
         }
     }
 
@@ -63,7 +63,7 @@ impl LatencyApplication {
         self.health.flagged()
     }
 
-    /// Estado a la hora `ahora`.
+    /// Estado a la hora `currently`.
     #[must_use]
     pub fn current_status(&self, currently: Instant) -> StateHealth {
         self.health.current_status(currently)
@@ -118,14 +118,14 @@ mod test_suite {
     #[test]
     fn new_application_uses_configured_ceiling() {
         assert_eq!(
-            LatencyApplication::new_instance(":1.1", ms(250)).timeout_next,
+            LatencyApplication::new(":1.1", ms(250)).timeout_next,
             ms(250)
         );
     }
 
     #[test]
     fn fast_batches_lower_timeout_without_crossing_floor() {
-        let mut latency = LatencyApplication::new_instance(":1.1", ms(250));
+        let mut latency = LatencyApplication::new(":1.1", ms(250));
         latency.note_batch(quick(ms(15)), ms(100), &LIMITS);
         assert_eq!(latency.timeout_next, ms(30));
         for _ in 0..40 {
@@ -137,7 +137,7 @@ mod test_suite {
 
     #[test]
     fn batch_without_round_trips_does_not_shift_timeout() {
-        let mut latency = LatencyApplication::new_instance(":1.1", ms(250));
+        let mut latency = LatencyApplication::new(":1.1", ms(250));
         let blank = BatchMeasured {
             with_round_trips: false,
             ..quick(Duration::ZERO)
@@ -148,7 +148,7 @@ mod test_suite {
 
     #[test]
     fn expired_batch_does_not_shorten_timeout() {
-        let mut latency = LatencyApplication::new_instance(":1.1", ms(250));
+        let mut latency = LatencyApplication::new(":1.1", ms(250));
         latency.note_batch(quick(ms(10)), ms(100), &LIMITS);
         assert_eq!(latency.timeout_next, ms(20));
         let expired_item = BatchMeasured {

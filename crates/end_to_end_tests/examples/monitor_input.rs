@@ -118,7 +118,7 @@ mod linux {
 
     fn prepare() -> Result<(Trial, SpeechInstrumented, AudioInstrumented), Box<dyn Error>> {
         // The global cycle is prepared before opening the monitor or creating its threads.
-        let preparation = PreparationEspeak::new_instance()?;
+        let preparation = PreparationEspeak::new()?;
         let mut engine = Espeak::make(preparation, ConfigurationEspeak::default())?;
         let (audio, mut producer, processor) = create_stream_audio::<4>(2)?;
         let control_speech = engine.control();
@@ -288,7 +288,7 @@ mod linux {
         policy: PolicyCutoffKeyboard,
         upper_bound: Instant,
     ) -> Result<(), Box<dyn Error>> {
-        let mut wait_period = ffi_linux::WaitEpoll::new_item()?;
+        let mut wait_period = ffi_linux::WaitEpoll::new()?;
         wait_period.add_to_end(client.descriptor_notice().as_fd(), 1, false)?;
         println!("preparado");
         std::io::stdout().flush()?;

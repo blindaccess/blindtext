@@ -54,7 +54,7 @@ mod test_suite {
     // A cell that became private while the others were read is left out, with its paragraph or not.
     #[test]
     fn only_the_public_cells_are_joined() {
-        let mut row = RequestTableRow::new_item();
+        let mut row = RequestTableRow::new();
         for (path, paragraph, text) in [
             ("/a", None, "uno"),
             ("/secret", None, "testigo"),

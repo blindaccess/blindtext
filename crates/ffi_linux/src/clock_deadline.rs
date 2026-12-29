@@ -22,7 +22,7 @@ impl ClockTimeout {
     ///
     /// # Errors
     /// system errors when creating the `timerfd`.
-    pub fn new_item() -> rustix::io::Result<Self> {
+    pub fn new() -> rustix::io::Result<Self> {
         let descriptor = timerfd_create(
             TimerfdClockId::Monotonic,
             TimerfdFlags::NONBLOCK | TimerfdFlags::CLOEXEC,
@@ -30,7 +30,7 @@ impl ClockTimeout {
         Ok(Self { descriptor })
     }
 
-    /// arms the clock for within `restante`, replacing the previous deadline, or disarms it with
+    /// arms the clock for within `remaining`, replacing the previous deadline, or disarms it with
     /// `None`. a zero deadline fires immediately: zero would disarm the clock.
     ///
     /// # Errors
@@ -98,7 +98,7 @@ mod test_suite {
 
     #[test]
     fn fires_once_when_deadline_expires() -> rustix::io::Result<()> {
-        let clock = ClockTimeout::new_item()?;
+        let clock = ClockTimeout::new()?;
         assert!(!clock.consume()?, "desarmado no hay disparo");
         clock.assemble(Some(Duration::from_millis(10)))?;
         assert!(wait_until_ready(&clock, Duration::from_secs(2)));
@@ -113,7 +113,7 @@ mod test_suite {
 
     #[test]
     fn rearm_replaces_timeout_and_disarm_cancels_it() -> rustix::io::Result<()> {
-        let clock = ClockTimeout::new_item()?;
+        let clock = ClockTimeout::new()?;
         clock.assemble(Some(Duration::from_secs(60)))?;
         clock.assemble(Some(Duration::from_millis(5)))?;
         assert!(wait_until_ready(&clock, Duration::from_secs(2)));
@@ -127,7 +127,7 @@ mod test_suite {
 
     #[test]
     fn zero_timeout_fires_immediately() -> rustix::io::Result<()> {
-        let clock = ClockTimeout::new_item()?;
+        let clock = ClockTimeout::new()?;
         clock.assemble(Some(Duration::ZERO))?;
         assert!(wait_until_ready(&clock, Duration::from_secs(2)));
         assert!(clock.consume()?);

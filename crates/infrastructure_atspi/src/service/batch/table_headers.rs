@@ -47,10 +47,10 @@ impl Header {
     // Each header progresses independently.
     fn new() -> Self {
         Self {
-            request: RequestIndividual::new_item(),
+            request: RequestIndividual::new(),
             method: header_method(METHOD_ORG_A11Y_ATSPI_TABLE_GET_ROW_HEADER, 0, None),
-            path: TextFixed::new_item(),
-            label: TextFixed::new_item(),
+            path: TextFixed::new(),
+            label: TextFixed::new(),
             stage: Stage::End,
             is_unsent: false,
             is_missing: false,
@@ -105,10 +105,16 @@ pub struct RequestTableHeaders {
     column: Header,
 }
 
+impl Default for RequestTableHeaders {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestTableHeaders {
     /// Reserves one request for each direction of the table.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
             row: Header::new(),
             column: Header::new(),

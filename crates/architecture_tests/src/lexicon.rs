@@ -21,7 +21,7 @@ pub struct Token {
 }
 
 impl Token {
-    /// `true` if it is exactly the word `texto`.
+    /// `true` if it is exactly the word `spoken_text`.
     #[must_use]
     pub fn is_word(&self, spoken_text: &str) -> bool {
         matches!(&self.element, Element::Word(lexical_item) if lexical_item == spoken_text)
@@ -56,7 +56,7 @@ fn raw_prefix(code: &[char]) -> usize {
     }
 }
 
-/// tokenizes code that has already gone through [`crate::limpiador::limpiar`].
+/// tokenizes code that has already gone through [`crate::cleaner::clean_up`].
 #[must_use]
 pub fn tokenize(code_clean: &str) -> Vec<Token> {
     let c: Vec<char> = code_clean.chars().collect();

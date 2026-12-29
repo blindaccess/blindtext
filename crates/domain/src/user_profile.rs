@@ -24,9 +24,9 @@ impl<'a> Language<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorIdioma::EtiquetaInvalida`] if the tag does not meet the basic syntax
-    /// described in [`Idioma`].
-    pub fn new_item(accessible_label: &'a str) -> Result<Self, LanguageTagError> {
+    /// Returns [`LanguageTagError::LabelInvalidates`] if the tag does not meet the basic syntax
+    /// described in [`Language`].
+    pub fn new(accessible_label: &'a str) -> Result<Self, LanguageTagError> {
         let mut parts = accessible_label.split('-');
         let language = parts.next().ok_or(LanguageTagError::LabelInvalidates)?;
         if !(2..=8).contains(&language.len())
@@ -67,16 +67,13 @@ mod test_suite {
 
     #[test]
     fn accepts_language_and_region_tag() {
-        assert_eq!(
-            Language::new_item("es-AR").unwrap().accessible_label(),
-            "es-AR"
-        );
+        assert_eq!(Language::new("es-AR").unwrap().accessible_label(), "es-AR");
     }
 
     #[test]
     fn accepts_ascii_subtags_with_hyphen() {
         assert_eq!(
-            Language::new_item("en-US-u-ca-gregory")
+            Language::new("en-US-u-ca-gregory")
                 .unwrap()
                 .accessible_label(),
             "en-US-u-ca-gregory"
@@ -87,7 +84,7 @@ mod test_suite {
     fn rejects_empty_malformed_or_control_labels() {
         for accessible_label in ["", "e", "-AR", "es-", "es--AR", "es_US", "es-\nAR"] {
             assert_eq!(
-                Language::new_item(accessible_label),
+                Language::new(accessible_label),
                 Err(LanguageTagError::LabelInvalidates),
                 "etiqueta rechazada: {accessible_label:?}"
             );

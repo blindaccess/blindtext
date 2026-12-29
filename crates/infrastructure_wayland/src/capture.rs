@@ -82,7 +82,7 @@ pub(crate) fn write_capture_total(
     if !destination.starts_with(':') || validate_name_bus(destination.as_bytes()).is_err() {
         return Err(ErrorCable::NameBusInvalid);
     }
-    let file_path = DirectoryPath::new_instance(PATH_MONITOR_KEYBOARD.as_bytes())?;
+    let file_path = DirectoryPath::new(PATH_MONITOR_KEYBOARD.as_bytes())?;
     let method = if activate {
         METHOD_CAPTURE
     } else {

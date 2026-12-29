@@ -52,13 +52,13 @@ impl DataDictionary {
         reading
             .read_to_end(&mut bytes)
             .map_err(ErrorLoadDictionary::Io)?;
-        Self::desde_bytes(bytes)
+        Self::from_bytes(bytes)
     }
 
     /// Parses bytes supplied by the caller; keeps the buffer when validating UTF-8.
     /// # Errors
     /// Rejects excess, invalid UTF-8, NUL and ambiguous lines, without publishing a partial load.
-    pub fn desde_bytes(bytes: Vec<u8>) -> Result<Self, ErrorLoadDictionary> {
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, ErrorLoadDictionary> {
         if bytes.len() > MAX_FILE {
             return Err(ErrorLoadDictionary::LimitFile);
         }
@@ -67,44 +67,20 @@ impl DataDictionary {
         entries
             .try_reserve_exact(MAX_ENTRIES)
             .map_err(ErrorLoadDictionary::Reserve)?;
-        let mut startup_state = 0usize;
-
-        for (item_index, segment_section) in contents_value.split_inclusive('\n').enumerate() {
-            let mut text_line = segment_section
-                .strip_suffix('\n')
-                .unwrap_or(segment_section);
-            if let Some(sin_cr) = text_line.strip_suffix('\r') {
-                text_line = sin_cr;
+        let mut start = 0;
+        for (index, section) in contents_value.split_inclusive('\n').enumerate() {
+            let line = section.strip_suffix('\n').unwrap_or(section);
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if !line.is_empty() {
+                let number = index + 1;
+                let entry =
+                    entry_of(line, start).ok_or(ErrorLoadDictionary::LineInvalidates { number })?;
+                if entries.len() == MAX_ENTRIES {
+                    return Err(ErrorLoadDictionary::LimitEntries);
+                }
+                entries.push(entry);
             }
-            let number = item_index + 1;
-            if !text_line.is_empty() {
-                if text_line.contains('\r') || text_line.contains('\0') {
-                    return Err(ErrorLoadDictionary::LineInvalidates { number });
-                }
-                let Some((token, pronunciation)) = text_line.split_once('\t') else {
-                    return Err(ErrorLoadDictionary::LineInvalidates { number });
-                };
-                if pronunciation.contains('\t')
-                    || token.is_empty()
-                    || token.len() > MAX_TOKEN
-                    || token.chars().any(char::is_whitespace)
-                    || pronunciation.len() > MAX_PRONUNCIATION
-                {
-                    return Err(ErrorLoadDictionary::LineInvalidates { number });
-                }
-                {
-                    if entries.len() == MAX_ENTRIES {
-                        return Err(ErrorLoadDictionary::LimitEntries);
-                    }
-                    let start_token = startup_state;
-                    let end_token = start_token + token.len();
-                    entries.push(RangesInput {
-                        token: start_token..end_token,
-                        pronunciation: end_token + 1..startup_state + text_line.len(),
-                    });
-                }
-            }
-            startup_state += segment_section.len();
+            start += section.len();
         }
         Ok(Self {
             contents_value,
@@ -129,6 +105,22 @@ impl DataDictionary {
     }
 }
 
+// Find the word and its pronunciation in a line that begins at this byte of the file.
+fn entry_of(line: &str, start: usize) -> Option<RangesInput> {
+    let (token, pronunciation) = line.split_once('\t')?;
+    let is_valid = !line.contains(['\r', '\0'])
+        && !pronunciation.contains('\t')
+        && !token.is_empty()
+        && token.len() <= MAX_TOKEN
+        && !token.chars().any(char::is_whitespace)
+        && pronunciation.len() <= MAX_PRONUNCIATION;
+    let end_token = start + token.len();
+    is_valid.then_some(RangesInput {
+        token: start..end_token,
+        pronunciation: end_token + 1..start + line.len(),
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
@@ -140,7 +132,7 @@ mod test_suite {
     #[test]
     fn parses_crlf_blank_lines_empty_pronunciations_and_duplicates_in_order() {
         let project_data =
-            DataDictionary::desde_bytes(b"uno\tprimero\r\n\r\ndos\t\r\nuno\tsegundo\n".to_vec())
+            DataDictionary::from_bytes(b"uno\tprimero\r\n\r\ndos\t\r\nuno\tsegundo\n".to_vec())
                 .unwrap();
         let entries: Vec<_> = project_data.entries().collect();
         assert_eq!(
@@ -157,11 +149,11 @@ mod test_suite {
             (b"\tx".as_slice(), 1),
             (b"a\tx\0y".as_slice(), 1),
         ] {
-            assert!(matches!(DataDictionary::desde_bytes(bytes.to_vec()),
+            assert!(matches!(DataDictionary::from_bytes(bytes.to_vec()),
                 Err(ErrorLoadDictionary::LineInvalidates { number }) if number == expected_item));
         }
         assert!(matches!(
-            DataDictionary::desde_bytes(vec![0xff]),
+            DataDictionary::from_bytes(vec![0xff]),
             Err(ErrorLoadDictionary::Utf8)
         ));
     }
@@ -169,19 +161,19 @@ mod test_suite {
     #[test]
     fn limits_dictionary_file_entries_token_and_pronunciation() {
         assert!(matches!(
-            DataDictionary::desde_bytes(vec![b'a'; MAX_FILE + 1]),
+            DataDictionary::from_bytes(vec![b'a'; MAX_FILE + 1]),
             Err(ErrorLoadDictionary::LimitFile)
         ));
         let many = (0..=MAX_ENTRIES).map(|_| "a\tb\n").collect::<String>();
         assert!(matches!(
-            DataDictionary::desde_bytes(many.into_bytes()),
+            DataDictionary::from_bytes(many.into_bytes()),
             Err(ErrorLoadDictionary::LimitEntries)
         ));
         let token_long = format!("{}\tx", "a".repeat(257));
         let pronunciation_long = format!("a\t{}", "x".repeat(2049));
         for text_line in [token_long, pronunciation_long] {
             assert!(matches!(
-                DataDictionary::desde_bytes(text_line.into_bytes()),
+                DataDictionary::from_bytes(text_line.into_bytes()),
                 Err(ErrorLoadDictionary::LineInvalidates { number: 1 })
             ));
         }

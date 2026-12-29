@@ -28,7 +28,7 @@ pub(super) fn prepare(
     let relation_time = f64::from(duration.percentage()) / 100.0;
     let engine = EngineRubberband::prepare(frequency, relation_tone, relation_time)
         .map_err(ErrorPiperEngine::PrepareTone)?;
-    Ok(Some(TonePcm::new_item(engine, duration.percentage())))
+    Ok(Some(TonePcm::new(engine, duration.percentage())))
 }
 
 /// The audio that the setting keeps until more arrives.
@@ -52,7 +52,7 @@ pub(super) struct Destination<'a, 'threadlet> {
 }
 
 impl<'a, 'threadlet> Destination<'a, 'threadlet> {
-    pub(super) fn new_item(current_status: &'a mut StateThread<'threadlet>, order: &Order) -> Self {
+    pub(super) fn new(current_status: &'a mut StateThread<'threadlet>, order: &Order) -> Self {
         Self {
             current_status,
             mark: order.mark,

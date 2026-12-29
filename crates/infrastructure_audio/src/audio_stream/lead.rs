@@ -9,22 +9,22 @@
 //!
 //! the count is only the producer's plus a consumer counter, without locks:
 //!
-//! - the ring is a FIFO queue. the producer counts the blocks it sent (`enviados`) and in how many
+//! - the ring is a FIFO queue. the producer counts the blocks it sent (`delivered_items`) and in how many
 //!   of them the current generation began (`desde`): everything before that is obsolete.
-//! - the consumer counts each block it withdraws from the ring, current or not (`recibidos`, a
+//! - the consumer counts each block it withdraws from the ring, current or not (`incoming`, a
 //!   shared atomic that only it writes).
 //! - the current blocks still in the ring are `enviados - max(desde, recibidos)`.
 //!
 //! the partial that the callback already withdrew and is copying does not count: an error of one
 //! block at most. the limit does not count the obsolete, so the ring must have room for the limit
 //! of the old phrase and that of the new one; if several consecutive cuts fill the ring with
-//! obsolete blocks, `escribir` waits for the callback again, as it did before this limit.
+//! obsolete blocks, `author` waits for the callback again, as it did before this limit.
 
 /// the producer's count. with no limit configured, it limits nothing.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Lead {
     delivered_items: u64,
-    desde: u64,
+    from: u64,
     upper_bound: Option<u64>,
 }
 
@@ -41,13 +41,12 @@ impl Lead {
 
     /// starts a new generation: everything sent so far is obsolete.
     pub(super) fn new_generation(&mut self) {
-        self.desde = self.delivered_items;
+        self.from = self.delivered_items;
     }
 
     /// current blocks that the consumer has not yet withdrawn from the ring.
     pub(super) fn currently_active(&self, incoming: u64) -> u64 {
-        self.delivered_items
-            .saturating_sub(self.desde.max(incoming))
+        self.delivered_items.saturating_sub(self.from.max(incoming))
     }
 
     /// there is already as much current audio ahead as the limit allows.

@@ -18,7 +18,7 @@ pub(super) struct LineClipping {
 }
 
 impl LineClipping {
-    fn new_item(text_line: FragmentReview) -> Option<Self> {
+    fn new(text_line: FragmentReview) -> Option<Self> {
         let spoken_text = text_line.spoken_text.as_str();
         if text_line.spoken_text.trimmed()
             || spoken_text.chars().count() != text_line.range_extent.sequence_length()
@@ -27,7 +27,7 @@ impl LineClipping {
         }
         let end_point =
             text_line.range_extent.end_point() - usize::from(spoken_text.ends_with('\n'));
-        let range_extent = RangeText::new_item(
+        let range_extent = RangeText::new(
             text_line.range_extent.startup_state(),
             end_point,
             text_line.range_extent.end_point(),
@@ -54,7 +54,7 @@ impl LineClipping {
     }
 
     fn add_to_end(&mut self, startup_state: usize, end_point: usize) {
-        if let Ok(range_extent) = RangeText::new_item(
+        if let Ok(range_extent) = RangeText::new(
             startup_state,
             end_point,
             self.text_line.range_extent.end_point(),
@@ -66,7 +66,7 @@ impl LineClipping {
     fn preserve_state(&mut self, range_extent: RangeText) {
         if let Some(previous) = self.visible_items.last_mut()
             && previous.end_point() == range_extent.startup_state()
-            && let Ok(joined) = RangeText::new_item(
+            && let Ok(joined) = RangeText::new(
                 previous.startup_state(),
                 range_extent.end_point(),
                 self.text_line.range_extent.end_point(),
@@ -79,7 +79,7 @@ impl LineClipping {
     }
 
     fn piece(&self, range_extent: RangeText) -> FragmentReview {
-        let mut spoken_text = TextFixed::new_item();
+        let mut spoken_text = TextFixed::new();
         let startup_state =
             range_extent.startup_state() - self.text_line.range_extent.startup_state();
         let characters = self
@@ -115,7 +115,7 @@ impl RequestReview {
         {
             self.next_line(view, piece);
         } else if is_clipped {
-            if let Some(clipping) = LineClipping::new_item(piece) {
+            if let Some(clipping) = LineClipping::new(piece) {
                 self.clipping = Some(clipping);
                 self.next_range_segment(view);
             } else {

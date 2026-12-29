@@ -19,6 +19,17 @@ pub(super) enum EndIndividual<T> {
     Unsuccessful,
 }
 
+impl<T> EndIndividual<Option<T>> {
+    // An answer that cannot be read is worth the same as none.
+    pub(super) fn readable(self) -> EndIndividual<T> {
+        match self {
+            Self::InProgress => EndIndividual::InProgress,
+            Self::Response(Some(value)) => EndIndividual::Response(value),
+            Self::Response(None) | Self::Unsuccessful => EndIndividual::Unsuccessful,
+        }
+    }
+}
+
 pub(super) struct RequestIndividual {
     batch: BatchInFlight,
     straight: Option<DirectConnectionId>,
@@ -48,7 +59,7 @@ pub(super) struct MethodIndividual<'a> {
 }
 
 impl RequestIndividual {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             batch: BatchInFlight::for_a_request(),
             straight: None,
@@ -89,11 +100,17 @@ fn refuses(end_point: EndRequest, message: &Result<MessageText<'_>, ErrorCable>)
         .is_some_and(|name| name == MISSING_CHILD)
 }
 
-// Read the answer about a role, which has to be one number and nothing else.
-pub(super) fn read_role(message: &MessageText<'_>) -> Option<Role> {
+// Read an answer that has to be one value and nothing else. With another one it is of another method.
+pub(super) fn only_value<'a>(message: &MessageText<'a>) -> Option<Amount<'a>> {
     let mut values = message.input_values();
-    match (values.next(), values.next()) {
-        (Some(Ok(Amount::U32(role))), None) => Some(Role::from_value(role)),
+    let first = values.next()?.ok()?;
+    values.next().is_none().then_some(first)
+}
+
+// Read the answer about a role.
+pub(super) fn read_role(message: &MessageText<'_>) -> Option<Role> {
+    match only_value(message)? {
+        Amount::U32(role) => Some(Role::from_value(role)),
         _ => None,
     }
 }
@@ -175,7 +192,8 @@ impl ServiceMirror {
         request: &mut RequestIndividual,
         source: ReferenceObject<'_>,
     ) -> Result<EndIndividual<NameStep>, ErrorService> {
-        let role = match self.advance_individual(request, role_of)? {
+        // a role that cannot be read does not say that the object is private
+        let role = match self.advance_individual(request, read_role)?.readable() {
             EndIndividual::InProgress => return Ok(EndIndividual::InProgress),
             EndIndividual::Unsuccessful => return Ok(EndIndividual::Unsuccessful),
             EndIndividual::Response(role) => role,
@@ -353,33 +371,32 @@ pub(crate) mod test_suite {
         let mut bytes = vec![0; 2048];
         let data_fields = DataFields {
             serial_response: Some(1),
-            signature: Some(MethodSignature::new_instance(b"a(ua(so))").unwrap()),
+            signature: Some(MethodSignature::new(b"a(ua(so))").unwrap()),
             ..DataFields::default()
         };
-        let mut correspondence = WriterMessage::new_item(
+        let mut correspondence = WriterMessage::new(
             &mut bytes,
             OrderBytes::Small,
-            TypeMessage::ReturnMethod,
-            Flags::default(),
+            (TypeMessage::ReturnMethod, Flags::default()),
             1,
             &data_fields,
         )
         .unwrap();
         let message_body = correspondence.message_body();
         let listing = message_body
-            .open_list(TypeUnique::new_item(b"(ua(so))").unwrap())
+            .open_list(TypeUnique::new(b"(ua(so))").unwrap())
             .unwrap();
         for (value_type, destinations) in groups {
             message_body.open_structure().unwrap();
             message_body.write_u32(*value_type).unwrap();
             let destinations_mark = message_body
-                .open_list(TypeUnique::new_item(b"(so)").unwrap())
+                .open_list(TypeUnique::new(b"(so)").unwrap())
                 .unwrap();
             for (bus, file_path) in *destinations {
                 message_body.open_structure().unwrap();
                 message_body.write_string(bus).unwrap();
                 message_body
-                    .write_path(DirectoryPath::new_instance(file_path.as_bytes()).unwrap())
+                    .write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
                     .unwrap();
                 message_body.close_structure();
             }
@@ -391,7 +408,7 @@ pub(crate) mod test_suite {
     }
 
     // Build an answer with the values of its signature, or an error with a name.
-    fn answer(
+    pub(in super::super) fn answer(
         signature: &str,
         error: Option<&str>,
         write: impl FnOnce(&mut Writer<'_>),
@@ -400,14 +417,19 @@ pub(crate) mod test_suite {
         let data_fields = DataFields {
             serial_response: Some(1),
             name_error: error.map(StringValue::of_text),
-            signature: Some(MethodSignature::new_instance(signature.as_bytes()).unwrap()),
+            signature: Some(MethodSignature::new(signature.as_bytes()).unwrap()),
             ..DataFields::default()
         };
         let kind = error.map_or(TypeMessage::ReturnMethod, |_| TypeMessage::Error);
         let flags = Flags::default();
-        let mut message =
-            WriterMessage::new_item(&mut bytes, OrderBytes::Small, kind, flags, 1, &data_fields)
-                .unwrap();
+        let mut message = WriterMessage::new(
+            &mut bytes,
+            OrderBytes::Small,
+            (kind, flags),
+            1,
+            &data_fields,
+        )
+        .unwrap();
         write(message.message_body());
         message.complete().unwrap().to_vec()
     }
@@ -428,6 +450,27 @@ pub(crate) mod test_suite {
         });
         assert_eq!(role(&two), Role::Unknown);
         assert_eq!(role(&answer("", None, |_| {})), Role::Unknown);
+    }
+
+    // An answer of another method may begin with what was expected.
+    #[test]
+    fn an_answer_with_more_values_is_not_read() {
+        let first = |signature, write: fn(&mut Writer<'_>)| {
+            let bytes = answer(signature, None, write);
+            let message = MessageText::decode_message(&bytes).unwrap();
+            only_value(&message).is_some()
+        };
+        assert!(first("s", |body| body.write_string("click").unwrap()));
+        assert!(!first("ss", |body| {
+            body.write_string("click").unwrap();
+            body.write_string("").unwrap();
+        }));
+        assert!(!first("", |_| {}));
+        // and it is worth the same as no answer, so it is asked again
+        let end = EndIndividual::Response(None::<Role>).readable();
+        assert!(matches!(end, EndIndividual::Unsuccessful));
+        let end = EndIndividual::Response(Some(Role::Link)).readable();
+        assert!(matches!(end, EndIndividual::Response(Role::Link)));
     }
 
     // Only GTK says with an error that there is no such child. Any other one is a failure.

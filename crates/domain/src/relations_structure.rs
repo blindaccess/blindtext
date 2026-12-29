@@ -1,8 +1,8 @@
 //! pure structure rules by relationships (`f17.050`, `f17.052` and `f17.053`).
 //!
-//! computes the position in group through `MiembroDe` (`f17.050`), reusing [`PosicionEnGrupo`]
-//! (`f05.021`), and the level in the logical tree through `HijoLogicoDe` (`f17.052`, inverse of
-//! `PadreLogicoDe` `f17.053`), reusing [`nivel_arbol_logico`] (`f05.022`), without reserving
+//! computes the position in group through `MemberOf` (`f17.050`), reusing [`GroupPosition`]
+//! (`f05.021`), and the level in the logical tree through `ChildLogicalOf` (`f17.052`, inverse of
+//! `ParentLogicalOf` `f17.053`), reusing [`level_tree_logical`] (`f05.022`), without reserving
 //! memory.
 
 use crate::{GroupPosition, level_tree_logical};
@@ -18,7 +18,7 @@ struct RecordVisited<I, const N: usize = CAPACITY_PARENTS> {
 }
 
 impl<I: Copy + Eq, const N: usize> RecordVisited<I, N> {
-    const fn new_item(starting: I) -> Self {
+    const fn new(starting: I) -> Self {
         Self {
             starting,
             visited_items: [None; N],
@@ -52,12 +52,12 @@ impl<I: Copy + Eq, const N: usize> RecordVisited<I, N> {
     }
 }
 
-/// computes the one-based position and the total of `objeto` within `miembros` (`f17.050` and
+/// computes the one-based position and the total of `accessible_object` within `participants` (`f17.050` and
 /// `f05.021`).
 ///
 /// Respects the order received. If a member appears repeated, it counts it only once, at its first
 /// appearance, to avoid distorting the total or the position. Returns `None` if the list is empty
-/// or if `objeto` does not belong to it.
+/// or if `accessible_object` does not belong to it.
 #[must_use]
 pub fn position_per_members<I: Copy + Eq>(
     accessible_object: I,
@@ -97,11 +97,11 @@ pub enum LevelTree {
     Cycle,
 }
 
-/// computes the one-based level of `objeto` by climbing through its logical parent (`f17.052`,
+/// computes the one-based level of `accessible_object` by climbing through its logical parent (`f17.052`,
 /// `f17.053` and `f05.022`).
 ///
-/// `buscar_padre` returns the logical parent of each object (`HijoLogicoDe`, inverse of
-/// `PadreLogicoDe`). It bounds the traversal to the minimum between `tope` and [`CAPACITY_PARENTS`]
+/// `search_parent` returns the logical parent of each object (`ChildLogicalOf`, inverse of
+/// `ParentLogicalOf`). It bounds the traversal to the minimum between `limit` and [`CAPACITY_PARENTS`]
 /// without reserving memory, and stops at cycles or on reaching the limit.
 #[must_use]
 pub fn level_per_parents<I: Copy + Eq>(
@@ -110,7 +110,7 @@ pub fn level_per_parents<I: Copy + Eq>(
     mut search_parent: impl FnMut(I) -> Option<I>,
 ) -> LevelTree {
     let limit_effective = RecordVisited::<I>::limit_effective(limit);
-    let mut registration = RecordVisited::<I>::new_item(accessible_object);
+    let mut registration = RecordVisited::<I>::new(accessible_object);
     let mut current_item = accessible_object;
 
     loop {
@@ -141,7 +141,7 @@ mod test_suite {
     use crate::{GroupPosition, ObjectId};
 
     fn id(input_value: u32) -> ObjectId {
-        ObjectId::new_item(input_value).expect("identificador distinto de cero")
+        ObjectId::new(input_value).expect("identificador distinto de cero")
     }
 
     #[test]

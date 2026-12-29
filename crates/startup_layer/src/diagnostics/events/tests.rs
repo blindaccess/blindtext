@@ -11,10 +11,10 @@ fn event_of_test(detail: &str, named: bool) -> Vec<u8> {
     let data_fields = DataFields {
         sender: Some(StringValue::of_text(":1.7")),
         ..DataFields::event_signal(
-            DirectoryPath::new_instance(b"/org/a11y/atspi/accessible/3").unwrap(),
+            DirectoryPath::new(b"/org/a11y/atspi/accessible/3").unwrap(),
             "org.a11y.atspi.Event.Object",
             "StateChanged",
-            MethodSignature::new_instance(b"siiva{sv}").unwrap(),
+            MethodSignature::new(b"siiva{sv}").unwrap(),
         )
     };
     let mut correspondence =
@@ -24,18 +24,18 @@ fn event_of_test(detail: &str, named: bool) -> Vec<u8> {
     message_body.write_i32(1).unwrap();
     message_body.write_i32(0).unwrap();
     message_body
-        .open_variant(TypeUnique::new_item(b"i").unwrap())
+        .open_variant(TypeUnique::new(b"i").unwrap())
         .unwrap();
     message_body.write_i32(0).unwrap();
     message_body.close_variant();
     let listing = message_body
-        .open_list(TypeUnique::new_item(b"(sv)").unwrap())
+        .open_list(TypeUnique::new(b"(sv)").unwrap())
         .unwrap();
     if named {
         message_body.open_structure().unwrap();
         message_body.write_string("Name").unwrap();
         message_body
-            .open_variant(TypeUnique::new_item(b"s").unwrap())
+            .open_variant(TypeUnique::new(b"s").unwrap())
             .unwrap();
         message_body.write_string("Aceptar todo").unwrap();
         message_body.close_variant();

@@ -11,7 +11,7 @@ pub(super) fn write_with_emojis(
     if !requires_processing_emoji(token) {
         return Ok(false);
     }
-    let mut groups = Groups::new_item(token).peekable();
+    let mut groups = Groups::new(token).peekable();
     let mut startup_state = 0;
     let mut item_position = 0;
     while let Some(object_group) = groups.next() {
@@ -52,7 +52,7 @@ pub(super) fn write_with_emojis(
 fn requires_processing_emoji(token: &str) -> bool {
     !token.is_ascii()
         && can_require_groups(token)
-        && Groups::new_item(token)
+        && Groups::new(token)
             .any(|object_group| object_group.object_name.is_some() || object_group.protected)
 }
 

@@ -29,14 +29,20 @@ pub struct RequestLabelAt {
     step: Step,
 }
 
+impl Default for RequestLabelAt {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestLabelAt {
     /// Reserves the storage of one question.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            request: RequestIndividual::new_item(),
-            bus: TextFixed::new_item(),
-            path: TextFixed::new_item(),
+            request: RequestIndividual::new(),
+            bus: TextFixed::new(),
+            path: TextFixed::new(),
             step: Step::Child,
         }
     }

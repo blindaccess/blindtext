@@ -1,7 +1,7 @@
 //! Address of the accessibility bus: environment variable or `org.a11y.Bus.GetAddress`.
 //!
 //! Search order, same as libatspi: first `AT_SPI_BUS_ADDRESS`; if it does not exist, the session
-//! bus is asked. Here there is only pure logic; the connection lives in `sesion`.
+//! bus is asked. Here there is only pure logic; the connection lives in `session`.
 
 use infrastructure_dbus::{ErrorResponse, MessageText, TypeMessage};
 

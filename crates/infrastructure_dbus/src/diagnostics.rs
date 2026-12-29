@@ -149,7 +149,7 @@ mod test_suite {
     fn accessible_object(destination: Option<&str>) -> ObjectDiagnostic<'_> {
         ObjectDiagnostic {
             destination,
-            file_path: DirectoryPath::new_instance(b"/org/blindtext/Test").unwrap(),
+            file_path: DirectoryPath::new(b"/org/blindtext/Test").unwrap(),
         }
     }
 
@@ -157,14 +157,13 @@ mod test_suite {
         let mut buffer_data = [0_u8; 256];
         let data_fields = DataFields {
             serial_response: Some(7),
-            signature: Some(MethodSignature::new_instance(signature).unwrap()),
+            signature: Some(MethodSignature::new(signature).unwrap()),
             ..DataFields::default()
         };
-        let mut correspondence = WriterMessage::new_item(
+        let mut correspondence = WriterMessage::new(
             &mut buffer_data,
             order,
-            TypeMessage::ReturnMethod,
-            Flags::default(),
+            (TypeMessage::ReturnMethod, Flags::default()),
             9,
             &data_fields,
         )
@@ -315,13 +314,13 @@ mod test_suite {
         let fields = DataFields {
             serial_response: Some(7),
             name_error: Some(StringValue::of_text("org.example.Error")),
-            signature: Some(MethodSignature::new_instance(b"s").unwrap()),
+            signature: Some(MethodSignature::new(b"s").unwrap()),
             ..DataFields::default()
         };
         let mut buffer = [0_u8; 256];
         let (order, flags) = (OrderBytes::Small, Flags::default());
         let mut message =
-            WriterMessage::new_item(&mut buffer, order, TypeMessage::Error, flags, 9, &fields)
+            WriterMessage::new(&mut buffer, order, (TypeMessage::Error, flags), 9, &fields)
                 .unwrap();
         message.message_body().write_string("<node/>").unwrap();
         let bytes = message.complete().unwrap();

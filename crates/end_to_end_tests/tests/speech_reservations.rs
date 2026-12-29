@@ -2,7 +2,7 @@
 
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
-#![allow(clippy::unwrap_used)] // los errores de la prueba deben fallar con su causa.
+#![allow(clippy::unwrap_used)] // the errors of the test have to fail with their cause.
 
 use application_layer::{AudioOutput, SpeechEngine};
 use domain::PolicyCutoffKeyboard;
@@ -20,7 +20,7 @@ static ALLOCATOR: AllocatorCounter = AllocatorCounter;
 
 #[test]
 fn speech_input_synthesizes_accepted_announcement_without_reserving() {
-    let preparation = PreparationEspeak::new_instance().unwrap();
+    let preparation = PreparationEspeak::new().unwrap();
     let mut voice = Espeak::make(preparation, ConfigurationEspeak::default()).unwrap();
     assert!(voice.frequency() > 0);
 

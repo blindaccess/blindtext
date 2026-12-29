@@ -1,8 +1,8 @@
 //! Accumulates received bytes in a borrowed buffer and recognizes complete D-Bus messages.
 //!
 //! The capacity is chosen by whoever creates the reception. The socket writes directly into the
-//! free queue of the buffer with [`Recepcion::espacio_libre`] and reports how many bytes arrived
-//! with [`Recepcion::confirmar`]: it never reads more than fits, so a legal message that follows
+//! free queue of the buffer with [`Reception::space_free`] and reports how many bytes arrived
+//! with [`Reception::confirm`]: it never reads more than fits, so a legal message that follows
 //! another in the same read is not rejected for lack of room. Consuming a message only moves a
 //! cursor; pending bytes are compacted to the start only when there is not enough room to complete
 //! the message in progress. No memory is allocated.
@@ -23,8 +23,8 @@ pub enum StateReception {
         length: usize,
     },
     /// The message is larger than the whole buffer: it will never be complete in the reception. Its
-    /// header must be read with [`Recepcion::primer_excedido`] and skipped with
-    /// [`Recepcion::descartar_excedido`].
+    /// header must be read with [`Reception::first_exceeded`] and skipped with
+    /// [`Reception::discard_exceeded`].
     Surpassed {
         length: usize,
     },
@@ -46,9 +46,9 @@ pub enum ErrorReception {
 
 /// Incremental reception over foreign, preallocated storage.
 ///
-/// Invariant after each `confirmar`: `inicio <= siguiente <= fin <= bufer.len()`, the frames
-/// between `inicio` and `siguiente` have their fixed header validated and complete, and the frame
-/// in progress either has fewer than 16 visible bytes, or ends after `fin`.
+/// Invariant after each `confirm`: `startup_state <= following <= end_point <= buffer_data.len()`, the frames
+/// between `startup_state` and `following` have their fixed header validated and complete, and the frame
+/// in progress either has fewer than 16 visible bytes, or ends after `end_point`.
 pub struct Reception<'a> {
     buffer_data: &'a mut [u8],
     /// First byte of the first pending message.
@@ -59,8 +59,8 @@ pub struct Reception<'a> {
     following: usize,
     /// End of the frame in progress, already validated and still incomplete.
     end_frame: Option<usize>,
-    /// Total length of the frame at `siguiente` when it is larger than the buffer. While it exists,
-    /// `fin_marco` marks the end of its header and no more frames are validated.
+    /// Total length of the frame at `following` when it is larger than the buffer. While it exists,
+    /// `end_frame` marks the end of its header and no more frames are validated.
     surpassed: Option<usize>,
     /// Bytes of an oversized message still to arrive, which are discarded without being stored.
     bypass: usize,
@@ -69,7 +69,7 @@ pub struct Reception<'a> {
 impl<'a> Reception<'a> {
     /// Creates an empty reception over the given buffer.
     #[must_use]
-    pub fn new_instance(buffer_data: &'a mut [u8]) -> Self {
+    pub fn new(buffer_data: &'a mut [u8]) -> Self {
         Self {
             buffer_data,
             startup_state: 0,
@@ -119,11 +119,11 @@ impl<'a> Reception<'a> {
             .unwrap_or_default()
     }
 
-    /// Declares that the caller wrote `cantidad` bytes at the start of [`Self::espacio_libre`] and
+    /// Declares that the caller wrote `quantity` bytes at the start of [`Self::space_free`] and
     /// validates each fixed header that is already visible.
     ///
     /// # Errors
-    /// Returns `CapacidadInsuficiente` if `cantidad` exceeds the free space or if a message does
+    /// Returns `CapacityInsufficient` if `quantity` exceeds the free space or if a message does
     /// not fit in the whole buffer, and the fixed-header errors. If it fails, the reception may
     /// contain bytes of the invalid message: it must be discarded.
     pub fn confirm(&mut self, quantity: usize) -> Result<(), ErrorReception> {
@@ -145,8 +145,8 @@ impl<'a> Reception<'a> {
 
     /// Copies one read by frames and validates each header before copying its body.
     ///
-    /// For small or test inputs. Fails if `entrada` does not fit in what remains of the buffer:
-    /// with a socket, use [`Self::espacio_libre`] and [`Self::confirmar`].
+    /// For small or test inputs. Fails if `input_entry` does not fit in what remains of the buffer:
+    /// with a socket, use [`Self::space_free`] and [`Self::confirm`].
     ///
     /// # Errors
     /// Returns an error if the buffer is not large enough or if a fixed header is invalid. If it
@@ -282,7 +282,7 @@ impl<'a> Reception<'a> {
     /// not reserve memory.
     ///
     /// # Errors
-    /// Returns the fixed-header errors or `MensajeIncompleto` if the first message is not an
+    /// Returns the fixed-header errors or `MessageIncomplete` if the first message is not an
     /// oversized one.
     pub fn discard_exceeded(&mut self) -> Result<(), ErrorReception> {
         let StateReception::Surpassed { length } = self.current_status()? else {
@@ -304,7 +304,7 @@ impl<'a> Reception<'a> {
     /// pending.
     ///
     /// # Errors
-    /// Returns the fixed-header errors or `MensajeIncompleto` if bytes are still missing.
+    /// Returns the fixed-header errors or `MessageIncomplete` if bytes are still missing.
     pub fn consume_first_message(&mut self) -> Result<(), ErrorReception> {
         let StateReception::CompleteItem { length } = self.current_status()? else {
             return Err(ErrorReception::MessageIncomplete);
@@ -406,7 +406,7 @@ mod test_suite {
     fn waits_for_header_and_body_then_exposes_full_view() {
         let correspondence = message_with_body(3);
         let mut storage = [0; 64];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         reception.attach(&correspondence[..8]).unwrap();
         assert_eq!(
             reception.current_status().unwrap(),
@@ -437,7 +437,7 @@ mod test_suite {
         let correspondence = message_with_body(9);
         for cutoff in 0..=correspondence.len() {
             let mut storage = [0; 64];
-            let mut reception = Reception::new_instance(&mut storage);
+            let mut reception = Reception::new(&mut storage);
             reception.attach(&correspondence[..cutoff]).unwrap();
             reception.attach(&correspondence[cutoff..]).unwrap();
             assert_eq!(
@@ -447,7 +447,7 @@ mod test_suite {
         }
 
         let mut storage = [0; 64];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         for byte in &correspondence {
             reception.attach(std::slice::from_ref(byte)).unwrap();
         }
@@ -464,7 +464,7 @@ mod test_suite {
         let mut joined_items = first_element.to_vec();
         joined_items.extend_from_slice(&second_item);
         let mut storage = [0; 64];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         reception.attach(&joined_items).unwrap();
         assert_eq!(
             reception.first_message().unwrap(),
@@ -481,7 +481,7 @@ mod test_suite {
     fn rejects_oversized_first_fixed_header() {
         let masthead = header_with_body(1 << 27);
         let mut storage = [0; LONG_HEADER_FIXED + 8];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         assert!(matches!(
             reception.attach(&masthead),
             Err(ErrorReception::Cable(
@@ -499,7 +499,7 @@ mod test_suite {
         reading.extend_from_slice(&second_item);
         reading.extend_from_slice(&[0xaa; 8]);
         let mut storage = [0; 64];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         assert!(matches!(
             reception.attach(&reading),
             Err(ErrorReception::Cable(
@@ -515,7 +515,7 @@ mod test_suite {
     #[test]
     fn rejects_oversized_reads_without_writing_past_capacity() {
         let mut storage = [0; 8];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         assert!(matches!(
             reception.attach(&message_empty()),
             Err(ErrorReception::CapacityInsufficient {
@@ -530,7 +530,7 @@ mod test_suite {
     fn rejects_valid_length_that_exceeds_buffer_when_reading_fixed_header() {
         let masthead = header_with_body(1);
         let mut storage = [0; LONG_HEADER_FIXED];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         assert!(matches!(
             reception.attach(&masthead),
             Err(ErrorReception::CapacityInsufficient {
@@ -565,7 +565,7 @@ mod test_suite {
         audio_stream.extend_from_slice(&second_item);
         let mut socket = audio_stream.as_slice();
         let mut storage = [0; 128];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
 
         assert_eq!(read_of_socket(&mut socket, &mut reception, 80), Ok(80));
         // The read of 60 would bring 20 of the first and 40 of the second, but only 48 are free.
@@ -591,7 +591,7 @@ mod test_suite {
         let mut audio_stream = message_with_body(84);
         audio_stream.extend_from_slice(&message_with_body(24));
         let mut storage = [0; 128];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         assert!(matches!(
             reception
                 .attach(&audio_stream[..60])
@@ -607,7 +607,7 @@ mod test_suite {
     #[test]
     fn confirming_more_than_free_capacity_is_rejected_without_changes() {
         let mut storage = [0; 32];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         assert_eq!(reception.space_free().len(), 32);
         assert_eq!(
             reception.confirm(33),
@@ -622,7 +622,7 @@ mod test_suite {
     #[test]
     fn confirm_validates_header_as_soon_as_complete() {
         let mut storage = [0; 64];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         let masthead = header_with_body(1 << 27);
         reception.space_free()[..LONG_HEADER_FIXED].copy_from_slice(&masthead);
         assert!(matches!(
@@ -643,7 +643,7 @@ mod test_suite {
             audio_stream.extend_from_slice(&correspondence);
         }
         let mut storage = [0; 256];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         reception.attach(&audio_stream).unwrap();
         assert_eq!(reception.space_free().len(), 136);
 
@@ -660,7 +660,7 @@ mod test_suite {
         // With the tail almost full there is no room for another 16-byte header: only then is it
         // compacted.
         let mut taut = [0; 128];
-        let mut reception = Reception::new_instance(&mut taut);
+        let mut reception = Reception::new(&mut taut);
         reception.attach(&audio_stream).unwrap();
         reception.consume_first_message().unwrap();
         assert_eq!(reception.long_accumulated(), 80);
@@ -683,7 +683,7 @@ mod test_suite {
         }
         let mut socket = audio_stream.as_slice();
         let mut storage = vec![0; 65536];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         let mut seen_items = 0_u32;
         while !socket.is_empty() || reception.long_accumulated() > 0 {
             read_of_socket(&mut socket, &mut reception, 65536).unwrap();
@@ -704,7 +704,7 @@ mod test_suite {
         audio_stream.extend_from_slice(&correspondence);
         let mut socket = audio_stream.as_slice();
         let mut storage = [0; 32];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         // 24 of the first and 8 of the second's header.
         assert_eq!(read_of_socket(&mut socket, &mut reception, 32), Ok(32));
         reception.consume_first_message().unwrap();
@@ -717,7 +717,7 @@ mod test_suite {
         );
     }
 
-    /// Header with padding fields: `campos` bytes of fields and `cuerpo` bytes of body.
+    /// Header with padding fields: `data_fields` bytes of fields and `message_body` bytes of body.
     fn message_with_fields(data_fields: u32, message_body: u32) -> Vec<u8> {
         let mut correspondence = header_with_body(message_body).to_vec();
         correspondence[12..16].copy_from_slice(&data_fields.to_le_bytes());
@@ -737,7 +737,7 @@ mod test_suite {
         audio_stream.extend_from_slice(&following);
         let mut socket = audio_stream.as_slice();
         let mut storage = [0; 64];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         let mut complete_values = Vec::new();
         let mut skipped = 0;
         while !socket.is_empty() || reception.long_accumulated() > 0 {
@@ -763,7 +763,7 @@ mod test_suite {
     fn skip_requests_only_missing_bytes_and_stores_nothing() {
         let large = message_with_fields(0, 1000);
         let mut storage = [0; 64];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         reception.attach(&large[..LONG_HEADER_FIXED]).ok();
         // The header has arrived: the message is oversized and the buffer does not store it.
         assert!(reception.first_exceeded().unwrap().is_some());
@@ -777,7 +777,7 @@ mod test_suite {
             missing -= free;
             assert_eq!(reception.long_accumulated(), 0);
         }
-        // terminado el salto, vuelve a recibir mensajes normales
+        // once the skip ends, it receives normal messages again
         assert_eq!(reception.space_free().len(), 64);
         reception.attach(&message_empty()).unwrap();
         assert_eq!(
@@ -790,7 +790,7 @@ mod test_suite {
     fn overlong_message_with_split_header_waits_for_remaining_fields() {
         let large = message_with_fields(24, 500);
         let mut storage = [0; 64];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         let mut socket = &large[..30];
         read_of_socket(&mut socket, &mut reception, 64).unwrap();
         assert_eq!(
@@ -810,7 +810,7 @@ mod test_suite {
     fn overlong_message_with_header_too_large_for_buffer_is_an_error() {
         let large = message_with_fields(64, 500);
         let mut storage = [0; 32];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         assert!(matches!(
             reception.attach(&large[..LONG_HEADER_FIXED]),
             Err(ErrorReception::CapacityInsufficient {
@@ -823,7 +823,7 @@ mod test_suite {
     #[test]
     fn discard_without_overflow_is_rejected() {
         let mut storage = [0; 64];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
         reception.attach(&message_empty()).unwrap();
         assert_eq!(
             reception.discard_exceeded(),

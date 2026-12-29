@@ -74,7 +74,7 @@ fn object_in_center(service: &mut ServiceMirror, plan: &PlanCoverage) -> Option<
     let file_path =
         read_path_in_point(service.bus(), borrowed_value(&plan.container), point).ok()??;
     let mirror = service.mirror();
-    let id = mirror.id_de(&plan.accessible_object.sender, &file_path)?;
+    let id = mirror.id_of(&plan.accessible_object.sender, &file_path)?;
     candidate_option(
         mirror.accessible_object(id)?,
         plan.navigation_target,

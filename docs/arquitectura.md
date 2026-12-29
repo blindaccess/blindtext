@@ -16,11 +16,10 @@ de adentro hacia afuera:
 - `infrastructure_*`: un crate por tecnología, cada uno implementa puertos.
 - `concurrency`: anillos sin bloqueos, contador de generación y arenas. sin dependencias. es uno de los dos lugares con `unsafe`, porque estas estructuras no se pueden escribir sin él. también el cálculo puro de percentiles y etapas de latencia (`concurrency::latencia`, sin `unsafe`), que usan `blindtext diagnostico latencia` y `latency_benchmark`; ver decisión 0052. y la política pura de espera del lazo del núcleo (`concurrency::PoliticaEspera`, sin `unsafe`): girar un rato acotado antes de dormir solo con actividad reciente; ver decisión 0056.
 - `ffi_*`: enlaces con `unsafe` aislado hacia bibliotecas c y llamadas del kernel.
-- `presentation`: línea de comandos, modo de preferencias hablado, servicio d-bus de control.
-- `startup_layer`: binario `blindtext`, única raíz de composición.
+- `startup_layer`: binario `blindtext`, única raíz de composición, con la línea de comandos y el lazo del lector.
 - `architecture_tests`: lee `cargo metadata` y falla si una dependencia va en sentido contrario.
 
-deuda de f11: la lógica de decisión del lazo del núcleo vive en `startup_layer::lector`; moverla a `application_layer` es otro punto del plan y todavía no está hecho.
+las reglas del lazo del lector pasan de a una de `startup_layer` a `application_layer`: cada pieza decide con lo que recibe como argumento y el lazo hace lo que ella dice. el orden y las reglas están en la decisión [0136](decisiones/0136-the-reader-loop-is-taken-apart.md). ya pasaron `waiting_speech`, lo que espera la voz, `continuous_reading`, leer todo, `selection_watch`, la selección, `progress_watch`, las barras de progreso, `live_regions`, las regiones vivas, `spoken_focus`, lo último que se dijo del foco, `typed_letters`, las letras que se escriben, `text_edits`, lo que se borra, se corta o se pega, `focus_questions`, cuándo volver a preguntar por el foco, `hidden_controls`, los controles que tapa un panel vacío, `focus_confirmation`, si un objeto tiene de verdad el foco, `desktop_notices`, los avisos del escritorio, `switcher_choice`, lo que se elige con Alt+Tab, `awaited_sound`, lo que todavía no empezó a oírse, y `prepared_windows`, la ventana que se prepara antes de su foco.
 
 ## workspace
 
@@ -36,26 +35,19 @@ crates/
   infrastructure_atspi/      proxies generados, conexión, espejo local
   infrastructure_wayland/    monitor de teclado, localizador de puntero, portales
   infrastructure_input/    evdev, uinput
-  infrastructure_console/    vcs, softsynth, ioctl de tty
   infrastructure_audio/      pipewire, alsa, anillo, mezcla
   infrastructure_speech/        onnx, piper, kokoro, espeak, ssip, spiel
   infrastructure_acceleration/ detección de hardware y banco de selección
-  infrastructure_braille/    brlapi, liblouis
-  infrastructure_math/ mathcat
   infrastructure_system/    tiempo real, afinidad, pm qos, systemd, logind
   infrastructure_config/ toml, perfiles, diccionarios
   ffi_linux/                  dlopen de detección, ioctl de evdev, uinput y tty, mmap, sched_setattr, afinidad de cpu y tiempo de cpu del hilo, prctl, sockets unix con SCM_RIGHTS y poll, asignador contador
   ffi_onnxruntime/
-  ffi_openvino/
   ffi_pipewire/
   ffi_alsa/
   ffi_xkbcommon/              mapa y estado XKB explícitos, biblioteca C confinada al hilo
   ffi_espeak/
   ffi_rhvoice/
   ffi_rubberband/             ajuste de tono mono en el hilo de voz
-  ffi_brlapi/
-  ffi_louis/
-  presentation/
   startup_layer/
   keyboard_capture/            prueba del canal con un proceso aparte; el lector no lo usa (ver r10)
   interface_generator/       herramienta que produce código desde xml
@@ -72,17 +64,15 @@ reglas de dependencia:
 - `application_layer` depende de `domain`, `messages` y `concurrency`.
 - `infrastructure_*` depende de `application_layer`, `domain`, `concurrency` y de sus `ffi_*`.
 - `infrastructure_*` no depende de otra infraestructura, salvo `infrastructure_atspi` y `infrastructure_wayland` sobre `infrastructure_dbus`.
-- `presentation` depende de `application_layer`, `domain` y `messages`.
 - `startup_layer` compone todo con genéricos, sin contenedor.
 
 ## enlaces ffi permitidos por infraestructura
 
 la prueba de capas aplica estos pares explícitos. cualquier enlace nuevo requiere justificar su tecnología aquí y actualizar la política; no hay permiso general a toda la familia ffi.
 
-- aceleración: `ffi_onnxruntime`, `ffi_openvino` y `ffi_linux` sólo para el `dlopen` que detecta bibliotecas sin enlazarlas.
+- aceleración: `ffi_linux` sólo para el `dlopen` que detecta bibliotecas sin enlazarlas.
 - audio: `ffi_pipewire`, `ffi_alsa` y `ffi_linux` sólo para leer la política de planificación del hilo del callback desde ese mismo hilo.
-- braille: `ffi_brlapi`, `ffi_louis`.
-- consola, d-bus, entrada y sistema: cada uno puede usar `ffi_linux`.
+- d-bus, entrada y sistema: cada uno puede usar `ffi_linux`.
 - wayland: `ffi_linux` sólo para `eventfd` y `epoll` del servicio de entrada; la espera de los descriptores del monitor y la parada no agregan permisos de evdev/uinput ni dependen de otro adaptador.
 - voz: `ffi_onnxruntime`, `ffi_espeak` y `ffi_rubberband` para ajustar el tono de Daniela en el trabajador, y `ffi_linux` sólo para abrir los archivos de una voz.
 - preferencias: `ffi_linux` sólo para abrir su archivo. `read_regular` abre sin esperar y revisa lo que abrió, así un tubo puesto en lugar del archivo no traba el arranque.

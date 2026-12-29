@@ -79,7 +79,7 @@ impl Workspace {
     fn new() -> Self {
         let area = || String::with_capacity(IPA_MAX);
         Self {
-            cache: cache::Cache::new_instance(),
+            cache: cache::Cache::new(),
             ipa: area(),
             clean: area(),
             clause: area(),
@@ -163,7 +163,7 @@ pub(super) fn warm(
     message_decoder: &DecoderPiper<'_>,
     ids: &mut [i64],
 ) -> Result<(Vec<f32>, CostPiper), ErrorPiperEngine> {
-    let mut area = AreaEncodingPiper::new_instance(ids);
+    let mut area = AreaEncodingPiper::new(ids);
     let buffer_capacity = message_decoder
         .capacity_area(SEGMENT_CEILING)
         .map_err(|_| ErrorPiperEngine::Model)?;
@@ -255,7 +255,7 @@ impl Worker<'_> {
         traded: &mut TradedValue,
     ) -> Result<RunEnd, ErrorPiperEngine> {
         let configuration =
-            ConfigurationPiper::desde_json(json).map_err(|_| ErrorPiperEngine::Model)?;
+            ConfigurationPiper::from_json(json).map_err(|_| ErrorPiperEngine::Model)?;
         let frequency = configuration.frequency_hz();
         let environment = open_environment(runtime, self.models, accelerator)?;
         let (serializer, message_decoder) = open_sessions(
@@ -269,7 +269,7 @@ impl Worker<'_> {
         let (mut space_decoding, cost) = warm(&serializer, &message_decoder, &mut ids)?;
         let (speed, mut setting, pace) = prepare_settings(frequency, self.models, cost)?;
         let bundle = clips::load_data(traded.bundle.as_deref(), frequency);
-        let monitor = cancellation::Monitor::new_item();
+        let monitor = cancellation::Monitor::new();
         let (orders, hints) = (Arc::clone(&traded.generations), Arc::clone(&traded.hints));
         let generations = cancellation::Generations {
             orders: &orders,
@@ -352,11 +352,11 @@ fn prepare_settings(
     models: &ModelsDaniela,
     cost: CostPiper,
 ) -> Result<(FactorSpeedPiper, Option<Setting>, PacePiper), ErrorPiperEngine> {
-    let speed = FactorSpeedPiper::new_item(f32::from(models.speed.percentage()) / 100.0)
+    let speed = FactorSpeedPiper::new(f32::from(models.speed.percentage()) / 100.0)
         .map_err(|_| ErrorPiperEngine::Model)?;
     let mut setting = pcm_settings::prepare(frequency, models.tone, models.duration)?;
     let held = pcm_settings::held_audio(setting.as_mut(), frequency)?;
-    let pace = PacePiper::new_item(frequency, models.duration, SEGMENT_CEILING, cost);
+    let pace = PacePiper::new(frequency, models.duration, SEGMENT_CEILING, cost);
     Ok((speed, setting, pace.with_held(held)))
 }
 

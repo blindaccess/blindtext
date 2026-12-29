@@ -60,7 +60,8 @@ for tool in $tools; do
   set -- "$@" "$library/daniela/$tool"
 done
 
-# The installations from before left no record, so what is there with those names is theirs.
+# The installations from before left no record. A file is theirs only with the contents that some version
+# published, because its name can also be the one of a file of the user.
 adopt_files() { # RECORD FILE...
   adopting=$1
   shift
@@ -68,7 +69,12 @@ adopt_files() { # RECORD FILE...
   mkdir -p -- "${adopting%/*}" && : >"$adopting.new" || return 1
   for path in "$@"; do
     [ -f "$path" ] && [ ! -L "$path" ] || continue
-    record_line "$path" "$path" >>"$adopting.new" || return 1
+    older_line=$(record_line "$path" "${path##*/}") || return 1
+    if grep -qxF -- "$older_line" "$here/older-files"; then
+      record_line "$path" "$path" >>"$adopting.new" || return 1
+    else
+      echo "Dejé $path, porque no sé si lo puso este instalador."
+    fi
   done
   mv -f -- "$adopting.new" "$adopting"
 }

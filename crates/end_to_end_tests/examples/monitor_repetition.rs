@@ -47,8 +47,8 @@ mod linux {
             state_xkb: 0,
             reader_command: ReaderCommand::GoToTheCharacterNext,
         }];
-        let mut processor = ProcessorShortcuts::new_item(
-            TableShortcuts::new_instance(&associations)?,
+        let mut processor = ProcessorShortcuts::new(
+            TableShortcuts::new(&associations)?,
             prepare_modifiers_reader(ProfileKeyboard::Desktop, false, &[])?,
             OperatingMode::Focus,
         );
@@ -56,7 +56,7 @@ mod linux {
             std::env::var("BLINDTEXT_REPETICION_LOCAL").is_ok_and(|input_value| input_value == "1");
         let (threadlet, mut client) =
             open_service(&direction_value, processor.symbols_captured(), local)?;
-        let mut wait_period = ffi_linux::WaitEpoll::new_item()?;
+        let mut wait_period = ffi_linux::WaitEpoll::new()?;
         wait_period.add_to_end(client.descriptor_notice(), 1, false)?;
         keyboard_common::control_positive();
         indicator("preparado")?;

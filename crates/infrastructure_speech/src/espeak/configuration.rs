@@ -14,17 +14,17 @@ pub struct ConfigurationEspeak {
     pub timeout_without_consumer: Duration,
     /// In the voice thread, omits the exactly-zero samples at the start of each synthesis (eSpeak
     /// delivers about 39 ms of silence before the first consonant); the rest of the audio, interior
-    /// zeros included, stays intact. See `RecorteSilencioInicial`.
+    /// zeros included, stays intact. See `TrimSilenceInitial`.
     pub trim_silence_initial: bool,
     /// In the voice thread, omits the exactly-zero samples at the end of each synthesis
-    /// and keeps only the minimum pause `pausa_final`; the signal is not
-    /// touched. See `RecorteSilencioFinal`.
+    /// and keeps only the minimum pause `pause_final`; the signal is not
+    /// touched. See `TrimSilenceFinal`.
     pub trim_silence_final: bool,
     /// Minimum silent pause kept at the end of each synthesis.
     pub pause_final: Duration,
     /// Cap on each run of exact silence that follows a sample with signal (eSpeak's clause pause at
     /// each comma, about 160 ms); `None` keeps the natural pause. See
-    /// `RecorteSilencioFinal::con_maximo_interior` and decision 0059.
+    /// `TrimSilenceFinal::with_maximum_interior` and decision 0059.
     pub pause_maximum: Option<Duration>,
 }
 
@@ -38,7 +38,7 @@ impl Default for ConfigurationEspeak {
             trim_silence_initial: true,
             trim_silence_final: true,
             // By default the whole tail is taken: the goal of the point is latency, and the loop's
-            // delivery gap already separates the parts; it can be raised with --pausa-final-ms
+            // delivery gap already separates the parts; it can be raised with --final-pause-ms
             pause_final: Duration::ZERO,
             pause_maximum: None,
         }

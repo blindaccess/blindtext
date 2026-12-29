@@ -7,9 +7,9 @@ use domain::{BrailleRoleStyle, Role};
 
 /// Returns the role name for the braille line according to the chosen style.
 ///
-/// `Largo` reuses the speech text. `Corto` returns a two-to-five-letter abbreviation, without
+/// `Long` reuses the speech text. `Short` returns a two-to-five-letter abbreviation, without
 /// spaces, unique per role. The exceptions are the role pairs that speech already says the same way
-/// (for example `Ventana` and `VentanaDeAplicacion`); this module's test lists them.
+/// (for example `Pane` and `WindowOfApplication`); this module's test lists them.
 #[must_use]
 pub const fn text_role_braille(role: Role, style: BrailleRoleStyle) -> &'static str {
     match style {
@@ -32,7 +32,7 @@ const fn abbreviation_short(role: Role) -> &'static str {
         Role::Canvas => "lien",
         Role::CheckboxOfVerification => "cas",
         Role::ElementOfMenuWithCheckbox => "emcas",
-        Role::SelectorDeColor => "colo",
+        Role::ColorSelector => "colo",
         Role::HeaderOfColumn | Role::HeaderOfColumnOfTable => "encol",
         Role::FrameCombined => "comb",
         Role::EditorOfDate => "fecha",
@@ -96,7 +96,7 @@ const fn abbreviation_short(role: Role) -> &'static str {
         Role::Paragraph => "parr",
         Role::Rule => "regl",
         Role::ApplicationInstance => "apli",
-        Role::Autocompletado => "auto",
+        Role::Autocomplete => "auto",
         Role::BarOfEdition => "bedi",
         Role::ObjectEmbedded => "oinc",
         Role::FieldOfText => "ctxt",
@@ -112,7 +112,7 @@ const fn abbreviation_short(role: Role) -> &'static str {
         Role::WindowOfMethodOfInput => "vmet",
         Role::Row => "fila",
         Role::ElementOfTree => "earb",
-        Role::SheetOfCalculo => "hoja",
+        Role::Spreadsheet => "hoja",
         Role::Presentation => "pres",
         Role::DocumentOfText => "dtxt",
         Role::DocumentWeb => "dweb",

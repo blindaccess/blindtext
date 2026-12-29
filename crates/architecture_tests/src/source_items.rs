@@ -37,7 +37,7 @@ impl fmt::Display for ErrorSources {
 
 impl std::error::Error for ErrorSources {}
 
-fn error_de(file_path: &Path, cause: &std::io::Error) -> ErrorSources {
+fn error_of(file_path: &Path, cause: &std::io::Error) -> ErrorSources {
     ErrorSources {
         file_path: file_path.to_path_buf(),
         cause: cause.to_string(),
@@ -53,24 +53,24 @@ fn kind_of(entry: &fs::DirEntry) -> Result<fs::FileType, ErrorSources> {
     let file_path = entry.path();
     let kind = entry
         .file_type()
-        .map_err(|cause| error_de(&file_path, &cause))?;
+        .map_err(|cause| error_of(&file_path, &cause))?;
     if kind.is_symlink() && (is_rust(&file_path) || file_path.is_dir()) {
         let cause = std::io::Error::other("a link is not covered by these tests");
-        return Err(error_de(&file_path, &cause));
+        return Err(error_of(&file_path, &cause));
     }
     Ok(kind)
 }
 
-/// collects all the `.rs` files under `carpeta`, recursively. A folder that does not exist is not
+/// collects all the `.rs` files under `folder`, recursively. A folder that does not exist is not
 /// an error.
 fn traverse(folder: &Path, located_state: &mut Vec<PathBuf>) -> Result<(), ErrorSources> {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(cause) => return Err(error_de(folder, &cause)),
+        Err(cause) => return Err(error_of(folder, &cause)),
     };
     for input_entry in entries {
-        let input_entry = input_entry.map_err(|cause| error_de(folder, &cause))?;
+        let input_entry = input_entry.map_err(|cause| error_of(folder, &cause))?;
         let file_path = input_entry.path();
         let value_type = kind_of(&input_entry)?;
         if value_type.is_dir() {
@@ -131,9 +131,9 @@ fn traverse_beside_manifest(
     directory: &Path,
     located_state: &mut Vec<PathBuf>,
 ) -> Result<(), ErrorSources> {
-    let entries = fs::read_dir(directory).map_err(|cause| error_de(directory, &cause))?;
+    let entries = fs::read_dir(directory).map_err(|cause| error_of(directory, &cause))?;
     for input_entry in entries {
-        let input_entry = input_entry.map_err(|cause| error_de(directory, &cause))?;
+        let input_entry = input_entry.map_err(|cause| error_of(directory, &cause))?;
         read_beside(&input_entry, located_state)?;
     }
     Ok(())
@@ -178,7 +178,7 @@ pub fn read_sources(base: &Path, node: &NodeCrate) -> Result<Vec<FileSource>, Er
         .into_iter()
         .map(|file_path| {
             let contents_value =
-                fs::read_to_string(&file_path).map_err(|cause| error_de(&file_path, &cause))?;
+                fs::read_to_string(&file_path).map_err(|cause| error_of(&file_path, &cause))?;
             Ok(FileSource {
                 file_path: relative_value(base, &file_path),
                 contents_value,

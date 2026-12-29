@@ -89,7 +89,7 @@ impl WindowPiper {
         {
             return Err(ErrorDecoderPiper::LatentIncompatible);
         }
-        // The window was computed with forma.cuadros. The chunk is non-empty and within the
+        // The window was computed with form.pictures. The chunk is non-empty and within the
         // channel.
         let width = self.width();
         let necessary_items = width * CHANNELS;

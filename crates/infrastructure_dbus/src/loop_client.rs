@@ -58,10 +58,10 @@ pub struct RequestFinished<'a> {
 }
 
 impl<'a> RequestFinished<'a> {
-    /// The identifier returned by `enviar_pedido`.
+    /// The identifier returned by `send_request`.
     #[must_use]
     pub const fn identifier(&self) -> IdentifierRequest {
-        IdentifierRequest::desde_serial(self.serial)
+        IdentifierRequest::from_serial(self.serial)
     }
 
     /// Its place among the answers of the loop, to compare with [`AnswerCount::now`].
@@ -120,7 +120,7 @@ impl ClientLoop {
     }
 
     /// Creates the client with the buffers for all its requests. It is its only memory allocation.
-    pub(crate) fn new_item(
+    pub(crate) fn new(
         configuration: &ConfigurationLoop,
         orders: Producer<Order>,
         results: Consumer<ResultLoop>,
@@ -138,23 +138,23 @@ impl ClientLoop {
             results,
             deferred: VecDeque::with_capacity(configuration.requests),
             shared_value,
-            emitter: EmitterSerials::new_item(configuration.requests)?,
+            emitter: EmitterSerials::new(configuration.requests)?,
             slots,
         })
     }
 
     /// Writes the call into the buffer of a new request and leaves it to the loop, without waiting
-    /// for the reply. The result arrives later through [`recoger`](Self::recoger), with the given
-    /// `contexto`. With `plazo`, if there is no reply in time, it ends with [`FinPedido::Plazo`].
+    /// for the reply. The result arrives later through [`gather`](Self::recoger), with the given
+    /// `context`. With `deadline`, if there is no reply in time, it ends with [`EndRequest::Deadline`].
     ///
-    /// `escribir` receives the buffer and the serial the call must carry, and returns how many
+    /// `author` receives the buffer and the serial the call must carry, and returns how many
     /// bytes it wrote from the start. The call must carry that serial: with another one, the reply
     /// is not matched and the request only ends by deadline.
     ///
     /// # Errors
-    /// `PedidosEnVuelo` if all requests are in flight, `OrdenesLlenas` if the order ring is full,
-    /// `LlamadaGrande` if the call does not fit in the request's buffer, `Cerrada` if the loop has
-    /// ended, or the error of `escribir`. In all cases the request is not recorded, and none of
+    /// `RequestsInFlight` if all requests are in flight, `CommandsFull` if the order ring is full,
+    /// `CallLarge` if the call does not fit in the request's buffer, `ClosedState` if the loop has
+    /// ended, or the error of `author`. In all cases the request is not recorded, and none of
     /// them blocks or allocates memory.
     pub fn send_request(
         &mut self,
@@ -211,12 +211,12 @@ impl ClientLoop {
     }
 
     /// Asks to cancel a request: its later reply is ignored. The request ends anyway, once: with
-    /// [`FinPedido::Cancelado`], or with its real result if it was already on its way. Returns
+    /// [`EndRequest::CancelledRequest`], or with its real result if it was already on its way. Returns
     /// `false` if the request had already ended, if the identifier is stale, or if cancellation was
     /// already requested.
     ///
     /// # Errors
-    /// `OrdenesLlenas` if the order ring is full, or `Cerrada` if the loop has ended.
+    /// `CommandsFull` if the order ring is full, or `ClosedState` if the loop has ended.
     pub fn cancel(&mut self, identifier: IdentifierRequest) -> Result<bool, ErrorLoop> {
         let Some(item_index) = self.emitter.index_in_flight(identifier) else {
             return Ok(false);
@@ -242,11 +242,11 @@ impl ClientLoop {
     }
 
     /// Asks the loop to finish, after serving the previous orders. Pending requests end with
-    /// [`FinPedido::Cerrada`].
+    /// [`EndRequest::ClosedState`].
     ///
     /// # Errors
-    /// `OrdenesLlenas` if the order ring is full (to stop regardless, use
-    /// [`HiloLazo::detener`](crate::HiloLazo::detener)), or `Cerrada` if the loop has already
+    /// `CommandsFull` if the order ring is full (to stop regardless, use
+    /// [`ThreadLoop::halt`](crate::ThreadLoop::halt)), or `ClosedState` if the loop has already
     /// ended.
     pub fn shut(&mut self) -> Result<(), ErrorLoop> {
         match self.orders.transmit_message(Order::Close) {
@@ -266,7 +266,7 @@ impl ClientLoop {
     }
 
     /// Descriptor that becomes readable when the loop leaves results, to wait on it with the
-    /// thread's own `epoll`. After waking, [`consumir_aviso`](Self::consumir_aviso) must be called
+    /// thread's own `epoll`. After waking, [`consume_notice`](Self::consumir_aviso) must be called
     /// and all results collected.
     #[must_use]
     pub fn descriptor_results(&self) -> BorrowedFd<'_> {
@@ -281,9 +281,9 @@ impl ClientLoop {
         Ok(self.shared_value.alarm_client.consume()?)
     }
 
-    /// Waits until `limite` for a notice of new results, and consumes it. Returns `false` if the
+    /// Waits until `upper_bound` for a notice of new results, and consumes it. Returns `false` if the
     /// deadline expired. The notice is consumed before collecting, so no result is lost: the
-    /// pattern is to wait, collect everything with [`recoger`](Self::recoger), and wait again.
+    /// pattern is to wait, collect everything with [`gather`](Self::recoger), and wait again.
     ///
     /// # Errors
     /// System error.
@@ -317,7 +317,7 @@ impl ClientLoop {
     /// The request ended and its result has been processed: the buffer and the slot are free, and
     /// the old serial stops being valid.
     fn release_resource(&mut self, serial: u32, buffer_data: Box<[u8]>) {
-        let identifier = IdentifierRequest::desde_serial(serial);
+        let identifier = IdentifierRequest::from_serial(serial);
         if let Some(item_index) = self.emitter.index_in_flight(identifier) {
             if let Some(slot_index) = self.slots.get_mut(item_index) {
                 slot_index.buffer_data = Some(buffer_data);
@@ -337,7 +337,7 @@ impl ClientLoop {
     }
 
     /// Wakes the loop only if it is sleeping. The fence orders the publication of the order before
-    /// reading `dormido`, and the loop does the reverse: either it sees the order before sleeping,
+    /// reading `sleeping`, and the loop does the reverse: either it sees the order before sleeping,
     /// or it sees this notice.
     fn notify_loop(&self) {
         fence(Ordering::SeqCst);

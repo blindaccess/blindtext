@@ -22,11 +22,11 @@ impl std::error::Error for ErrorPercentiles {}
 /// summary of a series of durations in nanoseconds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Percentiles {
-    /// percentil 50.
+    /// percentile 50.
     pub p50: u64,
-    /// percentil 95.
+    /// percentile 95.
     pub p95: u64,
-    /// percentil 99.
+    /// percentile 99.
     pub p99: u64,
     /// maximum value.
     pub greatest: u64,
@@ -43,7 +43,7 @@ fn per_range(ordered_sequence: &[u64], p: usize) -> u64 {
 ///
 /// # Errors
 ///
-/// returns `SerieVacia` if there are no values.
+/// returns `SeriesEmpties` if there are no values.
 pub fn calculate(sequence_set: &mut [u64]) -> Result<Percentiles, ErrorPercentiles> {
     if sequence_set.is_empty() {
         return Err(ErrorPercentiles::SeriesEmpties);

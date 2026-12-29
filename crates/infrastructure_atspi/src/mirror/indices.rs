@@ -22,8 +22,8 @@ pub const fn hash_u32(input_value: u32) -> u64 {
     (input_value as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
-/// Position of a hash in a table with mask `mascara`.
-#[allow(clippy::cast_possible_truncation)] // el hash ya se enmascara con el tamaño de la tabla
+/// Position of a hash in a table with mask `mask`.
+#[allow(clippy::cast_possible_truncation)] // the hash is already masked with the size of the table
 fn place(hash: u64, mask: usize) -> usize {
     (hash & mask as u64) as usize
 }
@@ -45,18 +45,18 @@ fn book<T: Clone>(cells: usize, input_value: T) -> Result<Box<[T]>, ErrorMirror>
     Ok(vector.into_boxed_slice())
 }
 
-/// Slot index by hash: each cell stores `ranura + 1`, zero is empty.
+/// Slot index by hash: each cell stores `slot_index + 1`, zero is empty.
 #[derive(Debug)]
 pub struct IndexSlots {
     cells: Box<[u32]>,
 }
 
 impl IndexSlots {
-    /// Index for up to `entradas` slots.
+    /// Index for up to `entries` slots.
     ///
     /// # Errors
     /// Out of memory.
-    pub fn new_item(entries: usize) -> Result<Self, ErrorMirror> {
+    pub fn new(entries: usize) -> Result<Self, ErrorMirror> {
         Ok(Self {
             cells: book(cells_for(entries)?, 0_u32)?,
         })
@@ -66,7 +66,7 @@ impl IndexSlots {
         self.cells.len().saturating_sub(1)
     }
 
-    /// Finds the slot whose hash is `hash` and for which `igual` returns true.
+    /// Finds the slot whose hash is `hash` and for which `equal` returns true.
     pub fn look_up(&self, hash: u64, equal: impl Fn(u32) -> bool) -> Option<u32> {
         let mask = self.mask();
         let mut item_position = place(hash, mask);
@@ -101,12 +101,12 @@ impl IndexSlots {
         false
     }
 
-    /// Removes a slot. `hash_de` gives the hash of any slot still in the index.
+    /// Removes a slot. `hash_of` gives the hash of any slot still in the index.
     pub fn remove_from(
         &mut self,
         hash: u64,
         slot_index: u32,
-        hash_de: impl Fn(u32) -> u64,
+        hash_of: impl Fn(u32) -> u64,
     ) -> bool {
         let mask = self.mask();
         let mut item_position = place(hash, mask);
@@ -132,11 +132,11 @@ impl IndexSlots {
             if grid_cell == 0 {
                 break;
             }
-            let ideal = place(hash_de(grid_cell - 1), mask);
+            let ideal = place(hash_of(grid_cell - 1), mask);
             // The cell can fill the gap if its ideal position is not between the gap and it.
-            let distancia_ideal = following.wrapping_sub(ideal) & mask;
-            let distancia_gap = following.wrapping_sub(gap) & mask;
-            if distancia_ideal >= distancia_gap {
+            let ideal_distance = following.wrapping_sub(ideal) & mask;
+            let gap_distance = following.wrapping_sub(gap) & mask;
+            if ideal_distance >= gap_distance {
                 if let Some(destination) = self.cells.get_mut(gap) {
                     *destination = grid_cell;
                 }
@@ -175,11 +175,11 @@ pub struct IndexGlobal {
 }
 
 impl IndexGlobal {
-    /// Index for up to `entradas` objects.
+    /// Index for up to `entries` objects.
     ///
     /// # Errors
     /// Out of memory.
-    pub fn new_item(entries: usize) -> Result<Self, ErrorMirror> {
+    pub fn new(entries: usize) -> Result<Self, ErrorMirror> {
         Ok(Self {
             cells: book(cells_for(entries)?, CellGlobal::default())?,
             consumed: 0,
@@ -196,9 +196,9 @@ impl IndexGlobal {
         self.cells.len() / 2
     }
 
-    /// objetos registrados.
+    /// registered objects.
     #[must_use]
-    #[allow(clippy::len_without_is_empty)] // `esta_vacio` es el nombre en español
+    #[allow(clippy::len_without_is_empty)] // the emptiness is asked with `is_empty_value`
     pub const fn len(&self) -> usize {
         self.consumed
     }
@@ -248,7 +248,7 @@ impl IndexGlobal {
         false
     }
 
-    /// quita un objeto.
+    /// removes an object.
     pub fn remove_from(&mut self, id: u32) -> bool {
         let mask = self.mask();
         let mut item_position = place(hash_u32(id), mask);
@@ -275,9 +275,9 @@ impl IndexGlobal {
                 break;
             }
             let ideal = place(hash_u32(grid_cell.id), mask);
-            let distancia_ideal = following.wrapping_sub(ideal) & mask;
-            let distancia_gap = following.wrapping_sub(gap) & mask;
-            if distancia_ideal >= distancia_gap {
+            let ideal_distance = following.wrapping_sub(ideal) & mask;
+            let gap_distance = following.wrapping_sub(gap) & mask;
+            if ideal_distance >= gap_distance {
                 if let Some(destination) = self.cells.get_mut(gap) {
                     *destination = grid_cell;
                 }
@@ -302,7 +302,7 @@ mod test_suite {
     fn a_removal_keeps_the_objects_behind_a_collision() {
         let ids = [1_u32, 129, 257];
         for removed in ids {
-            let mut item_index = IndexGlobal::new_item(64).unwrap();
+            let mut item_index = IndexGlobal::new(64).unwrap();
             let mask = item_index.mask();
             for id in ids {
                 assert_eq!(place(hash_u32(id), mask), place(hash_u32(1), mask));
@@ -318,7 +318,7 @@ mod test_suite {
 
     #[test]
     fn global_index_inserts_finds_and_removes_entries() {
-        let mut item_index = IndexGlobal::new_item(64).unwrap();
+        let mut item_index = IndexGlobal::new(64).unwrap();
         for id in 1..=64_u32 {
             assert!(item_index.insert_item(id, id * 10));
         }
@@ -341,7 +341,7 @@ mod test_suite {
     #[test]
     fn slot_index_survives_deletions_in_any_order() {
         let hashes: Vec<u64> = (0..40_u64).map(|n| (n % 5) * 3).collect();
-        let mut item_index = IndexSlots::new_item(40).unwrap();
+        let mut item_index = IndexSlots::new(40).unwrap();
         for (slot_index, hash) in hashes.iter().enumerate() {
             assert!(item_index.insert_item(*hash, u32::try_from(slot_index).unwrap()));
         }
@@ -363,7 +363,7 @@ mod test_suite {
 
     #[test]
     fn zero_id_is_not_inserted() {
-        let mut item_index = IndexGlobal::new_item(4).unwrap();
+        let mut item_index = IndexGlobal::new(4).unwrap();
         assert!(!item_index.insert_item(0, 1));
         assert!(item_index.is_empty_value());
     }

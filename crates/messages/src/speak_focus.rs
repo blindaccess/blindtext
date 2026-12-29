@@ -1,4 +1,4 @@
-//! Texts of `blindtext diagnostico hablar-foco` and the phrase said when focus arrives.
+//! Texts of `blindtext diagnostics speak-focus` and the phrase said when focus arrives.
 
 use std::fmt;
 
@@ -31,7 +31,7 @@ pub const TYPE_AUDIO_POLICY: &str = "audio_politica";
 pub const TYPE_NOTICE_TIME_REAL: &str = "aviso_tiempo_real";
 /// The latency requested from `PipeWire` and what `PipeWire` reports for the stream.
 pub const TYPE_HOW_MUCH_EFFECTIVE: &str = "cuanto_efectivo";
-/// The memory reservations of each focus's path, measured with the `contar-reservas` feature.
+/// The memory reservations of each focus's path, measured with the `count-reservations` feature.
 pub const TYPE_RESERVATIONS_FOCUS: &str = "reservas_foco";
 /// focus events whose traversal was measured with the reservation counter.
 pub const FIELD_FOCUSES_MEASURED: &str = "focos_medidos";
@@ -40,7 +40,7 @@ pub const FIELD_FOCUSES_WITH_RESERVATIONS: &str = "focos_con_reservas";
 /// maximum reservations of a single focus event.
 pub const FIELD_MAXIMUM_RESERVATIONS_FOCUS: &str = "maximo_reservas_foco";
 /// focus events discarded because the bus name or the path did not fit in their buffer.
-pub const REFERENCES_RECORTADAS: &str = "referencias_recortadas";
+pub const CUT_REFERENCES: &str = "referencias_recortadas";
 /// mirror prewarms started when a window is activated (f06.035).
 pub const WARMED_STARTED: &str = "precalentados_iniciados";
 /// mirror prewarms that finished with the complete mirror.
@@ -84,7 +84,7 @@ pub const STAGE_UNKNOWN: &str = "desconocida";
 
 /// stages of the key cut: arrival at the input thread, upload of the generated audio, and the first
 /// frame of the callback that no longer delivers the cut phrase. they are numbered apart from the
-/// focus ones so that `diagnostico latencia` summarizes them separately.
+/// focus ones so that `diagnostics latency` summarizes them separately.
 pub const STAGE_KEY_ARRIVAL: &str = "tecla_llegada";
 pub const STAGE_GENERATION_INCREASE: &str = "generacion_subida";
 pub const STAGE_FIRST_FRAME_AFTER_CUTOFF: &str = "primer_cuadro_tras_corte";
@@ -126,7 +126,7 @@ pub const STAGE_TEXT_FIRST_FRAME: &str = "primer_cuadro_audible_texto";
 /// stage number from which the marks belong to the cursor text.
 pub const FIRST_STAGE_TEXT: u8 = 141;
 
-/// help for the `--eco` option.
+/// help for the `--echo` option.
 pub const HELP_SPEAK_FOCUS_ECHO: &str = "eco de los caracteres escritos en un campo editable: `confirmado` espera el evento de texto insertado, `inmediato` dice el carácter apenas llega la tecla, `palabra` dice cada palabra terminada, `oracion` cada oración y `no` no hace eco. por omisión confirmado. nunca en campos de contraseña.";
 
 pub const HELP_SPEAK_FOCUS: &str = "dice con espeak-ng el nombre y el rol de cada objeto que recibe el foco, cortando lo anterior, y al terminar imprime las marcas de latencia de cada evento (esqueleto andante, experimental).";
@@ -136,7 +136,7 @@ pub const HELP_SPEAK_FOCUS_LATENCY: &str = "cuadros de `node.latency` que se pid
 pub const HELP_SPEAK_FOCUS_LATENCY_BASE: &str = "frecuencia en que se expresa `node.latency` (cuadros/frecuencia). por omisión 48000, la del grafo; con `--latencia` y sin esto, la de la voz.";
 pub const HELP_SPEAK_FOCUS_LEAD: &str = "muestras de voz vigente que se pueden tener escritas por delante del callback de audio; cero no pone límite. sin esto, unos dos ciclos del grafo (2048 cuadros a 48 kHz, llevados a la frecuencia de la voz).";
 
-/// test notice: the loop starts the deliberate pause of `--detener-nucleo-ms`. it goes to standard
+/// test notice: the loop starts the deliberate pause of `--stop-core-ms`. it goes to standard
 /// error so that a script knows when to send the key.
 pub const TYPE_PAUSE_CORE: &str = "pausa_nucleo";
 pub const HELP_SPEAK_FOCUS_STOP_CORE: &str = "prueba de f08.050: el lazo duerme estos milisegundos una vez, después de la primera frase, para comprobar que el corte por tecla no depende del núcleo.";
@@ -203,7 +203,7 @@ pub const CAPACITY_PHRASE_FOCUS: usize = 256;
 pub const MAXIMUM_BYTES_ANCESTOR: usize = MAXIMUM_BYTES_NAME + 64;
 
 /// bytes of the first-phase buffer when it says ancestors before the object. the object's phrase
-/// always has reserved at the end what [`CAPACIDAD_FRASE_FOCO`] asks for.
+/// always has reserved at the end what [`CAPACITY_PHRASE_FOCUS`] asks for.
 pub const CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS: usize = 1024;
 
 /// separator between an ancestor and what follows in the first phase.
@@ -215,13 +215,13 @@ pub const ELEMENT: &str = "elemento";
 /// the word for the number of children when there is more than one.
 pub const ELEMENTS: &str = "elementos";
 
-/// writes to `destino` what is said when focus reaches an object: its name and then its role,
+/// writes to `destination` what is said when focus reaches an object: its name and then its role,
 /// separated by a comma. without a name only the role is said, and an invalid role is not said.
 /// does not clear the destination: the caller clears it beforehand. writes with [`fmt::Write`], so
-/// it works with a [`TextoFijo`](dominio::TextoFijo) without reserving memory.
+/// it works with a [`TextFixed`](dominio::TextoFijo) without reserving memory.
 ///
 /// # Errors
-/// Propagates the writer's first error; a `TextoFijo` never fails.
+/// Propagates the writer's first error; a `TextFixed` never fails.
 pub fn write_focus(
     destination: &mut impl fmt::Write,
     object_name: Option<&str>,
@@ -291,10 +291,10 @@ pub fn write_change_table(
 }
 
 /// writes an announced ancestor and the separator with what follows: «nombre, rol. ». the caller
-/// decides which are announced with [`dominio::debe_anunciar_ancestro`].
+/// decides which are announced with [`domain::must_announce_ancestor`].
 ///
 /// # Errors
-/// Propagates the writer's first error; a `TextoFijo` never fails.
+/// Propagates the writer's first error; a `TextFixed` never fails.
 pub fn write_ancestor_focus(
     destination: &mut impl fmt::Write,
     object_name: Option<&str>,
@@ -328,7 +328,7 @@ pub fn write_modal_ancestor(
 /// without a known count it writes nothing: a number is not invented.
 ///
 /// # Errors
-/// Propagates the writer's first error; a `TextoFijo` never fails.
+/// Propagates the writer's first error; a `TextFixed` never fails.
 fn write_amount_elements(
     destination: &mut impl fmt::Write,
     quantity: Option<u32>,
@@ -350,10 +350,10 @@ fn write_amount_elements(
 
 /// writes an announced ancestor with the number of children, if the role carries it and it is
 /// known: «lista, 3 elementos. ». the caller decides which are announced and which carry a count
-/// ([`dominio::debe_anunciar_ancestro`] and [`dominio::lleva_cantidad_de_hijos`]).
+/// ([`domain::must_announce_ancestor`] and [`domain::carries_amount_of_children`]).
 ///
 /// # Errors
-/// Propagates the writer's first error; a `TextoFijo` never fails.
+/// Propagates the writer's first error; a `TextFixed` never fails.
 pub fn write_ancestor_with_amount(
     destination: &mut impl fmt::Write,
     object_name: Option<&str>,
@@ -395,13 +395,13 @@ impl FocusParts {
     }
 }
 
-/// writes to `destino` what the second phase of a focus adds: the position, the states and the
+/// writes to `destination` what the second phase of a focus adds: the position, the states and the
 /// description, in presentation order, consuming the segments already joined. does not repeat the
 /// name or the role if they were already said in the first phase. the data items are separated by
 /// commas. does not clear the destination: the caller clears it beforehand.
 ///
 /// # Errors
-/// Propagates the writer's first error; a `TextoFijo` never fails.
+/// Propagates the writer's first error; a `TextFixed` never fails.
 pub fn write_focus_continuation<W: fmt::Write, const N: usize>(
     destination: &mut W,
     segment_collection: &SegmentsPresentation<'_, N>,
@@ -459,12 +459,12 @@ const RELATIONS_OF_CONTEXT: &[(domain::Relation, &str, &str)] = &[
     ),
     (domain::Relation::DescriptionOf, "describe a", "describes"),
     (
-        domain::Relation::HasDetallesIn,
+        domain::Relation::HasDetailsIn,
         "tiene detalles en",
         "has details in",
     ),
     (
-        domain::Relation::ProvidesDetallesTO,
+        domain::Relation::ProvidesDetailsTo,
         "aporta detalles a",
         "provides details for",
     ),
@@ -570,7 +570,7 @@ mod test_suite {
         // the test object is enabled: the absence of `sensible` is tested in estados.rs
         states.insert_item(State::Sensitive);
         AccessibleObject {
-            id: ObjectId::new_item(1).unwrap(),
+            id: ObjectId::new(1).unwrap(),
             role,
             states,
             object_name,
@@ -610,7 +610,7 @@ mod test_suite {
     fn english_focus_preserves_app_text_and_localizes_each_segment() {
         let object = accessible_object(Some("Guardar"), Role::ElementOfList, Some("Descripción"));
         let segments = SegmentsPresentation::<{ domain::CAPACITY_SEGMENTS }>::populate(&[], object);
-        let mut first = domain::TextFixed::<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>::new_item();
+        let mut first = domain::TextFixed::<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>::new();
         write_ancestor_with_amount(
             &mut first,
             None,
@@ -628,7 +628,7 @@ mod test_suite {
         .unwrap();
         assert_eq!(first.as_str(), "list, 3 items. Guardar, list item");
 
-        let mut second = domain::TextFixed::<CAPACITY_PHRASE_FOCUS>::new_item();
+        let mut second = domain::TextFixed::<CAPACITY_PHRASE_FOCUS>::new();
         write_focus_continuation(
             &mut second,
             &segments,
@@ -802,10 +802,10 @@ mod test_suite {
         assert_eq!(one, "Opciones, árbol, un elemento. ");
 
         // without a known count, no number is made up
-        let mut sin = String::new();
-        write_ancestor_with_amount(&mut sin, None, Role::Grid, None, SessionLanguage::Spanish)
+        let mut bare = String::new();
+        write_ancestor_with_amount(&mut bare, None, Role::Grid, None, SessionLanguage::Spanish)
             .unwrap();
-        assert_eq!(sin, "tabla. ");
+        assert_eq!(bare, "tabla. ");
 
         // zero is also said
         let mut blank = String::new();

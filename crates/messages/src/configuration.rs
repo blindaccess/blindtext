@@ -13,14 +13,14 @@ use crate::language::SessionLanguage;
 pub const HELP_CONFIG: &str =
     "lee y cambia las preferencias del lector, guardadas en ~/.config/blindtext/config.toml.";
 
-/// Help for `blindtext config ver`.
+/// Help for `blindtext config show`.
 pub const HELP_CONFIG_SEE: &str =
     "dice cada clave con su valor efectivo y si sale del archivo o es el valor por omisión.";
 
-/// Help for `blindtext config poner`.
+/// Help for `blindtext config set`.
 pub const HELP_CONFIG_PUT: &str = "valida el valor y lo guarda en el archivo, sin tocar el resto. el lector lo toma al reiniciar el servicio.";
 
-/// Help for `blindtext config lista`.
+/// Help for `blindtext config list`.
 pub const HELP_CONFIG_LIST: &str = "dice cada clave, qué valores admite y su valor por omisión.";
 
 /// Help for the CLAVE argument of `config poner`.

@@ -14,7 +14,7 @@ pub const WORDS_ROLES: usize = 4;
 
 // Keeps the bit pattern when writing signed integers.
 pub(crate) fn write_words(output_writer: &mut Writer<'_>, words: &[u32]) -> Result<(), ErrorCable> {
-    let mark = output_writer.open_list(TypeUnique::new_item(b"i")?)?;
+    let mark = output_writer.open_list(TypeUnique::new(b"i")?)?;
     for &integer in words {
         output_writer.write_i32(i32::from_ne_bytes(integer.to_ne_bytes()))?;
     }

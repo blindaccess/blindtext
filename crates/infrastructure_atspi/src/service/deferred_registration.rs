@@ -48,7 +48,7 @@ struct ConnectionPending {
 }
 
 impl AdditionDeferred {
-    pub(super) fn new_item(greatest: usize) -> Self {
+    pub(super) fn new(greatest: usize) -> Self {
         Self {
             pending_items: VecDeque::with_capacity(greatest),
             course: None,

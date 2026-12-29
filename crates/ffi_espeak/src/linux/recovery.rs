@@ -10,7 +10,7 @@ impl EngineEspeak {
     /// sentinel's PCM and may reserve in C, outside the fast path. The sample limit does not
     /// interrupt a blocked C nor certify audible sound.
     /// # Errors
-    /// Returns the failed stage or `SaludRecuperacion`; do not reuse the partial engine.
+    /// Returns the failed stage or `HealthRecovery`; do not reuse the partial engine.
     pub fn restore_output(&mut self) -> Result<(), ErrorEspeak> {
         if CONTEXT.with(|context| !context.get().is_null()) {
             return Err(ErrorEspeak::Reentry);

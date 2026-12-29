@@ -124,19 +124,25 @@ def verify_qualified_files(staged_files):
 
 
 # Tell which files of before were not left by an installation, before the new ones are noted. The
-# installations of Daniela from before left no record, and what is there is then theirs.
-def foreign_files(library: Path, staged_files: list[StagedFile]) -> list[StagedFile]:
-    if not (Path.home() / RECORD).exists() and (library / "daniela/piper_benchmark").exists():
-        return []
+# installations of Daniela from before left no record, and then only what some version published is
+# theirs.
+def foreign_files(package: Path, staged_files: list[StagedFile]) -> list[StagedFile]:
     noted: set[str] = set()
+    older: set[str] = set()
+    if not (Path.home() / RECORD).exists():
+        older.update((package / "older-files").read_text(encoding="utf-8").splitlines())
     for record in (Path.home() / RECORD, Path.home() / READER_RECORD):
         if record.exists():
             noted.update(record.read_text(encoding="utf-8").splitlines())
-    return [
-        staged for staged in staged_files
-        if staged.backup is not None and staged.destination.name not in MEASURED
-        and f"{file_digest(staged.backup)}  {staged.destination}" not in noted
-    ]
+    foreign = []
+    for staged in staged_files:
+        if staged.backup is None or staged.destination.name in MEASURED:
+            continue
+        digest = file_digest(staged.backup)
+        if (f"{digest}  {staged.destination}" not in noted
+                and f"{digest}  {staged.destination.name}" not in older):
+            foreign.append(staged)
+    return foreign
 
 
 # Leave the file of the user beside the one that took its place.
@@ -160,7 +166,7 @@ def activate_voice(args: argparse.Namespace) -> None:
         with turn, ExitStack() as cleanup, ExitStack() as rollback:
             staged_files = [stage_file(cleanup, kept, *files) for files in installation_files(args)]
             verify_qualified_files(staged_files)
-            foreign = foreign_files(args.library, staged_files)
+            foreign = foreign_files(args.package, staged_files)
             record_files(Path.home() / RECORD, {
                 staged.destination: staged.replacement
                 for staged in staged_files if staged.destination.name not in MEASURED
@@ -168,9 +174,10 @@ def activate_voice(args: argparse.Namespace) -> None:
             for staged in staged_files:
                 staged.replacement.replace(staged.destination)
                 rollback.callback(restore_file, staged, kept)
-            subprocess.run([args.blindtext, "config", "poner", "voz", "daniela"],
-                           stdout=subprocess.DEVNULL, check=True)
             asides = [keep_aside(rollback, staged) for staged in foreign]
+            # nothing can fail after the preference, which nobody would put back
+            subprocess.run([args.blindtext, "config", "set", "voice", "daniela"],
+                           stdout=subprocess.DEVNULL, check=True)
             rollback.pop_all()
     for aside in asides:
         print(f"En ese lugar había un archivo que no dejó este instalador. Lo guardé en {aside}")

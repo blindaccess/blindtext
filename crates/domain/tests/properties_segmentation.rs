@@ -51,7 +51,7 @@ proptest! {
         month in 1_u8..=12,
         year in 1_u16..=9999,
     ) {
-        let calendar_date = Date::new_instance(day, month, year);
+        let calendar_date = Date::new(day, month, year);
         prop_assume!(calendar_date.is_some());
         let calendar_date = calendar_date.unwrap();
 
@@ -67,7 +67,7 @@ proptest! {
         minute in 0_u8..=59,
         second_item in prop::option::of(0_u8..=59),
     ) {
-        let input_value = Hour::new_instance(hour, minute, second_item).unwrap();
+        let input_value = Hour::new(hour, minute, second_item).unwrap();
         let value_format = if let Some(second_item) = input_value.second_item() {
             format!("{:02}:{:02}:{:02}", input_value.hour(), input_value.minute(), second_item)
         } else {

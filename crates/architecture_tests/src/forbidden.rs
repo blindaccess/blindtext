@@ -47,7 +47,7 @@ fn is_forbidden_for_layer_internal(object_name: &str) -> bool {
         || normalize(object_name).starts_with(PREFIX_FORBIDDEN)
 }
 
-/// why `alcanzado` is redundant in `origen`, or `None` if it is allowed.
+/// why `reached` is redundant in `origin_state`, or `None` if it is allowed.
 fn explanation(
     origin_state: &str,
     reached: &Reached,
@@ -59,8 +59,8 @@ fn explanation(
         && is_forbidden_for_layer_internal(object_name)
     {
         // an own `ffi_*` named directly is already reported by the layer table.
-        let directo_own = reached.pathway.len() == 2 && object_graph.is_own(object_name);
-        return (!directo_own).then_some(ReasonProhibition::LayerInternal(layer));
+        let own_direct = reached.pathway.len() == 2 && object_graph.is_own(object_name);
+        return (!own_direct).then_some(ReasonProhibition::LayerInternal(layer));
     }
     let is_of_production = !layer.is_some_and(Layer::is_of_test);
     (is_of_production && is_in(&RUNTIMES_ASYNCHRONOUS, object_name))
@@ -101,7 +101,7 @@ mod test_suite {
             .collect()
     }
 
-    /// failures whose origin is `crate_origen`; the others carry the same if they depend on it.
+    /// failures whose origin is `crate_source`; the others carry the same if they depend on it.
     fn messages_in(object_graph: &GraphCrates, crate_source: &str) -> Vec<String> {
         check_forbidden(object_graph)
             .iter()
@@ -114,7 +114,7 @@ mod test_suite {
 
     /// valid graph: allowed externals, and tokio only where it is permitted.
     fn graph_valid() -> GraphCrates {
-        GraphCrates::new_item()
+        GraphCrates::new()
             .with_own("domain")
             .with_own("application_layer")
             .with_own("messages")
@@ -305,7 +305,7 @@ mod test_suite {
     }
 
     #[test]
-    fn d02_alcanza_a_un_crate_sin_capa_porque_es_de_produccion() {
+    fn d02_reaches_a_crate_without_a_layer_because_it_is_of_production() {
         let object_graph = graph_valid()
             .with_own("sin_capa")
             .with_dependency("sin_capa", "tokio", Normal);

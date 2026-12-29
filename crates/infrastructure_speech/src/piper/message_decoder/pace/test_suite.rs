@@ -9,9 +9,9 @@ const SILENT: u32 = 4;
 const HELD: u64 = 1_200;
 
 fn pace(cost: Duration, percentage: u8) -> PacePiper {
-    let duration = DanielaDuration::new_item(percentage).unwrap();
+    let duration = DanielaDuration::new(percentage).unwrap();
     let ceiling = NonZeroUsize::new(CEILING).unwrap();
-    PacePiper::new_item(22_050, duration, ceiling, CostPiper::new_item(cost, 1))
+    PacePiper::new(22_050, duration, ceiling, CostPiper::new(cost, 1))
 }
 
 // Rubber Band only works above and below the usual speed.
@@ -23,7 +23,7 @@ fn held(percentage: u8) -> Duration {
 }
 
 fn phrase(pace: PacePiper, frames: usize) -> RatePiper {
-    RatePiper::new_item(pace, frames, MARGIN, Duration::ZERO)
+    RatePiper::new(pace, frames, MARGIN, Duration::ZERO)
 }
 
 fn range_segment(startup_state: usize, pictures: usize) -> SegmentPiper {
@@ -104,7 +104,7 @@ fn a_single_slow_window_does_not_change_the_next_phrase() {
 #[test]
 fn a_phrase_that_follows_another_one_is_in_no_hurry() {
     let usual = pace(Duration::from_millis(3), 100);
-    let rate = RatePiper::new_item(usual, 400, MARGIN, Duration::from_secs(2));
+    let rate = RatePiper::new(usual, 400, MARGIN, Duration::from_secs(2));
     assert_eq!(rate.following(), Some(range_segment(0, CEILING)));
 }
 
@@ -143,7 +143,7 @@ fn a_failed_segment_is_repeated_and_only_the_proposal_is_confirmed() {
 fn extreme_times_do_not_overflow() {
     for cost in [Duration::ZERO, Duration::MAX] {
         for pending in [Duration::ZERO, Duration::MAX] {
-            let mut rate = RatePiper::new_item(pace(cost, 100), 400, MARGIN, pending);
+            let mut rate = RatePiper::new(pace(cost, 100), 400, MARGIN, pending);
             let segment = rate.following().unwrap();
             assert!(segment.pictures.get() <= CEILING);
             rate.confirm(segment, cost, pending).unwrap();
@@ -153,7 +153,7 @@ fn extreme_times_do_not_overflow() {
 
 #[test]
 fn fixed_windows_replace_the_adaptive_sizes() {
-    let windows = WindowsPiper::new_item(32, 64, 16).unwrap();
+    let windows = WindowsPiper::new(32, 64, 16).unwrap();
     let mut rate = phrase(pace(Duration::ZERO, 100), 90).with_windows(Some(windows));
     for (start, pictures) in [(0, 16), (16, 32), (48, 42)] {
         let segment = rate.following().unwrap();

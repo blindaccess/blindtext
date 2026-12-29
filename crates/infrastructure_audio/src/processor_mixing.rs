@@ -52,12 +52,12 @@ pub struct ProcessorMix<const N: usize> {
 impl<const N: usize> ProcessorMix<N> {
     /// Creates the processor and allocates its two buffers outside the callback.
     ///
-    /// `maximo` must be between one and 8192 samples. Both channels must have zero panning; their
-    /// volumes were already validated by [`CanalMezcla::nuevo`].
+    /// `greatest` must be between one and 8192 samples. Both channels must have zero panning; their
+    /// volumes were already validated by [`ChannelMix::new`].
     ///
     /// # Errors
     /// Returns an error for an invalid limit or panning, or if allocation fails.
-    pub fn new_item(
+    pub fn new(
         voice: ProcessorAudio<N>,
         sounds: ProcessorAudio<N>,
         greatest: usize,
@@ -74,7 +74,7 @@ impl<const N: usize> ProcessorMix<N> {
         )
     }
 
-    /// Creates the stereo processor; `maximo_cuadros` counts L/R pairs.
+    /// Creates the stereo processor; `maximum_frames` counts L/R pairs.
     ///
     /// # Errors
     /// Returns an error for a limit, or if allocation fails.
@@ -140,7 +140,7 @@ impl<const N: usize> ProcessorMix<N> {
     /// Changes both controls, or applies neither if the mode does not support its panning.
     ///
     /// # Errors
-    /// In mono, returns `PaneoNoMono` if either source has non-zero panning.
+    /// In mono, returns `PanningNoMono` if either source has non-zero panning.
     pub fn establish_channels(
         &mut self,
         channel_speech: ChannelMix,
@@ -167,7 +167,7 @@ impl<const N: usize> ProcessorMix<N> {
 
     /// Callback path: keeps the summary only if the whole mix was valid. On error it silences the
     /// full output and publishes a failure, without allocating or blocking. Returns `None` and
-    /// leaves the diagnostic available in `errores_callback`.
+    /// leaves the diagnostic available in `errors_callback`.
     #[must_use]
     pub fn process_callback(&mut self, output_result: &mut [f32]) -> Option<SummaryMix> {
         if let Ok(summary) = self.execute_processing(output_result) {
@@ -276,7 +276,7 @@ mod test_suite {
     use application_layer::AudioOutput;
 
     fn audio_channel(volume: f32, panning: f32) -> ChannelMix {
-        ChannelMix::new_item(volume, panning).unwrap()
+        ChannelMix::new(volume, panning).unwrap()
     }
 
     fn prepare<const N: usize>(
@@ -352,7 +352,7 @@ mod test_suite {
         let (control_sounds, mut producer_sounds, sounds) = create_stream_audio::<2>(2).unwrap();
         prepare(&control_speech, &mut producer_speech, &[0.75, -0.75]);
         prepare(&control_sounds, &mut producer_sounds, &[0.75, -0.75]);
-        let mut mix = ProcessorMix::new_item(
+        let mut mix = ProcessorMix::new(
             voice,
             sounds,
             2,
@@ -374,7 +374,7 @@ mod test_suite {
         let (control_sounds, mut producer_sounds, sounds) = create_stream_audio::<2>(2).unwrap();
         prepare(&control_speech, &mut producer_speech, &[0.5, 0.25]);
         prepare(&control_sounds, &mut producer_sounds, &[0.25, 0.25]);
-        let mut mix = ProcessorMix::new_item(
+        let mut mix = ProcessorMix::new(
             voice,
             sounds,
             2,
@@ -425,7 +425,7 @@ mod test_suite {
         let (control_sounds, mut producer_sounds, sounds) = create_stream_audio::<2>(2).unwrap();
         prepare(&control_speech, &mut producer_speech, &[0.25]);
         prepare(&control_sounds, &mut producer_sounds, &[0.5]);
-        let mut mix = ProcessorMix::new_item(
+        let mut mix = ProcessorMix::new(
             voice,
             sounds,
             2,
@@ -453,7 +453,7 @@ mod test_suite {
         let (control_sounds, mut producer_sounds, sounds) = create_stream_audio::<2>(2).unwrap();
         prepare(&control_speech, &mut producer_speech, &[0.25, 0.5]);
         prepare(&control_sounds, &mut producer_sounds, &[0.25, 0.5]);
-        let mut mix = ProcessorMix::new_item(
+        let mut mix = ProcessorMix::new(
             voice,
             sounds,
             2,
@@ -483,7 +483,7 @@ mod test_suite {
         let (_, _, voice) = create_stream_audio::<2>(1).unwrap();
         let (_, _, sounds) = create_stream_audio::<2>(1).unwrap();
         assert!(matches!(
-            ProcessorMix::new_item(
+            ProcessorMix::new(
                 voice,
                 sounds,
                 0,
@@ -496,7 +496,7 @@ mod test_suite {
         let (_, _, voice) = create_stream_audio::<2>(1).unwrap();
         let (_, _, sounds) = create_stream_audio::<2>(1).unwrap();
         assert!(matches!(
-            ProcessorMix::new_item(
+            ProcessorMix::new(
                 voice,
                 sounds,
                 8193,
@@ -509,7 +509,7 @@ mod test_suite {
         let (_, _, voice) = create_stream_audio::<2>(1).unwrap();
         let (_, _, sounds) = create_stream_audio::<2>(1).unwrap();
         assert!(matches!(
-            ProcessorMix::new_item(
+            ProcessorMix::new(
                 voice,
                 sounds,
                 2,
@@ -523,7 +523,7 @@ mod test_suite {
         let (control_sounds, mut producer_sounds, sounds) = create_stream_audio::<2>(1).unwrap();
         prepare(&control_speech, &mut producer_speech, &[0.5]);
         prepare(&control_sounds, &mut producer_sounds, &[0.25]);
-        let mut mix = ProcessorMix::new_item(
+        let mut mix = ProcessorMix::new(
             voice,
             sounds,
             2,

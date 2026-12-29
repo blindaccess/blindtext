@@ -77,7 +77,7 @@ pub(super) struct CacheDeferred {
 }
 
 impl CacheDeferred {
-    pub(super) fn new_item(greatest: usize) -> Self {
+    pub(super) fn new(greatest: usize) -> Self {
         Self {
             pending_items: VecDeque::with_capacity(greatest),
             greatest,
@@ -376,7 +376,7 @@ mod tests {
     // The first refusal is asked again after its own wait, and not when something else happens.
     #[test]
     fn a_refused_cache_has_its_own_time() {
-        let mut deferred = CacheDeferred::new_item(4);
+        let mut deferred = CacheDeferred::new(4);
         assert_eq!(deferred.retry_at(), None);
         let start = Instant::now();
         let mut reload = Reload::at(":1.7", start);
@@ -400,7 +400,7 @@ mod tests {
     // Without room the reader sleeps until its next try, which does not count as a refusal.
     #[test]
     fn a_cache_without_room_lets_the_reader_sleep() {
-        let mut deferred = CacheDeferred::new_item(4);
+        let mut deferred = CacheDeferred::new(4);
         let start = Instant::now();
         deferred.schedule(Reload::at(":1.8", start));
         for turn in 0..10 {

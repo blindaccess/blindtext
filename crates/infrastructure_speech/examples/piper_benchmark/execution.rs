@@ -18,8 +18,8 @@ use super::model::ModelProbe;
 
 const USE: &str = concat!(
     "Uso: ORT_DISABLE_TELEMETRY=1 banco_piper /ruta/libonnxruntime voz.onnx.json ",
-    "codificador decodificador repeticiones (1 a 100) [--perfil hilos,techo,margen,duracion] ",
-    "[--sin-espera-activa] [--reposo-segundos N [--latido-segundos M]] [--politica normal|grandes|bloqueada|grandes-bloqueadas] ",
+    "codificador decodificador repeticiones (1 a 100) [--profile hilos,techo,margen,duracion] ",
+    "[--no-busy-wait] [--rest-seconds N [--heartbeat-seconds M]] [--policy normal|grandes|bloqueada|grandes-bloqueadas] ",
     "[--openvino cpu|gpu|npu /ruta/complemento].\n",
     "Hilos de 1 a 32, techo de 1 a 256 cuadros, margen de 0 a 256 por borde y duración de 55 a 150 %. ",
     "Reposo y latido de 1 a 60 segundos."
@@ -83,7 +83,7 @@ const PROFILES: [Profile; 3] = [
 pub(super) fn execute() -> Result<(), Box<dyn Error>> {
     let call_arguments = read_arguments()?;
     let configuration =
-        ConfigurationPiper::desde_json(&super::regular_file::read(&call_arguments.json)?)?;
+        ConfigurationPiper::from_json(&super::regular_file::read(&call_arguments.json)?)?;
     let serializer =
         ModelProbe::open_resource(&call_arguments.serializer, call_arguments.options.policy)?;
     let message_decoder = ModelProbe::open_resource(
@@ -92,7 +92,7 @@ pub(super) fn execute() -> Result<(), Box<dyn Error>> {
     )?;
     let runtime = RuntimeOnnx::load_data(&call_arguments.library)?;
     let environment = create_environment(&runtime, &call_arguments)?;
-    let mut meter = MeterPiper::new_item(
+    let mut meter = MeterPiper::new(
         &environment,
         (&serializer, &message_decoder),
         &configuration,
@@ -167,14 +167,12 @@ fn read_options(options: &[OsString]) -> Result<Options, &'static str> {
     let (policy, options) = read_policy(options)?;
     let (idle, remainder) = read_idle(options).ok_or(USE)?;
     let (user_profile, without_wait_active) = match remainder {
-        [user_profile @ .., last_entry] if last_entry == "--sin-espera-activa" => {
-            (user_profile, true)
-        }
+        [user_profile @ .., last_entry] if last_entry == "--no-busy-wait" => (user_profile, true),
         _ => (remainder, false),
     };
     let spoken_text = match user_profile {
         [] => PROFILE_READER,
-        [selection_option, input_value] if selection_option == "--perfil" => {
+        [selection_option, input_value] if selection_option == "--profile" => {
             input_value.to_str().ok_or(USE)?
         }
         _ => return Err(USE),
@@ -192,7 +190,7 @@ fn read_policy(options: &[OsString]) -> Result<(PolicyMemoryOrt, &[OsString]), &
     let [remainder @ .., selection_option, input_value] = options else {
         return Ok((PolicyMemoryOrt::Normal, options));
     };
-    if selection_option != "--politica" {
+    if selection_option != "--policy" {
         return Ok((PolicyMemoryOrt::Normal, options));
     }
     let policy = match input_value.to_str() {
@@ -219,7 +217,7 @@ fn read_profile(spoken_text: &str) -> Option<ProfileMeasurement> {
         threads_intra: read_threads(threads)?,
         ceiling: NonZeroUsize::new(read_integer(ceiling, FRAMES_MAXIMUM)?)?,
         margin: read_integer(margin, FRAMES_MAXIMUM)?,
-        duration: DanielaDuration::new_item(percentage)?,
+        duration: DanielaDuration::new(percentage)?,
     })
 }
 
@@ -315,14 +313,14 @@ mod test_suite {
             "encoder",
             "decoder",
             "1",
-            "--perfil",
+            "--profile",
             "2,128,13,62",
-            "--sin-espera-activa",
-            "--reposo-segundos",
+            "--no-busy-wait",
+            "--rest-seconds",
             "10",
-            "--latido-segundos",
+            "--heartbeat-seconds",
             "2",
-            "--politica",
+            "--policy",
             "normal",
         ]
         .map(OsString::from)
@@ -344,7 +342,7 @@ mod test_suite {
         let args = |device: &str| {
             ["runtime", "voice", "encoder", "decoder", "1"]
                 .into_iter()
-                .chain(["--sin-espera-activa", "--openvino", device, "/plugin.so"])
+                .chain(["--no-busy-wait", "--openvino", device, "/plugin.so"])
                 .map(OsString::from)
                 .collect::<Vec<_>>()
         };

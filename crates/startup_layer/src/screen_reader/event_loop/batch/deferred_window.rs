@@ -1,10 +1,11 @@
 //! The window of a control that got the focus before its window was in the mirror.
 
+use application_layer::spoken_focus::AncestorChain;
 use domain::Role;
 use infrastructure_atspi::navigation_target::ancestors_in;
 
 use super::super::ReaderLoop;
-use super::super::overview::panel_en;
+use super::super::overview::panel_in;
 use super::super::pane::PendingWindow;
 use super::super::spoken_text::{AncestorPresentation, write_ancestors, write_window_title};
 use super::PendingBatch;
@@ -19,7 +20,7 @@ impl ReaderLoop {
 
     // Keep a window and its title for the phrase that this batch completes.
     pub(in super::super) fn defer_titled_window(&mut self, window: Option<PendingWindow>) {
-        if let Some(batch) = self.batch.as_mut() {
+        if let Some(batch) = self.details.pending.as_mut() {
             batch.window = window;
         }
     }
@@ -27,12 +28,12 @@ impl ReaderLoop {
     // Say the window of a control that arrived before its window was known.
     pub(super) fn write_deferred_window(&mut self, window: Option<&PendingWindow>) {
         let mirror = self.live.service_ref().mirror();
-        let Some(id) = mirror.id_de(self.bus.as_str(), self.file_path.as_str()) else {
+        let Some(id) = mirror.id_of(self.bus.as_str(), self.file_path.as_str()) else {
             return;
         };
-        let mut ancestors = self.ancestors_current;
-        let length = ancestors_in(mirror, id, &mut ancestors);
-        let Some(position) = ancestors[..length].iter().rposition(|&ancestor| {
+        let chain = AncestorChain::read(|ids| ancestors_in(mirror, id, ids));
+        let ancestors = chain.as_slice();
+        let Some(position) = ancestors.iter().rposition(|&ancestor| {
             mirror.accessible_object(ancestor).is_some_and(|view| {
                 // The frame inside a window has the name of its document, not of the window.
                 matches!(
@@ -42,20 +43,20 @@ impl ReaderLoop {
             })
         }) else {
             let language = self.voice.language();
-            let chain = &ancestors[..length];
             if let Some(said) =
-                write_window_title(&mut self.phrase, window, chain, mirror, language)
+                write_window_title(&mut self.phrase, window, ancestors, mirror, language)
             {
                 self.announcement.titled = Some(said);
             }
             return;
         };
         let pane = ancestors[position];
-        if self.ancestors_previous[..self.ancestors_previous_long].contains(&pane) {
+        let known = self.announcement.last_focus.ancestors.known();
+        if known.as_slice().contains(&pane) {
             return;
         }
         let bus = self.bus.as_str();
-        let overview = panel_en(mirror, &ancestors[..length], bus);
+        let overview = panel_in(mirror, ancestors, bus);
         write_ancestors(
             &mut self.phrase,
             &[pane],
@@ -67,7 +68,7 @@ impl ReaderLoop {
             },
             self.voice.language(),
         );
-        self.ancestors_previous = ancestors;
-        self.ancestors_previous_long = position + 1;
+        let last_focus = &mut self.announcement.last_focus;
+        last_focus.ancestors.know(chain.up_to(position + 1));
     }
 }

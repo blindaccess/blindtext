@@ -25,7 +25,7 @@ impl Alarm {
     ///
     /// # Errors
     /// System errors when creating the `eventfd`.
-    pub fn new_item() -> rustix::io::Result<Self> {
+    pub fn new() -> rustix::io::Result<Self> {
         let descriptor = eventfd(0, EventfdFlags::NONBLOCK | EventfdFlags::CLOEXEC)?;
         Ok(Self { descriptor })
     }
@@ -94,7 +94,7 @@ impl WaitEpoll {
     ///
     /// # Errors
     /// System errors when creating the `epoll`.
-    pub fn new_item() -> rustix::io::Result<Self> {
+    pub fn new() -> rustix::io::Result<Self> {
         Ok(Self {
             epoll: epoll::create(CreateFlags::CLOEXEC)?,
             raw_values: [MaybeUninit::uninit(); MAX_EVENTS],
@@ -102,7 +102,7 @@ impl WaitEpoll {
         })
     }
 
-    /// Registers a descriptor for reading and, if `escritura`, also for writing. Closing and errors
+    /// Registers a descriptor for reading and, if `write_operation`, also for writing. Closing and errors
     /// are always reported.
     ///
     /// # Errors
@@ -148,7 +148,7 @@ impl WaitEpoll {
         )
     }
 
-    /// Waits until `plazo` (no limit with `None`) and returns the ready descriptors, which may be
+    /// Waits until `deadline` (no limit with `None`) and returns the ready descriptors, which may be
     /// none if the deadline expired or a signal arrived.
     ///
     /// # Errors
@@ -216,7 +216,7 @@ mod test_suite {
 
     #[test]
     fn notices_coalesce_and_are_consumed_once() -> rustix::io::Result<()> {
-        let alarm = Alarm::new_item()?;
+        let alarm = Alarm::new()?;
         assert!(!alarm.consume()?);
         alarm.wake()?;
         alarm.wake()?;
@@ -228,7 +228,7 @@ mod test_suite {
     #[test]
     fn deadline_expires_with_empty_list_when_no_events_arrive() -> rustix::io::Result<()> {
         let (reader, _writer) = couple()?;
-        let mut wait_period = WaitEpoll::new_item()?;
+        let mut wait_period = WaitEpoll::new()?;
         wait_period.add_to_end(&reader, 7, false)?;
         let deadline = Duration::from_millis(10);
         let start = Instant::now();
@@ -291,7 +291,7 @@ mod test_suite {
     #[test]
     fn notifies_read_write_and_close_with_matching_token() -> rustix::io::Result<()> {
         let (reader, output_writer) = couple()?;
-        let mut wait_period = WaitEpoll::new_item()?;
+        let mut wait_period = WaitEpoll::new()?;
         wait_period.add_to_end(&reader, 7, false)?;
         send_bytes(&output_writer, b"x")?;
         let ready_items = wait_period.wait_until_ready(Some(Duration::from_secs(1)))?;
@@ -312,8 +312,8 @@ mod test_suite {
 
     #[test]
     fn another_thread_wakes_eventfd_waiter() -> rustix::io::Result<()> {
-        let alarm = Arc::new(Alarm::new_item()?);
-        let mut wait_period = WaitEpoll::new_item()?;
+        let alarm = Arc::new(Alarm::new()?);
+        let mut wait_period = WaitEpoll::new()?;
         wait_period.add_to_end(&*alarm, 1, false)?;
         let other_item = Arc::clone(&alarm);
         let threadlet = thread::spawn(move || other_item.wake());

@@ -3,7 +3,7 @@
 //! In mixed voice, ordinary announcements go through eSpeak and long-reading orders through
 //! Daniela. eSpeak's times keep the ID the reader sees.
 //!
-//! Daniela's errors are translated to [`ErrorMotorVoz`] so that `SalidaVoz` treats both engines the
+//! Daniela's errors are translated to [`ErrorEngineSpeech`] so that `SpeechOutput` treats both engines the
 //! same: a full queue and long text keep their meaning; anything else is a dead engine, because
 //! Daniela's worker only fails when it can no longer synthesize.
 
@@ -31,7 +31,7 @@ pub enum ErrorConsumerOfSpeech {
 
 /// The chosen engine.
 // It is created once and moved once when mounting; a box would add an indirection on every
-// `sintetizar` of the fast path, so the size difference between variants is accepted.
+// `synthesize` of the fast path, so the size difference between variants is accepted.
 #[allow(clippy::large_enum_variant)]
 pub enum EngineReader {
     /// eSpeak, the usual one.
@@ -178,7 +178,7 @@ pub fn combine_engines(espeak: Espeak, piper: Piper, navigation: Option<Piper>) 
         return EngineReader::Espeak(espeak);
     }
     let navigation = navigation.filter(|voice| voice.frequency() == piper.frequency());
-    EngineReader::Mixed(Box::new(EngineMixed::new_item(espeak, piper, navigation)))
+    EngineReader::Mixed(Box::new(EngineMixed::new(espeak, piper, navigation)))
 }
 
 /// Queues long-reading text with the configured engine.
@@ -257,7 +257,7 @@ pub fn hours_speech(engine: &EngineReader) -> Vec<HoursSpeech> {
     }
 }
 
-/// Daniela's error, with the meaning that `SalidaVoz` already knows.
+/// Daniela's error, with the meaning that `SpeechOutput` already knows.
 fn failure_of_daniela(error: ErrorPiperEngine) -> ErrorEngineSpeech {
     match error {
         ErrorPiperEngine::AnnouncementFailed { id, source_object } => {

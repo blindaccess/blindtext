@@ -54,10 +54,10 @@ pub(super) struct ObjectsOfSelection {
 }
 
 impl ObjectsOfSelection {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            walk: Walk::new_item(),
-            link: RequestLink::new_item(),
+            walk: Walk::new(),
+            link: RequestLink::new(),
             link_before: None,
             role: Question::default(),
             step: Step::Rest,
@@ -100,7 +100,7 @@ impl ServiceMirror {
     pub fn has_text_of_objects(&self, bus: &str, file_path: &str) -> bool {
         let mirror = self.mirror();
         mirror
-            .id_de(bus, file_path)
+            .id_of(bus, file_path)
             .and_then(|id| mirror.accessible_object(id))
             .is_some_and(|view| {
                 !view.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES)
@@ -116,7 +116,7 @@ impl ServiceMirror {
         objects.deadline = Instant::now() + MAXIMUM_TIME;
         (objects.is_new, objects.is_finished) = (true, false);
         // The first question is about text, so there is nothing to write yet.
-        self.ask_objects(request, &mut TextFixed::<1>::new_item());
+        self.ask_objects(request, &mut TextFixed::<1>::new());
     }
 
     // Take the answer that came and ask what follows.
@@ -224,7 +224,7 @@ impl ServiceMirror {
             let sent = self.start_link_object(&mut objects.link, source, index);
             return objects.note_sent(Step::Object, sent.as_ref().err());
         }
-        let Ok(offset) = PositionCursor::new_instance(place, place) else {
+        let Ok(offset) = PositionCursor::new(place, place) else {
             return false;
         };
         match self.start_link_object_at_offset(&mut objects.link, source, offset) {
@@ -264,7 +264,7 @@ impl ServiceMirror {
         out: &mut TextFixed<N>,
     ) -> Result<Turn, ErrorService> {
         let objects = &mut *request.objects;
-        match self.advance_link(&mut objects.link, &mut TextFixed::<1>::new_item())? {
+        match self.advance_link(&mut objects.link, &mut TextFixed::<1>::new())? {
             StateLink::InProgress => return Ok(Turn::Wait),
             StateLink::Unsuccessful => {
                 objects.walk.pass_unreadable(out);
@@ -365,7 +365,7 @@ impl ServiceMirror {
 
     fn known_role(&self, bus: &str, file_path: &str) -> Option<Role> {
         let mirror = self.mirror();
-        let view = mirror.accessible_object(mirror.id_de(bus, file_path)?)?;
+        let view = mirror.accessible_object(mirror.id_of(bus, file_path)?)?;
         (!view.obsolete(option_flags::OBSOLETE_ROLE)).then_some(view.role)
     }
 

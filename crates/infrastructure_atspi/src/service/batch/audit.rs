@@ -8,13 +8,13 @@ mod validity;
 
 use std::time::{Duration, Instant};
 
-use domain::{RangeText, TextFixed};
+use domain::{RangeText, TextFixed, TextGranularity};
 
 pub(super) use self::awakening::Awakening;
 use self::clipping::LineClipping;
 use self::protocol::{Container, bounded, displacement, range_extent, range_line};
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
-use super::{RequestText, StateText, TextGranularity};
+use super::{RequestText, StateText};
 use crate::access_path::AccessibleObject;
 use crate::batch::{ArgumentsBatch, ArgumentsGeometry};
 use crate::generated::constants::{
@@ -77,7 +77,7 @@ pub struct RequestReview {
 
 impl RequestReview {
     #[must_use]
-    pub fn new_item(accessible_object: ReferenceObject<'_>) -> Self {
+    pub fn new(accessible_object: ReferenceObject<'_>) -> Self {
         Self {
             accessible_object: AccessibleObject {
                 sender: accessible_object.sender.to_owned(),
@@ -85,8 +85,8 @@ impl RequestReview {
             },
             step: Step::Container,
             upper_bound: Instant::now() + TIMEOUT,
-            search_query: RequestIndividual::new_item(),
-            text_line: RequestText::new_item(),
+            search_query: RequestIndividual::new(),
+            text_line: RequestText::new(),
             sequence_length: 0,
             pending: None,
             clipping: None,
@@ -245,7 +245,7 @@ impl ServiceMirror {
             Step::Bounded(view) => self.advance_bounded_review(request, view),
             Step::Length(view) => self.advance_length_review(request, view),
             Step::Point(view, attempt) => self.advance_point_review(request, view, attempt),
-            Step::Line(view, desde) => self.advance_line_review(request, view, desde),
+            Step::Line(view, from) => self.advance_line_review(request, view, from),
             Step::Part(view, rest) => self.advance_part_review(request, view, rest),
             Step::Strip(view) => self.advance_strip_review(request, view),
             Step::Clipping(view, range_extent) => {
@@ -306,8 +306,8 @@ impl ServiceMirror {
         );
         match self.query_review(request, method, displacement)? {
             EndIndividual::InProgress => {}
-            EndIndividual::Response(Some(desde)) if desde < request.sequence_length => {
-                request.step = Step::Line(view, desde);
+            EndIndividual::Response(Some(from)) if from < request.sequence_length => {
+                request.step = Step::Line(view, from);
             }
             _ => request.step = Step::Point(view, attempt + 1),
         }
@@ -334,36 +334,36 @@ impl ServiceMirror {
         &mut self,
         request: &mut RequestReview,
         view: Container,
-        desde: i32,
+        from: i32,
     ) -> Result<(), ErrorService> {
         if !request.text_line.active_state() {
             self.start_text(
                 &mut request.text_line,
                 &request.accessible_object.sender,
                 &request.accessible_object.file_path,
-                desde,
+                from,
                 TextGranularity::Line,
             )?;
         }
-        let mut spoken_text = TextFixed::new_item();
+        let mut spoken_text = TextFixed::new();
         match self.advance_text(&mut request.text_line, &mut spoken_text)? {
             StateText::InProgress => {}
             StateText::Unsuccessful => request.incomplete(),
             StateText::Completed => {
                 let (startup_state, end_point) = request.text_line.range_extent();
                 let same = range_extent(startup_state, end_point, request.sequence_length);
-                if request.skips_line_break(view, desde, same) {
+                if request.skips_line_break(view, from, same) {
                     return Ok(());
                 }
                 let previous = request.fragments.last().map(|piece| piece.range_extent);
                 let range_extent = range_line(
                     startup_state,
                     end_point,
-                    desde,
+                    from,
                     request.sequence_length,
                     previous,
                 )
-                .filter(|_| !request.chromium || desde < end_point);
+                .filter(|_| !request.chromium || from < end_point);
                 let is_wide = request.text_line.is_wide();
                 request.save_line(view, range_extent, (&spoken_text, is_wide));
             }

@@ -8,8 +8,8 @@ use domain::TextFixed;
 use infrastructure_atspi::service::{FocusSearchReply, RequestFocusSearch};
 use messages::command_notice::CommandNotice;
 
-use super::source_items::unsaid::Scope;
 use super::{CAPACITY_REFERENCE, ReaderLoop};
+use application_layer::waiting_speech::Scope;
 
 /// Applications waiting for a search and the one being searched.
 pub(super) struct InitialFocus {
@@ -19,9 +19,9 @@ pub(super) struct InitialFocus {
 }
 
 impl InitialFocus {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            request: RequestFocusSearch::new_item(),
+            request: RequestFocusSearch::new(),
             waiting: VecDeque::new(),
             searching: None,
         }
@@ -73,11 +73,11 @@ impl ReaderLoop {
                 {
                     continue;
                 }
-                let mut name = TextFixed::new_item();
+                let mut name = TextFixed::new();
                 let _ = name.write_str(&bus);
                 initial.searching = Some(name);
             }
-            let mut path = TextFixed::new_item();
+            let mut path = TextFixed::new();
             match service.advance_focus_search(&mut initial.request, &mut path) {
                 Ok(FocusSearchReply::Pending) => return false,
                 Ok(FocusSearchReply::Found) => {

@@ -99,7 +99,7 @@ impl DocumentDiscovery {
         root: ObjectId,
         index: i32,
     ) -> bool {
-        let mut path = Path::new_item();
+        let mut path = Path::new();
         let outcome = service.advance_individual(&mut self.children, |message| {
             read_path(message, sender, &mut path)
         });

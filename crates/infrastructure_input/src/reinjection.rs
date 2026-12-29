@@ -69,7 +69,7 @@ impl ReinjectorKeyboard {
             }
         }
         Ok(Self {
-            engine: Engine::new_item(resources, policy),
+            engine: Engine::new(resources, policy),
         })
     }
 
@@ -120,7 +120,7 @@ struct Filter {
 }
 
 impl Filter {
-    fn new_item(policy: PolicyReinjection) -> Self {
+    fn new(policy: PolicyReinjection) -> Self {
         Self {
             policy,
             pressed_keys: [Destination::Free; AMOUNT_KEYS],
@@ -226,10 +226,10 @@ struct Engine<E, S> {
 }
 
 impl<E: Input, S: Output> Engine<E, S> {
-    fn new_item(resources: Resources<E, S>, policy: PolicyReinjection) -> Self {
+    fn new(resources: Resources<E, S>, policy: PolicyReinjection) -> Self {
         Self {
             resources: Some(resources),
-            predicate: Filter::new_item(policy),
+            predicate: Filter::new(policy),
             events: [EventInputRaw::default(); MAX_EVENTS_INPUT],
             used: 0,
             following: 0,

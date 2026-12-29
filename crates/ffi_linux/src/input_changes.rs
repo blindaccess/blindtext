@@ -1,7 +1,7 @@
 //! Passive invalidation of the `/dev/input` inventory, without opening keyboards.
 //!
-//! Notifications are not a complete record of additions and removals. After `Cambios` or
-//! `Desbordado` the consumer must reconcile the inventory.
+//! Notifications are not a complete record of additions and removals. After `Changes` or
+//! `Overflowed` the consumer must reconcile the inventory.
 
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -119,7 +119,7 @@ impl ObserverChangesInput {
 
     /// Reads at most 4096 bytes in one call; does not allocate memory nor wait.
     ///
-    /// `Desbordado` requires full reconciliation. `Invalidado` has already closed both FDs and
+    /// `Overflowed` requires full reconciliation. `Invalidated` has already closed both FDs and
     /// requires recreating the watch. Permanent errors are terminal. It does not guarantee an
     /// individual notification for each change in the directory.
     ///

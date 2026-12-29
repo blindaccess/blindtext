@@ -8,11 +8,11 @@ mod table_row;
 mod typo;
 mod web_position;
 
-use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use domain::{
-    AccessibleObject, GroupPosition, ObjectId, SourcesSpoken, State, TextFixed, sources_spoken_iter,
+    AccessibleObject, GroupPosition, ObjectAddress, ObjectId, SourcesSpoken, State, TextFixed,
+    sources_spoken_iter,
 };
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::attributes::Relation;
@@ -20,7 +20,6 @@ use infrastructure_atspi::service::ServiceMirror;
 use messages::language::SessionLanguage;
 use messages::speak_focus::MAXIMUM_BYTES_NAME;
 
-use super::CAPACITY_REFERENCE;
 use super::batch::web_metadata::window_without_word;
 use super::inverse_label::LabelInverse;
 use super::logical_level::LevelLogical;
@@ -50,63 +49,26 @@ pub(super) struct RelationsSpoken {
     typo: Typo,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Destination {
-    pub(super) bus: TextFixed<CAPACITY_REFERENCE>,
-    pub(super) file_path: TextFixed<CAPACITY_REFERENCE>,
-}
-
-impl Destination {
-    pub(super) const fn new_item() -> Self {
-        Self {
-            bus: TextFixed::new_item(),
-            file_path: TextFixed::new_item(),
-        }
-    }
-
-    pub(super) fn desde(reference: ReferenceObject<'_>) -> Option<Self> {
-        let mut destination = Self::new_item();
-        destination.bus.write_str(reference.sender).ok()?;
-        destination.file_path.write_str(reference.file_path).ok()?;
-        (!destination.bus.trimmed() && !destination.file_path.trimmed()).then_some(destination)
-    }
-
-    pub(super) fn reference(&self) -> ReferenceObject<'_> {
-        ReferenceObject {
-            sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
-        }
-    }
-}
-
-impl PartialEq for Destination {
-    fn eq(&self, other_item: &Self) -> bool {
-        self.reference() == other_item.reference()
-    }
-}
-
-impl Eq for Destination {}
-
-fn destination(relation: Relation<'_>) -> Option<Destination> {
-    Destination::desde(ReferenceObject {
+fn destination(relation: Relation<'_>) -> Option<ObjectAddress> {
+    ObjectAddress::from_reference(ReferenceObject {
         sender: relation.bus,
         file_path: relation.file_path,
     })
 }
 
 impl RelationsSpoken {
-    pub(super) fn new_items() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             origin_state: None,
             deadline: None,
-            object_name: SourceState::new_instance(),
-            details: SourceState::new_instance(),
-            error: SourceState::new_instance(),
+            object_name: SourceState::new(),
+            details: SourceState::new(),
+            error: SourceState::new(),
             item_position: None,
-            tier: LevelLogical::new_item(),
-            inverse_label: LabelInverse::new_instance(),
-            row_name: RowName::new_item(),
-            typo: Typo::new_item(),
+            tier: LevelLogical::new(),
+            inverse_label: LabelInverse::new(),
+            row_name: RowName::new(),
+            typo: Typo::new(),
         }
     }
 
@@ -132,7 +94,7 @@ impl RelationsSpoken {
     ) {
         let mirror = service.mirror();
         let Some(view) = mirror
-            .id_de(bus, file_path)
+            .id_of(bus, file_path)
             .and_then(|id| mirror.accessible_object(id))
         else {
             return;
@@ -324,7 +286,7 @@ fn destinations_in_focus<'a>(
     bus: &str,
     file_path: &str,
     only_error: bool,
-) -> SourcesSpoken<Destination> {
+) -> SourcesSpoken<ObjectAddress> {
     let source_items = sources_spoken_iter(relations.filter_map(|relation| {
         if relation.bus == bus && relation.file_path == file_path {
             return None;

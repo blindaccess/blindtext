@@ -107,7 +107,7 @@ mod linux {
     }
 
     /// The longest silence in the PCM, in samples, with a -50 dBFS threshold over 5 ms windows.
-    #[allow(clippy::cast_precision_loss)] // la ventana es chica: 110 muestras
+    #[allow(clippy::cast_precision_loss)] // the window is small: 110 samples
     fn gap_more_long(pcm: &[f32]) -> usize {
         let pane = FREQUENCY / 200;
         let threshold = 10.0_f32.powf(-50.0 / 20.0);

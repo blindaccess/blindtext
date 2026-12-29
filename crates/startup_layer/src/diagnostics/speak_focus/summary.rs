@@ -1,23 +1,23 @@
-//! what `hablar-foco` prints on exit: what was said, the latency marks and the counts.
+//! what `speak-focus` prints on exit: what was said, the latency marks and the counts.
 //!
 //! the marks are printed raw, one per line, with their stage, their cause and their time. the
-//! percentiles per stage are calculated by `blindtext diagnostico latencia` (f01.028) by reading
-//! these lines; the calculation lives in `concurrencia::latencia` (decision 0052). the rest of this
+//! percentiles per stage are calculated by `blindtext diagnostics latency` (f01.028) by reading
+//! these lines; the calculation lives in `concurrency::latency` (decision 0052). the rest of this
 //! file only counts.
 
 use std::io;
 
 use concurrency::ReaderMarks;
-#[cfg(feature = "contar-reservas")]
+use messages::speak_focus::{
+    CUT_REFERENCES, FOCUSES_AFTER_PREWARMED, FOCUSES_AFTER_PREWARMED_FIRST_TIME,
+    FOCUSES_WITHOUT_PREWARMED, FOCUSES_WITHOUT_PREWARMED_FIRST_TIME, NOTICE_MARKS_LOST,
+    SOURCE_APPLICATION, SOURCE_NONE, SOURCE_TOOLKIT, STAGE_UNKNOWN, TYPE_HITS_MIRROR, TYPE_MARK,
+    TYPE_MARKS_LOST, TYPE_SAID, TYPE_SPEAK_END, WARMED_CANCELLED, WARMED_COMPLETE, WARMED_STARTED,
+};
+#[cfg(feature = "count-reservations")]
 use messages::speak_focus::{
     FIELD_FOCUSES_MEASURED, FIELD_FOCUSES_WITH_RESERVATIONS, FIELD_MAXIMUM_RESERVATIONS_FOCUS,
     TYPE_RESERVATIONS_FOCUS,
-};
-use messages::speak_focus::{
-    FOCUSES_AFTER_PREWARMED, FOCUSES_AFTER_PREWARMED_FIRST_TIME, FOCUSES_WITHOUT_PREWARMED,
-    FOCUSES_WITHOUT_PREWARMED_FIRST_TIME, NOTICE_MARKS_LOST, REFERENCES_RECORTADAS,
-    SOURCE_APPLICATION, SOURCE_NONE, SOURCE_TOOLKIT, STAGE_UNKNOWN, TYPE_HITS_MIRROR, TYPE_MARK,
-    TYPE_MARKS_LOST, TYPE_SAID, TYPE_SPEAK_END, WARMED_CANCELLED, WARMED_COMPLETE, WARMED_STARTED,
 };
 
 use super::audio_report::{ReportAudio, print_output as print_audio};
@@ -45,11 +45,11 @@ pub fn print_output(
     counters: &Counters,
     audio: &ReportAudio,
 ) -> io::Result<()> {
-    print_sayings(output_result, journal)?;
+    print_spoken(output_result, journal)?;
     let losses = print_marks(output_result, readers)?;
     print_end(output_result, counters, journal.losses())?;
     print_hits(output_result, counters)?;
-    #[cfg(feature = "contar-reservas")]
+    #[cfg(feature = "count-reservations")]
     print_reservations(output_result, counters)?;
     print_audio(output_result, audio)?;
     if losses > 0 {
@@ -59,8 +59,8 @@ pub fn print_output(
 }
 
 /// one line per phrase said, with the cause that originated it.
-fn print_sayings(output_result: &mut Output<'_>, journal: &Log) -> io::Result<()> {
-    for declared_value in journal.sayings() {
+fn print_spoken(output_result: &mut Output<'_>, journal: &Log) -> io::Result<()> {
+    for declared_value in journal.spoken() {
         output_result.text_line(
             TYPE_SAID,
             &[
@@ -131,7 +131,7 @@ fn name_of_stage(number: u8) -> &'static str {
 fn print_end(
     output_result: &mut Output<'_>,
     counters: &Counters,
-    sayings_lost: u64,
+    phrases_lost: u64,
 ) -> io::Result<()> {
     let mut project_data: Vec<(&str, Data)> = fields_end(counters)
         .iter()
@@ -145,7 +145,7 @@ fn print_end(
         .collect();
     project_data.push((
         "dichos_perdidos",
-        Data::Number(i64::try_from(sayings_lost).unwrap_or(i64::MAX)),
+        Data::Number(i64::try_from(phrases_lost).unwrap_or(i64::MAX)),
     ));
     output_result.text_line(TYPE_SPEAK_END, &project_data)
 }
@@ -176,8 +176,8 @@ fn print_hits(output_result: &mut Output<'_>, counters: &Counters) -> io::Result
     Ok(())
 }
 
-/// the memory reservation line of each focus path; it only exists with `contar-reservas` (f11.031).
-#[cfg(feature = "contar-reservas")]
+/// the memory reservation line of each focus path; it only exists with `count-reservations` (f11.031).
+#[cfg(feature = "count-reservations")]
 fn print_reservations(output_result: &mut Output<'_>, counters: &Counters) -> io::Result<()> {
     output_result.text_line(
         TYPE_RESERVATIONS_FOCUS,
@@ -204,7 +204,7 @@ fn fields_end(counters: &Counters) -> [(&'static str, u64); 24] {
         ("focos", u64::from(counters.focuses)),
         ("reemplazados", u64::from(counters.replaced)),
         ("sin_texto", u64::from(counters.without_text)),
-        ("segundos_dichos", u64::from(counters.seconds_sayings)),
+        ("segundos_dichos", u64::from(counters.seconds_said)),
         (
             "segundos_descartados",
             u64::from(counters.seconds_discarded),
@@ -230,7 +230,7 @@ fn fields_end(counters: &Counters) -> [(&'static str, u64); 24] {
         ("textos_fallidos", u64::from(counters.texts_failed)),
         ("entrada_fallida", u64::from(counters.input_failed)),
         ("entrada_fin", u64::from(counters.input_end)),
-        ("ecos_dichos", u64::from(counters.echoes_sayings)),
+        ("ecos_dichos", u64::from(counters.echoes_said)),
         ("ecos_en_contrasena", u64::from(counters.echoes_in_password)),
         ("ecos_sin_tecla", u64::from(counters.echoes_without_key)),
         ("ecos_descartados", u64::from(counters.echoes_discarded)),
@@ -253,10 +253,7 @@ fn fields_end_remainder(counters: &Counters) -> [(&'static str, u64); 18] {
         ),
         ("rachas_con_giro", u64::from(counters.streaks_with_rotation)),
         ("tramos_de_giro", counters.segments_of_rotation),
-        (
-            REFERENCES_RECORTADAS,
-            u64::from(counters.references_recortadas),
-        ),
+        (CUT_REFERENCES, u64::from(counters.cut_references)),
         (WARMED_STARTED, u64::from(counters.warmed_started)),
         (WARMED_COMPLETE, u64::from(counters.warmed_complete)),
         (WARMED_CANCELLED, u64::from(counters.warmed_cancelled)),

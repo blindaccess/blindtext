@@ -1,31 +1,28 @@
 //! Says the application that GNOME Shell's switcher chooses with Alt+Tab.
 
 use std::error::Error;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use domain::{ClassAnnouncement, Role, TextFixed, is_gnome_shell};
+use domain::{ClassAnnouncement, ObjectAddress, Role, TextFixed, is_gnome_shell};
 use infrastructure_atspi::input_event::{AtspiEvent, ReferenceObject};
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::service::{
     ObjectChildReply, RelatedNameState, RequestNameRelated, RequestObjectChild, ServiceMirror,
 };
 
-use super::super::{ReaderLoop, overview::name_application, relations::Destination};
-use super::unsaid::Scope;
+use super::super::{ReaderLoop, overview::name_application};
+use application_layer::switcher_choice::SwitcherChoice;
+use application_layer::waiting_speech::Scope;
 
 const REFERENCE_BYTES: usize = 256;
 const NAME_BYTES: usize = 256;
 // The switcher button keeps a panel with the icon first and the name label after.
 const LABEL_PATH: [i32; 2] = [0, 1];
 
-/// How long a choice waits to be asked. Its application may not be known yet, and the desktop has no
-/// room for another question while its switcher opens.
-const LONGEST_WAIT: Duration = Duration::from_secs(3);
-
 #[derive(Default)]
 pub(in super::super) struct AppSwitcher {
     /// The last choice, until its name is on its way.
-    choice: Option<(Destination, Instant)>,
+    choice: SwitcherChoice,
     step: Option<Box<SwitcherStep>>,
 }
 
@@ -48,17 +45,18 @@ impl ReaderLoop {
             let source = event.accessible_object;
             let is_unknown = is_choice(&event) && name_application(mirror, source.sender).is_none();
             if is_unknown || switcher_choice(&event, mirror).is_some() {
-                switcher.choice = Destination::desde(source).map(|source| (source, Instant::now()));
+                let button = ObjectAddress::from_reference(source);
+                switcher.choice.choose(button, Instant::now());
                 is_new = true;
             } else if event.is_gain_of_focus() {
                 // The chosen window already has the focus, so its name comes with it.
-                switcher
-                    .choice
-                    .take_if(|(chosen, _)| chosen.reference().sender != source.sender);
+                switcher.choice.note_focus(source.sender);
             }
         }
         if is_new {
-            self.announcement.unsaid.leave(Scope::Switcher);
+            self.announcement
+                .unsaid
+                .leave_if(|scope| scope == Scope::Switcher);
             if let Some(mut previous) = self.announcement.switcher.step.take() {
                 cancel_step(self.live.service(), &mut previous);
             }
@@ -69,17 +67,16 @@ impl ReaderLoop {
     fn ask_choice(&mut self) {
         let service = self.live.service();
         let switcher = &mut self.announcement.switcher;
-        let Some((button, since)) = &switcher.choice else {
+        let Some(button) = switcher.choice.wanted(Instant::now()) else {
             return;
         };
-        let button = button.reference();
-        let is_late = since.elapsed() > LONGEST_WAIT;
+        let button = button.as_reference();
         let is_known = name_application(service.mirror(), button.sender).is_some();
-        if is_late || is_known && !is_switcher_button(button, service.mirror()) {
-            switcher.choice = None;
+        if is_known && !is_switcher_button(button, service.mirror()) {
+            switcher.choice.clear();
             return;
         }
-        let mut request = RequestObjectChild::new_item();
+        let mut request = RequestObjectChild::new();
         if is_known
             && service
                 .start_object_child(&mut request, button, LABEL_PATH[0])
@@ -113,13 +110,13 @@ impl ReaderLoop {
                 // the choice stays, and is asked again from its button
                 LabelProgress::NoRoom => return Ok(()),
                 LabelProgress::Unavailable => {
-                    self.announcement.switcher.choice = None;
+                    self.announcement.switcher.choice.clear();
                     return Ok(());
                 }
             },
             SwitcherStep::Name(request) => {
-                self.announcement.switcher.choice = None;
-                let mut name = TextFixed::<NAME_BYTES>::new_item();
+                self.announcement.switcher.choice.clear();
+                let mut name = TextFixed::<NAME_BYTES>::new();
                 match service.advance_name_related(request, &mut name) {
                     Ok(RelatedNameState::InProgress) => {}
                     Ok(RelatedNameState::Completed) if !name.as_str().trim().is_empty() => {
@@ -141,19 +138,19 @@ impl ReaderLoop {
         let mirror = self.live.service_ref().mirror();
         let name = name_application(mirror, self.bus.as_str());
         // the desktop may take the focus before anybody knows its name
-        let is_from_here = |(choice, _): &(Destination, Instant)| {
-            name.is_none() && choice.reference().sender == self.bus.as_str()
-        };
-        let choice = self.announcement.switcher.choice.as_ref();
-        if !is_gnome_shell(name) && !choice.is_some_and(is_from_here) {
+        let choice = &self.announcement.switcher.choice;
+        let is_from_here = name.is_none() && choice.is_from(self.bus.as_str());
+        if !is_gnome_shell(name) && !is_from_here {
             self.discard_app_switcher();
         }
     }
 
     /// Discards the request from the previous connection.
     pub(super) fn discard_app_switcher(&mut self) {
-        self.announcement.switcher.choice = None;
-        self.announcement.unsaid.leave(Scope::Switcher);
+        self.announcement.switcher.choice.clear();
+        self.announcement
+            .unsaid
+            .leave_if(|scope| scope == Scope::Switcher);
         if let Some(mut step) = self.announcement.switcher.step.take() {
             cancel_step(self.live.service(), &mut step);
         }
@@ -175,7 +172,7 @@ fn advance_label(
     bus: &str,
     depth: &mut usize,
 ) -> LabelProgress {
-    let mut path = TextFixed::<REFERENCE_BYTES>::new_item();
+    let mut path = TextFixed::<REFERENCE_BYTES>::new();
     match service.advance_object_child(request, bus, &mut path) {
         Ok(ObjectChildReply::Pending) => LabelProgress::Pending,
         Ok(ObjectChildReply::Found) => {
@@ -204,7 +201,7 @@ fn request_label_part(
         }
         return LabelProgress::NoRoom;
     }
-    let mut name = RequestNameRelated::new_item();
+    let mut name = RequestNameRelated::new();
     if service.start_name_related(&mut name, bus, path).is_ok() {
         LabelProgress::Name(name)
     } else {
@@ -245,7 +242,7 @@ fn is_switcher_button(source: ReferenceObject<'_>, mirror: &Mirror) -> bool {
         return false;
     }
     let known = mirror
-        .id_de(source.sender, source.file_path)
+        .id_of(source.sender, source.file_path)
         .and_then(|id| mirror.accessible_object(id))
         .map(|view| view.as_domain());
     match known {

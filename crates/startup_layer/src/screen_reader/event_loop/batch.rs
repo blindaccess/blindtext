@@ -23,8 +23,8 @@ use super::relations::RelationsSpoken;
 use super::reservations::measure;
 use super::{CAPACITY_TEXT, ReaderLoop};
 use crate::screen_reader::continuation_stages::StageContinuation;
-use crate::screen_reader::overload::omit_second_time;
 use crate::screen_reader::stages::Stage;
+use application_layer::overload::omit_second_time;
 
 /// what the first part of a focus already said, so as not to repeat it in the second.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -38,7 +38,7 @@ pub(super) struct Said {
 pub(super) struct PendingBatch {
     /// the generation of the focus that requested it.
     cause: u32,
-    batch: BatchFocus,
+    pub(super) batch: BatchFocus,
     /// what the first part already said.
     declared_value: Said,
     /// the loop arrived late to this focus: its second part is low priority and is skipped.
@@ -53,7 +53,7 @@ impl ReaderLoop {
     /// Takes a free batch with its storage, or a new one if the service cannot restart it.
     pub(super) fn take_batch(&mut self, bus: &str, file_path: &str) -> Option<BatchFocus> {
         let service = self.live.service();
-        if let Some(mut batch) = self.batch_free.take()
+        if let Some(mut batch) = self.details.free.take()
             && service
                 .restart_batch_focus(&mut batch, bus, file_path)
                 .is_ok()
@@ -70,13 +70,13 @@ impl ReaderLoop {
         let file_path = self.file_path;
         let Some(batch) = self.take_batch(bus.as_str(), file_path.as_str()) else {
             self.counters.batches_failed += 1;
-            self.two_times.batch_discarded();
+            self.details.turns.batch_discarded();
             self.note_unanswered_focus(declared_value.annotated);
             return;
         };
         self.counters.batches_started += 1;
-        self.two_times.batch_started(cause);
-        self.batch = Some(PendingBatch {
+        self.details.turns.batch_started(cause);
+        self.details.pending = Some(PendingBatch {
             cause,
             batch,
             declared_value,
@@ -88,7 +88,10 @@ impl ReaderLoop {
     }
 
     pub(super) fn there_is_continuation_of_focus(&self) -> bool {
-        self.batch.as_ref().is_some_and(|batch| !batch.only_error)
+        self.details
+            .pending
+            .as_ref()
+            .is_some_and(|batch| !batch.only_error)
     }
 
     /// Queries the error of the focus that has just become invalid.
@@ -101,7 +104,7 @@ impl ReaderLoop {
             },
             false,
         );
-        if let Some(batch) = &mut self.batch {
+        if let Some(batch) = &mut self.details.pending {
             batch.only_error = true;
         }
     }
@@ -109,18 +112,18 @@ impl ReaderLoop {
     /// Advances the pending batch without blocking, and says the second part if its focus is still
     /// current.
     pub(super) fn advance_batch(&mut self) -> Result<(), Box<dyn Error>> {
-        let Some(mut pending) = self.batch.take() else {
+        let Some(mut pending) = self.details.pending.take() else {
             return Ok(());
         };
         if pending.querying_relations {
             if self.announcement.relations.move_ahead(self.live.service()) {
                 return self.finish_batch(pending);
             }
-            self.batch = Some(pending);
+            self.details.pending = Some(pending);
             return Ok(());
         }
         match self.live.service().advance_batch_focus(&mut pending.batch) {
-            Ok(StateBatchFocus::InProgress) => self.batch = Some(pending),
+            Ok(StateBatchFocus::InProgress) => self.details.pending = Some(pending),
             Ok(StateBatchFocus::Completed(outcome)) => {
                 let round_trips = u32::try_from(outcome.round_trips).unwrap_or(u32::MAX);
                 self.counters.round_trips = self.counters.round_trips.saturating_add(round_trips);
@@ -133,11 +136,11 @@ impl ReaderLoop {
             }
             Err(_) => {
                 self.counters.batches_failed += 1;
-                self.two_times.batch_discarded();
+                self.details.turns.batch_discarded();
                 if !pending.only_error {
                     self.note_unanswered_focus(pending.declared_value.annotated);
                 }
-                self.batch_free = Some(pending.batch);
+                self.details.free = Some(pending.batch);
             }
         }
         Ok(())
@@ -163,25 +166,25 @@ impl ReaderLoop {
             return self.finish_batch(pending);
         }
         pending.querying_relations = true;
-        self.batch = Some(pending);
+        self.details.pending = Some(pending);
         Ok(())
     }
 
     fn finish_batch(&mut self, mut pending: PendingBatch) -> Result<(), Box<dyn Error>> {
-        self.synchronize_states_sayings();
+        self.synchronize_spoken_states();
         self.meet_focus(&mut pending);
         pending.declared_value.parts.hides_states |= self.focus_has_old_states();
         self.correct_remembered_window();
         if !pending.only_error && self.announcement.index_card.without_changes() {
             self.remember_token_of_focus();
         }
-        if self.two_times.second_time(pending.cause) {
+        if self.details.turns.second_time(pending.cause) {
             self.say_second_time(&pending)?;
         } else {
             self.counters.seconds_discarded += 1;
         }
         self.ask_early_selection();
-        self.batch_free = Some(pending.batch);
+        self.details.free = Some(pending.batch);
         self.leave_empty_panel()
     }
 
@@ -295,10 +298,10 @@ impl ReaderLoop {
 
     // Note what the voice took. Without a first part, this is what the user hears of the focus.
     fn note_continuation(&mut self, pending: &PendingBatch, there_is_relation: bool) {
-        self.counters.seconds_sayings += 1;
+        self.counters.seconds_said += 1;
         self.mark_second_said();
-        self.waiting_continuation = Some((pending.cause, self.voice.last_order()));
-        self.continuation_per_mark = false;
+        self.awaited
+            .await_continuation(pending.cause, self.voice.last_order());
         self.indicator
             .mark_number(StageContinuation::Enqueued.number(), pending.cause);
         let is_first = !pending.declared_value.annotated;
@@ -310,22 +313,9 @@ impl ReaderLoop {
                 self.remember_deferred_focus();
             }
             self.indicator.stamp(Stage::OrderTOSpeech, pending.cause);
-            self.waiting_pcm = Some(pending.cause);
-            self.last_order = Instant::now();
+            self.awaited.await_first(pending.cause);
+            self.awaited.note_order(Instant::now());
         }
-    }
-
-    /// cancels the pending batch: its second part no longer applies.
-    pub(super) fn discard_batch(&mut self) {
-        let Some(mut pending) = self.batch.take() else {
-            return;
-        };
-        self.counters.batches_cancelled += 1;
-        self.announcement.relations.cancel(self.live.service());
-        self.announcement.relations.clean_up();
-        self.live.service().cancel_batch_focus(&mut pending.batch);
-        self.two_times.batch_discarded();
-        self.batch_free = Some(pending.batch);
     }
 }
 
@@ -338,7 +328,7 @@ pub(super) fn object_of_mirror<'a>(
 ) -> Option<AccessibleObject<'a>> {
     let mirror = service.mirror();
     let view = mirror
-        .id_de(bus, file_path)
+        .id_of(bus, file_path)
         .and_then(|id| mirror.accessible_object(id))?;
     if !object_current(view.states)
         || (view.states.includes(State::Transient) && view.obsolete(option_flags::OBSOLETE_STATES))

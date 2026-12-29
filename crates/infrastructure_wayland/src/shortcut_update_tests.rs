@@ -2,7 +2,7 @@
 //!
 //! Does not test authentication, D-Bus opening, permissions nor a compositor.
 
-#![allow(clippy::unwrap_used, clippy::result_large_err)] // fallos del montaje deben fallar la prueba.
+#![allow(clippy::unwrap_used, clippy::result_large_err)] // failures of the setup have to fail the test.
 
 use super::*;
 use infrastructure_dbus::{Amount, Flags, StateReception, StringValue, TypeMessage, TypeUnique};
@@ -56,14 +56,13 @@ fn respond_credential_bus(peer: &mut UnixStream, serial: u32, input_value: u32) 
     let data_fields = DataFields {
         serial_response: Some(serial),
         sender: Some(StringValue::of_text("org.freedesktop.DBus")),
-        signature: Some(MethodSignature::new_instance(b"u").unwrap()),
+        signature: Some(MethodSignature::new(b"u").unwrap()),
         ..DataFields::default()
     };
-    let mut correspondence = WriterMessage::new_item(
+    let mut correspondence = WriterMessage::new(
         &mut buffer_data,
         OrderBytes::Small,
-        TypeMessage::ReturnMethod,
-        Flags::default(),
+        (TypeMessage::ReturnMethod, Flags::default()),
         100,
         &data_fields,
     )
@@ -143,10 +142,10 @@ fn scenario() -> (MonitorKeyboard, UnixStream) {
     let current_status = Arc::new(StateMonitor::default());
     current_status
         .asset_owner
-        .set(NameUniqueInline::new_item(":1.42").unwrap())
+        .set(NameUniqueInline::new(":1.42").unwrap())
         .unwrap();
     let state_callback = Arc::clone(&current_status);
-    let guard = Arc::new(GuardCapture::new_instance());
+    let guard = Arc::new(GuardCapture::new());
     let guard_loop = Arc::clone(&guard);
     let shutdown_guard = Arc::clone(&close_out);
     let (mut send_events, events) = create_ring(16).unwrap();
@@ -158,7 +157,7 @@ fn scenario() -> (MonitorKeyboard, UnixStream) {
         bytes_reception: 16384,
     };
     let mut storage = [0_u8; 4096];
-    let input_entry = InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+    let input_entry = InputConnection::new(Reception::new(&mut storage), false);
     let (threadlet, client) = LoopDbus::launch_with_guard(
         configuration,
         connection,
@@ -197,7 +196,7 @@ fn scenario() -> (MonitorKeyboard, UnixStream) {
 
 fn read_message(peer: &mut UnixStream) -> Vec<u8> {
     let mut storage = [0_u8; 4096];
-    let mut reception = Reception::new_instance(&mut storage);
+    let mut reception = Reception::new(&mut storage);
     let upper_bound = Instant::now() + TIMEOUT;
     while reception.first_message().unwrap().is_none() {
         assert!(
@@ -230,14 +229,14 @@ fn read_record(peer: &mut UnixStream) -> (u32, Vec<(u32, u32)>) {
     assert_eq!(masthead.data_fields.signature_body().bytes(), b"aua(uu)");
     let mut message_body = correspondence.message_body();
     let Amount::List(mut modifiers) = message_body
-        .fetch_value(TypeUnique::new_item(b"au").unwrap())
+        .fetch_value(TypeUnique::new(b"au").unwrap())
         .unwrap()
     else {
         panic!("se esperaba lista de modificadores");
     };
     assert!(modifiers.next().is_none());
     let Amount::List(keystrokes) = message_body
-        .fetch_value(TypeUnique::new_item(b"a(uu)").unwrap())
+        .fetch_value(TypeUnique::new(b"a(uu)").unwrap())
         .unwrap()
     else {
         panic!("se esperaba lista de pulsaciones");
@@ -279,7 +278,7 @@ fn respond_from(peer: &mut UnixStream, serial: u32, response: Response, sender: 
         name_error: matches!(response, Response::Distant)
             .then_some(StringValue::of_text("org.blindtext.RejectedError")),
         signature: Some(if matches!(response, Response::WithBody) {
-            MethodSignature::new_instance(b"u").unwrap()
+            MethodSignature::new(b"u").unwrap()
         } else {
             MethodSignature::EMPTIES
         }),
@@ -290,11 +289,10 @@ fn respond_from(peer: &mut UnixStream, serial: u32, response: Response, sender: 
     } else {
         TypeMessage::ReturnMethod
     };
-    let mut correspondence = WriterMessage::new_item(
+    let mut correspondence = WriterMessage::new(
         &mut buffer_data,
         OrderBytes::Small,
-        value_type,
-        Flags::default(),
+        (value_type, Flags::default()),
         100,
         &data_fields,
     )
@@ -737,7 +735,7 @@ fn over_12_global_operations_do_not_exhaust_contexts_or_add_shortcuts() {
         assert_eq!(monitor.state_shortcuts().confirmed_items, 0);
         assert!(!monitor.state_shortcuts().in_flight);
     }
-    assert_eq!(monitor.context, 24); // ocho de preparación en esta fixture, más dieciséis controles.
+    assert_eq!(monitor.context, 24); // eight of preparation in this fixture, and sixteen controls.
     monitor.shut().unwrap();
 }
 
@@ -815,7 +813,7 @@ fn capture_or_release_failure_closes_without_confirming_failed_target() {
         );
         assert_eq!(monitor.state_shortcuts().confirmed_items, 0);
         assert_eq!(monitor.state_shortcuts().sent_items, 0);
-        require_eof(&mut peer); // antes de cerrar el monitor; no puede quedar captura sin control.
+        require_eof(&mut peer); // before the monitor closes; no grab can be left without control.
         let ErrorMonitorKeyboard::Update {
             failure: reiterated_value,
             ..
@@ -867,9 +865,9 @@ fn timeout_invalidates_collected_confirmation_without_owner_attention() {
     monitor.client.wake_guard().unwrap();
     require_eof(&mut peer);
 
-    // Neither `atender_control` nor `siguiente_evento` is called after expiry.
+    // Neither `handle_control` nor `next_event` is called after expiry.
     let current_status = monitor.state_control();
-    assert!(current_status.capture.confirmed_item); // última respuesta observada, no un Ungrab inventado.
+    assert!(current_status.capture.confirmed_item); // the last answer observed, not an invented Ungrab.
     assert!(current_status.capture_expired);
     assert_eq!(current_status.shutdown_capture, None);
 }
@@ -922,7 +920,7 @@ fn renew_then_release_cancels_timeout_without_closing_connection() {
 
 #[test]
 fn timeout_is_terminal_and_records_shutdown_error() {
-    let guard = GuardCapture::new_instance();
+    let guard = GuardCapture::new();
     guard.deadline.store(1, Ordering::Release);
     let (following, halt) = guard.watch(|| Err(std::io::Error::from_raw_os_error(9)));
     assert_eq!(following, None);
@@ -941,8 +939,8 @@ fn timeout_is_terminal_and_records_shutdown_error() {
 fn processor_for_learning() -> crate::ProcessorShortcuts<'static> {
     use crate::modifiers::{ProfileKeyboard, prepare_modifiers_reader};
     use crate::shortcut_table::TableShortcuts;
-    crate::ProcessorShortcuts::new_item(
-        TableShortcuts::new_instance(&[]).unwrap(),
+    crate::ProcessorShortcuts::new(
+        TableShortcuts::new(&[]).unwrap(),
         prepare_modifiers_reader(ProfileKeyboard::Desktop, false, &[]).unwrap(),
         domain::OperatingMode::Focus,
     )
@@ -964,7 +962,7 @@ fn learning_rejects_failed_monitor_despite_healthy_control() {
     assert!(!control.capture.goal);
     assert!(!control.capture_expired);
     assert!(control.in_flight.is_none());
-    let Err(error) = LearningKeyboard::new_item(monitor, processor_for_learning()) else {
+    let Err(error) = LearningKeyboard::new(monitor, processor_for_learning()) else {
         panic!("el constructor aceptó un monitor fallado");
     };
     assert!(matches!(
@@ -982,7 +980,7 @@ fn learning_rejects_output_and_fails_after_receive_failure() {
     let (monitor, mut peer) = scenario();
     let current_status = Arc::clone(&monitor.current_status);
     let close_out = monitor.close_out.clone();
-    let mut session = LearningKeyboard::new_item(monitor, processor_for_learning()).unwrap();
+    let mut session = LearningKeyboard::new(monitor, processor_for_learning()).unwrap();
     session.enter().unwrap();
     register_failure_reception(&current_status, &close_out);
     let error = session.request_output().unwrap_err();
@@ -1005,10 +1003,10 @@ fn learning_rejects_output_and_fails_after_receive_failure() {
 fn send_key(peer: &mut UnixStream) {
     let mut buffer_data = [0_u8; 512];
     let mut data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(keyboard::PATH_MONITOR_KEYBOARD.as_bytes()).unwrap(),
+        DirectoryPath::new(keyboard::PATH_MONITOR_KEYBOARD.as_bytes()).unwrap(),
         keyboard::INTERFACE_MONITOR_KEYBOARD,
         "KeyEvent",
-        MethodSignature::new_instance(b"buuuq").unwrap(),
+        MethodSignature::new(b"buuuq").unwrap(),
     );
     data_fields.sender = Some(StringValue::of_text(":1.42"));
     let mut signal =

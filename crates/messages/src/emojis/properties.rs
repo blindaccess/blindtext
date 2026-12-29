@@ -347,7 +347,7 @@ pub(super) const EXTENSIONS: &[(u32, u32)] = &[
     (0xE0100, 0xE01EF),
 ];
 
-pub(super) const PREFIXES_GRAFEMA: &[(u32, u32)] = &[
+pub(super) const GRAPHEME_PREFIXES: &[(u32, u32)] = &[
     (0x0600, 0x0605),
     (0x06DD, 0x06DD),
     (0x070F, 0x070F),
@@ -365,7 +365,7 @@ pub(super) const PREFIXES_GRAFEMA: &[(u32, u32)] = &[
     (0x11F02, 0x11F02),
 ];
 
-pub(super) const CONTROLS_GRAFEMA: &[(u32, u32)] = &[
+pub(super) const GRAPHEME_CONTROLS: &[(u32, u32)] = &[
     (0x0000, 0x001F),
     (0x007F, 0x009F),
     (0x00AD, 0x00AD),

@@ -1,9 +1,9 @@
-//! reading of the raw marks printed by `blindtext diagnostico hablar-foco`.
+//! reading of the raw marks printed by `blindtext diagnostics speak-focus`.
 //!
 //! recognizes the text format (`marca: etapa=1 nombre=x causa=2 nanos=3`) and the json one (one
 //! object per line with `"tipo":"marca"`), and also the line with the callback's audio cuts and
 //! late callbacks. the other lines are ignored. the calculation is not here: it belongs to
-//! `concurrencia::latencia`.
+//! `concurrency::latency`.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -18,12 +18,12 @@ use messages::speak_focus::{
     TYPE_SPEAK_END,
 };
 
-/// the scheduling policy of the audio thread as reported by `hablar-foco`.
+/// the scheduling policy of the audio thread as reported by `speak-focus`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PolicyRead {
     /// the callback managed to publish its policy; otherwise the other fields are not valid.
     pub metric: bool,
-    /// name of the policy, as reported by `hablar-foco`.
+    /// name of the policy, as reported by `speak-focus`.
     pub policy: String,
     /// effective priority of the callback thread.
     pub precedence: i64,

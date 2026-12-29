@@ -157,11 +157,11 @@ fn cargo_reports_optional_dependencies_and_custom_targets() {
     let base = folder_of_test("metadata_opcionales_y_objetivos");
     author(
         &base.join("Cargo.toml"),
-        "[workspace]\nresolver = '2'\nmembers = ['domain', 'presentation']\n",
+        "[workspace]\nresolver = '2'\nmembers = ['domain', 'messages']\n",
     );
     author(
         &base.join("domain/Cargo.toml"),
-        "[package]\nname = 'domain'\nversion = '0.1.0'\nedition = '2021'\nbuild = 'compilacion/inicio.rs'\n[dependencies]\npresentation = { path = '../presentation', optional = true }\n[features]\nuno = []\ndos = []\n[[bin]]\nname = 'extra'\npath = 'otro/main.rs'\n",
+        "[package]\nname = 'domain'\nversion = '0.1.0'\nedition = '2021'\nbuild = 'compilacion/inicio.rs'\n[dependencies]\nmessages = { path = '../messages', optional = true }\n[features]\nuno = []\ndos = []\n[[bin]]\nname = 'extra'\npath = 'otro/main.rs'\n",
     );
     author(
         &base.join("domain/src/lib.rs"),
@@ -170,10 +170,10 @@ fn cargo_reports_optional_dependencies_and_custom_targets() {
     author(&base.join("domain/otro/main.rs"), "fn main() {}");
     author(&base.join("domain/compilacion/inicio.rs"), "fn main() {}");
     author(
-        &base.join("presentation/Cargo.toml"),
-        "[package]\nname = 'presentation'\nversion = '0.1.0'\nedition = '2021'\n",
+        &base.join("messages/Cargo.toml"),
+        "[package]\nname = 'messages'\nversion = '0.1.0'\nedition = '2021'\n",
     );
-    author(&base.join("presentation/src/lib.rs"), "");
+    author(&base.join("messages/src/lib.rs"), "");
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     assert!(
         Command::new(&cargo)
@@ -188,7 +188,7 @@ fn cargo_reports_optional_dependencies_and_custom_targets() {
     assert!(
         object_graph
             .requirements("domain")
-            .any(|d| d.destination == "presentation" && d.value_type == TypeDependency::Normal)
+            .any(|d| d.destination == "messages" && d.value_type == TypeDependency::Normal)
     );
     let node = object_graph.node("domain").expect("domain existe");
     let source_items = read_sources(&base, node).expect("fuentes legibles");

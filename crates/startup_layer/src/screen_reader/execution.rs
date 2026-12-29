@@ -1,7 +1,7 @@
 //! The reader's run: mount, run the loop and close, in order.
 //!
-//! It is the same run for the real reader and for `blindtext diagnostico hablar-foco`; the
-//! diagnostic only adds a [`Gancho`] that prints what the reader keeps silent. Latency marks are
+//! It is the same run for the real reader and for `blindtext diagnostics speak-focus`; the
+//! diagnostic only adds a [`Hook`] that prints what the reader keeps silent. Latency marks are
 //! always on and wait in their rings until someone reads them when closing.
 //!
 //! A cold start greets before discovery. A failure restart discovers applications first so it can
@@ -87,16 +87,16 @@ fn prepare_marks() -> Result<(MarkFrame, TimingWriters, Marks), Box<dyn Error>> 
     let (writer_frames, reader_frames) = create_marks(SLOTS_FRAMES)?;
     let (writer_input, reader_input) = create_marks(SLOTS_INPUT)?;
     let (writer_cutoff_frame, reader_cutoff_frame) = create_marks(SLOTS_CUTOFF_FRAME)?;
-    let output_writer = RecordInRing::new_item(output_writer);
-    let writer_frames = RecordInRing::new_item(writer_frames);
-    let writer_input = RecordInRing::new_item(writer_input);
-    let writer_cutoff_frame = RecordInRing::new_item(writer_cutoff_frame);
-    let causes = Causes::new_items();
+    let output_writer = RecordInRing::new(output_writer);
+    let writer_frames = RecordInRing::new(writer_frames);
+    let writer_input = RecordInRing::new(writer_input);
+    let writer_cutoff_frame = RecordInRing::new(writer_cutoff_frame);
+    let causes = Causes::new();
     let (keycaps, keys_loop) = create_ring(SLOTS_KEYS)?;
     let notice = Arc::new(NoticeFrame::default());
     let notice_echo = Arc::new(NoticeFrame::default());
     let notice_text = Arc::new(NoticeFrame::default());
-    let frame_state = MarkFrame::new_instance(
+    let frame_state = MarkFrame::new(
         Arc::clone(&notice),
         Arc::clone(&notice_echo),
         Arc::clone(&notice_text),
@@ -104,7 +104,7 @@ fn prepare_marks() -> Result<(MarkFrame, TimingWriters, Marks), Box<dyn Error>> 
         base,
     );
     let pieces = TimingWriters {
-        notice: NoticeCutoff::new_item(),
+        notice: NoticeCutoff::new(),
         writer_input,
         writer_frame: writer_cutoff_frame,
         base,
@@ -112,7 +112,7 @@ fn prepare_marks() -> Result<(MarkFrame, TimingWriters, Marks), Box<dyn Error>> 
         keycaps,
     };
     let marks = Marks {
-        indicator: Marker::new_item(output_writer, base),
+        indicator: Marker::new(output_writer, base),
         notice,
         notice_echo,
         notice_text,
@@ -162,7 +162,7 @@ pub(super) fn run_session(
         keyboard,
         ..
     } = assembly;
-    let mut audio = AudioRun::new_item(audio_stream, control, counters, requested_entry)
+    let mut audio = AudioRun::new(audio_stream, control, counters, requested_entry)
         .with_route_probe(launch != ReaderLaunch::Diagnostic)
         .with_awake(config.output_awake);
     let (thread_input, client_input) = separate_input(input_entry);

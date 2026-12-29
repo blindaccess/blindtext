@@ -47,7 +47,7 @@ pub fn map_values(signature: &str) -> Mapping {
     }
 }
 
-/// The `Valor` variant that the reader produces for a simple signature.
+/// The `Amount` variant that the reader produces for a simple signature.
 #[must_use]
 pub fn variant_value(signature: &str) -> Option<&'static str> {
     Some(match signature {

@@ -31,7 +31,7 @@ pub fn read_call_serial(
     Err("the call did not arrive in time".into())
 }
 
-/// Method return for `serial_respuesta` with an `ay` body of `bytes` bytes, built by hand. With a
+/// Method return for `serial_response` with an `ay` body of `bytes` bytes, built by hand. With a
 /// large `bytes` it does not fit in a small reception: it serves to test skipping oversized
 /// messages.
 pub fn return_with_array_of_bytes(serial_response: u32, serial: u32, bytes: u32) -> Vec<u8> {
@@ -57,7 +57,7 @@ pub struct Armed {
 }
 
 impl Armed {
-    pub fn new_item(order: OrderBytes) -> Self {
+    pub fn new(order: OrderBytes) -> Self {
         Self {
             order,
             bytes: Vec::new(),
@@ -83,7 +83,7 @@ impl Armed {
         self.u32(u32::from_ne_bytes(input_value.to_ne_bytes()));
     }
 
-    /// largo, texto y nul.
+    /// length, text and nul.
     pub fn spoken_text(&mut self, spoken_text: &str) {
         let length = u32::try_from(spoken_text.len()).unwrap_or(u32::MAX);
         self.u32(length);
@@ -108,136 +108,136 @@ pub const SIGNATURE_GET_ITEMS: &[u8] = b"a((so)(so)(so)iiassusau)";
 /// `org.a11y.atspi.Event.Object.StateChanged` signal with the shape `siiva{sv}`. Each comment gives
 /// the position, counted from the start of the message.
 pub fn signal_state_changed(order: OrderBytes) -> Vec<u8> {
-    let mut m = Armed::new_item(order);
+    let mut m = Armed::new(order);
     // 0: order, signal, no reply, version
     m.raw_bytes(&[order.mark(), 4, 1, 1]);
-    m.u32(100); // 4: largo del cuerpo
+    m.u32(100); // 4: length of the body
     m.u32(77); // 8: serial
-    m.u32(135); // 12: largo de la lista de campos
+    m.u32(135); // 12: length of the list of fields
 
     // 16: PATH
     m.data_field(1, b'o');
-    m.spoken_text(PATH_OBJECT); // 20, termina en 53
+    m.spoken_text(PATH_OBJECT); // 20, ends at 53
     m.padding(3);
     // 56: INTERFACE
     m.data_field(2, b's');
-    m.spoken_text("org.a11y.atspi.Event.Object"); // 60, termina en 92
+    m.spoken_text("org.a11y.atspi.Event.Object"); // 60, ends at 92
     m.padding(4);
     // 96: MEMBER
     m.data_field(3, b's');
-    m.spoken_text("StateChanged"); // 100, termina en 117
+    m.spoken_text("StateChanged"); // 100, ends at 117
     m.padding(3);
     // 120: SENDER
     m.data_field(7, b's');
-    m.spoken_text(SENDER); // 124, termina en 134
+    m.spoken_text(SENDER); // 124, ends at 134
     m.padding(2);
     // 136: SIGNATURE
     m.data_field(8, b'g');
-    m.raw_bytes(&[9]); // 140: largo de la firma
+    m.raw_bytes(&[9]); // 140: length of the signature
     m.raw_bytes(SIGNATURE_EVENT); // 141
-    m.raw_bytes(&[0]); // 150, los campos terminan en 151
+    m.raw_bytes(&[0]); // 150, the fields end at 151
     m.padding(1);
 
-    // 152: cuerpo
-    m.spoken_text("focused"); // termina en 164
+    // 152: body
+    m.spoken_text("focused"); // ends at 164
     m.i32(1); // 164: detail1
     m.i32(0); // 168: detail2
     m.raw_bytes(&[1, b'i', 0]); // 172: variante
     m.padding(1);
-    m.i32(0); // 176: valor de la variante
-    m.u32(68); // 180: largo del diccionario, ya en borde de 8 en 184
-    m.spoken_text("accessible-name"); // 184, termina en 204
+    m.i32(0); // 176: value of the variant
+    m.u32(68); // 180: length of the dictionary, already at a boundary of 8 at 184
+    m.spoken_text("accessible-name"); // 184, ends at 204
     m.raw_bytes(&[1, b's', 0]); // 204
     m.padding(1);
-    m.spoken_text("Aceptar"); // 208, termina en 220
+    m.spoken_text("Aceptar"); // 208, ends at 220
     m.padding(4);
-    m.spoken_text("accessible-role"); // 224, termina en 244
+    m.spoken_text("accessible-role"); // 224, ends at 244
     m.raw_bytes(&[1, b'u', 0]); // 244
     m.padding(1);
-    m.u32(43); // 248, termina en 252
+    m.u32(43); // 248, ends at 252
     assert_eq!(m.bytes.len(), 252);
     m.bytes
 }
 
 /// Reply to `Cache.GetItems` with signature `a((so)(so)(so)iiassusau)` and two nodes.
 pub fn response_get_items(order: OrderBytes) -> Vec<u8> {
-    let mut m = Armed::new_item(order);
-    m.raw_bytes(&[order.mark(), 2, 1, 1]); // 0: retorno de método
-    m.u32(448); // 4: largo del cuerpo
+    let mut m = Armed::new(order);
+    m.raw_bytes(&[order.mark(), 2, 1, 1]); // 0: method return
+    m.u32(448); // 4: length of the body
     m.u32(78); // 8: serial
-    m.u32(70); // 12: largo de la lista de campos
+    m.u32(70); // 12: length of the list of fields
 
     // 16: REPLY_SERIAL
     m.data_field(5, b'u');
     m.u32(7); // 20
     // 24: DESTINATION
     m.data_field(6, b's');
-    m.spoken_text(":1.7"); // 28, termina en 37
+    m.spoken_text(":1.7"); // 28, ends at 37
     m.padding(3);
     // 40: SENDER
     m.data_field(7, b's');
-    m.spoken_text(SENDER); // 44, termina en 54
+    m.spoken_text(SENDER); // 44, ends at 54
     m.padding(2);
     // 56: SIGNATURE
     m.data_field(8, b'g');
     m.raw_bytes(&[24]); // 60
     m.raw_bytes(SIGNATURE_GET_ITEMS); // 61
-    m.raw_bytes(&[0]); // 85, los campos terminan en 86
+    m.raw_bytes(&[0]); // 85, the fields end at 86
     m.padding(2);
 
     // 88: body. Length of the list and padding up to the 8-byte boundary of the element.
     m.u32(440);
     m.padding(4);
 
-    // 96: primer nodo
-    m.spoken_text(SENDER); // termina en 106
+    // 96: first node
+    m.spoken_text(SENDER); // ends at 106
     m.padding(2);
-    m.spoken_text(PATH_OBJECT); // 108, termina en 141
+    m.spoken_text(PATH_OBJECT); // 108, ends at 141
     m.padding(3);
-    m.spoken_text(SENDER); // 144, termina en 154
+    m.spoken_text(SENDER); // 144, ends at 154
     m.padding(2);
-    m.spoken_text(PATH_ROOT); // 156, termina en 192
-    m.spoken_text(SENDER); // 192, termina en 202
+    m.spoken_text(PATH_ROOT); // 156, ends at 192
+    m.spoken_text(SENDER); // 192, ends at 202
     m.padding(2);
-    m.spoken_text(PATH_PARENT); // 204, termina en 237
+    m.spoken_text(PATH_PARENT); // 204, ends at 237
     m.padding(3);
     m.i32(0); // 240: índice
-    m.i32(3); // 244: cantidad de hijos
-    m.u32(58); // 248: largo de la lista de interfaces
-    m.spoken_text("org.a11y.atspi.Accessible"); // 252, termina en 282
+    m.i32(3); // 244: number of children
+    m.u32(58); // 248: length of the list of interfaces
+    m.spoken_text("org.a11y.atspi.Accessible"); // 252, ends at 282
     m.padding(2);
-    m.spoken_text("org.a11y.atspi.Action"); // 284, termina en 310
+    m.spoken_text("org.a11y.atspi.Action"); // 284, ends at 310
     m.padding(2);
-    m.spoken_text("Aceptar"); // 312, termina en 324
+    m.spoken_text("Aceptar"); // 312, ends at 324
     m.u32(43); // 324: rol
-    m.spoken_text(""); // 328, termina en 333
+    m.spoken_text(""); // 328, ends at 333
     m.padding(3);
-    m.u32(8); // 336: largo de la lista de estados
+    m.u32(8); // 336: length of the list of states
     m.u32(0x100); // 340
     m.u32(0x2); // 344
     m.padding(4);
 
-    // 352: segundo nodo
-    m.spoken_text(SENDER); // termina en 362
+    // 352: second node
+    m.spoken_text(SENDER); // ends at 362
     m.padding(2);
-    m.spoken_text(PATH_CHILD); // 364, termina en 397
+    m.spoken_text(PATH_CHILD); // 364, ends at 397
     m.padding(3);
-    m.spoken_text(SENDER); // 400, termina en 410
+    m.spoken_text(SENDER); // 400, ends at 410
     m.padding(2);
-    m.spoken_text(PATH_ROOT); // 412, termina en 448
-    m.spoken_text(SENDER); // 448, termina en 458
+    m.spoken_text(PATH_ROOT); // 412, ends at 448
+    m.spoken_text(SENDER); // 448, ends at 458
     m.padding(2);
-    m.spoken_text(PATH_OBJECT); // 460, termina en 493
+    m.spoken_text(PATH_OBJECT); // 460, ends at 493
     m.padding(3);
     m.i32(1); // 496: índice
-    m.i32(0); // 500: cantidad de hijos
-    m.u32(0); // 504: lista de interfaces vacía
-    m.spoken_text(""); // 508, termina en 513
+    m.i32(0); // 500: number of children
+    m.u32(0); // 504: empty list of interfaces
+    m.spoken_text(""); // 508, ends at 513
     m.padding(3);
     m.u32(7); // 516: rol
-    m.spoken_text("Botón"); // 520, termina en 531
+    m.spoken_text("Botón"); // 520, ends at 531
     m.padding(1);
-    m.u32(0); // 532: lista de estados vacía
+    m.u32(0); // 532: empty list of states
     assert_eq!(m.bytes.len(), 536);
     m.bytes
 }

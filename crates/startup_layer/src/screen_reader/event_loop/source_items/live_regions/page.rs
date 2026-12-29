@@ -3,13 +3,12 @@
 //! A page that loads, or an application that is busy, leaves the way from the focus to its page
 //! unknown for a while. What the page changes meanwhile waits here, because it is told only once.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use domain::ObjectId;
+use application_layer::live_regions::is_too_old;
+use domain::{ObjectId, WebPlace};
 use infrastructure_atspi::mirror::Mirror;
-use infrastructure_atspi::navigation_target::{
-    Privacy, WebPlace, privacy_of, web_document, web_place,
-};
+use infrastructure_atspi::navigation_target::{Privacy, privacy_of, web_document, web_place};
 use infrastructure_atspi::service::ServiceMirror;
 
 use super::super::super::ReaderLoop;
@@ -18,22 +17,7 @@ use super::pending::PendingRegion;
 use super::source::allows_text;
 use super::turns::follow_page;
 
-/// How long the page may be unknown before the last one is taken for it.
-const LAST_PAGE_WAIT: Duration = Duration::from_millis(500);
-/// How long a change waits if that page is not there either.
-const LONGEST_WAIT: Duration = Duration::from_secs(3);
-
 impl LiveRegions {
-    // When the changes that wait for their page have to be looked at again.
-    pub(super) fn page_deadline(&self, now: Instant) -> Option<Instant> {
-        let last_page = self.unknown_since.map(|since| since + LAST_PAGE_WAIT);
-        let busy = self.pending.iter().filter(|slot| slot.busy());
-        busy.map(|slot| slot.arrival + LONGEST_WAIT)
-            .chain(last_page)
-            .filter(|limit| *limit > now)
-            .min()
-    }
-
     // Go on with the changes that waited to know that this is their page.
     fn adopt(&mut self, service: &mut ServiceMirror, document: ObjectId) {
         let mut found = false;
@@ -43,7 +27,7 @@ impl LiveRegions {
         if found {
             follow_page(
                 &mut self.pending,
-                self.arrived,
+                self.arrivals.last_place(),
                 (service.mirror(), document),
             );
         }
@@ -58,45 +42,20 @@ impl LiveRegions {
         }
     }
 
-    // The last page, if it is still one of this application.
-    fn last_page(&self, mirror: &Mirror, bus: &str) -> Option<ObjectId> {
-        let page = self.document?;
-        let is_here = mirror
-            .reference(page)
-            .is_some_and(|(sender, _)| sender == bus);
-        (is_here && web_document(mirror, page) == Some(page)).then_some(page)
-    }
-
-    // The page of the focus, or the last one if nobody can tell it for a while.
-    fn presumed(
-        &mut self,
-        mirror: &Mirror,
-        (place, bus): (WebPlace, &str),
-        now: Instant,
-    ) -> WebPlace {
-        if place != WebPlace::Unknown {
-            self.unknown_since = None;
-            return place;
-        }
-        let since = *self.unknown_since.get_or_insert(now);
-        let last = self.last_page(mirror, bus);
-        last.filter(|_| now.saturating_duration_since(since) >= LAST_PAGE_WAIT)
-            .map_or(WebPlace::Unknown, WebPlace::Inside)
-    }
-
     // Follow the page of the focus, and tell whether its changes can be said now.
     fn follow(
         &mut self,
         service: &mut ServiceMirror,
-        place: (WebPlace, &str),
+        (place, bus): (WebPlace, &str),
         now: Instant,
     ) -> bool {
-        match self.presumed(service.mirror(), place, now) {
+        let mirror = service.mirror();
+        let is_here = |page| is_page_of(mirror, bus, page);
+        match self.page.presume(place, now, is_here) {
             WebPlace::Inside(document) => {
                 // What waited too long would be read as it is now, and not as it was.
-                let is_old = |slot: &PendingRegion| {
-                    slot.waits_for_page() && now - slot.arrival >= LONGEST_WAIT
-                };
+                let is_old =
+                    |slot: &PendingRegion| slot.waits_for_page() && is_too_old(slot.arrival, now);
                 self.leave(service, is_old);
                 self.select(service, Some(document));
                 self.adopt(service, document);
@@ -108,7 +67,7 @@ impl LiveRegions {
                 false
             }
             WebPlace::Unknown => {
-                let is_old = |slot: &PendingRegion| now - slot.arrival >= LONGEST_WAIT;
+                let is_old = |slot: &PendingRegion| is_too_old(slot.arrival, now);
                 self.leave(service, is_old);
                 false
             }
@@ -124,7 +83,7 @@ impl ReaderLoop {
         }
         let mirror = self.live.service_ref().mirror();
         mirror
-            .id_de(self.bus.as_str(), self.file_path.as_str())
+            .id_of(self.bus.as_str(), self.file_path.as_str())
             .map_or(WebPlace::Unknown, |focus| web_place(mirror, focus))
     }
 
@@ -137,13 +96,17 @@ impl ReaderLoop {
 
     // Ask again for the way from the focus to its page, once for each time that it is lost.
     pub(super) fn look_for_the_page(&mut self) {
-        let since = &mut self.announcement.live_regions.unknown_since;
-        let is_new = since.is_none();
-        since.get_or_insert_with(Instant::now);
-        if is_new && !self.focus_is_being_asked() {
+        let page = &mut self.announcement.live_regions.page;
+        if page.lose(Instant::now()) && !self.focus_is_being_asked() {
             self.note_unanswered_focus(true);
         }
     }
+}
+
+// Tell whether an object is a page of this application.
+fn is_page_of(mirror: &Mirror, bus: &str, page: ObjectId) -> bool {
+    let reference = mirror.reference(page);
+    reference.is_some_and(|(sender, _)| sender == bus) && web_document(mirror, page) == Some(page)
 }
 
 // Tell whether what an object said can still be heard. A page may take a message away at once,
@@ -170,7 +133,7 @@ mod tests {
     #[test]
     fn a_way_that_is_not_known_is_not_a_way_out() {
         let mut mirror = web_page(SENDER, "/page", &["/button", "/text"]);
-        let id = |mirror: &Mirror, path| mirror.id_de(SENDER, path).unwrap();
+        let id = |mirror: &Mirror, path| mirror.id_of(SENDER, path).unwrap();
         let page = id(&mirror, "/page");
         assert_eq!(
             web_place(&mirror, id(&mirror, "/button")),
@@ -191,7 +154,7 @@ mod tests {
     #[test]
     fn a_message_whose_object_changed_is_not_said() {
         let mut mirror = web_page(SENDER, "/page", &["/text", "/other"]);
-        let id = |mirror: &Mirror, path| mirror.id_de(SENDER, path).unwrap();
+        let id = |mirror: &Mirror, path| mirror.id_of(SENDER, path).unwrap();
         let page = id(&mirror, "/page");
         assert!(is_still_public(&mirror, page, id(&mirror, "/text")));
         assert!(!is_still_public(

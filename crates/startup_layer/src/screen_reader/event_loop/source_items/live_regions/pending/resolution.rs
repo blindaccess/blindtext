@@ -1,9 +1,9 @@
 //! Loads into the mirror the objects of a region that the provider did not publish in its cache.
 
-use domain::ObjectId;
+use domain::{ObjectAddress, ObjectId};
 use infrastructure_atspi::service::{ServiceMirror, StateBatchFocus};
 
-use super::super::source::{Address, UnresolvedChange, is_stale};
+use super::super::source::{UnresolvedChange, is_stale};
 use super::{BatchFocus, PendingRegion};
 
 impl PendingRegion {
@@ -88,13 +88,13 @@ impl PendingRegion {
 pub(in super::super::super) fn restart_batch(
     slot: &mut Option<BatchFocus>,
     service: &mut ServiceMirror,
-    address: &Address,
+    address: &ObjectAddress,
 ) -> bool {
     let reference = address.as_reference();
-    let batch = slot.get_or_insert_with(BatchFocus::new_item);
+    let batch = slot.get_or_insert_with(BatchFocus::new);
     // No event may tell that an object is up to date again, so its states are asked too.
     let mirror = service.mirror();
-    let object = mirror.id_de(reference.sender, reference.file_path);
+    let object = mirror.id_of(reference.sender, reference.file_path);
     if let Some(object) = object.filter(|&object| is_stale(mirror, object)) {
         service.doubt_states(object);
     }

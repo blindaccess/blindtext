@@ -212,7 +212,7 @@ pub(super) fn changes_review_targets(event: &AtspiEvent<'_>) -> bool {
     )
 }
 
-// Identifica cambios cuyo texto debe volver a recortarse.
+// Finds the changes whose text has to be cut again.
 pub(super) fn changes_review_content(event: &AtspiEvent<'_>) -> bool {
     matches!(
         (event.class_kind, event.value_type),
@@ -239,7 +239,7 @@ mod test_suite {
     // The clear text that hangs from a password is not part of its window.
     #[test]
     fn a_text_inside_a_password_is_not_reviewed() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(":1.1").unwrap();
         for (path, role, parent) in [
             ("/window", Role::Pane, "/root"),
@@ -254,7 +254,7 @@ mod test_suite {
             object.states(StateSet::default());
             object.interfaces(Interfaces::default());
         }
-        let object = |path| mirror.id_de(":1.1", path).unwrap();
+        let object = |path| mirror.id_of(":1.1", path).unwrap();
         let window = object("/window");
         assert!(is_public_inside(&mirror, object("/public/text"), window));
         assert!(!is_public_inside(&mirror, object("/secret/text"), window));
@@ -275,7 +275,7 @@ mod test_suite {
     // Preformatted text is a section, and a loose text hangs from the document.
     #[test]
     fn a_static_text_is_read_once_under_any_parent() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(":1.1").unwrap();
         for (parent, repeated) in [
             (Role::Section, true),
@@ -297,7 +297,7 @@ mod test_suite {
                 object.states(states);
                 object.interfaces(interfaces);
             }
-            let text = mirror.id_de(":1.1", "/text").unwrap();
+            let text = mirror.id_of(":1.1", "/text").unwrap();
             let view = mirror.accessible_object(text).unwrap();
             assert_eq!(repeats_parent_text(&mirror, &view, true), repeated);
         }

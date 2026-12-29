@@ -38,7 +38,7 @@ const STATE_NAMES: [Option<(&str, &str)>; STATE_COUNT] = {
     labels[State::Truncated.item_index() as usize] = Some(("truncado", "truncated"));
     labels[State::InputInvalidates.item_index() as usize] =
         Some(("valor inválido", "invalid value"));
-    labels[State::AllowsAutocompletado.item_index() as usize] =
+    labels[State::AllowsAutocomplete.item_index() as usize] =
         Some(("con autocompletado", "has autocomplete"));
     labels[State::Defaulted.item_index() as usize] = Some(("predeterminado", "default"));
     labels[State::Visited.item_index() as usize] = Some(("visitado", "visited"));
@@ -89,7 +89,7 @@ pub(crate) const fn absent_state_text(
     }
 }
 
-/// like [`texto_estado_ausente`], with the role's agreement.
+/// like [`text_state_absent`], with the role's agreement.
 #[must_use]
 pub const fn text_state_absent_for_role(current_status: State, role: Role) -> Option<&'static str> {
     match (current_status, role_is_feminine(role)) {
@@ -159,7 +159,7 @@ const fn role_is_feminine(role: Role) -> bool {
             | Role::Section
             | Role::WindowOfMethodOfInput
             | Role::Row
-            | Role::SheetOfCalculo
+            | Role::Spreadsheet
             | Role::Presentation
             | Role::TableInTree
             | Role::Notification

@@ -23,7 +23,7 @@ impl TypeDependency {
     }
 }
 
-/// an arrow of the graph: the origin crate depends on `destino`.
+/// an arrow of the graph: the origin crate depends on `destination`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Dependency {
     pub destination: String,
@@ -47,7 +47,7 @@ pub struct NodeCrate {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reached {
     pub object_name: String,
-    /// from the origin to `nombre`, both included.
+    /// from the origin to `object_name`, both included.
     pub pathway: Vec<String>,
 }
 
@@ -62,7 +62,7 @@ pub struct GraphCrates {
 
 impl GraphCrates {
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
@@ -145,14 +145,14 @@ impl GraphCrates {
             .flat_map(|node| node.requirements.iter())
     }
 
-    /// everything reachable from `origen` following only normal dependencies, in order of
-    /// proximity. Does not include `origen` itself.
+    /// everything reachable from `origin_state` following only normal dependencies, in order of
+    /// proximity. Does not include `origin_state` itself.
     #[must_use]
     pub fn reachable_normal(&self, origin_state: &str) -> Vec<Reached> {
         self.reachable(origin_state, &[TypeDependency::Normal])
     }
 
-    /// everything reachable from `origen` following normal and build dependencies: what is compiled
+    /// everything reachable from `origin_state` following normal and build dependencies: what is compiled
     /// and run when building the crate. Development dependencies do not count.
     #[must_use]
     pub fn reachable_compiled(&self, origin_state: &str) -> Vec<Reached> {
@@ -194,7 +194,7 @@ mod test_suite {
     use super::*;
 
     fn graph_of_example() -> GraphCrates {
-        GraphCrates::new_item()
+        GraphCrates::new()
             .with_own("a")
             .with_own("b")
             .with_external("serde")
@@ -217,7 +217,7 @@ mod test_suite {
 
     #[test]
     fn marking_seen_external_crate_as_own_updates_classification() {
-        let object_graph = GraphCrates::new_item()
+        let object_graph = GraphCrates::new()
             .with_dependency("a", "b", TypeDependency::Normal)
             .with_own("b");
         assert!(object_graph.is_own("b"));
@@ -244,7 +244,7 @@ mod test_suite {
 
     #[test]
     fn repeated_same_arrow_counts_once() {
-        let object_graph = GraphCrates::new_item()
+        let object_graph = GraphCrates::new()
             .with_dependency("a", "b", TypeDependency::Normal)
             .with_dependency("a", "b", TypeDependency::Normal)
             .with_dependency("a", "b", TypeDependency::Development);
@@ -291,7 +291,7 @@ mod test_suite {
 
     #[test]
     fn normal_reachability_handles_cycles_and_excludes_source() {
-        let object_graph = GraphCrates::new_item()
+        let object_graph = GraphCrates::new()
             .with_dependency("a", "b", TypeDependency::Normal)
             .with_dependency("b", "a", TypeDependency::Normal);
         let names: Vec<_> = object_graph

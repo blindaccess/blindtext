@@ -16,7 +16,7 @@ messages = { path = "../messages" }
 concurrency = { path = "../concurrency" }
 infrastructure_audio = { path = "../infrastructure_audio" }
 ffi_pipewire = { path = "../ffi_pipewire" }
-ffi_linux = { path = "../ffi_linux", features = ["medicion_asignaciones"] }
+ffi_linux = { path = "../ffi_linux", features = ["measure_allocations"] }
 infrastructure_speech = { path = "../infrastructure_speech" }
 ffi_espeak = { path = "../ffi_espeak" }
 infrastructure_wayland = { path = "../infrastructure_wayland" }

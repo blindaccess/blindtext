@@ -15,7 +15,7 @@ pub struct ObjectId(NonZeroU32);
 impl ObjectId {
     /// Returns absence for the reserved value zero.
     #[must_use]
-    pub const fn new_item(input_value: u32) -> Option<Self> {
+    pub const fn new(input_value: u32) -> Option<Self> {
         match NonZeroU32::new(input_value) {
             Some(input_value) => Some(Self(input_value)),
             None => None,
@@ -31,7 +31,7 @@ impl ObjectId {
 
 /// borrowed pairs from the mirror; empty values are kept.
 ///
-/// The adapter keeps the order received. With repeated keys, `obtener` returns the first, without
+/// The adapter keeps the order received. With repeated keys, `retrieve_value` returns the first, without
 /// reserving memory or normalizing the content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Attributes<'a>(&'a [(&'a str, &'a str)]);
@@ -39,7 +39,7 @@ pub struct Attributes<'a>(&'a [(&'a str, &'a str)]);
 impl<'a> Attributes<'a> {
     /// wraps a borrowed slice of key-value pairs.
     #[must_use]
-    pub const fn new_entries(pairs: &'a [(&'a str, &'a str)]) -> Self {
+    pub const fn new(pairs: &'a [(&'a str, &'a str)]) -> Self {
         Self(pairs)
     }
 
@@ -123,11 +123,8 @@ mod test_suite {
 
     #[test]
     fn zero_identity_reservation_and_absence_use_four_bytes() {
-        assert!(ObjectId::new_item(0).is_none());
-        assert_eq!(
-            ObjectId::new_item(u32::MAX).unwrap().input_value(),
-            u32::MAX
-        );
+        assert!(ObjectId::new(0).is_none());
+        assert_eq!(ObjectId::new(u32::MAX).unwrap().input_value(), u32::MAX);
         assert_eq!(std::mem::size_of::<Option<ObjectId>>(), 4);
         assert_eq!(Focus::default(), Focus(None));
     }
@@ -135,7 +132,7 @@ mod test_suite {
     #[test]
     fn announces_help_only_when_description_is_missing_and_object_is_current() {
         let mut accessible_object = AccessibleObject {
-            id: ObjectId::new_item(1).unwrap(),
+            id: ObjectId::new(1).unwrap(),
             role: Role::ControlButton,
             states: StateSet::default(),
             object_name: Some("Origen"),
@@ -161,7 +158,7 @@ mod test_suite {
     #[test]
     fn distinguishes_armed_pressed_and_unavailable_controls() {
         let mut accessible_object = AccessibleObject {
-            id: ObjectId::new_item(1).unwrap(),
+            id: ObjectId::new(1).unwrap(),
             role: Role::ControlButton,
             states: StateSet::default(),
             object_name: Some("Confirmar"),
@@ -192,7 +189,7 @@ mod test_suite {
     #[test]
     fn attributes_distinguish_empty_missing_and_duplicate() {
         let pairs = [("nombre", ""), ("nivel", "2"), ("nivel", "3")];
-        let attributes = Attributes::new_entries(&pairs);
+        let attributes = Attributes::new(&pairs);
         assert_eq!(attributes.retrieve_value("nombre"), Some(""));
         assert_eq!(attributes.retrieve_value("ausente"), None);
         assert_eq!(attributes.retrieve_value("nivel"), Some("2"));

@@ -278,7 +278,7 @@ fn nominal_context_does_not_change_masculine_units() {
 
 #[test]
 fn integer_token_dictionaries_take_precedence_over_units() {
-    let global = PronunciationDictionary::new_item(&[
+    let global = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "m²",
             pronunciation: "superficie global",
@@ -288,7 +288,7 @@ fn integer_token_dictionaries_take_precedence_over_units() {
             pronunciation: "cantidad global",
         },
     ]);
-    let application_layer = PronunciationDictionary::new_item(&[
+    let application_layer = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "1,50",
             pronunciation: "cantidad local",
@@ -318,11 +318,11 @@ fn integer_token_dictionaries_take_precedence_over_units() {
 
 #[test]
 fn local_dictionary_overrides_global_and_empty_value_omits_token() {
-    let global = PronunciationDictionary::new_item(&[DictionaryEntry {
+    let global = PronunciationDictionary::new(&[DictionaryEntry {
         original: "1m³",
         pronunciation: "global",
     }]);
-    let application_layer = PronunciationDictionary::new_item(&[
+    let application_layer = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "1m³",
             pronunciation: "21m²",
@@ -347,7 +347,7 @@ fn local_dictionary_overrides_global_and_empty_value_omits_token() {
 
 #[test]
 fn denominators_and_fragments_are_not_queried_partially() {
-    let dictionary = PronunciationDictionary::new_item(&[
+    let dictionary = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "m",
             pronunciation: "metro propio",
@@ -389,7 +389,7 @@ fn digits_do_not_combine_and_dictionary_precedence_is_preserved() {
         spoken_text("21m² 21 m³ 1,50m/s 1,00 km/h", options),
         "21m² dos uno m³ 1,50m/s 1,00 km/h"
     );
-    let dictionary = PronunciationDictionary::new_item(&[DictionaryEntry {
+    let dictionary = PronunciationDictionary::new(&[DictionaryEntry {
         original: "21m²",
         pronunciation: "personalizado",
     }]);

@@ -38,7 +38,7 @@ pub(super) struct QueueMixed {
 }
 
 impl QueueMixed {
-    pub(super) fn new_instance() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             orders: VecDeque::with_capacity(CAPACITY),
             last_id: 0,
@@ -46,7 +46,7 @@ impl QueueMixed {
     }
 
     /// Checks everything that could prevent admission without modifying the queue. The capacity
-    /// counts only orders with the current mark. The caller checks `Baja` against the active order
+    /// counts only orders with the current mark. The caller checks `Removal` against the active order
     /// and the pending ones before performing the cut.
     pub(super) fn validate_admission(
         &self,
@@ -66,7 +66,7 @@ impl QueueMixed {
         Ok(())
     }
 
-    /// Validates before modifying pending items. `Baja` rejects an occupied queue; the activity of
+    /// Validates before modifying pending items. `Removal` rejects an occupied queue; the activity of
     /// the engine in progress must be checked by the adapter.
     pub(super) fn admit(
         &mut self,
@@ -86,7 +86,7 @@ impl QueueMixed {
             self.clean_up();
         }
         let id = self.last_id + 1;
-        let mut contents_value = TextFixed::new_item();
+        let mut contents_value = TextFixed::new();
         // TextoFijo never fails, and the input was already measured in bytes.
         let _ = contents_value.write_str(spoken_text);
         self.orders.push_back(OrderMixed {
@@ -149,8 +149,8 @@ mod test_suite {
 
     #[test]
     fn fifo_mixes_types_and_preserves_identity() {
-        let mark = CounterGeneration::new_item().current_item();
-        let mut pending_queue = QueueMixed::new_instance();
+        let mark = CounterGeneration::new().current_item();
+        let mut pending_queue = QueueMixed::new();
         assert_eq!(
             pending_queue
                 .admit(TypeOrder::QuickPath, "uno", Priority::Enqueue, mark)
@@ -187,8 +187,8 @@ mod test_suite {
 
     #[test]
     fn saturation_preserves_queue_and_identity_even_on_interruption() {
-        let mark = CounterGeneration::new_item().current_item();
-        let mut pending_queue = QueueMixed::new_instance();
+        let mark = CounterGeneration::new().current_item();
+        let mut pending_queue = QueueMixed::new();
         for _ in 0..CAPACITY {
             pending_queue
                 .admit(TypeOrder::QuickPath, "uno", Priority::Enqueue, mark)
@@ -212,8 +212,8 @@ mod test_suite {
 
     #[test]
     fn replacement_and_interrupt_remove_pending_without_reusing_ids() {
-        let mark = CounterGeneration::new_item().current_item();
-        let mut pending_queue = QueueMixed::new_instance();
+        let mark = CounterGeneration::new().current_item();
+        let mut pending_queue = QueueMixed::new();
         pending_queue
             .admit(TypeOrder::QuickPath, "uno", Priority::Enqueue, mark)
             .unwrap();
@@ -240,9 +240,9 @@ mod test_suite {
 
     #[test]
     fn cutoff_discards_stale_mark_and_frees_capacity() {
-        let counter = CounterGeneration::new_item();
+        let counter = CounterGeneration::new();
         let previous = counter.current_item();
-        let mut pending_queue = QueueMixed::new_instance();
+        let mut pending_queue = QueueMixed::new();
         for _ in 0..CAPACITY {
             pending_queue
                 .admit(TypeOrder::QuickPath, "viejo", Priority::Enqueue, previous)
@@ -263,8 +263,8 @@ mod test_suite {
 
     #[test]
     fn invalid_input_or_exhausted_id_leaves_queue_unchanged() {
-        let mark = CounterGeneration::new_item().current_item();
-        let mut pending_queue = QueueMixed::new_instance();
+        let mark = CounterGeneration::new().current_item();
+        let mut pending_queue = QueueMixed::new();
         pending_queue
             .admit(TypeOrder::QuickPath, "vigente", Priority::Enqueue, mark)
             .unwrap();

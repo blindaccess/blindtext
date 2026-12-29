@@ -20,9 +20,9 @@ fn prepare(mirror: &mut Mirror, bus: &str) -> ObjectId {
     let mut editor = mirror.edit(bus, OBJECT).unwrap();
     editor.index_card(bus, "", 0, Some((bus, "/org/a11y/atspi/null")));
     editor.role(43);
-    editor.states(domain::StateSet::desde_bits(0));
+    editor.states(domain::StateSet::from_bits(0));
     editor.interfaces(Interfaces::default());
-    mirror.id_de(bus, OBJECT).unwrap()
+    mirror.id_of(bus, OBJECT).unwrap()
 }
 
 fn apply_batches(
@@ -30,7 +30,7 @@ fn apply_batches(
     mirror: &mut Mirror,
     object_to: ObjectId,
 ) -> (usize, usize) {
-    let mut verification_batch = BatchEvents::new_instance();
+    let mut verification_batch = BatchEvents::new();
     let (mut alerts, mut focuses) = (0, 0);
     while verification_batch.populate(receiver) != 0 {
         verification_batch.sort_items(|input_entry| match input_entry {
@@ -66,7 +66,7 @@ fn apply_batches(
 
 #[test]
 fn one_hundred_thousand_events_low_invalidate_only_to_and_preserve_the_focus_of_b() {
-    let mut mirror = Mirror::new_item(LimitsMirror {
+    let mut mirror = Mirror::new(LimitsMirror {
         applications: 2,
         objects_per_application: 8,
         bytes_arena: 64 * 1024,
@@ -77,9 +77,9 @@ fn one_hundred_thousand_events_low_invalidate_only_to_and_preserve_the_focus_of_
     let low = input_event("Object", A, OBJECT, "RowInserted", "", 0, None);
     let navigation_target = input_event("Object", B, OBJECT, "StateChanged", "focused", 1, None);
     let (mut emitter, mut receiver) = create_channel_events(4096).unwrap();
-    let bajo = MessageText::decode_message(&low).unwrap();
+    let low = MessageText::decode_message(&low).unwrap();
     for _ in 0..100_000 {
-        emitter.publish_value(&bajo);
+        emitter.publish_value(&low);
     }
     emitter.publish_value(&MessageText::decode_message(&navigation_target).unwrap());
 
@@ -206,7 +206,7 @@ fn one_hundred_thousand_focuses_saturated_preserve_the_last_for_confirm() {
     }
     emitter.publish_value(&MessageText::decode_message(&focus_b).unwrap());
 
-    let mut verification_batch = BatchEvents::new_instance();
+    let mut verification_batch = BatchEvents::new();
     let mut seen_items = Vec::new();
     assert_eq!(verification_batch.populate(&mut receiver), 7);
     verification_batch.sort_items(|input_entry| {
@@ -242,7 +242,7 @@ fn later_normal_focus_cancels_rescue_before_presentation() {
     assert!(receiver.receive().is_some());
     emitter.publish_value(&MessageText::decode_message(&focus_b).unwrap());
 
-    let mut verification_batch = BatchEvents::new_instance();
+    let mut verification_batch = BatchEvents::new();
     assert_eq!(verification_batch.populate(&mut receiver), 3);
     verification_batch.sort_items(|_| true);
     assert!(verification_batch.rescued_focus().is_none());
@@ -259,7 +259,7 @@ fn losses_are_reported_for_their_emitter() {
     for _ in 0..3 {
         emitter.publish_value(&low);
     }
-    let mut verification_batch = BatchEvents::new_instance();
+    let mut verification_batch = BatchEvents::new();
     let mut lost = (false, false);
     while verification_batch.populate(&mut receiver) != 0 {
         lost.0 |= lost_events_of(&verification_batch, A);
@@ -272,7 +272,7 @@ fn losses_are_reported_for_their_emitter() {
 #[cfg(target_os = "linux")]
 #[test]
 fn parent_notice_of_unknown_object_keeps_the_document_revision() {
-    let mut mirror = Mirror::new_item(LimitsMirror {
+    let mut mirror = Mirror::new(LimitsMirror {
         applications: 1,
         objects_per_application: 8,
         bytes_arena: 64 * 1024,

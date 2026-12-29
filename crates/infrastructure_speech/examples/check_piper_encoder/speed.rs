@@ -18,7 +18,7 @@ pub(super) fn without_noise(
         .ok_or("las escalas deben ser un objeto")?;
     scales.insert("noise_scale".into(), 0.into());
     scales.insert("noise_w".into(), 0.into());
-    Ok(ConfigurationPiper::desde_json(&serde_json::to_vec(
+    Ok(ConfigurationPiper::from_json(&serde_json::to_vec(
         &document_value,
     )?)?)
 }
@@ -35,11 +35,11 @@ pub(super) fn inspect_state(
         .form()
         .pictures;
     let sluggish_response = serializer
-        .encode_with_speed(phonemes, FactorSpeedPiper::new_item(0.5)?, area)?
+        .encode_with_speed(phonemes, FactorSpeedPiper::new(0.5)?, area)?
         .form()
         .pictures;
     let quick = serializer
-        .encode_with_speed(phonemes, FactorSpeedPiper::new_item(2.0)?, area)?
+        .encode_with_speed(phonemes, FactorSpeedPiper::new(2.0)?, area)?
         .form()
         .pictures;
     assert_eq!(normal, explicit_choice);

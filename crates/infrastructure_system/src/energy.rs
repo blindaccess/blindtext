@@ -146,7 +146,7 @@ mod test_suite {
     struct TreeTemporary(PathBuf);
 
     impl TreeTemporary {
-        fn new_item() -> Self {
+        fn new() -> Self {
             let file_path = std::env::temp_dir().join(format!(
                 "blindtext-energia-{}-{}",
                 std::process::id(),
@@ -178,7 +178,7 @@ mod test_suite {
 
     #[test]
     fn recognizes_online_external_power() {
-        let tree = TreeTemporary::new_item();
+        let tree = TreeTemporary::new();
         tree.supply("ac", "Mains", &[("online", "1\n")]);
         assert_eq!(
             read_source_energy_in(tree.file_path()).unwrap(),
@@ -188,7 +188,7 @@ mod test_suite {
 
     #[test]
     fn device_battery_is_not_classified_as_system_battery() {
-        let tree = TreeTemporary::new_item();
+        let tree = TreeTemporary::new();
         tree.supply(
             "bateria_periferico",
             "Battery",
@@ -206,7 +206,7 @@ mod test_suite {
 
     #[test]
     fn peripheral_metadata_error_does_not_hide_real_battery() {
-        let tree = TreeTemporary::new_item();
+        let tree = TreeTemporary::new();
         tree.supply(
             "bateria",
             "Battery",
@@ -231,7 +231,7 @@ mod test_suite {
 
     #[test]
     fn system_power_source_errors_propagate_without_false_online_status() {
-        let tree = TreeTemporary::new_item();
+        let tree = TreeTemporary::new();
         let operating_system = tree.file_path().join("usb");
         fs::create_dir(&operating_system).unwrap();
         fs::write(operating_system.join("scope"), "System").unwrap();
@@ -244,7 +244,7 @@ mod test_suite {
 
     #[test]
     fn recognizes_battery_only_when_present_and_discharging() {
-        let tree = TreeTemporary::new_item();
+        let tree = TreeTemporary::new();
         tree.supply(
             "bat",
             "Battery",
@@ -258,7 +258,7 @@ mod test_suite {
 
     #[test]
     fn returns_unknown_for_missing_empty_or_offline_only_path() {
-        let tree = TreeTemporary::new_item();
+        let tree = TreeTemporary::new();
         assert_eq!(
             read_source_energy_in(&tree.file_path().join("no-existe")).unwrap(),
             SourceEnergy::Unrecognized
@@ -277,7 +277,7 @@ mod test_suite {
 
     #[test]
     fn external_power_takes_precedence_over_discharging_battery() {
-        let tree = TreeTemporary::new_item();
+        let tree = TreeTemporary::new();
         tree.supply(
             "bat",
             "Battery",
@@ -293,14 +293,14 @@ mod test_suite {
     #[test]
     fn unknown_type_or_online_ups_is_not_misreported_as_external_power() {
         for value_type in ["Unknown", "UPS", "no-soportado"] {
-            let tree = TreeTemporary::new_item();
+            let tree = TreeTemporary::new();
             tree.supply("fuente", value_type, &[("online", "1")]);
             assert_eq!(
                 read_source_energy_in(tree.file_path()).unwrap(),
                 SourceEnergy::Unrecognized
             );
         }
-        let tree = TreeTemporary::new_item();
+        let tree = TreeTemporary::new();
         tree.supply("usb", "USB_PD", &[("online", "1")]);
         assert_eq!(
             read_source_energy_in(tree.file_path()).unwrap(),
@@ -310,13 +310,13 @@ mod test_suite {
 
     #[test]
     fn read_limit_and_malformed_value_return_invalid_data() {
-        let tree = TreeTemporary::new_item();
+        let tree = TreeTemporary::new();
         tree.supply("usb", "USB", &[("online", "1".repeat(129).as_str())]);
         let error = read_source_energy_in(tree.file_path()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 
         fs::remove_dir_all(tree.file_path()).unwrap();
-        let tree = TreeTemporary::new_item();
+        let tree = TreeTemporary::new();
         tree.supply("usb", "USB", &[("online", "2")]);
         let error = read_source_energy_in(tree.file_path()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 struct Temporary(PathBuf);
 
 impl Temporary {
-    fn new_item() -> Self {
+    fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let sequence_chain = NEXT.fetch_add(1, Ordering::Relaxed);
         let object_name = format!(
@@ -33,7 +33,7 @@ impl Drop for Temporary {
 
 #[test]
 fn borrowed_data_survives_truncation_and_deletion_of_original() {
-    let temporary = Temporary::new_item();
+    let temporary = Temporary::new();
     let file_path = temporary.0.join("pesos.ort");
     let initial_items = b"pesos originales del modelo";
     fs::write(&file_path, initial_items).unwrap();
@@ -49,7 +49,7 @@ fn borrowed_data_survives_truncation_and_deletion_of_original() {
 
 #[test]
 fn requires_regular_file_with_data() {
-    let temporary = Temporary::new_item();
+    let temporary = Temporary::new();
     let file_path = temporary.0.join("vacio.ort");
     fs::write(&file_path, []).unwrap();
     assert!(matches!(
@@ -64,7 +64,7 @@ fn requires_regular_file_with_data() {
 
 #[test]
 fn rejects_fifo_without_writer() {
-    let temporary = Temporary::new_item();
+    let temporary = Temporary::new();
     let fifo = temporary.0.join("entrada");
     assert!(
         std::process::Command::new("mkfifo")
@@ -100,7 +100,7 @@ fn length_fits_in_rust_slice() {
 
 #[test]
 fn incomplete_read_propagates_eof() {
-    let temporary = Temporary::new_item();
+    let temporary = Temporary::new();
     let file_path = temporary.0.join("corto.ort");
     fs::write(&file_path, b"un byte menos").unwrap();
     let mut file_item = fs::File::open(file_path).unwrap();
@@ -113,7 +113,7 @@ fn incomplete_read_propagates_eof() {
 #[test]
 #[cfg(not(target_os = "linux"))]
 fn only_linux_accepts_special_policies() {
-    let temporary = Temporary::new_item();
+    let temporary = Temporary::new();
     let file_path = temporary.0.join("pesos.ort");
     fs::write(&file_path, b"modelo").unwrap();
     for policy in [
@@ -137,10 +137,10 @@ fn flags_of_mapping(project_data: &[u8]) -> String {
     for text_line in smaps.lines() {
         let mut data_fields = text_line.split_ascii_whitespace();
         let first_element = data_fields.next().unwrap();
-        if let Some((desde, hasta)) = first_element.split_once('-') {
-            let desde = usize::from_str_radix(desde, 16).unwrap();
-            let hasta = usize::from_str_radix(hasta, 16).unwrap();
-            selected = desde <= startup_state && end_point <= hasta;
+        if let Some((from, until)) = first_element.split_once('-') {
+            let from = usize::from_str_radix(from, 16).unwrap();
+            let until = usize::from_str_radix(until, 16).unwrap();
+            selected = from <= startup_state && end_point <= until;
             if selected {
                 assert_eq!(data_fields.next(), Some("r--p"));
             }
@@ -155,7 +155,7 @@ fn flags_of_mapping(project_data: &[u8]) -> String {
 #[cfg(target_os = "linux")]
 fn kernel_reflects_requested_advice_and_lock() {
     use PolicyMemoryOrt::{Blocked, Normal, PagesLarge, PagesLargeBlocked};
-    let temporary = Temporary::new_item();
+    let temporary = Temporary::new();
     let file_path = temporary.0.join("pesos.ort");
     fs::write(&file_path, b"pesos de prueba").unwrap();
     let measured = [
@@ -222,7 +222,7 @@ fn check_policy_linux(
 
 #[test]
 fn enforces_limit_before_reserving() {
-    let temporary = Temporary::new_item();
+    let temporary = Temporary::new();
     let file_path = temporary.0.join("audio");
     fs::write(&file_path, b"1234").unwrap();
     assert!(matches!(

@@ -1,6 +1,6 @@
 //! Prepares the destinations of the focus's relations.
 
-use domain::SourcesSpoken;
+use domain::{ObjectAddress, SourcesSpoken};
 use infrastructure_atspi::{
     input_event::ReferenceObject,
     mirror::{Mirror, ViewObject, attributes::Relations, table::option_flags},
@@ -9,15 +9,15 @@ use infrastructure_atspi::{
 use super::super::inverse_label::label_previous;
 use super::super::logical_level::{is_root, parent_unique};
 use super::{
-    Destination, RelationsSpoken, destinations_in_focus, is_unnamed_row,
-    option_position::position_of_option, table_row::RowCell, web_position, without_text,
+    RelationsSpoken, destinations_in_focus, is_unnamed_row, option_position::position_of_option,
+    table_row::RowCell, web_position, without_text,
 };
 
 // Gathers the confirmed destinations before sending the requests.
 pub(super) struct RelationPlan {
-    pub(super) destinations: SourcesSpoken<Destination>,
-    pub(super) accessible_label: Option<Destination>,
-    pub(super) parent: Option<Destination>,
+    pub(super) destinations: SourcesSpoken<ObjectAddress>,
+    pub(super) accessible_label: Option<ObjectAddress>,
+    pub(super) parent: Option<ObjectAddress>,
     pub(super) unnamed_row: bool,
     /// The focus is a cell of a list, which is told by its whole row.
     pub(super) row_cell: Option<RowCell>,
@@ -78,7 +78,7 @@ impl RelationsSpoken {
         view: &ViewObject<'_>,
         relations: Relations<'_>,
         reference: ReferenceObject<'_>,
-    ) -> Option<Destination> {
+    ) -> Option<ObjectAddress> {
         if self.item_position.is_none() {
             self.item_position = position_of_option(mirror, view, relations.clone());
         }

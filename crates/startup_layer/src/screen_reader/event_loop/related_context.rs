@@ -70,7 +70,7 @@ fn name_destination<'a>(
     origin_state: ObjectId,
     relation: Relation<'_>,
 ) -> Option<&'a str> {
-    let destination = mirror.id_de(relation.bus, relation.file_path)?;
+    let destination = mirror.id_of(relation.bus, relation.file_path)?;
     let view = mirror.accessible_object(destination)?;
     if destination == origin_state {
         return None;

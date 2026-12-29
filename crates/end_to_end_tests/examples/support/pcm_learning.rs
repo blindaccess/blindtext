@@ -22,8 +22,8 @@ pub(super) struct AudioLearning {
 }
 
 impl AudioLearning {
-    pub(super) fn new_item() -> Outcome<Self> {
-        let preparation = PreparationEspeak::new_instance()?;
+    pub(super) fn new() -> Outcome<Self> {
+        let preparation = PreparationEspeak::new()?;
         let engine = Espeak::make(preparation, ConfigurationEspeak::default())?;
         let voice = engine.control();
         let (audio, producer, processor) = create_stream_audio::<256>(4)?;
@@ -115,7 +115,7 @@ impl AudioLearning {
     }
 }
 
-#[allow(clippy::result_large_err)] // Control conserva causa y errores de cierre sin heap.
+#[allow(clippy::result_large_err)] // Control keeps the cause and the closing errors without the heap.
 pub(super) fn handle_measured(session: &mut LearningKeyboard<'_>) -> Outcome<StateLearning> {
     let (outcome, reservations) =
         count_reservations(|| session.manage(Instant::now(), Duration::from_secs(2)));
@@ -134,7 +134,7 @@ pub(super) fn require(condition: bool, source_code: &'static str) -> Outcome<()>
 fn user_profile() -> Outcome<Profile<'static>> {
     Ok(Profile {
         object_name: "aprendizaje privado",
-        language: Language::new_item("es-AR")?,
+        language: Language::new("es-AR")?,
         verbosity: Verbosity::Brief,
         level_score: PunctuationLevel::NothingSelected,
         style_uppercase: StyleUppercase::Nothing,

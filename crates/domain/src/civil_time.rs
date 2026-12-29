@@ -22,7 +22,7 @@ impl CivilInstant {
     pub fn from_seconds(seconds: i64) -> Option<Self> {
         let days = seconds.div_euclid(SECONDS_PER_DAY);
         let of_day = seconds.rem_euclid(SECONDS_PER_DAY);
-        let hour = Hour::new_instance(
+        let hour = Hour::new(
             u8::try_from(of_day / 3600).ok()?,
             u8::try_from(of_day % 3600 / 60).ok()?,
             None,
@@ -53,7 +53,7 @@ fn date_from_days(days: i64) -> Option<Date> {
         month_from_march - 9
     };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
-    Date::new_instance(
+    Date::new(
         u8::try_from(day).ok()?,
         u8::try_from(month).ok()?,
         u16::try_from(year).ok()?,
@@ -71,8 +71,8 @@ mod test_suite {
         weekday: u8,
     ) -> CivilInstant {
         CivilInstant {
-            date: Date::new_instance(day, month, year).expect("fecha válida"),
-            hour: Hour::new_instance(hour, minute, None).expect("hora válida"),
+            date: Date::new(day, month, year).expect("fecha válida"),
+            hour: Hour::new(hour, minute, None).expect("hora válida"),
             weekday,
         }
     }

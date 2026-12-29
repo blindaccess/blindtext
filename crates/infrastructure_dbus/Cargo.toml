@@ -14,7 +14,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 tempfile = "3.27.0"
-ffi_linux = { path = "../ffi_linux", features = ["medicion_asignaciones"] }
+ffi_linux = { path = "../ffi_linux", features = ["measure_allocations"] }
 proptest.workspace = true
 # Differential oracle only (decision 0106): the wire format without a runtime.
 zbus = { version = "6.6", default-features = false, features = ["default-rt"] }

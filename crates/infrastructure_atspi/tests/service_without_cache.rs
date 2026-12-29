@@ -1,5 +1,5 @@
 //! decision d27: an application whose `Cache.GetItems` fails or expires is registered in the
-//! mirror, marked as without cache, and its events keep passing through `procesar`.
+//! mirror, marked as without cache, and its events keep passing through `execute_processing`.
 //!
 //! f04.023: an application that does not respond is skipped during a pause, is tested again later
 //! and recovers by itself when it gives signs of life, without delaying the others.
@@ -28,7 +28,7 @@ mod linux {
     use infrastructure_atspi::access_path::{AccessibleObject, BusEnvironment};
     use infrastructure_atspi::mirror::{Effect, LimitsMirror};
     use infrastructure_atspi::service::{
-        AtspiServiceConfig, RequestText, ServiceMirror, StateText, TextGranularity,
+        AtspiServiceConfig, RequestText, ServiceMirror, StateText,
     };
     use infrastructure_atspi::service_reconnectable::{
         OptionsReconnectable, PolicyReconnection, ServiceReconnectable,
@@ -57,8 +57,7 @@ mod linux {
             objects_per_application: 64,
             bytes_arena: 64 * 1024,
         };
-        ServiceMirror::new_item(session, bus.direction_value.clone(), limits, configuration)
-            .unwrap()
+        ServiceMirror::new(session, bus.direction_value.clone(), limits, configuration).unwrap()
     }
 
     /// `children-changed` `add` from the desktop: this is how the service learns that the
@@ -70,7 +69,7 @@ mod linux {
             "ChildrenChanged",
             "add",
         )
-        .con(
+        .with(
             0,
             ValueEvent::Reference(app, "/org/a11y/atspi/accessible/root"),
         );
@@ -83,10 +82,10 @@ mod linux {
     fn socket_available(sender: &str) -> Vec<u8> {
         let mut buffer_data = vec![0_u8; 512];
         let mut data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(ROOT).unwrap(),
+            DirectoryPath::new(ROOT).unwrap(),
             "org.a11y.atspi.Socket",
             "Available",
-            MethodSignature::new_instance(b"(so)").unwrap(),
+            MethodSignature::new(b"(so)").unwrap(),
         );
         data_fields.sender = Some(StringValue::of_text(sender));
         let mut correspondence =
@@ -98,7 +97,7 @@ mod linux {
             .write_string("org.a11y.atspi.Registry")
             .unwrap();
         message_body
-            .write_path(DirectoryPath::new_instance(ROOT).unwrap())
+            .write_path(DirectoryPath::new(ROOT).unwrap())
             .unwrap();
         message_body.close_structure();
         correspondence.complete().unwrap().to_vec()
@@ -166,14 +165,14 @@ mod linux {
 
     #[test]
     fn get_items_error_keeps_application_registered_without_cache() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut live = service_reconnectable(&bus);
         check_without_cache(&mut live, ":1.9999", 1);
     }
 
     #[test]
     fn expired_toolkit_keeps_application_registered_without_cache() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut live = service_reconnectable(&bus);
         let mute_state =
             SessionBus::open_resource(&bus.direction_value, TIMEOUT_OPEN, |_| {}).unwrap();
@@ -183,7 +182,7 @@ mod linux {
 
     #[test]
     fn socket_available_schedules_reregistration_without_adding_an_application() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut service = service(&bus);
         // the registry is announced from its unique name
         let registration = ":1.77";
@@ -240,7 +239,7 @@ mod linux {
 
     #[test]
     fn cache_ready_clears_marker_and_schedules_one_retry() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut live = service_reconnectable(&bus);
         let app = ":1.9999";
         check_without_cache(&mut live, app, 1);
@@ -265,7 +264,7 @@ mod linux {
     #[test]
     fn an_application_that_refuses_its_cache_is_asked_again() {
         const NAME: &str = "org.freedesktop.DBus";
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut live = service_reconnectable(&bus);
         live.service().incorporate(&root_application(NAME));
         assert_eq!(live.service_ref().summary_statistics().load_counts, 1);
@@ -289,11 +288,11 @@ mod linux {
 
     #[test]
     fn discovery_registration_records_each_failure_only_once() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut service = service(&bus);
         let app = ":1.9999";
         let accessible_object = root_application(app);
-        // same path that `descubrir` uses for each listed application
+        // same path that `discover` uses for each listed application
         let summary = service.incorporate(&accessible_object);
         assert!(summary.loading.is_err());
         assert!(service.mirror().application_layer(app).is_some());
@@ -325,8 +324,7 @@ mod linux {
             objects_per_application: 64,
             bytes_arena: 64 * 1024,
         };
-        ServiceMirror::new_item(session, bus.direction_value.clone(), limits, configuration)
-            .unwrap()
+        ServiceMirror::new(session, bus.direction_value.clone(), limits, configuration).unwrap()
     }
 
     // Waits a bit more than the first pause. The ones after it are longer.
@@ -360,7 +358,7 @@ mod linux {
 
     #[test]
     fn hung_application_costs_one_timeout_without_delaying_others() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut service = service_with_pause(&bus);
         let mute_state =
             SessionBus::open_resource(&bus.direction_value, TIMEOUT_OPEN, |_| {}).unwrap();
@@ -441,15 +439,21 @@ mod linux {
     // The line under the cursor is worth the wait, even when a focus would have expired.
     #[test]
     fn text_request_outlives_the_deadline_of_a_focus() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut service = service_with_pause(&bus);
         let busy = SessionBus::open_resource(&bus.direction_value, TIMEOUT_OPEN, |_| {}).unwrap();
         let name = busy.name_unique().to_owned();
         execute_processing(&mut service, &addition_of_desktop(&name));
-        let mut request = RequestText::new_item();
-        let mut text = TextFixed::<64>::new_item();
+        let mut request = RequestText::new();
+        let mut text = TextFixed::<64>::new();
         service
-            .start_text(&mut request, &name, OBJECT, 0, TextGranularity::Line)
+            .start_text(
+                &mut request,
+                &name,
+                OBJECT,
+                0,
+                domain::TextGranularity::Line,
+            )
             .unwrap();
         std::thread::sleep(TIMEOUT_BATCH * 2);
         assert_eq!(
@@ -468,7 +472,7 @@ mod linux {
 
     #[test]
     fn application_exit_clears_its_latency() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut service = service_with_pause(&bus);
         let living_instance = ":1.9999";
         execute_processing(&mut service, &addition_of_desktop(living_instance));
@@ -491,7 +495,7 @@ mod linux {
 
     #[test]
     fn deadline_decreases_after_fast_batches_but_stays_above_floor() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let mut service = service_with_pause(&bus);
         let living_instance = ":1.9999";
         execute_processing(&mut service, &addition_of_desktop(living_instance));
@@ -513,7 +517,7 @@ mod linux {
 
     #[test]
     fn adapted_timeout_never_falls_below_configured_floor() {
-        let bus = BusPrivate::new_item();
+        let bus = BusPrivate::new();
         let session =
             SessionBus::open_resource(&bus.direction_value, TIMEOUT_OPEN, |_| {}).unwrap();
         let mut configuration = AtspiServiceConfig::with_environment(Some("1"));
@@ -525,7 +529,7 @@ mod linux {
             bytes_arena: 64 * 1024,
         };
         let mut service =
-            ServiceMirror::new_item(session, bus.direction_value.clone(), limits, configuration)
+            ServiceMirror::new(session, bus.direction_value.clone(), limits, configuration)
                 .unwrap();
         let living_instance = ":1.9999";
         execute_processing(&mut service, &addition_of_desktop(living_instance));

@@ -29,7 +29,7 @@ pub(super) struct DocumentCollection {
 
 impl DocumentCollection {
     // Reserves the revisions of the applications before receiving events.
-    pub(super) fn new_item(applications: usize) -> Result<Self, ErrorMirror> {
+    pub(super) fn new(applications: usize) -> Result<Self, ErrorMirror> {
         let mut revisions = Vec::new();
         revisions
             .try_reserve_exact(applications)
@@ -96,7 +96,7 @@ impl Mirror {
         let table = self.table(application);
         slots
             .filter_map(move |index| table?.slot_index(u32::try_from(index).ok()?))
-            .filter_map(|slot| ObjectId::new_item(slot.id))
+            .filter_map(|slot| ObjectId::new(slot.id))
             .filter_map(|id| self.accessible_object(id))
     }
 
@@ -192,7 +192,7 @@ mod tests {
     // A heading that comes later ends the list that lacks it, even an empty one, and no other.
     #[test]
     fn an_object_that_comes_later_ends_the_lists_without_it() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         let application = mirror.register_application(":1.7").unwrap();
         let [document, heading, other] = ["/page", "/heading", "/other"].map(|path| {
             let mut object = mirror.edit(":1.7", path).unwrap();

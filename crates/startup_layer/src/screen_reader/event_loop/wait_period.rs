@@ -1,10 +1,11 @@
 //! The loop's wait (f11.029): it sleeps at a single point, and with spin configured it spins for a
 //! short while first, only if there was recent activity. The decision belongs to
-//! `concurrencia::PoliticaEspera`; here the idle streak is tracked, a spin slice is run, and it
+//! `concurrency::PolicyWait`; here the idle streak is tracked, a spin slice is run, and it
 //! sleeps until the next real deadline.
 
 use std::time::{Duration, Instant};
 
+use application_layer::waiting_speech::Occupancy;
 use concurrency::{PolicyWait, StateWait, WaitState};
 
 use super::{ReaderLoop, TIMEOUT_SHUTDOWN};
@@ -35,7 +36,7 @@ pub struct WaitLoop {
 
 impl WaitLoop {
     #[must_use]
-    pub const fn new_instance(policy: PolicyWait) -> Self {
+    pub const fn new(policy: PolicyWait) -> Self {
         Self {
             policy,
             without_work_from: None,
@@ -69,10 +70,10 @@ impl WaitLoop {
         speech_active: bool,
         upper_bound: Instant,
     ) -> (WaitState, bool) {
-        let desde = *self.without_work_from.get_or_insert(currently);
+        let from = *self.without_work_from.get_or_insert(currently);
         let wait_period = self.policy.decide(&StateWait {
             currently,
-            without_work_from: desde,
+            without_work_from: from,
             last_activity: Some(last_activity),
             speech_active,
             upper_bound,
@@ -96,7 +97,7 @@ impl ReaderLoop {
             self.timeout_window(),
             self.announcement.relations.deadline(),
             self.announcement.live_regions.deadline(currently),
-            self.announcement.selection.deadline(),
+            self.announcement.selection.questions.deadline(),
             self.announcement.selection_change.deadline(),
             self.commands.selection.deadline(),
             self.value_copy.selection.deadline(),
@@ -105,17 +106,20 @@ impl ReaderLoop {
             terminal
                 .filter(|deadline| *deadline > currently || self.voice.accepts_terminal_output()),
         ];
-        let hasta = next_wake(currently, deadlines);
-        let (wait_period, new_streak) =
-            self.wait_period
-                .decide(currently, self.last_order, self.voice.active(), hasta);
+        let until = next_wake(currently, deadlines);
+        let (wait_period, new_streak) = self.wait_period.decide(
+            currently,
+            self.awaited.last_order(),
+            self.voice.active(),
+            until,
+        );
         match wait_period {
             WaitState::Turn { .. } => {
                 self.counters.streaks_with_rotation += u32::from(new_streak);
                 self.counters.segments_of_rotation += 1;
                 turn_a_segment();
             }
-            WaitState::Sleep { hasta } => self.live.wait_until_ready(hasta),
+            WaitState::Sleep { until } => self.live.wait_until_ready(until),
         }
     }
 
@@ -133,7 +137,7 @@ impl ReaderLoop {
         self.commands.exit_request.is_some_and(|since| {
             !stream_available
                 || since.elapsed() > TIMEOUT_SHUTDOWN
-                || !self.announcement.unsaid.is_waiting()
+                || self.announcement.unsaid.occupancy() == Occupancy::Empty
                     && self.wait_period.has_faded(self.voice.sounds())
         })
     }
@@ -151,7 +155,7 @@ impl ReaderLoop {
         let reached = *self.wait_period.reached.get_or_insert_with(Instant::now);
         reached.elapsed() > TIMEOUT_SHUTDOWN
             || self.retry.pending().is_none()
-                && self.batch.is_none()
+                && self.details.pending.is_none()
                 && self.wait_period.has_faded(self.voice.sounds())
     }
 }

@@ -1,7 +1,7 @@
 //! Measures text normalization by the fast path for simple text, and the rest by the full path
 //! (f11.032).
 //!
-//! uso: `cargo run --release -p mensajes --example medir_normalizacion`
+//! Usage: `cargo run --release -p messages --example measure_normalization`
 //!
 //! Each case normalizes 20,000 times over a reused `String` with capacity reserved in advance, and
 //! publishes p50, p95 and p99 per call in microseconds. Cases (a) and (b) are simple text and take
@@ -84,7 +84,7 @@ fn main() {
         original: "inexistente",
         pronunciation: "nada",
     }];
-    let dictionary = PronunciationDictionary::new_item(&entries);
+    let dictionary = PronunciationDictionary::new(&entries);
     measure(
         "d: el texto simple por la vía completa",
         &long_form,

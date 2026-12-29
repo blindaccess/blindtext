@@ -43,7 +43,7 @@ pub(super) struct Monitor<'api> {
 }
 
 impl<'api> Monitor<'api> {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             active: Mutex::new(None),
             completed_record: AtomicBool::new(false),

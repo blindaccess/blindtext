@@ -38,8 +38,8 @@ impl Idle {
 
 // Take the rest and its heartbeat from the end of the options.
 pub(super) fn read_idle(options: &[OsString]) -> Option<(Idle, &[OsString])> {
-    let (heartbeat, options) = read_seconds(options, "--latido-segundos")?;
-    let (duration, options) = read_seconds(options, "--reposo-segundos")?;
+    let (heartbeat, options) = read_seconds(options, "--heartbeat-seconds")?;
+    let (duration, options) = read_seconds(options, "--rest-seconds")?;
     let valid = heartbeat.is_zero() || !duration.is_zero();
     valid.then_some((
         Idle {

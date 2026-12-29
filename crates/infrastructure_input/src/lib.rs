@@ -1,4 +1,4 @@
-//! evdev y uinput.
+//! evdev and uinput.
 
 #![forbid(unsafe_code)]
 

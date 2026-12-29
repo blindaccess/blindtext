@@ -147,7 +147,7 @@ impl EngineEspeak {
     }
 
     /// the receiver processes the borrowed block during the call; `false` requests a stop.
-    /// `cancelar` is checked on each callback; it does not guarantee maximum cut latency.
+    /// `cancel` is checked on each callback; it does not guarantee maximum cut latency.
     ///
     /// # Errors
     /// returns espeak errors, reentry, invalid samples or receiver panic.
@@ -178,7 +178,7 @@ impl EngineEspeak {
 
     /// synthesizes a key name through the specific espeak api. uses the current voice; does not
     /// translate all symbols nor resolve a keyboard map. the receiver and cancellation keep the
-    /// contract of `sintetizar`. does not promise to restore ssml parameters nor admits other
+    /// contract of `synthesize`. does not promise to restore ssml parameters nor admits other
     /// library users.
     /// # Errors
     /// rejects an empty name or invalid utf8; keeps c errors of synthesis or cancellation, reentry,
@@ -199,11 +199,11 @@ impl EngineEspeak {
         })
     }
 
-    /// Synthesizes a scalar with the current voice and the same contract as `sintetizar`. The
+    /// Synthesizes a scalar with the current voice and the same contract as `synthesize`. The
     /// availability and the spoken name depend on the library and its data.
     ///
     /// # Errors
-    /// Returns `CaracterNoDisponible` if the symbol is missing, in addition to the synthesis
+    /// Returns `CharacterNoAvailable` if the symbol is missing, in addition to the synthesis
     /// errors.
     pub fn synthesize_character(
         &mut self,
@@ -232,7 +232,7 @@ impl EngineEspeak {
             // SAFETY: getter of the same library, owner thread, and no synthesis or callback
             // active.
             let input_value = unsafe { (self.current_status.api.parameter_current)(identifier, 1) };
-            SettingEspeak::new_item(parameter, input_value)
+            SettingEspeak::new(parameter, input_value)
         };
         Ok([
             read_from(ParameterEspeak::Speed)?,
@@ -416,11 +416,11 @@ mod test_suite {
             (ParameterEspeak::Tone, 0, 100),
             (ParameterEspeak::Volume, 0, 200),
         ] {
-            assert!(SettingEspeak::new_item(parameter, minimum).is_ok());
-            assert!(SettingEspeak::new_item(parameter, greatest).is_ok());
+            assert!(SettingEspeak::new(parameter, minimum).is_ok());
+            assert!(SettingEspeak::new(parameter, greatest).is_ok());
             for input_value in [minimum - 1, greatest + 1] {
                 assert!(matches!(
-                    SettingEspeak::new_item(parameter, input_value),
+                    SettingEspeak::new(parameter, input_value),
                     Err(ErrorEspeak::Parameter { input_value: declined, .. }) if declined == input_value
                 ));
             }
@@ -430,9 +430,9 @@ mod test_suite {
     // a single real cycle: requires the library and es-419 data installed on linux.
     #[test]
     fn real_speech_cycle_covers_parameters_and_cancellation() {
-        let preparation = PreparationEspeak::new_instance().unwrap();
+        let preparation = PreparationEspeak::new().unwrap();
         assert!(matches!(
-            PreparationEspeak::new_instance(),
+            PreparationEspeak::new(),
             Err(ErrorEspeak::CycleClaimed)
         ));
         std::thread::spawn(move || {
@@ -509,7 +509,7 @@ mod test_suite {
         .join()
         .unwrap();
         assert!(matches!(
-            PreparationEspeak::new_instance(),
+            PreparationEspeak::new(),
             Err(ErrorEspeak::CycleClaimed)
         ));
     }

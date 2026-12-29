@@ -37,12 +37,18 @@ pub struct RequestTableNavigation {
     query: TableNavigationQuery,
 }
 
+impl Default for RequestTableNavigation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestTableNavigation {
     /// Prepares the query buffers.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            inner: RequestIndividual::new_item(),
+            inner: RequestIndividual::new(),
             query: TableNavigationQuery::ReadCellPosition,
         }
     }

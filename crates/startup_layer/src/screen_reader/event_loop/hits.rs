@@ -1,7 +1,7 @@
 //! the mirror hit rate by toolkit (f06.037).
 //!
 //! a focus is a hit if its batch finished complete without any bus trip: the mirror already knew
-//! everything the first and second parts need. the focus batch reports it in `ResultadoLote`; here
+//! everything the first and second parts need. the focus batch reports it in `ResultBatch`; here
 //! it is counted per toolkit, in a fixed table, without reserving memory or blocking: it is called
 //! on the path of each focus.
 
@@ -11,7 +11,7 @@ use domain::TextFixed;
 use infrastructure_atspi::service::{LabelApplication, ResultBatch, SourceLabel};
 use messages::speak_focus::{NAME_OTHERS_TOOLKITS, NAME_TOOLKIT_UNKNOWN};
 
-/// distinct toolkits counted separately; the following ones are added to `otros`.
+/// distinct toolkits counted separately; the following ones are added to `others`.
 pub const SLOTS_TOOLKIT: usize = 8;
 /// bytes of a toolkit's name; a longer one is truncated.
 pub const LONG_NAME_TOOLKIT: usize = 32;
@@ -121,7 +121,7 @@ impl HitsMirror {
         if self.others.focuses == 0 {
             return None;
         }
-        let mut object_name = TextFixed::new_item();
+        let mut object_name = TextFixed::new();
         let _ = object_name.write_str(NAME_OTHERS_TOOLKITS);
         Some(HitsToolkit {
             object_name,
@@ -134,7 +134,7 @@ impl HitsMirror {
 /// the name without spaces, quotes or control characters, so the output line can be read back field
 /// by field; a name longer than the buffer is truncated.
 fn clean_up(object_name: &str) -> TextFixed<LONG_NAME_TOOLKIT> {
-    let mut spoken_text = TextFixed::new_item();
+    let mut spoken_text = TextFixed::new();
     for letter in object_name.chars() {
         let validates =
             !(letter.is_whitespace() || letter == '"' || letter == '\\' || letter.is_control());

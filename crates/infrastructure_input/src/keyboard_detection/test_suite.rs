@@ -22,7 +22,7 @@ fn first_addition(inventory: &mut Inventory<(), u64>) -> IdentifierKeyboard {
 
 #[test]
 fn reused_index_retires_old_identity_and_assigns_new_generation() {
-    let mut inventory = Inventory::new_item();
+    let mut inventory = Inventory::new();
     let previous = first_addition(&mut inventory);
     let report = inventory
         .reconcile(vec![keyboard(2, 20)], false)
@@ -36,7 +36,7 @@ fn reused_index_retires_old_identity_and_assigns_new_generation() {
 
 #[test]
 fn continuous_identity_preserves_generation_without_additions_or_removals() {
-    let mut inventory = Inventory::new_item();
+    let mut inventory = Inventory::new();
     let previous = first_addition(&mut inventory);
     let report = inventory
         .reconcile(vec![keyboard(2, 10)], false)
@@ -51,7 +51,7 @@ fn continuous_identity_preserves_generation_without_additions_or_removals() {
 
 #[test]
 fn permission_denial_preserves_known_uncertain_state_and_reports_diagnostic() {
-    let mut inventory = Inventory::new_item();
+    let mut inventory = Inventory::new();
     let previous = first_addition(&mut inventory);
     let cause = CauseProblemKeyboard::AccessDenied(Errno::ACCESS);
     let report = inventory
@@ -79,7 +79,7 @@ fn permission_denial_preserves_known_uncertain_state_and_reports_diagnostic() {
 
 #[test]
 fn seen_node_race_does_not_become_removal() {
-    let mut inventory = Inventory::new_item();
+    let mut inventory = Inventory::new();
     first_addition(&mut inventory);
     let report = inventory
         .reconcile(
@@ -97,7 +97,7 @@ fn seen_node_race_does_not_become_removal() {
 
 #[test]
 fn overflow_is_visible_and_reconciles_survivors() {
-    let mut inventory = Inventory::new_item();
+    let mut inventory = Inventory::new();
     let previous = first_addition(&mut inventory);
     let report = inventory
         .reconcile(vec![keyboard(8, 80)], true)
@@ -109,7 +109,7 @@ fn overflow_is_visible_and_reconciles_survivors() {
 
 #[test]
 fn exhaustion_publishes_no_partial_removals_and_reuses_no_generation() {
-    let mut inventory = Inventory::new_item();
+    let mut inventory = Inventory::new();
     let previous = first_addition(&mut inventory);
     inventory.last_generation = u64::MAX;
     let outcome = inventory.reconcile(vec![keyboard(2, 20)], false);
@@ -126,7 +126,7 @@ fn exhaustion_publishes_no_partial_removals_and_reuses_no_generation() {
 
 #[test]
 fn limit_preserves_previous_inventory_without_partial_additions() {
-    let mut inventory = Inventory::new_item();
+    let mut inventory = Inventory::new();
     let previous = first_addition(&mut inventory);
     let observations = (0..=256)
         .map(|item_index| keyboard(item_index, u64::from(item_index)))
@@ -145,7 +145,7 @@ fn limit_preserves_previous_inventory_without_partial_additions() {
 
 #[test]
 fn confirmed_absence_and_no_keyboard_both_trigger_removal() {
-    let mut inventory = Inventory::new_item();
+    let mut inventory = Inventory::new();
     let previous = first_addition(&mut inventory);
     let report = inventory.reconcile(Vec::new(), false).expect("ausencia");
     assert_eq!(report.removals, [previous]);

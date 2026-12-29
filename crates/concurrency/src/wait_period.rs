@@ -4,7 +4,7 @@
 //! Waking a thread asleep on an idle CPU costs as long as that CPU takes to leave its idle state
 //! (in the virtual machine, about 110 µs). If the thread is still spinning when the notice arrives,
 //! there is nothing to wake. Spinning uses CPU, so it is bounded twice: only with recent activity,
-//! and only `giro` since the loop ran out of work. When idle, it sleeps directly. Decision:
+//! and only `rotation` since the loop ran out of work. When idle, it sleeps directly. Decision:
 //! `docs/decisiones/0056-despertar-del-nucleo.md`.
 //!
 //! It is pure calculation over the times it receives: it does not read the clock, spin, or sleep.
@@ -43,12 +43,12 @@ pub enum WaitState {
     /// spin a short stretch and check the sources again; the spin ends at this time.
     Turn {
         /// time at which this streak's spin ends.
-        hasta: Instant,
+        until: Instant,
     },
     /// sleep until something wakes the loop or this time expires.
     Sleep {
         /// the deadline of the wait.
-        hasta: Instant,
+        until: Instant,
     },
 }
 
@@ -74,16 +74,16 @@ impl PolicyWait {
     #[must_use]
     pub fn decide(&self, current_status: &StateWait) -> WaitState {
         let sleep_thread = WaitState::Sleep {
-            hasta: current_status.upper_bound,
+            until: current_status.upper_bound,
         };
         if self.rotation.is_zero() || !self.there_is_activity(current_status) {
             return sleep_thread;
         }
-        let Some(hasta) = current_status.without_work_from.checked_add(self.rotation) else {
+        let Some(until) = current_status.without_work_from.checked_add(self.rotation) else {
             return sleep_thread;
         };
-        if current_status.currently < hasta && hasta <= current_status.upper_bound {
-            WaitState::Turn { hasta }
+        if current_status.currently < until && until <= current_status.upper_bound {
+            WaitState::Turn { until }
         } else {
             sleep_thread
         }
@@ -118,7 +118,7 @@ mod test_suite {
         assert_eq!(
             POLICY.decide(&idle),
             WaitState::Sleep {
-                hasta: idle.upper_bound
+                until: idle.upper_bound
             }
         );
     }
@@ -131,14 +131,14 @@ mod test_suite {
         assert_eq!(
             POLICY.decide(&speaking),
             WaitState::Turn {
-                hasta: base + ROTATION
+                until: base + ROTATION
             }
         );
         speaking.currently = base + ROTATION;
         assert_eq!(
             POLICY.decide(&speaking),
             WaitState::Sleep {
-                hasta: speaking.upper_bound
+                until: speaking.upper_bound
             }
         );
     }
@@ -174,7 +174,7 @@ mod test_suite {
         assert_eq!(
             POLICY.decide(&rushed),
             WaitState::Sleep {
-                hasta: rushed.upper_bound
+                until: rushed.upper_bound
             }
         );
     }

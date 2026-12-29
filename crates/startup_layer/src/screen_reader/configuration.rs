@@ -1,6 +1,6 @@
 //! the reader's configuration: the one that the real reader and `diagnostico hablar-foco` share.
 //!
-//! the default values are those of the `hablar-foco` command line. the measurement's tests (finish
+//! the default values are those of the `speak-focus` command line. the measurement's tests (finish
 //! after N focus events, put the kernel to sleep after the first phrase) are `None` in the real
 //! reader and are only set by the diagnostic.
 
@@ -33,7 +33,7 @@ pub enum ReaderCompatibility {
     Orca,
 }
 
-/// the reader's options, with the defaults of `hablar-foco`.
+/// the reader's options, with the defaults of `speak-focus`.
 // Each boolean represents an independent reader option.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug)]
@@ -68,10 +68,10 @@ pub struct ReaderConfig {
     pub without_trim_final: bool,
     pub pause_final_ms: u64,
     /// cap on the clause pause between segments, in milliseconds; `None` leaves espeak's. default
-    /// `dominio::PAUSA_MAXIMA_POR_OMISION_MS`, chosen by ear by the user (decision 0059); the real
+    /// `domain::PAUSE_MAXIMUM_PER_OMISSION_MS`, chosen by ear by the user (decision 0059); the real
     /// reader also takes it from the preferences file (0062).
     pub pause_maximum_ms: Option<u64>,
-    /// which engine speaks (f12, decision 0072): the preferences file chooses it and `--voz`
+    /// which engine speaks (f12, decision 0072): the preferences file chooses it and `--voice`
     /// overrides it.
     pub voice: ReaderVoice,
     /// Speed of every voice (decision 0129).
@@ -86,7 +86,7 @@ pub struct ReaderConfig {
     pub package_daniela: Option<VoicePath>,
     /// keeps Daniela's models resident when the system allows it.
     pub block_weights_daniela: bool,
-    /// Daniela's inference threads; zero leaves [`infraestructura_voz::HILOS_POR_OMISION`].
+    /// Daniela's inference threads; zero leaves [`infrastructure_speech::THREADS_PER_OMISSION`].
     pub threads_daniela: u8,
     /// Daniela's pitch adjustment when preparing the voice.
     pub tone_daniela: domain::DanielaPitch,
@@ -183,11 +183,11 @@ mod tests_threshold {
                 ..ReaderConfig::default()
             };
             assert_eq!(config.speech_effective(), voice);
-            config.threshold_espeak_daniela = DanielaSpeed::new_item(100);
+            config.threshold_espeak_daniela = DanielaSpeed::new(100);
             for (percentage, expected_item) in
                 [(99, voice), (100, voice), (101, ReaderVoice::Espeak)]
             {
-                config.speed_daniela = DanielaSpeed::new_item(percentage).unwrap();
+                config.speed_daniela = DanielaSpeed::new(percentage).unwrap();
                 assert_eq!(config.speech_effective(), expected_item);
             }
             for speech_without_threshold in [ReaderVoice::Espeak, ReaderVoice::Rhvoice] {

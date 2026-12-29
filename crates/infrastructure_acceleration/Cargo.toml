@@ -9,11 +9,6 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[dependencies]
-# Future use, planned in docs/arquitectura.md (ffi bindings for acceleration): no code yet.
-ffi_onnxruntime = { path = "../ffi_onnxruntime" }
-ffi_openvino = { path = "../ffi_openvino" }
-
 [target.'cfg(target_os = "linux")'.dependencies]
 # `dlopen` to detect inference runtimes without linking them (f13.005)
 ffi_linux = { path = "../ffi_linux" }

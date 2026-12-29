@@ -222,16 +222,15 @@ fn write_edit(
     };
     let fields = DataFields::call_method(
         Some(owner.unwrap_or(service)),
-        DirectoryPath::new_instance(path)?,
+        DirectoryPath::new(path)?,
         interface,
         member,
-        MethodSignature::new_instance(b"s")?,
+        MethodSignature::new(b"s")?,
     );
-    let mut message = WriterMessage::new_item(
+    let mut message = WriterMessage::new(
         buffer,
         OrderBytes::Small,
-        TypeMessage::CallMethod,
-        Flags::WITHOUT_STARTUP,
+        (TypeMessage::CallMethod, Flags::WITHOUT_STARTUP),
         serial,
         &fields,
     )?;

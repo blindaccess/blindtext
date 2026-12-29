@@ -142,7 +142,7 @@ pub(super) struct ReaderPcm {
     current_item: Option<MessagePcm>,
     /// Failures that came before the next audio, which are still to be told.
     failures: Vec<MessagePcm>,
-    desde: usize,
+    from: usize,
     startup_state: Option<u64>,
     separate: bool,
     /// The writer has ended and nothing else will come.
@@ -240,17 +240,17 @@ impl ReaderPcm {
             return None;
         };
         if self.separate
-            && self.desde == 0
+            && self.from == 0
             && block_segment.startup_state.is_some()
             && copied_items > 0
         {
             return None;
         }
-        let leftovers_state = &block_segment.samples[self.desde..];
+        let leftovers_state = &block_segment.samples[self.from..];
         let quantity = leftovers_state.len().min(destination.len() - copied_items);
         destination[copied_items..copied_items + quantity]
             .copy_from_slice(&leftovers_state[..quantity]);
-        if self.desde == 0 && quantity > 0 && block_segment.startup_state.is_some() {
+        if self.from == 0 && quantity > 0 && block_segment.startup_state.is_some() {
             self.startup_state = block_segment.startup_state;
         }
         self.consume(quantity);
@@ -282,7 +282,7 @@ impl ReaderPcm {
             }
             match self.current_item.as_ref() {
                 Some(MessagePcm::ProcessingBlock(_)) => {
-                    self.consume(SAMPLES_PER_FRAME - self.desde);
+                    self.consume(SAMPLES_PER_FRAME - self.from);
                 }
                 Some(MessagePcm::Failure { .. }) => self.current_item = None,
                 None => return,
@@ -291,10 +291,10 @@ impl ReaderPcm {
     }
 
     fn consume(&mut self, quantity: usize) {
-        self.desde += quantity;
-        if self.desde == SAMPLES_PER_FRAME {
+        self.from += quantity;
+        if self.from == SAMPLES_PER_FRAME {
             self.current_item = None;
-            self.desde = 0;
+            self.from = 0;
         }
         let read_items = self
             .consumption
@@ -324,7 +324,7 @@ pub(super) fn create_pcm() -> Result<(WriterPcm, ReaderPcm), ErrorCreationRing> 
             order: 0,
             current_item: None,
             failures: Vec::with_capacity(MAXIMUM_FAILURES),
-            desde: 0,
+            from: 0,
             startup_state: None,
             separate: false,
             closed: false,

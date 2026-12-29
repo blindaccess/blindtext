@@ -18,7 +18,7 @@ struct Context {
 }
 
 impl Context {
-    fn new_item() -> Result<Self, ErrorXkb> {
+    fn new() -> Result<Self, ErrorXkb> {
         let api = Api::load_data()?;
         // SAFETY: library function alive; flags NO_DEFAULT_INCLUDES | NO_ENVIRONMENT_NAMES.
         let pointer = unsafe { (api.context_new)(WITHOUT_PATHS_NOR_NAMES_ENVIRONMENT) };
@@ -75,7 +75,7 @@ impl MapInternal {
         let bit_virtual = 1_u32
             .checked_shl(item_index)
             .ok_or(ErrorXkb::ModifierOutsideOfRange { item_index })?;
-        let current_status = StateTemporary::new_item(self)?;
+        let current_status = StateTemporary::new(self)?;
         // SAFETY: temporary state exclusive. The virtual one is resolved in versions <=1.9:
         // https://xkbcommon.org/doc/current/faq.html#faq-how-to-get-the-virtual-modifier-encoding
         unsafe { (api.refresh_state)(current_status.pointer.as_ptr(), bit_virtual, 0, 0, 0, 0, 0) };
@@ -123,7 +123,7 @@ struct StateTemporary<'a> {
 }
 
 impl<'a> StateTemporary<'a> {
-    fn new_item(mapping: &'a MapInternal) -> Result<Self, ErrorXkb> {
+    fn new(mapping: &'a MapInternal) -> Result<Self, ErrorXkb> {
         // SAFETY: the map keeps the library and context during the borrow.
         let pointer = unsafe { (mapping.api().state_new)(mapping.pointer.as_ptr()) };
         let pointer = NonNull::new(pointer).ok_or(ErrorXkb::StateNoAvailable)?;
@@ -150,7 +150,7 @@ impl MapXkb {
     /// Rejects empty, NUL, more than 1 MiB, incompatible library and a map that does not compile.
     pub fn from_text(spoken_text: &[u8]) -> Result<Self, ErrorXkb> {
         validate_text(spoken_text)?;
-        let context = Context::new_item()?;
+        let context = Context::new()?;
         // SAFETY: text borrowed valid for text.len(); the library copies the compiled map.
         let pointer = unsafe {
             (context.api.map_new)(
@@ -172,7 +172,7 @@ impl MapXkb {
     /// # Errors
     /// Rejects nonexistent groups and failures in creating the C state.
     pub fn create_state(&self, current_status: StateModifiersXkb) -> Result<StateXkb, ErrorXkb> {
-        StateXkb::new_item(Rc::clone(&self.internal), current_status)
+        StateXkb::new(Rc::clone(&self.internal), current_status)
     }
 
     /// Queries the map's encodings, without assuming Mod2 or D-Bus compatibility. In libraries

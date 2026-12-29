@@ -227,17 +227,20 @@ echo notes >"$2.notas"''')
         self.copy("keyboard-monitor-tests.sh", "kwin-keyboard-tests.sh", "lib/session-isolated.sh")
         for name in ("gnome-shell", "gdbus"):
             self.program(name, "exit 1")
-        before = self.binary.read_bytes()
+        library = self.scripts / "lib/session-isolated.sh"
+        before = self.binary.read_bytes(), library.read_bytes()
         link, copy = self.folder / "link", self.folder / "copy"
+        functions = self.folder / "functions"
+        os.link(library, functions)
         link.symlink_to(self.binary)
         os.link(self.binary, copy)
         for script in ("keyboard-monitor-tests.sh", "kwin-keyboard-tests.sh"):
-            for output in (self.binary, link, copy):
+            for output in (self.binary, link, copy, functions):
                 with self.subTest(script=script, output=output.name):
                     self.assertIn("no puede apuntar", self.run_script(
                         script, "--binario", self.binary, "--salida", output, status=2,
                         BLINDTEXT_PRUEBA_CAPTURA="repeticion"))
-                    self.assertEqual(self.binary.read_bytes(), before)
+                    self.assertEqual((self.binary.read_bytes(), library.read_bytes()), before)
 
     # A launcher that leaves its session open fails the test, which then stops what stayed.
     def test_a_group_left_by_its_launcher_is_stopped(self) -> None:

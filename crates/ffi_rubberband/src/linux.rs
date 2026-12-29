@@ -3,7 +3,7 @@ use std::ptr::NonNull;
 
 use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
 
-/// Maximum samples per call to `procesar`.
+/// Maximum samples per call to `execute_processing`.
 pub const MAXIMUM_BLOCK: usize = 256;
 const OPTIONS: c_int = 0x0000_0001 | 0x0010_0000 | 0x0001_0000;
 /// Rubber Band up to version 3 and since version 4, with the same functions.
@@ -187,7 +187,7 @@ impl EngineRubberband {
         Ok(())
     }
 
-    /// Queries the ready samples; `Terminado` corresponds to the -1 of the C API.
+    /// Queries the ready samples; `Completed` corresponds to the -1 of the C API.
     #[must_use]
     pub fn available_items(&self) -> AvailableItems {
         // SAFETY: the state is valid and the library stays loaded.
@@ -202,7 +202,7 @@ impl EngineRubberband {
     pub fn extract(&mut self, output_result: &mut [f32]) -> usize {
         let quantity = c_uint::try_from(output_result.len()).unwrap_or(c_uint::MAX);
         let channels = [output_result.as_mut_ptr()];
-        // SAFETY: the channel points to `cantidad` writable samples and is not retained.
+        // SAFETY: the channel points to `quantity` writable samples and is not retained.
         unsafe {
             (self.api.extract)(self.current_status.as_ptr(), channels.as_ptr(), quantity) as usize
         }

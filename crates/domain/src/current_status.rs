@@ -43,7 +43,7 @@ pub enum State {
     Truncated = 34,
     Animated = 35,
     InputInvalidates = 36,
-    AllowsAutocompletado = 37,
+    AllowsAutocomplete = 37,
     TextSelectable = 38,
     Defaulted = 39,
     Visited = 40,
@@ -94,7 +94,7 @@ impl State {
             34 => Self::Truncated,
             35 => Self::Animated,
             36 => Self::InputInvalidates,
-            37 => Self::AllowsAutocompletado,
+            37 => Self::AllowsAutocomplete,
             38 => Self::TextSelectable,
             39 => Self::Defaulted,
             40 => Self::Visited,
@@ -121,7 +121,7 @@ pub struct StateSet(u64);
 impl StateSet {
     /// builds a set from the bits received, without discarding unknown bits.
     #[must_use]
-    pub const fn desde_bits(bits: u64) -> Self {
+    pub const fn from_bits(bits: u64) -> Self {
         Self(bits)
     }
 
@@ -201,7 +201,7 @@ mod test_suite {
     #[test]
     fn updates_known_states_without_losing_unknown_bits() {
         let bit_unknown = 1_u64 << 60;
-        let mut item_set = StateSet::desde_bits(bit_unknown);
+        let mut item_set = StateSet::from_bits(bit_unknown);
         item_set.insert_item(State::OnlyReading);
         assert!(item_set.includes(State::OnlyReading));
         item_set.remove_from(State::OnlyReading);

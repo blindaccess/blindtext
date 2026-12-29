@@ -91,7 +91,8 @@ else
 fi
 install -m 755 "$root/project_data/debian/daniela/instalar.sh" "$root/project_data/debian/daniela/desinstalar.sh" \
   "$destination/" || exit 1
-install -m 644 "$root/project_data/debian/recorded-files.sh" "$destination/" || exit 1
+install -m 644 "$root/project_data/debian/recorded-files.sh" "$root/project_data/debian/daniela/older-files" \
+  "$destination/" || exit 1
 install -m 644 "$root/project_data/debian/daniela/install-voice-files.py" "$destination/benchmark/" || exit 1
 install -m 644 "$root/project_data/debian/daniela/LEEME.txt" "$root/project_data/debian/daniela/LICENCIA-DANIELA.txt" \
   "$destination/" || exit 1

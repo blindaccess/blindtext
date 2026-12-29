@@ -1,4 +1,4 @@
-//! Reads real AT-SPI messages, built by hand in `comun`, in both byte orders.
+//! Reads real AT-SPI messages, built by hand in `common`, in both byte orders.
 
 mod common;
 

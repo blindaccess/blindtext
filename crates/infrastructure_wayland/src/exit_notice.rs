@@ -20,9 +20,9 @@ pub(crate) struct NoticeOutput {
 }
 
 impl NoticeOutput {
-    pub(crate) fn new_item() -> io::Result<Self> {
+    pub(crate) fn new() -> io::Result<Self> {
         Ok(Self {
-            alarm: Alarm::new_item().map_err(io::Error::from)?,
+            alarm: Alarm::new().map_err(io::Error::from)?,
             consumer: OnceLock::new(),
         })
     }
@@ -67,7 +67,7 @@ mod test_suite {
     // Each notice signals the descriptor and wakes the registered thread, and no other one.
     #[test]
     fn notice_wakes_registered_thread_from_wait() {
-        let notice = NoticeOutput::new_item().unwrap();
+        let notice = NoticeOutput::new().unwrap();
         let mut woken = Vec::new();
         notice.wake_with(|thread| woken.push(thread.id())).unwrap();
         assert!(notice.consume().unwrap() && woken.is_empty());

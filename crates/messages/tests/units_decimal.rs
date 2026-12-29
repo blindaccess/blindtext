@@ -219,7 +219,7 @@ fn external_punctuation_is_named_without_changing_decimal_comma() {
 
 #[test]
 fn dictionaries_on_either_token_block_pairing() {
-    let global = PronunciationDictionary::new_item(&[
+    let global = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "1,50",
             pronunciation: "cantidad global",
@@ -233,7 +233,7 @@ fn dictionaries_on_either_token_block_pairing() {
             pronunciation: "cantidad completa global",
         },
     ]);
-    let application_layer = PronunciationDictionary::new_item(&[
+    let application_layer = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "1,50",
             pronunciation: "cantidad local",
@@ -267,7 +267,7 @@ fn dictionaries_on_either_token_block_pairing() {
 
 #[test]
 fn adjacent_dictionaries_take_precedence_and_replacements_are_not_normalized() {
-    let global = PronunciationDictionary::new_item(&[
+    let global = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "1,5kg",
             pronunciation: "global",
@@ -277,7 +277,7 @@ fn adjacent_dictionaries_take_precedence_and_replacements_are_not_normalized() {
             pronunciation: "global completo",
         },
     ]);
-    let application_layer = PronunciationDictionary::new_item(&[
+    let application_layer = PronunciationDictionary::new(&[
         DictionaryEntry {
             original: "1,5kg",
             pronunciation: "21kg",
@@ -305,7 +305,7 @@ fn explicit_digit_and_content_styles_preserve_priorities() {
         spoken_text("21,50kg -1,0 m +0,00g", numerals),
         "21,50kg -1,0 m +0,00g"
     );
-    let dictionary = PronunciationDictionary::new_item(&[DictionaryEntry {
+    let dictionary = PronunciationDictionary::new(&[DictionaryEntry {
         original: "1,5kg",
         pronunciation: "cantidad personalizada",
     }]);

@@ -313,7 +313,7 @@ def main(call_arguments: list[str]) -> int:
     orders = parser.add_subparsers(dest="order", required=True)
     reader_command = orders.add_parser("comparar")
     reader_command.add_argument("--linea-base", type=Path, default=LINE_BASE, dest='line_base')
-    reader_command.add_argument("--ampliado", action="store_true", help="acepta CSV de cinco frases", dest='widened')
+    reader_command.add_argument("--extended", action="store_true", help="acepta CSV de cinco frases", dest='widened')
     reader_command.add_argument("--solo-e4", action="store_true", help="informa desvíos históricos sin fallar", dest='only_e4')
     reader_command.add_argument("run_instances", type=Path, nargs="+", metavar='corridas')
     options = parser.parse_args(call_arguments)

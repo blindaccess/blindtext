@@ -74,7 +74,7 @@ pub enum ErrorConfigurationPiper {
     #[error("voz.piper.json_invalido")]
     JsonInvalid(#[source] serde_json::Error),
     #[error("voz.piper.esquema_no_soportado")]
-    SchemaNoSoportado,
+    UnsupportedSchema,
     #[error("voz.piper.frecuencia_invalida")]
     FrequencyInvalidates,
     #[error("voz.piper.voz_espeak_invalida")]
@@ -122,7 +122,7 @@ impl ConfigurationPiper {
     /// declared symbols. Each key has between 1 and 16 IDs in `0..num_symbols`. The mandatory
     /// markers are `^` with `[1]`, `$` with `[2]` and `_` with `[0]`. The scales must be finite in
     /// `f32`, with positive duration and non-negative noise.
-    pub fn desde_json(bytes: &[u8]) -> Result<Self, ErrorConfigurationPiper> {
+    pub fn from_json(bytes: &[u8]) -> Result<Self, ErrorConfigurationPiper> {
         if bytes.len() > MAX_BYTES_JSON {
             return Err(ErrorConfigurationPiper::LimitJson);
         }
@@ -178,7 +178,7 @@ impl ConfigurationPiper {
         }
         let inference = InferencePiper::validate_value(configuration.inference)?;
         validate_table(&configuration.ids, configuration.amount_symbols)?;
-        let speakers = order_speakers(configuration.amount_hablantes, configuration.hablantes)?;
+        let speakers = order_speakers(configuration.amount_speakers, configuration.speakers)?;
         let clusters = join_clusters(&configuration.combinations_vowels.unwrap_or_default())?;
         Ok(Self {
             frequency_hz,
@@ -225,7 +225,7 @@ fn order_speakers(
     names: BTreeMap<String, i64>,
 ) -> Result<Vec<String>, ErrorConfigurationPiper> {
     if !(1..=MAX_SPEAKERS).contains(&amount) {
-        return Err(ErrorConfigurationPiper::SchemaNoSoportado);
+        return Err(ErrorConfigurationPiper::UnsupportedSchema);
     }
     if amount == 1 {
         return Ok(Vec::new());
@@ -234,7 +234,7 @@ fn order_speakers(
     for (name, number) in names {
         let place = usize::try_from(number).ok();
         let slot = place.and_then(|place| speakers.get_mut(place));
-        *slot.ok_or(ErrorConfigurationPiper::SchemaNoSoportado)? = name;
+        *slot.ok_or(ErrorConfigurationPiper::UnsupportedSchema)? = name;
     }
     tell_apart(&mut speakers);
     Ok(speakers)
@@ -253,7 +253,7 @@ fn tell_apart(speakers: &mut [String]) {
 // The phonemes of each cluster together, from the longest, which Piper prefers.
 fn join_clusters(clusters: &[Vec<String>]) -> Result<Vec<String>, ErrorConfigurationPiper> {
     if clusters.len() > MAX_CLUSTERS {
-        return Err(ErrorConfigurationPiper::SchemaNoSoportado);
+        return Err(ErrorConfigurationPiper::UnsupportedSchema);
     }
     let mut joined: Vec<_> = clusters.iter().map(|parts| parts.concat()).collect();
     joined.retain(|cluster| cluster.chars().nth(1).is_some());

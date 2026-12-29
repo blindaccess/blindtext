@@ -9,10 +9,10 @@ use infrastructure_dbus::{
 };
 
 fn file_path(spoken_text: &str) -> DirectoryPath<'_> {
-    DirectoryPath::new_instance(spoken_text.as_bytes()).unwrap()
+    DirectoryPath::new(spoken_text.as_bytes()).unwrap()
 }
 
-/// event `siiva{sv}`; with `hijo` the value is a reference `(so)`, without it an integer.
+/// event `siiva{sv}`; with `child` the value is a reference `(so)`, without it an integer.
 pub(crate) fn input_event(
     class_kind: &str,
     sender: &str,
@@ -30,7 +30,7 @@ pub(crate) fn input_event(
             file_path(accessible_object),
             &interface,
             value_type,
-            MethodSignature::new_instance(b"siiva{sv}").unwrap(),
+            MethodSignature::new(b"siiva{sv}").unwrap(),
         )
     };
     let mut correspondence =
@@ -41,7 +41,7 @@ pub(crate) fn input_event(
     message_body.write_i32(0).unwrap();
     if let Some((bus, path_child)) = child {
         message_body
-            .open_variant(TypeUnique::new_item(b"(so)").unwrap())
+            .open_variant(TypeUnique::new(b"(so)").unwrap())
             .unwrap();
         message_body.open_structure().unwrap();
         message_body.write_string(bus).unwrap();
@@ -49,19 +49,19 @@ pub(crate) fn input_event(
         message_body.close_structure();
     } else {
         message_body
-            .open_variant(TypeUnique::new_item(b"i").unwrap())
+            .open_variant(TypeUnique::new(b"i").unwrap())
             .unwrap();
         message_body.write_i32(0).unwrap();
     }
     message_body.close_variant();
     let listing = message_body
-        .open_list(TypeUnique::new_item(b"(sv)").unwrap())
+        .open_list(TypeUnique::new(b"(sv)").unwrap())
         .unwrap();
     message_body.close_list(listing).unwrap();
     correspondence.complete().unwrap().to_vec()
 }
 
-/// `Socket.Available`: cuerpo `(so)`.
+/// `Socket.Available`: body `(so)`.
 pub(crate) fn socket_available(sender: &str, bus: &str) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 512];
     let data_fields = DataFields {
@@ -70,7 +70,7 @@ pub(crate) fn socket_available(sender: &str, bus: &str) -> Vec<u8> {
             file_path("/org/a11y/atspi/accessible/root"),
             "org.a11y.atspi.Socket",
             "Available",
-            MethodSignature::new_instance(b"(so)").unwrap(),
+            MethodSignature::new(b"(so)").unwrap(),
         )
     };
     let mut correspondence =
@@ -85,7 +85,7 @@ pub(crate) fn socket_available(sender: &str, bus: &str) -> Vec<u8> {
     correspondence.complete().unwrap().to_vec()
 }
 
-/// `NameOwnerChanged`: cuerpo `sss`.
+/// `NameOwnerChanged`: body `sss`.
 pub(crate) fn owner_changed(object_name: &str, former: &str, new_item: &str) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 512];
     let data_fields = DataFields {
@@ -94,7 +94,7 @@ pub(crate) fn owner_changed(object_name: &str, former: &str, new_item: &str) -> 
             file_path("/org/freedesktop/DBus"),
             "org.freedesktop.DBus",
             "NameOwnerChanged",
-            MethodSignature::new_instance(b"sss").unwrap(),
+            MethodSignature::new(b"sss").unwrap(),
         )
     };
     let mut correspondence =

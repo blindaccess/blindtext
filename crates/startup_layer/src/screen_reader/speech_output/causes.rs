@@ -5,13 +5,13 @@ use std::sync::Arc;
 use super::super::frame_state::NoticeFrame;
 
 /// Recent orders whose cause is remembered; the engine's time log is of the same order.
-const COMMANDS_RECORDADAS: usize = 256;
+const REMEMBERED_COMMANDS: usize = 256;
 
 pub(super) struct OrderCauses {
     /// The cause of the next order the engine accepts; zero if nobody attributed it.
     pub(super) next: u32,
-    /// The cause of each accepted order, by order number: `(orden, causa)`.
-    orders: [(u64, u32); COMMANDS_RECORDADAS],
+    /// The cause of each accepted order, by order number: `(order, cause)`.
+    orders: [(u64, u32); REMEMBERED_COMMANDS],
     /// The notices that wait for the first sound of a phrase.
     first_sounds: Vec<Arc<NoticeFrame>>,
 }
@@ -20,7 +20,7 @@ impl Default for OrderCauses {
     fn default() -> Self {
         Self {
             next: 0,
-            orders: [(0, 0); COMMANDS_RECORDADAS],
+            orders: [(0, 0); REMEMBERED_COMMANDS],
             first_sounds: Vec::new(),
         }
     }
@@ -61,7 +61,7 @@ impl OrderCauses {
 }
 
 fn place_of(order: u64) -> usize {
-    usize::try_from(order).unwrap_or(0) % COMMANDS_RECORDADAS
+    usize::try_from(order).unwrap_or(0) % REMEMBERED_COMMANDS
 }
 
 #[cfg(test)]

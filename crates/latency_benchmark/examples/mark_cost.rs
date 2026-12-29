@@ -1,4 +1,4 @@
-//! Measures the average cost of `marcar` over 10 million calls. It is only indicative.
+//! Measures the average cost of `stamp` over 10 million calls. It is only indicative.
 
 use std::hint::black_box;
 use std::process::ExitCode;

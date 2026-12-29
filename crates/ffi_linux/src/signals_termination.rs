@@ -64,7 +64,7 @@ impl SignalsTermination {
     pub fn receive(&self) -> io::Result<Option<SignalTermination>> {
         let mut data_record = MaybeUninit::<libc::signalfd_siginfo>::uninit();
         let extent = std::mem::size_of::<libc::signalfd_siginfo>();
-        // SAFETY: dato points to writable memory of size tamano; fd remains open.
+        // SAFETY: data_record points to writable memory of size extent; fd remains open.
         let read_values = unsafe {
             libc::read(
                 self.descriptor.as_raw_fd(),
@@ -237,7 +237,7 @@ fn check_code(source_code: i32) -> io::Result<()> {
 
 #[cfg(test)]
 mod test_suite {
-    #![allow(clippy::unwrap_used)] // Un fallo del montaje debe fallar la prueba.
+    #![allow(clippy::unwrap_used)] // A failure of the setup has to fail the test.
     use super::*;
 
     fn includes(event_signal: i32) -> bool {

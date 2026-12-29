@@ -1,11 +1,12 @@
 //! Announces progress bars of the active application between voice commands.
 
-use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use domain::{ClassAnnouncement, ObjectId, ProgressPercent, Role, State, TextFixed, say_if_cut};
+use domain::{
+    ClassAnnouncement, ObjectAddress, ObjectId, ProgressPercent, Role, State, TextFixed, say_if_cut,
+};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::mirror::table::option_flags;
@@ -16,33 +17,17 @@ use messages::progress_bar::{CAPACITY_LABEL, write_progress};
 use messages::screen_reader::name_cut;
 use messages::speak_focus::CAPACITY_PHRASE_FOCUS;
 
-use super::super::{ReaderLoop, relations::Destination};
-use super::unsaid::Scope;
+use super::super::ReaderLoop;
+use application_layer::progress_watch::{ProgressValue, ProgressWatch};
+use application_layer::waiting_speech::Scope;
 
-const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
-/// Least time between two phrases, whatever their bars.
-const PHRASE_GAP: Duration = Duration::from_secs(2);
-/// The wait for a question that does not fit among those in flight.
-const PAUSE_WITHOUT_ROOM: Duration = Duration::from_millis(50);
-const RECENT_BARS: usize = 16;
-
-#[derive(Clone, Copy)]
-struct ProgressAnnouncement {
-    object: ObjectId,
-    percent: ProgressPercent,
-    time: Instant,
-}
-
-/// Keeps at most one request, and the bars that changed meanwhile.
+/// Keeps at most one request. Which bar goes next, and what is said, is decided by the watch.
 pub(in super::super) struct ProgressBars {
     request: RequestProgress,
     /// The question about a bar that may have become something else.
     card: Box<BatchFocus>,
     pending: Option<Asked>,
-    queued: Vec<ObjectId>,
-    /// A question had no room, so the next one waits until then.
-    ask_at: Option<Instant>,
-    spoken: SpokenBars,
+    watch: ProgressWatch,
 }
 
 /// What was asked about a bar.
@@ -52,120 +37,15 @@ enum Asked {
     Value(ObjectId),
 }
 
-/// What was last said of each recent bar.
-struct SpokenBars {
-    recent: [Option<ProgressAnnouncement>; RECENT_BARS],
-    /// The bars that ended too close to another phrase, to be asked again one by one.
-    ended: VecDeque<ObjectId>,
-}
-
 impl ProgressBars {
     // Reserves memory when mounting the reader.
-    pub(in super::super) fn new_item() -> Self {
+    pub(in super::super) fn new() -> Self {
         Self {
-            request: RequestProgress::new_item(),
-            card: Box::new(BatchFocus::new_item()),
+            request: RequestProgress::new(),
+            card: Box::new(BatchFocus::new()),
             pending: None,
-            queued: Vec::with_capacity(RECENT_BARS),
-            ask_at: None,
-            spoken: SpokenBars::new_item(),
+            watch: ProgressWatch::default(),
         }
-    }
-
-    // Ask later for a bar that changed, once and within the reserved memory.
-    fn enqueue(&mut self, object: ObjectId) {
-        if self.queued.len() < RECENT_BARS && !self.queued.contains(&object) {
-            self.queued.push(object);
-        }
-    }
-
-    // Keep a bar whose question had no room. It may be its last change.
-    fn ask_later(&mut self, object: ObjectId) {
-        self.enqueue(object);
-        self.ask_at = Some(Instant::now() + PAUSE_WITHOUT_ROOM);
-    }
-
-    // Take the next bar to ask, or the one whose end is still to be told.
-    fn next_bar(&mut self, now: Instant) -> Option<ObjectId> {
-        if self.ask_at.is_some_and(|when| now < when) {
-            return None;
-        }
-        self.ask_at = None;
-        if self.queued.is_empty() {
-            self.spoken.ended_bar(now)
-        } else {
-            Some(self.queued.remove(0))
-        }
-    }
-}
-
-impl SpokenBars {
-    fn new_item() -> Self {
-        Self {
-            recent: [None; RECENT_BARS],
-            ended: VecDeque::with_capacity(RECENT_BARS),
-        }
-    }
-
-    // Decide if an update is said, and remember it if so.
-    fn record(&mut self, update: ProgressAnnouncement) -> bool {
-        let mut same = self.recent.iter().flatten();
-        let last = same.find(|last| last.object == update.object);
-        if last.is_some_and(|last| !should_announce(*last, update)) {
-            return false;
-        }
-        if self.is_close(update.time) {
-            if update.percent.value() == 100
-                && self.ended.len() < RECENT_BARS
-                && !self.ended.contains(&update.object)
-            {
-                self.ended.push_back(update.object);
-            }
-            return false;
-        }
-        self.remember(update);
-        true
-    }
-
-    // The phrase had no place, not even to wait. The end is told later, and any other value has another one
-    // after it.
-    fn put_off(&mut self, object: ObjectId, percent: ProgressPercent) {
-        for slot in &mut self.recent {
-            slot.take_if(|last| last.object == object);
-        }
-        if percent.value() == 100 && self.ended.len() < RECENT_BARS && !self.ended.contains(&object)
-        {
-            self.ended.push_back(object);
-        }
-    }
-
-    // Tell if another progress phrase was said just before.
-    fn is_close(&self, now: Instant) -> bool {
-        let phrases = self.recent.iter().flatten();
-        phrases
-            .map(|last| last.time)
-            .max()
-            .is_some_and(|last| now.duration_since(last) < PHRASE_GAP)
-    }
-
-    // Replace the same bar, a free place or the bar said longest ago.
-    fn remember(&mut self, update: ProgressAnnouncement) {
-        let slot = self.recent.iter_mut().min_by_key(|slot| match slot {
-            Some(last) if last.object == update.object => (0, None),
-            None => (1, None),
-            Some(last) => (2, Some(last.time)),
-        });
-        if let Some(slot) = slot {
-            *slot = Some(update);
-        }
-    }
-
-    // Take a bar whose end was put off, once its phrase no longer comes close to another.
-    fn ended_bar(&mut self, now: Instant) -> Option<ObjectId> {
-        if self.is_close(now) {
-            return None;
-        }
-        self.ended.pop_front()
     }
 }
 
@@ -185,7 +65,7 @@ impl ReaderLoop {
                 continue;
             }
             if let Some(object) = visible_bar(mirror, event.accessible_object) {
-                self.announcement.progress.enqueue(object);
+                self.announcement.progress.watch.enqueue(object);
             }
         }
     }
@@ -200,7 +80,7 @@ impl ReaderLoop {
         }
         let progress = &mut self.announcement.progress;
         if progress.pending.is_none()
-            && let Some(object) = progress.next_bar(Instant::now())
+            && let Some(object) = progress.watch.next_bar(Instant::now())
         {
             self.ask_progress(object);
         }
@@ -215,7 +95,7 @@ impl ReaderLoop {
         let Some(destination) = progress_source(mirror, object, self.bus.as_str()) else {
             return;
         };
-        let source = destination.reference();
+        let source = destination.as_reference();
         if role_in_doubt(mirror, object) {
             let sent =
                 service.send_patient_focus(&mut progress.card, source.sender, source.file_path);
@@ -225,7 +105,7 @@ impl ReaderLoop {
             progress.pending = sent.is_ok().then_some(Asked::Value(object));
         }
         if progress.pending.is_none() {
-            progress.ask_later(object);
+            progress.watch.ask_later(object, Instant::now());
         }
     }
 
@@ -265,16 +145,16 @@ impl ReaderLoop {
         };
         // It may have become something else meanwhile, so it is asked again from the beginning.
         if role_in_doubt(service.mirror(), object) {
-            progress.enqueue(object);
+            progress.watch.enqueue(object);
             return Ok(());
         }
-        if progress.spoken.record(ProgressAnnouncement {
+        if progress.watch.admit(ProgressValue {
             object,
             percent,
             time: Instant::now(),
         }) && !self.speak_progress(object, percent)?
         {
-            self.announcement.progress.spoken.put_off(object, percent);
+            self.announcement.progress.watch.put_off(object, percent);
         }
         Ok(())
     }
@@ -286,12 +166,12 @@ impl ReaderLoop {
         percent: ProgressPercent,
     ) -> Result<bool, Box<dyn Error>> {
         // A long name leaves room for the number, which is what changed.
-        let mut name = TextFixed::<CAPACITY_LABEL>::new_item();
+        let mut name = TextFixed::<CAPACITY_LABEL>::new();
         let view = self.live.service_ref().mirror().accessible_object(object);
         let known = view.and_then(|view| view.as_domain().object_name);
         let _ = name.write_str(known.unwrap_or_default());
         say_if_cut(&mut name, name_cut(self.voice.language()));
-        let mut text = TextFixed::<CAPACITY_PHRASE_FOCUS>::new_item();
+        let mut text = TextFixed::<CAPACITY_PHRASE_FOCUS>::new();
         let _ = write_progress(
             &mut text,
             Some(name.as_str()),
@@ -314,15 +194,13 @@ impl ReaderLoop {
         service.cancel_progress(&mut progress.request);
         service.cancel_batch_focus(&mut progress.card);
         progress.pending = None;
-        progress.queued.clear();
-        progress.spoken.recent.fill(None);
-        progress.spoken.ended.clear();
+        progress.watch.clear();
     }
 }
 
 /// Validates the bar's role and state before querying the value.
 fn visible_bar(mirror: &Mirror, source: ReferenceObject<'_>) -> Option<ObjectId> {
-    let object = mirror.id_de(source.sender, source.file_path)?;
+    let object = mirror.id_of(source.sender, source.file_path)?;
     let view = mirror.accessible_object(object)?;
     (view.role == Role::BarOfProgress
         && view.states.includes(State::VisibleInScreen)
@@ -338,19 +216,12 @@ fn role_in_doubt(mirror: &Mirror, object: ObjectId) -> bool {
 }
 
 /// Verifies it belongs to the active application and stores its full address.
-fn progress_source(mirror: &Mirror, object: ObjectId, active_bus: &str) -> Option<Destination> {
+fn progress_source(mirror: &Mirror, object: ObjectId, active_bus: &str) -> Option<ObjectAddress> {
     let (sender, file_path) = mirror.reference(object)?;
     let source = ReferenceObject { sender, file_path };
     (sender == active_bus && visible_bar(mirror, source).is_some())
-        .then(|| Destination::desde(source))
+        .then(|| ObjectAddress::from_reference(source))
         .flatten()
-}
-
-/// The end is told at once. Any other change waits, also the restart of a finished bar.
-fn should_announce(previous: ProgressAnnouncement, update: ProgressAnnouncement) -> bool {
-    let from = previous.percent.value();
-    let to = update.percent.value();
-    from != to && (to == 100 || update.time.duration_since(previous.time) >= PROGRESS_INTERVAL)
 }
 
 #[cfg(test)]

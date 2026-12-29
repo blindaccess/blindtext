@@ -35,7 +35,7 @@ impl SpeechOutput {
             return Ok(self.end_after_failure());
         }
         let mut advance = Progress::default();
-        if self.desde == self.hasta && !self.completed_record {
+        if self.from == self.until && !self.completed_record {
             advance = self.remove_chunk()?;
         }
         if let Some(progress) = self.tone_before_order(advance)? {
@@ -76,13 +76,13 @@ impl SpeechOutput {
             }
             Err(error) => return Err(error.into()),
         };
-        self.desde = 0;
-        self.hasta = audio_chunk.samples.min(SAMPLES_PER_CHUNK);
+        self.from = 0;
+        self.until = audio_chunk.samples.min(SAMPLES_PER_CHUNK);
         self.completed_record = audio_chunk.completed_record;
         self.start_pending =
             infrastructure_speech::engine_reader::take_start_order(&mut self.engine);
         Ok(Progress {
-            advanced: self.hasta > 0 || self.completed_record,
+            advanced: self.until > 0 || self.completed_record,
             ..Progress::default()
         })
     }
@@ -106,7 +106,7 @@ impl SpeechOutput {
                 self.failed = None;
             }
         }
-        if self.active && self.desde == self.hasta && self.completed_record {
+        if self.active && self.from == self.until && self.completed_record {
             self.active = false;
             // Nothing is left to write: the silence that follows is the phrase's end.
             self.producer.finish_phrase();
@@ -147,17 +147,17 @@ impl SpeechOutput {
     /// Writes what is pending into the audio ring. Returns how many samples it accepted and whether
     /// it accepted none of those there were (no room, not that there was nothing).
     fn pass_to_the_audio(&mut self) -> Result<(usize, bool), Box<dyn Error>> {
-        let per_write = self.desde < self.hasta;
+        let per_write = self.from < self.until;
         let accepted_items = self.write_pending()?;
         Ok((
             accepted_items,
-            per_write && accepted_items == 0 && self.desde < self.hasta,
+            per_write && accepted_items == 0 && self.from < self.until,
         ))
     }
 
     /// Writes into the audio ring whatever it accepts of the pending chunk and returns how many.
     fn write_pending(&mut self) -> Result<usize, Box<dyn Error>> {
-        let Some(pending) = self.audio_chunk.get(self.desde..self.hasta) else {
+        let Some(pending) = self.audio_chunk.get(self.from..self.until) else {
             self.complete();
             return Ok(0);
         };
@@ -166,7 +166,7 @@ impl SpeechOutput {
         }
         match self.producer.author(pending) {
             Ok(accepted_items) => {
-                self.desde += accepted_items;
+                self.from += accepted_items;
                 Ok(accepted_items)
             }
             // Another cut invalidated the generation: what is pending no longer applies.
@@ -181,8 +181,8 @@ impl SpeechOutput {
     /// Leaves the output with no phrase and no pending chunk, and discards what remained to write.
     pub(super) fn complete(&mut self) {
         self.discard_phrase_tone();
-        self.desde = 0;
-        self.hasta = 0;
+        self.from = 0;
+        self.until = 0;
         self.start_pending = None;
         self.owed.silence = None;
         self.completed_record = false;

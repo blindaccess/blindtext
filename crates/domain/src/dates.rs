@@ -11,7 +11,7 @@ pub struct Date {
 impl Date {
     /// builds a valid date with day, month and year.
     #[must_use]
-    pub const fn new_instance(day: u8, month: u8, year: u16) -> Option<Self> {
+    pub const fn new(day: u8, month: u8, year: u16) -> Option<Self> {
         if year == 0 || year > 9999 {
             return None;
         }
@@ -37,13 +37,13 @@ impl Date {
                 let day = two_digits(bytes, 0)?;
                 let month = two_digits(bytes, 3)?;
                 let year = four_digits(bytes, 6)?;
-                Self::new_instance(day, month, year)
+                Self::new(day, month, year)
             }
             (_, _, b'-', b'-') => {
                 let year = four_digits(bytes, 0)?;
                 let month = two_digits(bytes, 5)?;
                 let day = two_digits(bytes, 8)?;
-                Self::new_instance(day, month, year)
+                Self::new(day, month, year)
             }
             _ => None,
         }
@@ -79,7 +79,7 @@ pub struct Hour {
 impl Hour {
     /// builds a valid time; `None` represents minute precision.
     #[must_use]
-    pub const fn new_instance(hour: u8, minute: u8, second_item: Option<u8>) -> Option<Self> {
+    pub const fn new(hour: u8, minute: u8, second_item: Option<u8>) -> Option<Self> {
         if hour > 23 || minute > 59 {
             return None;
         }
@@ -95,7 +95,7 @@ impl Hour {
         })
     }
 
-    /// analiza exactamente `hh:mm` o `hh:mm:ss`.
+    /// reads exactly `hh:mm` or `hh:mm:ss`.
     #[must_use]
     pub fn parse_input(spoken_text: &str) -> Option<Self> {
         let bytes = spoken_text.as_bytes();
@@ -108,7 +108,7 @@ impl Hour {
             ),
             _ => return None,
         };
-        Self::new_instance(hour, minute, second_item)
+        Self::new(hour, minute, second_item)
     }
 
     /// returns the hour, from 0 to 23.
@@ -203,14 +203,14 @@ mod test_suite {
 
     #[test]
     fn validates_days_per_month_and_year_boundaries() {
-        assert!(Date::new_instance(31, 1, 2025).is_some());
-        assert!(Date::new_instance(32, 1, 2025).is_none());
-        assert!(Date::new_instance(30, 4, 2025).is_some());
-        assert!(Date::new_instance(31, 4, 2025).is_none());
-        assert!(Date::new_instance(1, 1, 1).is_some());
-        assert!(Date::new_instance(31, 12, 9999).is_some());
-        assert!(Date::new_instance(1, 1, 0).is_none());
-        assert!(Date::new_instance(1, 1, 10000).is_none());
+        assert!(Date::new(31, 1, 2025).is_some());
+        assert!(Date::new(32, 1, 2025).is_none());
+        assert!(Date::new(30, 4, 2025).is_some());
+        assert!(Date::new(31, 4, 2025).is_none());
+        assert!(Date::new(1, 1, 1).is_some());
+        assert!(Date::new(31, 12, 9999).is_some());
+        assert!(Date::new(1, 1, 0).is_none());
+        assert!(Date::new(1, 1, 10000).is_none());
 
         for month in 1_u8..=12 {
             let days = match month {
@@ -219,8 +219,8 @@ mod test_suite {
                 2 => 28,
                 _ => unreachable!(),
             };
-            assert!(Date::new_instance(days, month, 2025).is_some());
-            assert!(Date::new_instance(days + 1, month, 2025).is_none());
+            assert!(Date::new(days, month, 2025).is_some());
+            assert!(Date::new(days + 1, month, 2025).is_none());
         }
     }
 
@@ -271,12 +271,12 @@ mod test_suite {
 
     #[test]
     fn validates_hour_minute_and_second_limits() {
-        assert!(Hour::new_instance(0, 0, Some(0)).is_some());
-        assert!(Hour::new_instance(23, 59, Some(59)).is_some());
-        assert!(Hour::new_instance(24, 0, None).is_none());
-        assert!(Hour::new_instance(0, 60, None).is_none());
-        assert!(Hour::new_instance(0, 0, Some(60)).is_none());
-        assert!(Hour::new_instance(0, 0, None).is_some());
+        assert!(Hour::new(0, 0, Some(0)).is_some());
+        assert!(Hour::new(23, 59, Some(59)).is_some());
+        assert!(Hour::new(24, 0, None).is_none());
+        assert!(Hour::new(0, 60, None).is_none());
+        assert!(Hour::new(0, 0, Some(60)).is_none());
+        assert!(Hour::new(0, 0, None).is_some());
     }
 
     #[test]

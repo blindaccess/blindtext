@@ -12,7 +12,7 @@ static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
 struct FilesTemporary(PathBuf);
 
 impl FilesTemporary {
-    fn new_item() -> Self {
+    fn new() -> Self {
         let item_index = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
         let file_path = std::env::temp_dir().join(format!(
             "blindtext-cargas-diccionarios-{}-{item_index}",
@@ -41,11 +41,11 @@ impl Drop for FilesTemporary {
 
 #[test]
 fn global_load_and_two_owned_keys_preserve_order_and_borrowed_data() {
-    let files = FilesTemporary::new_item();
+    let files = FilesTemporary::new();
     let global = files.author("global.tsv", "hola\tóla\r\n".as_bytes());
     let loading = {
-        let key_editor = ApplicationDictionaryKey::new_item("editor").unwrap();
-        let key_terminal = ApplicationDictionaryKey::new_item("terminal").unwrap();
+        let key_editor = ApplicationDictionaryKey::new("editor").unwrap();
+        let key_terminal = ApplicationDictionaryKey::new("terminal").unwrap();
         let editor = files.author("editor.tsv", b"git\tyit\n");
         let terminal = files.author("terminal.tsv", b"git\tgit\n");
         let profiles = [
@@ -90,12 +90,10 @@ fn global_load_and_two_owned_keys_preserve_order_and_borrowed_data() {
 
 #[test]
 fn rejects_duplicates_and_excess_profiles_before_opening_files() {
-    let files = FilesTemporary::new_item();
+    let files = FilesTemporary::new();
     let absent = files.absent();
     let key_codes: Vec<_> = (0..33)
-        .map(|item_index| {
-            ApplicationDictionaryKey::new_item(&format!("perfil{item_index}")).unwrap()
-        })
+        .map(|item_index| ApplicationDictionaryKey::new(&format!("perfil{item_index}")).unwrap())
         .collect();
     let profiles: Vec<_> = key_codes
         .iter()
@@ -140,10 +138,10 @@ fn rejects_duplicates_and_excess_profiles_before_opening_files() {
 
 #[test]
 fn renewal_failures_preserve_current_load_and_source() {
-    let files = FilesTemporary::new_item();
+    let files = FilesTemporary::new();
     let global = files.author("global.tsv", b"hola\tactual\n");
     let current_state = LoadsDictionaries::load_data(&global, &[]).unwrap();
-    let keycode = ApplicationDictionaryKey::new_item("editor").unwrap();
+    let keycode = ApplicationDictionaryKey::new("editor").unwrap();
     let malformed = files.author("malformado.tsv", b"sin separador\n");
     let excessive = files.author("excesivo.tsv", &vec![b'\n'; 1024 * 1024 + 1]);
     for (file_path, anticipated) in [
@@ -176,13 +174,11 @@ fn renewal_failures_preserve_current_load_and_source() {
 
 #[test]
 fn limits_total_original_bytes_and_accepts_exact_limit() {
-    let files = FilesTemporary::new_item();
+    let files = FilesTemporary::new();
     let megabyte = files.author("megabyte.tsv", &vec![b'\n'; 1024 * 1024]);
     let byte = files.author("byte.tsv", b"\n");
     let key_codes: Vec<_> = (0..4)
-        .map(|item_index| {
-            ApplicationDictionaryKey::new_item(&format!("perfil{item_index}")).unwrap()
-        })
+        .map(|item_index| ApplicationDictionaryKey::new(&format!("perfil{item_index}")).unwrap())
         .collect();
     let mut profiles: Vec<_> = key_codes[..3]
         .iter()
@@ -212,7 +208,7 @@ fn limits_total_original_bytes_and_accepts_exact_limit() {
 
 #[test]
 fn propagates_utf8_input_limits_and_line_number_without_text_or_path_leaks() {
-    let files = FilesTemporary::new_item();
+    let files = FilesTemporary::new();
     let utf8 = files.author("utf8.tsv", &[0xff]);
     let entries = files.author("entradas.tsv", "a\tb\n".repeat(4097).as_bytes());
     for (file_path, anticipated) in [

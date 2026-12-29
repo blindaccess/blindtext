@@ -8,7 +8,7 @@ pub const LONG_MAXIMUM_NAME: usize = 255;
 /// Validates an interface name.
 ///
 /// # Errors
-/// [`ErrorCable::InterfazInvalida`].
+/// [`ErrorCable::InterfaceInvalidates`].
 pub fn validate_interface(object_name: &[u8]) -> Result<(), ErrorCable> {
     is_name_with_points(object_name)
         .then_some(())
@@ -18,7 +18,7 @@ pub fn validate_interface(object_name: &[u8]) -> Result<(), ErrorCable> {
 /// Validates an error name, which follows the rules of interfaces.
 ///
 /// # Errors
-/// [`ErrorCable::NombreErrorInvalido`].
+/// [`ErrorCable::NameErrorInvalid`].
 pub fn validate_name_error(object_name: &[u8]) -> Result<(), ErrorCable> {
     is_name_with_points(object_name)
         .then_some(())
@@ -28,7 +28,7 @@ pub fn validate_name_error(object_name: &[u8]) -> Result<(), ErrorCable> {
 /// Validates a member name.
 ///
 /// # Errors
-/// [`ErrorCable::MiembroInvalido`].
+/// [`ErrorCable::MemberInvalid`].
 pub fn validate_member(object_name: &[u8]) -> Result<(), ErrorCable> {
     (object_name.len() <= LONG_MAXIMUM_NAME && is_element(object_name))
         .then_some(())
@@ -38,7 +38,7 @@ pub fn validate_member(object_name: &[u8]) -> Result<(), ErrorCable> {
 /// Validates a bus name, unique or well-known.
 ///
 /// # Errors
-/// [`ErrorCable::NombreBusInvalido`].
+/// [`ErrorCable::NameBusInvalid`].
 pub fn validate_name_bus(object_name: &[u8]) -> Result<(), ErrorCable> {
     is_name_bus(object_name)
         .then_some(())

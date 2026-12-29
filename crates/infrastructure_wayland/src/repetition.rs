@@ -132,7 +132,7 @@ impl Repeater {
         for (assignment, symbol) in assignments.iter_mut().zip(modifiers) {
             assignment.symbol = *symbol;
         }
-        let virtual_devices = ModifiersVirtual::new_item(&assignments[..modifiers.len()])?;
+        let virtual_devices = ModifiersVirtual::new(&assignments[..modifiers.len()])?;
         let mut symbols_modifiers = [0; MAXIMUM_KEYS];
         symbols_modifiers[..modifiers.len()].copy_from_slice(modifiers);
         Ok(Self {

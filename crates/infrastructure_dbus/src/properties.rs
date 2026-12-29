@@ -97,7 +97,7 @@ impl DestinationProperties<'_> {
         member: &str,
         signature_bytes: &[u8],
     ) -> Result<WriterMessage<'a>, ErrorCable> {
-        let signature = MethodSignature::new_instance(signature_bytes)?;
+        let signature = MethodSignature::new(signature_bytes)?;
         let data_fields = DataFields::call_method(
             Some(self.destination),
             self.file_path,
@@ -109,7 +109,7 @@ impl DestinationProperties<'_> {
     }
 }
 
-/// Walks the body of a freshly built `Set`: the whole struct with `saltar`, which detects what is
+/// Walks the body of a freshly built `Set`: the whole struct with `bypass`, which detects what is
 /// missing or extra, and then every value inside it, which detects a malformed one.
 fn check_value_written(bytes: &[u8]) -> Result<(), ErrorCable> {
     let correspondence = MessageText::decode_message(bytes)?;
@@ -143,7 +143,7 @@ pub fn decode_response_get_all<'a>(
     correspondence: &MessageText<'a>,
 ) -> Result<Dictionary<'a>, ErrorResponse> {
     let mut message_body = open_response(correspondence, "a{sv}")?;
-    let dictionary = message_body.read_dictionary(TypeUnique::new_item(b"a{sv}")?)?;
+    let dictionary = message_body.read_dictionary(TypeUnique::new(b"a{sv}")?)?;
     require_end(&message_body)?;
     Ok(dictionary)
 }
@@ -166,7 +166,7 @@ mod test_suite {
     fn destination() -> DestinationProperties<'static> {
         DestinationProperties {
             destination: "org.example.Aplicacion",
-            file_path: DirectoryPath::new_instance(b"/org/example/Aplicacion").unwrap(),
+            file_path: DirectoryPath::new(b"/org/example/Aplicacion").unwrap(),
             interface: "org.example.Aplicacion",
         }
     }
@@ -245,7 +245,7 @@ mod test_suite {
                 OrderBytes::Small,
                 42,
                 "Visible",
-                TypeUnique::new_item(b"b").unwrap(),
+                TypeUnique::new(b"b").unwrap(),
                 |output_writer| output_writer.write_boolean(true),
             )
             .unwrap();
@@ -275,7 +275,7 @@ mod test_suite {
                 OrderBytes::Large,
                 42,
                 "Nombre",
-                TypeUnique::new_item(b"s").unwrap(),
+                TypeUnique::new(b"s").unwrap(),
                 |output_writer| output_writer.write_string("ejemplo"),
             )
             .unwrap();
@@ -308,7 +308,7 @@ mod test_suite {
         );
     }
 
-    fn set_con(
+    fn set_with(
         value_type: &[u8],
         author: impl FnOnce(&mut crate::output_writer::Writer<'_>) -> Result<(), ErrorCable>,
     ) -> Result<(), ErrorCable> {
@@ -319,7 +319,7 @@ mod test_suite {
                 OrderBytes::Small,
                 42,
                 "Propiedad",
-                TypeUnique::new_item(value_type).unwrap(),
+                TypeUnique::new(value_type).unwrap(),
                 author,
             )
             .map(|_| ())
@@ -329,11 +329,11 @@ mod test_suite {
     fn set_rejects_callback_that_writes_nothing() {
         // Regression: before, a message came out with a variant that had no contents.
         assert!(matches!(
-            set_con(b"b", |_| Ok(())),
+            set_with(b"b", |_| Ok(())),
             Err(ErrorCable::OutsideOfRange { .. })
         ));
         assert!(matches!(
-            set_con(b"s", |_| Ok(())),
+            set_with(b"s", |_| Ok(())),
             Err(ErrorCable::OutsideOfRange { .. })
         ));
     }
@@ -341,7 +341,7 @@ mod test_suite {
     #[test]
     fn set_rejects_callback_that_overwrites_buffer() {
         assert!(matches!(
-            set_con(b"b", |output_writer| {
+            set_with(b"b", |output_writer| {
                 output_writer.write_boolean(true)?;
                 output_writer.write_boolean(false)
             }),
@@ -355,28 +355,28 @@ mod test_suite {
     fn set_rejects_value_of_wrong_type() {
         // A u32 that is neither 0 nor 1 is not a boolean.
         assert_eq!(
-            set_con(b"b", |output_writer| output_writer.write_u32(7)),
+            set_with(b"b", |output_writer| output_writer.write_u32(7)),
             Err(ErrorCable::BooleanInvalid { input_value: 7 })
         );
         // The length of a string that does not fit in the body.
-        assert!(set_con(b"s", |output_writer| output_writer.write_u32(7)).is_err());
+        assert!(set_with(b"s", |output_writer| output_writer.write_u32(7)).is_err());
         // An 8-byte value where a 4-byte one was declared leaves extra bytes.
         assert!(matches!(
-            set_con(b"u", |output_writer| output_writer.write_u64(7)),
+            set_with(b"u", |output_writer| output_writer.write_u64(7)),
             Err(ErrorCable::DataLeftovers { .. })
         ));
     }
 
     #[test]
     fn set_accepts_well_formed_lists_and_structures() {
-        set_con(b"as", |output_writer| {
-            let listing = output_writer.open_list(TypeUnique::new_item(b"s")?)?;
+        set_with(b"as", |output_writer| {
+            let listing = output_writer.open_list(TypeUnique::new(b"s")?)?;
             output_writer.write_string("uno")?;
             output_writer.write_string("dos")?;
             output_writer.close_list(listing)
         })
         .unwrap();
-        set_con(b"(us)", |output_writer| {
+        set_with(b"(us)", |output_writer| {
             output_writer.open_structure()?;
             output_writer.write_u32(1)?;
             output_writer.write_string("x")?;
@@ -394,14 +394,13 @@ mod test_suite {
         let mut buffer_data = [0_u8; 512];
         let data_fields = DataFields {
             serial_response: Some(42),
-            signature: Some(MethodSignature::new_instance(signature).unwrap()),
+            signature: Some(MethodSignature::new(signature).unwrap()),
             ..DataFields::default()
         };
-        let mut correspondence = WriterMessage::new_item(
+        let mut correspondence = WriterMessage::new(
             &mut buffer_data,
             order,
-            TypeMessage::ReturnMethod,
-            Flags::default(),
+            (TypeMessage::ReturnMethod, Flags::default()),
             8,
             &data_fields,
         )
@@ -415,7 +414,7 @@ mod test_suite {
         for order in [OrderBytes::Small, OrderBytes::Large] {
             let bytes = response(order, b"v", |message_body| {
                 message_body
-                    .open_variant(TypeUnique::new_item(b"s").unwrap())
+                    .open_variant(TypeUnique::new(b"s").unwrap())
                     .unwrap();
                 message_body.write_string("valor").unwrap();
                 message_body.close_variant();
@@ -442,7 +441,7 @@ mod test_suite {
         ));
         let bytes = response(OrderBytes::Small, b"v", |message_body| {
             message_body
-                .open_variant(TypeUnique::new_item(b"b").unwrap())
+                .open_variant(TypeUnique::new(b"b").unwrap())
                 .unwrap();
             message_body.write_boolean(true).unwrap();
             message_body.close_variant();
@@ -462,7 +461,7 @@ mod test_suite {
         for order in [OrderBytes::Small, OrderBytes::Large] {
             let bytes = response(order, b"a{sv}", |message_body| {
                 let listing = message_body
-                    .open_list(TypeUnique::new_item(b"a{sv}").unwrap().element().unwrap())
+                    .open_list(TypeUnique::new(b"a{sv}").unwrap().element().unwrap())
                     .unwrap();
                 for (keycode, input_value) in [("Activo", true), ("Visible", false)] {
                     message_body
@@ -470,7 +469,7 @@ mod test_suite {
                         .unwrap();
                     message_body.write_string(keycode).unwrap();
                     message_body
-                        .open_variant(TypeUnique::new_item(b"b").unwrap())
+                        .open_variant(TypeUnique::new(b"b").unwrap())
                         .unwrap();
                     message_body.write_boolean(input_value).unwrap();
                     message_body.close_variant();
@@ -501,7 +500,7 @@ mod test_suite {
     fn get_all_accepts_empty_dictionary_and_rejects_other_signatures() {
         let bytes = response(OrderBytes::Small, b"a{sv}", |message_body| {
             let listing = message_body
-                .open_list(TypeUnique::new_item(b"a{sv}").unwrap().element().unwrap())
+                .open_list(TypeUnique::new(b"a{sv}").unwrap().element().unwrap())
                 .unwrap();
             message_body.close_list(listing).unwrap();
         });
@@ -510,7 +509,7 @@ mod test_suite {
 
         let bytes = response(OrderBytes::Small, b"a{ss}", |message_body| {
             let listing = message_body
-                .open_list(TypeUnique::new_item(b"a{ss}").unwrap().element().unwrap())
+                .open_list(TypeUnique::new(b"a{ss}").unwrap().element().unwrap())
                 .unwrap();
             message_body.close_list(listing).unwrap();
         });

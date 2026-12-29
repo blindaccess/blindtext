@@ -12,8 +12,8 @@ use super::{ControlAudio, ErrorStreamAudio, MarkAudio, ProcessingBlock};
 
 /// single producer; each job must explicitly bind its generation.
 ///
-/// with [`ProductorAudio::con_adelanto_maximo`] it never writes more current audio than that limit
-/// ahead of the callback: `escribir` accepts a prefix (or nothing) and the caller waits for the
+/// with [`ProducerAudio::with_lead_maximum`] it never writes more current audio than that limit
+/// ahead of the callback: `author` accepts a prefix (or nothing) and the caller waits for the
 /// callback's notice, as when the ring is full.
 pub struct ProducerAudio<const N: usize> {
     pub(super) control: ControlAudio,
@@ -33,7 +33,7 @@ enum Step {
 }
 
 impl<const N: usize> ProducerAudio<N> {
-    pub(super) fn new_item(control: ControlAudio, producer: Producer<ProcessingBlock<N>>) -> Self {
+    pub(super) fn new(control: ControlAudio, producer: Producer<ProcessingBlock<N>>) -> Self {
         Self {
             control,
             producer,
@@ -102,7 +102,7 @@ impl<const N: usize> ProducerAudio<N> {
         }
     }
 
-    /// writes a block starting with the beginning of `restantes`.
+    /// writes a block starting with the beginning of `leftovers_state`.
     fn write_block(&mut self, mark: MarkGeneration, leftovers_state: &[f32]) -> Step {
         if let Some(error) = self.error_of_generation(mark) {
             return Step::Failure(error);

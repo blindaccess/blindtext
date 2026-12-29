@@ -52,7 +52,7 @@ impl BenchmarkSounds {
     ///
     /// # Errors
     /// Rejects frequencies outside 8000..=192000 or a failed allocation.
-    pub fn new_instance(frequency: u32) -> Result<Self, ErrorSounds> {
+    pub fn new(frequency: u32) -> Result<Self, ErrorSounds> {
         if !(8_000..=192_000).contains(&frequency) {
             return Err(ErrorSounds::FrequencyInvalidates);
         }
@@ -116,23 +116,17 @@ mod test_suite {
     fn validates_and_preserves_requested_frequency() {
         for invalidates in [0, 7_999, 192_001, u32::MAX] {
             assert!(matches!(
-                BenchmarkSounds::new_instance(invalidates),
+                BenchmarkSounds::new(invalidates),
                 Err(ErrorSounds::FrequencyInvalidates)
             ));
         }
-        assert_eq!(
-            BenchmarkSounds::new_instance(8_000).unwrap().frequency(),
-            8_000
-        );
-        assert_eq!(
-            BenchmarkSounds::new_instance(192_000).unwrap().frequency(),
-            192_000
-        );
+        assert_eq!(BenchmarkSounds::new(8_000).unwrap().frequency(), 8_000);
+        assert_eq!(BenchmarkSounds::new(192_000).unwrap().frequency(), 192_000);
     }
 
     #[test]
     fn borrows_only_known_names_and_distinct_signals() {
-        let benchmark = BenchmarkSounds::new_instance(48_000).unwrap();
+        let benchmark = BenchmarkSounds::new(48_000).unwrap();
         let signals: Vec<_> = SOUNDS
             .iter()
             .map(|(object_name, _, _)| benchmark.retrieve_value(object_name).unwrap())
@@ -147,7 +141,7 @@ mod test_suite {
 
     #[test]
     fn lengths_match_bounded_durations() {
-        let benchmark = BenchmarkSounds::new_instance(48_000).unwrap();
+        let benchmark = BenchmarkSounds::new(48_000).unwrap();
         for (object_name, _, duration_ms) in SOUNDS {
             let samples = benchmark.retrieve_value(object_name).unwrap();
             let duration = usize::try_from(duration_ms).unwrap();
@@ -159,7 +153,7 @@ mod test_suite {
     #[test]
     fn endpoints_are_zero_and_finite_samples_do_not_approach_clip() {
         for frequency in [8_000, 48_000, 192_000] {
-            let benchmark = BenchmarkSounds::new_instance(frequency).unwrap();
+            let benchmark = BenchmarkSounds::new(frequency).unwrap();
             for (object_name, _, _) in SOUNDS {
                 let samples = benchmark.retrieve_value(object_name).unwrap();
                 assert_eq!(samples.first(), Some(&0.0));

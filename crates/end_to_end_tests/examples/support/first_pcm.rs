@@ -35,7 +35,7 @@ struct State {
 }
 
 impl State {
-    fn new_item() -> Self {
+    fn new() -> Self {
         Self {
             base: Instant::now(),
             active: AtomicU64::new(0),
@@ -157,7 +157,7 @@ pub(crate) fn execute() -> Outcome<()> {
 
 fn prepare_espeak_measured() -> Outcome<PreparationEspeak> {
     let startup_state = Instant::now();
-    let preparation = PreparationEspeak::new_instance()?;
+    let preparation = PreparationEspeak::new()?;
     let duration_ns = u64::try_from(startup_state.elapsed().as_nanos())
         .map_err(|_| io::Error::other("duración de preparación fuera de rango"))?;
     eprintln!("BT_PREPARACION_NS={duration_ns}");
@@ -189,13 +189,13 @@ fn prepare() -> Outcome<Meter> {
         .current_item()
         .ok_or_else(|| io::Error::other("marca ausente"))?;
     producer.prepare_generation(&mark)?;
-    let current_status = Arc::new(State::new_item());
+    let current_status = Arc::new(State::new());
     let receiver = Recipient {
         processor,
         current_status: Arc::clone(&current_status),
     };
-    let configuration = ConfigurationOutput::new_instance(frequency, 128, 4096)?;
-    let audio_stream = StreamOutput::new_item(&library, configuration, receiver)?;
+    let configuration = ConfigurationOutput::new(frequency, 128, 4096)?;
+    let audio_stream = StreamOutput::new(&library, configuration, receiver)?;
     let phrase = std::env::var(PHRASE_VARIABLE).unwrap_or_else(|_| PHRASE.to_owned());
     Ok(Meter {
         phrase,

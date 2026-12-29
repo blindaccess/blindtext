@@ -26,9 +26,9 @@ struct ValuePending {
 }
 
 impl ChangeValue {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            request: RequestValueCurrent::new_item(),
+            request: RequestValueCurrent::new(),
             pending: None,
             declared_value: None,
         }
@@ -106,7 +106,7 @@ impl ReaderLoop {
             }
         }
         // The value phrase goes after the focus and its continuation.
-        if self.batch.is_some() || self.voice.active() || self.retry.pending().is_some() {
+        if self.details.pending.is_some() || self.voice.active() || self.retry.pending().is_some() {
             self.announcement.input_value.pending = Some(pending);
             return Ok(());
         }
@@ -154,6 +154,7 @@ impl ReaderLoop {
             self.open_announcement(pending.delivered_value, filtered, Some(pending.hour))?;
         self.indicator.stamp(Stage::FocusResolved, cause);
         self.say_first_part(cause)?;
+        self.retry.guard();
         self.announcement.input_value.declared_value =
             Some((pending.accessible_object, input_value));
         Ok(())

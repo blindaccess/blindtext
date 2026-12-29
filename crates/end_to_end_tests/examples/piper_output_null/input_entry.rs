@@ -61,7 +61,7 @@ pub(super) fn phonemes(
 }
 
 fn phonemize(spoken_text: &CStr) -> Result<String, Box<dyn Error>> {
-    let mut engine = PreparationEspeak::new_instance()?.adopt();
+    let mut engine = PreparationEspeak::new()?.adopt();
     let mut area = [0; AREA_PHONEMES];
     let mut phrase = String::new();
     let mut end_point = false;

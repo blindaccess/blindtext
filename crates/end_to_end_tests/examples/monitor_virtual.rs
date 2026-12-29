@@ -4,7 +4,7 @@
 
 #[cfg(target_os = "linux")]
 #[path = "keyboard_common/mod.rs"]
-#[allow(dead_code)] // comparte auxiliares con las demás sondas manuales.
+#[allow(dead_code)] // shares helpers with the other manual probes.
 mod keyboard_common;
 
 #[cfg(target_os = "linux")]
@@ -204,8 +204,8 @@ mod linux {
         // The assignments are validated before claiming the name or installing captures.
         let preparation =
             prepare_modifiers_reader(ProfileKeyboard::Desktop, true, &ASSIGNMENTS[2..])?;
-        let mut processor = ProcessorShortcuts::new_item(
-            TableShortcuts::new_instance(&ASSOCIATIONS_SHORTCUTS)?,
+        let mut processor = ProcessorShortcuts::new(
+            TableShortcuts::new(&ASSOCIATIONS_SHORTCUTS)?,
             preparation,
             OperatingMode::Focus,
         );
@@ -222,7 +222,7 @@ mod linux {
             ControlNull,
             ControlNull,
         )?;
-        let mut wait_period = ffi_linux::WaitEpoll::new_item()?;
+        let mut wait_period = ffi_linux::WaitEpoll::new()?;
         wait_period.add_to_end(client.descriptor_notice(), 1, false)?;
         keyboard_common::control_positive();
         println!("preparado");

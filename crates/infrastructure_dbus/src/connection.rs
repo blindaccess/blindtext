@@ -1,7 +1,7 @@
 //! Client connection to a D-Bus unix address.
 //!
 //! This adapter opens the non-blocking socket and keeps the expected GUID. Authentication is in
-//! `autenticacion_conexion` and message reading in `entrada_conexion`.
+//! `connection_authentication` and message reading in `connection_input`.
 
 use std::ffi::OsStr;
 use std::io;
@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use thiserror::Error;
 
-use crate::direction_value::{ErrorDirection, TransportUnix, interpretar_addresses};
+use crate::direction_value::{ErrorDirection, TransportUnix, parse_addresses};
 
 /// Errors when interpreting an address or opening the unix socket.
 #[derive(Debug, Error)]
@@ -35,20 +35,20 @@ impl ConnectionUnix {
     /// Interprets the address list and starts a unix connection by path or abstract name.
     ///
     /// The list may hold several addresses separated by `;`. They are tried in order: one that does
-    /// not parse or does not connect is skipped, and the first that opens the socket wins. `limite`
+    /// not parse or does not connect is skipped, and the first that opens the socket wins. `upper_bound`
     /// is an absolute instant shared by all attempts, to retry a full queue. The connection may
     /// still be in progress; once the descriptor is ready for writing, it is completed with
-    /// [`confirmar_conexion`](Self::confirmar_conexion).
+    /// [`confirm_connection`](Self::confirmar_conexion).
     ///
     /// # Errors
-    /// Returns `SinDirecciones` if the list is empty and, if no address is usable, the error of the
+    /// Returns `WithoutAddresses` if the list is empty and, if no address is usable, the error of the
     /// last one tried.
     pub fn establish_connection(
         addresses: &str,
         upper_bound: Instant,
     ) -> Result<Self, ErrorConnection> {
         let mut last_error = ErrorConnection::WithoutAddresses;
-        for direction_value in interpretar_addresses(addresses) {
+        for direction_value in parse_addresses(addresses) {
             let direction_value = match direction_value {
                 Ok(direction_value) => direction_value,
                 Err(error) => {

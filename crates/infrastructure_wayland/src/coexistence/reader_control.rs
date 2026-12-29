@@ -34,8 +34,8 @@ impl ControlReply {
     // Describe the complete reply body in its D-Bus header.
     fn signature(&self) -> Result<Option<MethodSignature<'static>>, ErrorCable> {
         match self {
-            Self::Text(_) | Self::Introspection(_) => MethodSignature::new_instance(b"s").map(Some),
-            Self::Accepted(_) => MethodSignature::new_instance(b"b").map(Some),
+            Self::Text(_) | Self::Introspection(_) => MethodSignature::new(b"s").map(Some),
+            Self::Accepted(_) => MethodSignature::new(b"b").map(Some),
             Self::Error(_) | Self::Empty => Ok(None),
         }
     }
@@ -217,7 +217,7 @@ fn present_message(call: &MessageText<'_>) -> Option<ReaderControlAction> {
     if body.remaining() != 0 || text.trim().is_empty() || text.len() > MESSAGE_LIMIT {
         return None;
     }
-    let mut message = TextFixed::new_item();
+    let mut message = TextFixed::new();
     message.write_str(text).ok()?;
     Some(ReaderControlAction::Present(message))
 }
@@ -242,11 +242,10 @@ fn write_reply(
         name_error,
         ..DataFields::default()
     };
-    let mut writer = WriterMessage::new_item(
+    let mut writer = WriterMessage::new(
         output,
         OrderBytes::Small,
-        value_type,
-        Flags::default(),
+        (value_type, Flags::default()),
         serial,
         &fields,
     )?;
@@ -278,10 +277,10 @@ mod test_suite {
             sender: Some(StringValue::of_text(":1.5")),
             ..DataFields::call_method(
                 Some(READER_NAME),
-                DirectoryPath::new_instance(path).unwrap(),
+                DirectoryPath::new(path).unwrap(),
                 interface,
                 member,
-                MethodSignature::new_instance(b"").unwrap(),
+                MethodSignature::new(b"").unwrap(),
             )
         };
         let mut buffer = vec![0; 1024];

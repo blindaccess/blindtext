@@ -199,6 +199,21 @@ while [ "$#" -gt 1 ]; do cp "${1#*:}" "${last#*:}" || exit 1; shift; done""",
             self.at(clone, "clean", "-qfd")
         self.assertIn("has this tree", self.machine("copy", status=0))
 
+    # A package that was deleted leaves no folder, which Cargo would take for a broken package.
+    def test_a_deleted_package_leaves_no_folder(self) -> None:
+        manifest = self.local / "crates/gone/Cargo.toml"
+        (manifest.parent / "src").mkdir(parents=True)
+        kept = self.local / "crates/kept/Cargo.toml"
+        for file in (manifest, manifest.parent / "src/lib.rs", kept):
+            file.parent.mkdir(exist_ok=True)
+            file.write_text("\n")
+        for step, message in ((["add", "-A"], "two"), (["rm", "-rq", "crates/gone"], "three")):
+            self.at(self.local, *step)
+            self.at(self.local, "commit", "-q", "-m", message)
+            self.assertIn("has this tree", self.machine("copy", status=0))
+        crates = self.remote / "blindtext-claude/crates"
+        self.assertEqual([folder.name for folder in crates.iterdir()], ["kept"])
+
     def failing_git(self, step: str) -> None:
         self.program("git", f'case " $* " in *" {step} "*) exit 1 ;; esac\nexec {self.git} "$@"')
 

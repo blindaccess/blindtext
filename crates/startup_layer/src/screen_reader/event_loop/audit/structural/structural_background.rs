@@ -89,7 +89,7 @@ impl ReaderLoop {
         let Some(document) = document else {
             return;
         };
-        if self.batch.is_some()
+        if self.details.pending.is_some()
             || background
                 .retry_after
                 .is_some_and(|time| Instant::now() < time)

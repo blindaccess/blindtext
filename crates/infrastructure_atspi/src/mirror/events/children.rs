@@ -75,7 +75,7 @@ fn locate_child(table: &mut TableApplication, comp: &mut Shared, change_event: &
 /// Adjusts the child count of the parent: an addition adds only if the child was not counted, and a
 /// removal subtracts only if it was.
 ///
-/// The child already known as a child of this parent is already counted in `hijos`: some toolkits
+/// The child already known as a child of this parent is already counted in `children`: some toolkits
 /// announce the addition of an accessible that the cache already has, and adding it again inflates
 /// the total (the position said "one of four" in a list of three). Nobody knows whether a child that
 /// leaves without having been seen was counted, so the count is unknown until it is asked. In every

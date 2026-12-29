@@ -9,7 +9,7 @@ use crate::mirror::table::option_flags;
 use crate::responses::pack_attributes;
 use crate::service::{ErrorService, ServiceMirror};
 
-use super::individual_query::{EndIndividual, RequestIndividual};
+use super::individual_query::{EndIndividual, RequestIndividual, only_value};
 
 /// State of the attributes query.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,11 +22,17 @@ pub enum ObjectAttributesReply {
 /// Reusable storage of the request to the provider.
 pub struct RequestObjectAttributes(RequestIndividual);
 
+impl Default for RequestObjectAttributes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestObjectAttributes {
     /// Prepares an empty query.
     #[must_use]
-    pub fn new_item() -> Self {
-        Self(RequestIndividual::new_item())
+    pub fn new() -> Self {
+        Self(RequestIndividual::new())
     }
 }
 
@@ -43,7 +49,7 @@ impl ServiceMirror {
             .invalidate_data(object, option_flags::OBSOLETE_STATES);
     }
 
-    /// Solicita los atributos sin esperar la respuesta. A page that has just changed answers late,
+    /// Asks for the attributes without waiting for the answer. A page that has just changed answers late,
     /// and what it inserted is lost without them.
     ///
     /// # Errors
@@ -97,7 +103,7 @@ fn read_attributes(response: &MessageText<'_>, draft: &mut Vec<u8>) -> bool {
     if signature.bytes() != Query::Attributes.answer_signature() {
         return false;
     }
-    let Some(Ok(Amount::Dictionary(entries))) = response.input_values().next() else {
+    let Some(Amount::Dictionary(entries)) = only_value(response) else {
         return false;
     };
     pack_attributes(&entries, draft).is_ok()

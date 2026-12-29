@@ -12,13 +12,13 @@
 //!   never an `unpark` per callback.
 //!
 //! invariant of the registered thread: it is stored in the processor with
-//! [`ProcesadorAudio::con_despertar`] before handing it to the backend, and from then on only the
+//! [`ProcessorAudio::with_wake`] before handing it to the backend, and from then on only the
 //! callback reads it. nobody changes it while the stream runs, so it needs no `Mutex` or atomic.
 //! the callback does not reserve, does not take locks and does not write logs: it only does an
 //! atomic read and, with the flag, a `swap` and an `unpark` (which at most is one `futex` call if
 //! the thread was asleep).
 //!
-//! the same holds for the maximum lead (`ProductorAudio::con_adelanto_maximo`): the producer treats
+//! the same holds for the maximum lead (`ProducerAudio::with_lead_maximum`): the producer treats
 //! it as a full ring. it writes the flag and then reads the counter of received blocks; the
 //! callback increments that counter before checking the flag.
 //!

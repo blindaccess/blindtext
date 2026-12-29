@@ -44,7 +44,7 @@ impl MonitorKeyboards {
         })?;
         let mut monitor = Self {
             observer,
-            inventory: Inventory::new_item(),
+            inventory: Inventory::new(),
             pending_initial: None,
         };
         monitor.pending_initial = Some(monitor.explore_control(false)?);
@@ -53,8 +53,8 @@ impl MonitorKeyboards {
 
     /// Delivers the initial additions first; then does at most one read.
     ///
-    /// Only `Cambios` or `Desbordado` trigger a new scan. Localized errors require
-    /// `reintentar_exploracion`, with no implicit loops. An overflow keeps the loss signal even if
+    /// Only `Changes` or `Overflowed` trigger a new scan. Localized errors require
+    /// `retry_exploration`, with no implicit loops. An overflow keeps the loss signal even if
     /// the scan fails.
     ///
     /// # Errors
@@ -90,7 +90,7 @@ impl MonitorKeyboards {
     /// Keeps and prepends the initial report if it has not been withdrawn yet.
     ///
     /// # Errors
-    /// It has the same closing and keeping guarantees as `revisar`.
+    /// It has the same closing and keeping guarantees as `inspect`.
     pub fn retry_exploration(&mut self) -> Result<ReportDetectionKeyboards, ErrorMonitorKeyboards> {
         if self.descriptor().is_none() {
             return Err(error_monitor(CauseErrorMonitorKeyboards::ClosedItem, false));
@@ -113,7 +113,7 @@ impl MonitorKeyboards {
         self.inventory.queries()
     }
 
-    /// Libera observador e inventario; llamadas repetidas no tienen efecto.
+    /// Frees the observer and the inventory; repeated calls have no effect.
     pub fn shut(&mut self) {
         self.pending_initial = None;
         self.inventory.shut();

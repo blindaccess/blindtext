@@ -53,8 +53,8 @@ pub fn request_portion_of(thread: u32, time_slice: Duration) -> Result<(), Errno
         size: SIZE,
         ..AttributesScheduling::default()
     };
-    // SAFETY: atributos is a sched_attr of TAMANO bytes, writable and aligned; the kernel writes at
-    // most TAMANO bytes. The zero identifier is the calling thread; another identifier is passed by
+    // SAFETY: attributes is a sched_attr of SIZE bytes, writable and aligned; the kernel writes at
+    // most SIZE bytes. The zero identifier is the calling thread; another identifier is passed by
     // value.
     let fetched_value = unsafe {
         libc::syscall(
@@ -74,7 +74,7 @@ pub fn request_portion_of(thread: u32, time_slice: Duration) -> Result<(), Errno
     // Only a privileged process may clear reset-on-fork once a service set it.
     attributes.sched_flags &= RESET_ON_FORK;
     attributes.sched_runtime = u64::try_from(time_slice.as_nanos()).unwrap_or(u64::MAX);
-    // SAFETY: atributos is a valid sched_attr of TAMANO bytes, read from the kernel with size set;
+    // SAFETY: attributes is a valid sched_attr of SIZE bytes, read from the kernel with size set;
     // the kernel only reads it. The zero identifier is the calling thread.
     let written =
         unsafe { libc::syscall(libc::SYS_sched_setattr, thread, &raw const attributes, 0) };

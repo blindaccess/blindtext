@@ -73,7 +73,7 @@ impl DocumentLinks {
         Self {
             pending,
             next: 0,
-            request: RequestLink::new_item(),
+            request: RequestLink::new(),
             current: None,
             asked: Asked::Object,
             unfinished,
@@ -162,7 +162,7 @@ impl DocumentLinks {
 
     // Accepts only a current child from the same provider.
     fn accept_link(&mut self, service: &mut ServiceMirror, marker: EmbeddedPoint) -> bool {
-        let mut name = TextFixed::<EMBEDDED_NAME_BYTES>::new_item();
+        let mut name = TextFixed::<EMBEDDED_NAME_BYTES>::new();
         let state = service.advance_link(&mut self.request, &mut name);
         if matches!(state, Ok(StateLink::InProgress)) {
             return false;
@@ -249,8 +249,7 @@ fn embedded_points(source: &WindowReviewSource) -> impl Iterator<Item = Embedded
                     }
                     let offset = fragment.range_extent.startup_state().checked_add(index)?;
                     let position =
-                        PositionCursor::new_instance(offset, fragment.range_extent.end_point())
-                            .ok()?;
+                        PositionCursor::new(offset, fragment.range_extent.end_point()).ok()?;
                     Some(EmbeddedPoint {
                         point: ReviewPoint {
                             object: source.id,
@@ -287,7 +286,7 @@ fn public_child(
 ) -> Result<EmbeddedTarget, LeftOut> {
     let point = marker.point;
     let (sender, _) = mirror.reference(point.object).ok_or(LeftOut::Unknown)?;
-    let object = mirror.id_de(sender, path).ok_or(LeftOut::Unknown)?;
+    let object = mirror.id_of(sender, path).ok_or(LeftOut::Unknown)?;
     let view = mirror.accessible_object(object).ok_or(LeftOut::Unknown)?;
     if view.obsolete(
         option_flags::OBSOLETE_PARENT | option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES,
@@ -336,7 +335,7 @@ mod tests {
 
     // A paragraph with an image in the middle of its text.
     fn paragraph() -> (Mirror, WindowReviewSource) {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(":1.1").unwrap();
         for (path, parent, role) in [
             ("/text", "/page", Role::Paragraph),
@@ -350,16 +349,16 @@ mod tests {
             object.states(StateSet::default());
             object.interfaces(interfaces);
         }
-        let mut spoken_text = TextFixed::new_item();
+        let mut spoken_text = TextFixed::new();
         write!(spoken_text, "one {OBJECT_REPLACEMENT} two").unwrap();
         let fragment = FragmentReview {
-            range_extent: RangeText::new_item(0, 9, 9).unwrap(),
+            range_extent: RangeText::new(0, 9, 9).unwrap(),
             spoken_text,
             strip_off: None,
             is_wide: false,
         };
         let source = WindowReviewSource {
-            id: mirror.id_de(":1.1", "/text").unwrap(),
+            id: mirror.id_of(":1.1", "/text").unwrap(),
             content: Some(Arc::new(WindowReviewContent {
                 fragments: vec![fragment],
                 x: None,
@@ -374,11 +373,11 @@ mod tests {
     fn a_mark_after_an_emoji_is_in_its_place() {
         let (mut mirror, mut source) = paragraph();
         for (length, place, is_wide) in [(3, 2, true), (2, 1, false)] {
-            let mut spoken_text = TextFixed::new_item();
+            let mut spoken_text = TextFixed::new();
             write!(spoken_text, "😀{OBJECT_REPLACEMENT}").unwrap();
             source.content = Some(Arc::new(WindowReviewContent {
                 fragments: vec![FragmentReview {
-                    range_extent: RangeText::new_item(0, length, length).unwrap(),
+                    range_extent: RangeText::new(0, length, length).unwrap(),
                     spoken_text,
                     strip_off: None,
                     is_wide,
@@ -403,7 +402,7 @@ mod tests {
     #[test]
     fn a_change_looks_for_the_objects_again() {
         let (mirror, source) = paragraph();
-        let image = mirror.id_de(":1.1", "/image").unwrap();
+        let image = mirror.id_of(":1.1", "/image").unwrap();
         let mut links = DocumentLinks::new(&mirror, std::slice::from_ref(&source), false);
         for change in 0..2 {
             assert_eq!(links.pending.len() - links.next, 1);
@@ -444,7 +443,7 @@ mod tests {
     #[test]
     fn a_name_that_changes_again_is_asked_again() {
         let (mirror, source) = paragraph();
-        let image = mirror.id_de(":1.1", "/image").unwrap();
+        let image = mirror.id_of(":1.1", "/image").unwrap();
         let text = source.id;
         let mut links = DocumentLinks::new(&mirror, &[source], false);
         links.asked = Asked::Name(image);
@@ -458,7 +457,7 @@ mod tests {
     #[test]
     fn an_old_name_is_not_said() {
         let (mut mirror, source) = paragraph();
-        let image = mirror.id_de(":1.1", "/image").unwrap();
+        let image = mirror.id_of(":1.1", "/image").unwrap();
         let links = DocumentLinks::new(&mirror, &[source], false);
         assert!(!has_old_name(&mirror, image));
         mirror.invalidate_data(image, option_flags::OBSOLETE_NAME);

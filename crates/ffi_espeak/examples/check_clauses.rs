@@ -9,7 +9,7 @@ use ffi_espeak::PreparationEspeak;
 
 #[cfg(target_os = "linux")]
 fn main() {
-    let mut engine = PreparationEspeak::new_instance().unwrap().adopt();
+    let mut engine = PreparationEspeak::new().unwrap().adopt();
     let mut area = [0; 256];
     let mut clauses = Vec::new();
     let end_point = engine

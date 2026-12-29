@@ -67,7 +67,7 @@ mod linux {
     struct DirectoryPrivate(PathBuf);
 
     impl DirectoryPrivate {
-        fn new_item() -> io::Result<Self> {
+        fn new() -> io::Result<Self> {
             let file_path = std::env::temp_dir().join(format!(
                 "blindtext-bus-{}-{}",
                 std::process::id(),
@@ -171,7 +171,7 @@ mod linux {
 
     impl BusPrivate {
         fn launch(transport: Transport) -> Outcome<Self> {
-            let directory = DirectoryPrivate::new_item()?;
+            let directory = DirectoryPrivate::new()?;
             if transport == Transport::Broker {
                 return Self::launch_broker(directory);
             }
@@ -303,7 +303,7 @@ mod linux {
                 bus.direction_value.contains(",guid="),
                 "the guid in the address is verified while authenticating"
             );
-            let mut reception = Reception::new_instance(storage);
+            let mut reception = Reception::new(storage);
             let descriptors = authenticate_connection(
                 &mut connection,
                 BusPrivate::uid()?,
@@ -314,7 +314,7 @@ mod linux {
             assert!(descriptors, "el bus privado acepta pasar descriptores");
             Ok(Self {
                 connection,
-                input_entry: InputConnection::new_instance(reception, descriptors),
+                input_entry: InputConnection::new(reception, descriptors),
                 changes: Vec::new(),
                 serial: 0,
             })
@@ -584,7 +584,7 @@ mod linux {
         greet(&mut client)?;
         let accessible_object = ObjectDiagnostic {
             destination: Some("org.freedesktop.DBus"),
-            file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+            file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
         };
         let mut buffer_data = [0_u8; 512];
         let serial = client.next_serial();
@@ -641,7 +641,7 @@ mod linux {
     }
 
     /// Collects results, waiting for the loop's signal without sleeping in a loop, until it has at
-    /// least `cantidad`.
+    /// least `quantity`.
     fn gather(client: &mut ClientLoop, quantity: usize) -> Outcome<Vec<(u64, Reason)>> {
         let upper_bound = Instant::now() + TIMEOUT;
         let mut collected_items = Vec::with_capacity(quantity);
@@ -716,7 +716,7 @@ mod linux {
     ) -> Outcome<IdentifierRequest> {
         let accessible_object = ObjectDiagnostic {
             destination: Some(destination),
-            file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+            file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
         };
         Ok(
             client.send_request(context, deadline, |buffer_data, serial| {
@@ -728,7 +728,7 @@ mod linux {
     }
 
     /// Signal function that announces, with the name of the thread running it, each time the
-    /// `Marca` signal arrives.
+    /// `Mark` signal arrives.
     fn notify_marks(
         marks: mpsc::Sender<Option<String>>,
     ) -> impl FnMut(&MessageText<'_>) + Send + 'static {
@@ -811,11 +811,10 @@ mod linux {
             ..DataFields::default()
         };
         let own = peer.next_serial();
-        let response = WriterMessage::new_item(
+        let response = WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            TypeMessage::ReturnMethod,
-            Flags::default(),
+            (TypeMessage::ReturnMethod, Flags::default()),
             own,
             &data_fields,
         )?
@@ -823,18 +822,17 @@ mod linux {
         peer.transmit_message(response, upper_bound)?;
 
         let mut data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(b"/org/blindtext/Test")?,
+            DirectoryPath::new(b"/org/blindtext/Test")?,
             "org.blindtext.Test",
             "Marca",
             MethodSignature::EMPTIES,
         );
         data_fields.destination = Some(StringValue::of_text(destination_mark));
         let own = peer.next_serial();
-        let mark = WriterMessage::new_item(
+        let mark = WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            TypeMessage::Signal,
-            Flags::default(),
+            (TypeMessage::Signal, Flags::default()),
             own,
             &data_fields,
         )?
@@ -1002,7 +1000,7 @@ mod linux {
         greet(&mut client)?;
         let accessible_object = ObjectDiagnostic {
             destination: Some("org.freedesktop.DBus"),
-            file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+            file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
         };
         let mut buffer_data = [0_u8; 512];
         let mut delays = Vec::new();
@@ -1386,7 +1384,7 @@ mod linux {
             LoopDbus::fire(configuration, connection, &input_entry, |_| {})?;
         let accessible_object = ObjectDiagnostic {
             destination: Some("org.freedesktop.DBus"),
-            file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+            file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
         };
         // How many times each request finished with a reply.
         let mut seen_items = vec![0_u8; usize::try_from(TOTAL)?];
@@ -1449,7 +1447,7 @@ mod linux {
         let mut storage = vec![0_u8; 65536];
         let mut client = Client::establish_connection(&bus, &mut storage)?;
         greet(&mut client)?;
-        let mut table = TableRequests::<u64>::new_instance(128)?;
+        let mut table = TableRequests::<u64>::new(128)?;
         let upper_bound = Instant::now() + TIMEOUT;
         let mut buffer_data = [0_u8; 512];
         // The hundred go out one after another; the 50th goes to a service that does not exist.
@@ -1465,7 +1463,7 @@ mod linux {
             };
             let accessible_object = ObjectDiagnostic {
                 destination: Some(destination),
-                file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+                file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
             };
             let bytes = accessible_object.ping(&mut buffer_data, OrderBytes::Small, serial)?;
             client.transmit_message(bytes, upper_bound)?;
@@ -1498,7 +1496,7 @@ mod linux {
         let upper_bound = Instant::now() + TIMEOUT;
         let mut connection = connect_with_retry(&direction_value, upper_bound)?;
         let mut storage = [0_u8; 256];
-        let mut reception = Reception::new_instance(&mut storage);
+        let mut reception = Reception::new(&mut storage);
 
         let outcome = authenticate_connection(
             &mut connection,
@@ -1540,20 +1538,19 @@ mod linux {
         let data_fields = {
             let mut data_fields = DataFields::call_method(
                 Some(&unique_receiver),
-                DirectoryPath::new_instance(PATH_SERVICE)?,
+                DirectoryPath::new(PATH_SERVICE)?,
                 SERVICE,
                 "Pasar",
-                MethodSignature::new_instance(b"h")?,
+                MethodSignature::new(b"h")?,
             );
             data_fields.descriptors = Some(1);
             data_fields
         };
         let serial = emitter.next_serial();
-        let mut correspondence = WriterMessage::new_item(
+        let mut correspondence = WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            TypeMessage::CallMethod,
-            Flags::WITHOUT_RESPONSE,
+            (TypeMessage::CallMethod, Flags::WITHOUT_RESPONSE),
             serial,
             &data_fields,
         )?;
@@ -1607,7 +1604,7 @@ mod linux {
             .collect()
     }
 
-    fn property_booleana(bytes: &[u8]) -> Outcome<bool> {
+    fn boolean_property(bytes: &[u8]) -> Outcome<bool> {
         let correspondence = MessageText::decode_message(bytes)?;
         let variant = decode_response_get(&correspondence)?;
         assert_eq!(variant.value_type().bytes(), b"b");
@@ -1620,7 +1617,7 @@ mod linux {
     fn verify_properties_bus(client: &mut Client<'_>) -> Outcome<()> {
         let destination_bus = DestinationProperties {
             destination: "org.freedesktop.DBus",
-            file_path: DirectoryPath::new_instance(b"/org/freedesktop/DBus")?,
+            file_path: DirectoryPath::new(b"/org/freedesktop/DBus")?,
             interface: "org.freedesktop.DBus",
         };
         let mut buffer_data = [0_u8; 1024];
@@ -1688,11 +1685,11 @@ mod linux {
         let mut buffer_data = [0_u8; 1024];
         let destination = DestinationProperties {
             destination: SERVICE,
-            file_path: DirectoryPath::new_instance(PATH_SERVICE)?,
+            file_path: DirectoryPath::new(PATH_SERVICE)?,
             interface: SERVICE,
         };
         let serial = client.next_serial();
-        assert!(!property_booleana(&client.invoke(destination.get(
+        assert!(!boolean_property(&client.invoke(destination.get(
             &mut buffer_data,
             OrderBytes::Small,
             serial,
@@ -1704,11 +1701,11 @@ mod linux {
             OrderBytes::Large,
             serial,
             "Activo",
-            TypeUnique::new_item(b"b")?,
+            TypeUnique::new(b"b")?,
             |output_writer| output_writer.write_boolean(true),
         )?)?)?;
         let serial = client.next_serial();
-        assert!(property_booleana(&client.invoke(destination.get(
+        assert!(boolean_property(&client.invoke(destination.get(
             &mut buffer_data,
             OrderBytes::Small,
             serial,
@@ -1717,7 +1714,7 @@ mod linux {
         Ok(())
     }
 
-    /// Properties service with gio. Announces `listo` on its output once it has its name.
+    /// Properties service with gio. Announces `ready_state` on its output once it has its name.
     const SERVICE_PYTHON: &str = r#"
 import sys
 import gi

@@ -1,7 +1,7 @@
 //! coexistence with another reader on the keyboard monitor (f08.002).
 //!
 //! the session bus watchdog reports when the monitor is free and when Orca appears or leaves. here
-//! it is decided with `dominio::EstadoTeclado`: if Orca appears, the reader releases the monitor
+//! it is decided with `domain::StateKeyboard`: if Orca appears, the reader releases the monitor
 //! and goes silent; if the monitor is free and Orca is absent, it requests it again and says hello.
 
 use std::time::Instant;
@@ -13,17 +13,16 @@ use infrastructure_wayland::{ErrorMonitorKeyboard, ErrorStartInput};
 use messages::screen_reader::ReaderAnnouncement;
 
 use super::ReaderLoop;
-use super::source_items::unsaid::Scope;
+use application_layer::waiting_speech::Scope;
 
 mod edit_clipboard;
 mod read_clipboard;
 mod renewal;
-mod retry;
 use crate::screen_reader::input_entry::{Keyboard, ThreadOfInput};
 use crate::screen_reader::reader_start::SessionLink;
 use crate::screen_reader::thread_priority::ThreadPriority;
 
-use retry::KeyboardRetry;
+use application_layer::keyboard_retry::KeyboardRetry;
 
 /// the bus notices and what is needed to reopen the monitor.
 pub(crate) struct Coexistence {
@@ -61,7 +60,7 @@ impl Coexistence {
     }
 
     /// arms coexistence with the startup state.
-    pub(crate) fn new_instance(
+    pub(crate) fn new(
         link: Option<SessionLink>,
         has_name: bool,
         keyboard: Keyboard,
@@ -123,7 +122,7 @@ impl ReaderLoop {
             return;
         };
         if let Some(hour) = link.watcher.last_copy() {
-            self.value_copy.last_change = Some(self.indicator.nanos_de(hour));
+            self.value_copy.last_change = Some(self.indicator.nanos_of(hour));
         }
         if link.watcher.is_closed() {
             coexistence.renewal.note_loss(Instant::now());
@@ -294,7 +293,9 @@ impl ReaderLoop {
         // Each key wakes this thread, as in the first opening.
         input_entry.client.register_consumer(std::thread::current());
         self.input_entry = Some(input_entry.client);
-        self.announcement.unsaid.leave(Scope::Keyboard);
+        self.announcement
+            .unsaid
+            .leave_if(|scope| scope == Scope::Keyboard);
         self.origin_state.replace_keys(keycaps);
         // The release of a reader key may have been lost with the previous service.
         if let Some(shortcuts) = self.commands.shortcuts.as_mut() {

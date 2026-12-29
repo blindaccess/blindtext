@@ -169,7 +169,7 @@ mod linux {
     }
 
     impl PcmPending {
-        fn new_item() -> Self {
+        fn new() -> Self {
             Self {
                 samples: [0.0; SIZE_PCM],
                 sequence_length: 0,
@@ -243,7 +243,7 @@ mod linux {
 
     pub fn execute() -> Result<(), Box<dyn Error>> {
         // espeak claims its global cycle before creating any other thread of the backend.
-        let preparation = PreparationEspeak::new_instance()?;
+        let preparation = PreparationEspeak::new()?;
         let mut engine = Espeak::make(preparation, ConfigurationEspeak::default())?;
         let frequency = engine.frequency();
         if frequency == 0 {
@@ -287,14 +287,13 @@ mod linux {
         let gate = prepare_gate(cycle)?;
         println!("voz frecuencia {frequency} ciclo {cycle}");
         std::io::stdout().flush()?;
-        let configuration =
-            ConfigurationOutput::new_instance(frequency, 128 * u32::from(cycle), 4096)?;
-        let mut audio_stream = StreamOutput::new_item(&library, configuration, receiver)?;
+        let configuration = ConfigurationOutput::new(frequency, 128 * u32::from(cycle), 4096)?;
+        let mut audio_stream = StreamOutput::new(&library, configuration, receiver)?;
         println!("salida preparada pid {} ciclo {cycle}", std::process::id());
         std::io::stdout().flush()?;
         let upper_bound = Instant::now() + Duration::from_secs(8);
         wait_gate(&audio_stream, &gate, upper_bound)?;
-        let mut pending = PcmPending::new_item();
+        let mut pending = PcmPending::new();
         let control_speech = engine.control();
         let mut reading = StateReading::new(&counters);
         let cutoff = if test_cutoff {
@@ -886,7 +885,7 @@ mod linux {
         }
 
         impl OutputFalse {
-            fn new_instance(approve: [usize; 4]) -> Self {
+            fn new(approve: [usize; 4]) -> Self {
                 Self {
                     approve,
                     calls: 0,
@@ -917,7 +916,7 @@ mod linux {
 
         #[test]
         fn preserves_partial_prefixes_and_zero_without_duplication() {
-            let mut pcm = PcmPending::new_item();
+            let mut pcm = PcmPending::new();
             let source_object = [0.1, 0.2, 0.3, 0.4];
             assert!(
                 pcm.load_data(
@@ -929,7 +928,7 @@ mod linux {
                 )
                 .is_ok()
             );
-            let mut output_result = OutputFalse::new_instance([2, 0, 2, 0]);
+            let mut output_result = OutputFalse::new([2, 0, 2, 0]);
             assert_eq!(pcm.author(&mut output_result), Ok(2));
             assert_eq!(pcm.remaining(), &[0.3, 0.4]);
             assert_eq!(pcm.author(&mut output_result), Ok(0));
@@ -943,7 +942,7 @@ mod linux {
 
         #[test]
         fn waits_for_final_acceptance_before_marking_complete() {
-            let mut pcm = PcmPending::new_item();
+            let mut pcm = PcmPending::new();
             let source_object = [0.1, 0.2, 0.3];
             assert!(
                 pcm.load_data(
@@ -955,7 +954,7 @@ mod linux {
                 )
                 .is_ok()
             );
-            let mut output_result = OutputFalse::new_instance([1, 2, 2, 0]);
+            let mut output_result = OutputFalse::new([1, 2, 2, 0]);
             assert!(!pcm.finished_job());
             assert_eq!(pcm.author(&mut output_result), Ok(1));
             assert!(!pcm.finished_job());
@@ -965,7 +964,7 @@ mod linux {
 
         #[test]
         fn rejects_acceptance_larger_than_pending_prefix() {
-            let mut pcm = PcmPending::new_item();
+            let mut pcm = PcmPending::new();
             let source_object = [0.1, 0.2];
             assert!(
                 pcm.load_data(
@@ -977,7 +976,7 @@ mod linux {
                 )
                 .is_ok()
             );
-            let mut output_result = OutputFalse::new_instance([3, 0, 0, 0]);
+            let mut output_result = OutputFalse::new([3, 0, 0, 0]);
             assert_eq!(
                 pcm.author(&mut output_result),
                 Err(FailureWriting::AcceptanceExceeded)
@@ -986,7 +985,7 @@ mod linux {
         }
         #[test]
         fn rejects_loading_next_chunk_until_empty_then_preserves_output() {
-            let mut pcm = PcmPending::new_item();
+            let mut pcm = PcmPending::new();
             let first_element = [0.25, 0.5];
             let second_item = [0.75];
             assert!(
@@ -1011,7 +1010,7 @@ mod linux {
             );
             assert_eq!(pcm.remaining(), &first_element);
 
-            let mut output_result = OutputFalse::new_instance([2, 1, 0, 0]);
+            let mut output_result = OutputFalse::new([2, 1, 0, 0]);
             assert_eq!(pcm.author(&mut output_result), Ok(2));
             assert!(pcm.blank());
             assert!(
@@ -1060,7 +1059,7 @@ mod linux {
 
         #[test]
         fn output_failure_preserves_cursor_and_retries_same_pending_item() {
-            let mut pcm = PcmPending::new_item();
+            let mut pcm = PcmPending::new();
             let source_object = [0.25, 0.5, 0.75];
             assert!(
                 pcm.load_data(
@@ -1092,7 +1091,7 @@ mod linux {
 
         #[test]
         fn discards_suffix_after_partial_acceptance_and_loads_only_new_generation() {
-            let mut pcm = PcmPending::new_item();
+            let mut pcm = PcmPending::new();
             let previous = [0.25, 0.5, 0.75];
             let new_instance = [0.9, 1.0];
             assert!(
@@ -1105,7 +1104,7 @@ mod linux {
                 )
                 .is_ok()
             );
-            let mut output_result = OutputFalse::new_instance([1, 2, 0, 0]);
+            let mut output_result = OutputFalse::new([1, 2, 0, 0]);
             assert_eq!(pcm.author(&mut output_result), Ok(1));
             assert_eq!(pcm.remaining(), &[0.5, 0.75]);
             assert_eq!(pcm.discard_item(), 2);
@@ -1130,7 +1129,7 @@ mod linux {
 
         #[test]
         fn discard_opens_state_even_after_pending_chunk_has_finished() {
-            let mut pcm = PcmPending::new_item();
+            let mut pcm = PcmPending::new();
             let previous = [0.25, 0.5];
             let new_instance = [0.75];
             assert!(
@@ -1155,7 +1154,7 @@ mod linux {
                 )
                 .is_ok()
             );
-            let mut output_result = OutputFalse::new_instance([1, 0, 0, 0]);
+            let mut output_result = OutputFalse::new([1, 0, 0, 0]);
             assert_eq!(pcm.author(&mut output_result), Ok(1));
             assert_eq!(
                 &output_result.received_items[..output_result.quantity],
@@ -1181,7 +1180,7 @@ mod linux {
             for (fails_speech, fails_audio) in
                 [(false, false), (true, false), (false, true), (true, true)]
             {
-                let mut pcm = PcmPending::new_item();
+                let mut pcm = PcmPending::new();
                 assert!(
                     pcm.load_data(
                         &[0.25, 0.5],

@@ -130,7 +130,7 @@ fn fixed_decoder<'model>(
     model: &'model [u8],
     margin: usize,
 ) -> Result<DecoderPiper<'model>, ErrorPiperEngine> {
-    let windows = WindowsPiper::new_item(FIXED_WIDTHS.0, FIXED_WIDTHS.1, margin)
+    let windows = WindowsPiper::new(FIXED_WIDTHS.0, FIXED_WIDTHS.1, margin)
         .map_err(|_| ErrorPiperEngine::Model)?;
     let open = |width| -> Result<SessionOnnx<'model>, ErrorOnnx> {
         let shape = CString::new(format!("z[1,192,{width}]")).unwrap_or_default();

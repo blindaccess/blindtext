@@ -67,8 +67,7 @@ mod linux {
         assert!(connection.confirm_connection().unwrap());
         drop(folder);
         let mut storage = vec![0_u8; CONFIGURATION.bytes_reception];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (mark, arrived) = mpsc::channel();
         let (threadlet, mut client) =
             LoopDbus::fire(CONFIGURATION, connection, &input_entry, move |_| {

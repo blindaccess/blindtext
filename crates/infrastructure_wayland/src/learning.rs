@@ -9,11 +9,11 @@
 //! Escape, even with Control or other modifiers, requests exit. The capture is kept until the
 //! observed presses are released, before scheduling `UngrabKeyboard`. A new key during that RPC may
 //! cross its boundary; there is no physical barrier. The specific shortcuts stay installed. The
-//! caller serves control and the deadline of `siguiente_atencion`; if it stops doing so, the
+//! caller serves control and the deadline of `next_attention`; if it stops doing so, the
 //! monitor's guard closes the capture. Close and Drop wait for the monitor's thread: they belong to
 //! the control thread.
 
-#![allow(clippy::result_large_err)] // Errores completos inline, sin reservar en entrada.
+#![allow(clippy::result_large_err)] // Whole errors inline, without reserving in the input.
 
 use std::os::fd::BorrowedFd;
 use std::time::{Duration, Instant};
@@ -61,7 +61,7 @@ pub struct EventLearning<V, A> {
 }
 
 #[derive(Debug, Error)]
-#[allow(clippy::large_enum_variant)] // Conserva el fallo del monitor sin heap en entrada.
+#[allow(clippy::large_enum_variant)] // Keeps the failure of the monitor without the heap in the input.
 pub enum CauseLearning {
     #[error("teclado.aprendizaje.monitor")]
     Monitor(#[source] ErrorMonitorKeyboard),
@@ -115,7 +115,7 @@ impl<'a> LearningKeyboard<'a> {
     /// virtual presses; keeps the table and the source mode.
     /// # Errors
     /// Rejects transient modes, or a previous capture or control, without reconciling.
-    pub fn new_item(
+    pub fn new(
         mut monitor: MonitorKeyboard,
         mut processor: ProcessorShortcuts<'a>,
     ) -> Result<Self, ErrorLearning> {
@@ -146,7 +146,7 @@ impl<'a> LearningKeyboard<'a> {
         Ok(Self {
             monitor,
             processor,
-            cycle: CycleLearning::new_item(),
+            cycle: CycleLearning::new(),
         })
     }
 
@@ -171,7 +171,7 @@ impl<'a> LearningKeyboard<'a> {
         self.cycle.request_output().map_err(Into::into)
     }
 
-    /// Serves RPC and renews the capture every second while it is active or in flight. `ahora` must
+    /// Serves RPC and renews the capture every second while it is active or in flight. `currently` must
     /// be monotonic; the physical guard uses the monitor's own clock.
     /// # Errors
     /// Any control failure closes and resets tracking, without hiding its cause.
@@ -205,10 +205,7 @@ impl<'a> LearningKeyboard<'a> {
             Err(error) => return Err(self.fail_operation(CauseLearning::Monitor(error))),
         };
         self.cycle.confirm(self.monitor.state_control());
-        let decision = match self
-            .cycle
-            .interpretar(&mut self.processor, plot.input_event)
-        {
+        let decision = match self.cycle.parse(&mut self.processor, plot.input_event) {
             Ok(decision) => Ok(decision),
             Err(cause) => Err(self.fail_operation(cause)),
         };

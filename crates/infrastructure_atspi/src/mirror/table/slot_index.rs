@@ -179,7 +179,7 @@ impl TableApplication {
             slot_index.invalidate_extents();
             slot_index.option_flags |= option_flags::ALL_OBSOLETE | option_flags::OBSOLETE_TABLE;
             slot_index.late.note_loss();
-            // The previous focus is no longer reliable, and `buscar_enfocado` reads the states
+            // The previous focus is no longer reliable, and `search_focused` reads the states
             // directly.
             slot_index.states &= !(1_u64 << domain::State::Focused as u8);
         }

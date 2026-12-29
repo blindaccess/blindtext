@@ -1,4 +1,4 @@
-//! pruebas del acceso a propiedades.
+//! tests of the access to properties.
 
 #![allow(clippy::unwrap_used)]
 

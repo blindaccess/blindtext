@@ -17,22 +17,21 @@ use infrastructure_audio::{
 };
 use infrastructure_speech::{ControlOfSpeech, EngineReader, ErrorEngineSpeech, HoursSpeech};
 
-pub(super) use self::order::{EndOfWait, EventOrderSpeech, OrderOfReading, TurnOfReading};
+pub(super) use self::order::{EventOrderSpeech, OrderOfReading, TurnOfReading};
 use super::assembly::BLOCK_AUDIO;
 use super::frame_state::NoticeFrame;
+use application_layer::spoken_memory::{SpokenMemory, Unheard};
 use causes::OrderCauses;
 
 mod announcements;
-mod memory;
 mod ring;
 mod tone;
 pub(super) use announcements::{announce, anticipate};
-pub(super) use memory::Unheard;
 
 /// Samples taken from espeak in each chunk.
 const SAMPLES_PER_CHUNK: usize = 512;
 
-/// What happened in one pass of [`SalidaVoz::avanzar`].
+/// What happened in one pass of [`SpeechOutput::move_ahead`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Progress {
     /// The audio ring accepted samples in this pass.
@@ -79,9 +78,9 @@ pub struct SpeechOutput {
     producer: ProducerAudio<BLOCK_AUDIO>,
     audio_chunk: [f32; SAMPLES_PER_CHUNK],
     /// First sample of the chunk the audio ring has not yet accepted.
-    desde: usize,
+    from: usize,
     /// End of the valid samples of the chunk.
-    hasta: usize,
+    until: usize,
     /// Starts being valid when the output ring accepts the chunk's PCM.
     start_pending: Option<u64>,
     /// The last order that sounded, failed or ended in silence.
@@ -104,12 +103,12 @@ pub struct SpeechOutput {
     sounds: BenchmarkSounds,
     /// The spelling tone that awaits the end of the current voice.
     tone: Option<tone::PendingTone>,
-    memory: memory::SpokenMemory,
+    memory: SpokenMemory,
 }
 
 impl SpeechOutput {
     #[must_use]
-    pub fn new_instance(
+    pub fn new(
         engine: EngineReader,
         control_audio: ControlAudio,
         producer: ProducerAudio<BLOCK_AUDIO>,
@@ -124,8 +123,8 @@ impl SpeechOutput {
             control_audio,
             producer,
             audio_chunk: [0.0; SAMPLES_PER_CHUNK],
-            desde: 0,
-            hasta: 0,
+            from: 0,
+            until: 0,
             start_pending: None,
             last_started: 0,
             last_unrepeated: 0,
@@ -138,7 +137,7 @@ impl SpeechOutput {
             causes: OrderCauses::default(),
             sounds,
             tone: None,
-            memory: memory::SpokenMemory::new_item(),
+            memory: SpokenMemory::default(),
         }
     }
 

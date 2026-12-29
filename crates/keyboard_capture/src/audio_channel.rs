@@ -41,7 +41,7 @@ pub struct Channel<S: AsFd> {
 
 impl<S: AsFd> Channel<S> {
     /// Requires a socket configured as non-blocking before taking ownership of it.
-    pub const fn new_item(socket: S) -> Self {
+    pub const fn new(socket: S) -> Self {
         Self {
             socket: Some(socket),
             data_transmission: [0; LENGTH],
@@ -151,7 +151,7 @@ mod test_suite {
         let (local, remote) = UnixStream::pair()?;
         local.set_nonblocking(true)?;
         remote.set_nonblocking(true)?;
-        Ok((Channel::new_item(local), remote))
+        Ok((Channel::new(local), remote))
     }
     fn hello() -> WireFrame {
         WireFrame::GreetingHello([0x7a; 16])

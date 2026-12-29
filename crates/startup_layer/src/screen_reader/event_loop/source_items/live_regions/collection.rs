@@ -2,8 +2,8 @@
 
 use std::time::Instant;
 
-use domain::{LiveChange, ObjectId};
-use infrastructure_atspi::input_event::ReferenceObject;
+use application_layer::live_regions::ChangedContent;
+use domain::{LiveChange, ObjectId, ReferenceObject};
 use infrastructure_atspi::mirror::Mirror;
 use infrastructure_atspi::service::ServiceMirror;
 
@@ -11,8 +11,7 @@ use super::LiveRegions;
 use super::changes::{Change, is_told_by_another};
 use super::pending::PendingRegion;
 use super::source::{
-    ChangedContent, RegionChange, UnresolvedChange, has_old_name, is_settled, known, may_announce,
-    surely_announces,
+    RegionChange, UnresolvedChange, has_old_name, is_settled, known, may_announce, surely_announces,
 };
 use super::turns::{follow_page, free_slot, idle_slot};
 
@@ -37,7 +36,7 @@ impl LiveRegions {
         if let Some(document) = page.1 {
             follow_page(
                 &mut self.pending,
-                self.arrived,
+                self.arrivals.last_place(),
                 (service.mirror(), document),
             );
         }
@@ -66,9 +65,7 @@ impl LiveRegions {
             let Some(slot) = free_slot(&mut self.pending, service, wanted) else {
                 return;
             };
-            self.arrived += 1;
-            self.last_arrival = Some(now);
-            (slot.order, slot.place) = (self.arrived, place);
+            (slot.order, slot.place) = (self.arrivals.note(now), place);
             (slot.arrival, slot.is_sure) = (now, wanted.1);
             start_change(slot, service, page, change);
         }
@@ -97,8 +94,7 @@ impl LiveRegions {
             let Some(slot) = idle_slot(&mut self.pending) else {
                 return;
             };
-            self.arrived += 1;
-            (slot.order, slot.place) = (self.arrived, place);
+            (slot.order, slot.place) = (self.arrivals.note_covered(), place);
             (slot.arrival, slot.is_sure) = (now, is_sure);
             start_change(slot, service, page, change);
         }
@@ -119,7 +115,7 @@ fn nearest_known(
         .into_iter()
         .chain([emitter])
         .find(|&object| known(mirror, object))
-        .and_then(|object| mirror.id_de(object.sender, object.file_path))
+        .and_then(|object| mirror.id_of(object.sender, object.file_path))
 }
 
 // Read a change of known objects at once, or load first the ones that the mirror lacks. Without
@@ -140,11 +136,10 @@ fn start_change(
         && is_settled(mirror, emitter)
         && content_known
     {
-        if let Some(event) = RegionChange::new_item(mirror, document, emitter, kind, content) {
+        if let Some(event) = RegionChange::new(mirror, document, emitter, kind, content) {
             slot.load(event);
         }
-    } else if let Some(change) = UnresolvedChange::new_item((bus, document), emitter, kind, content)
-    {
+    } else if let Some(change) = UnresolvedChange::new((bus, document), emitter, kind, content) {
         // Firefox does not publish the page's text objects to the cache
         slot.resolve(service, change);
     }

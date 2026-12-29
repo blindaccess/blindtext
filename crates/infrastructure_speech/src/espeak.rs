@@ -1,13 +1,13 @@
 //! eSpeak pull adapter: spsc rings, with no audio output of its own.
 //!
-//! `PreparacionEspeak::nueva` belongs to startup, before other threads, because of `LC_CTYPE`.
-//! `crear` reserves and waits for the worker's startup. `Drop` closes and joins: build and destroy
+//! `PreparationEspeak::new` belongs to startup, before other threads, because of `LC_CTYPE`.
+//! `make` reserves and waits for the worker's startup. `Drop` closes and joins: build and destroy
 //! only outside the real-time path. start, cancel and read pcm do not call C, do not reserve and do
 //! not wait. Phonemes reserve outside real time; the preparation discards the PCM of the sentinel.
 //! After adoption, C runs in `hilo_voz`; `unpark` only notifies. When the pcm deadline expires,
-//! only that announcement is discarded. `sintetizar` returns `AnuncioDescartado { id }` once per
-//! discard, and can keep being queried. The notices and their invalidation use `ordenes +
-//! bloques_pcm + 2` slots; admitting more announcements without draining pcm returns `ColaLlena`.
+//! only that announcement is discarded. `synthesize` returns `AnuncioDescartado { id }` once per
+//! discard, and can keep being queried. The notices and their invalidation use `orders +
+//! pcm_blocks + 2` slots; admitting more announcements without draining pcm returns `ColaLlena`.
 //! Each read scans those slots at most twice, in addition to its message budget. Request errors are
 //! delivered through another ring of double capacity; a synthesis source replaces the discard
 //! notice for the same id. The adjustments keep exact results in a window of equal size; a recycled
@@ -94,7 +94,7 @@ struct OrderText {
 }
 
 impl OrderText {
-    fn new_instance(
+    fn new(
         id: u64,
         spoken_text: &str,
         epoch: MarkGeneration,
@@ -103,7 +103,7 @@ impl OrderText {
         if operation_mode == ModeSynthesis::Key && spoken_text.is_empty() {
             return Err(ErrorEngineSpeech::NameKeyEmpty);
         }
-        let contents_value = TextValidated::new_item(spoken_text).map_err(error_validation_text)?;
+        let contents_value = TextValidated::new(spoken_text).map_err(error_validation_text)?;
         let order = Self {
             operation_mode,
             id,
@@ -139,13 +139,13 @@ enum MessageText {
 
 #[derive(Default)]
 struct Cutoff {
-    hasta: u64,
+    until: u64,
     preserve: u64,
 }
 
 impl Cutoff {
     fn stops(&self, id: u64) -> bool {
-        id != 0 && id <= self.hasta && id != self.preserve
+        id != 0 && id <= self.until && id != self.preserve
     }
 }
 
@@ -189,7 +189,7 @@ struct Shared {
     settings: Box<[ResultSetting]>,
     setting_notified: AtomicU64,
     audit: AtomicU64,
-    hasta: AtomicU64,
+    until: AtomicU64,
     preserve: AtomicU64,
     consumed_values: AtomicU64,
     failure: Arc<OnceLock<ErrorEspeak>>,
@@ -257,7 +257,7 @@ impl Shared {
             return false;
         }
         let cutoff = Cutoff {
-            hasta: self.hasta.load(Ordering::SeqCst),
+            until: self.until.load(Ordering::SeqCst),
             preserve: self.preserve.load(Ordering::SeqCst),
         };
         let after = self.audit.load(Ordering::SeqCst);
@@ -267,7 +267,7 @@ impl Shared {
     fn publish_value(&self, cutoff: &Cutoff, audit: u64) {
         self.audit.store(audit - 1, Ordering::SeqCst);
         self.preserve.store(cutoff.preserve, Ordering::SeqCst);
-        self.hasta.store(cutoff.hasta, Ordering::SeqCst);
+        self.until.store(cutoff.until, Ordering::SeqCst);
         self.audit.store(audit, Ordering::SeqCst);
     }
 
@@ -428,9 +428,9 @@ impl Espeak {
 
     /// Confirms successful application in c; admitting a request does not confirm it yet.
     /// # Errors
-    /// Only queries the window of the last `ordenes + bloques_pcm + 2` requests. Rejects ids that
+    /// Only queries the window of the last `orders + blocks_pcm + 2` requests. Rejects ids that
     /// were not admitted or were recycled; a later success does not confirm a failure.
-    /// `AjusteFallido` keeps the identity; its cause is delivered once per pull as `FalloAjuste`,
+    /// `SettingFailed` keeps the identity; its cause is delivered once per pull as `FailureSetting`,
     /// even if this function has not been queried yet.
     pub fn setting_applied(&self, submission: u64) -> Result<bool, ErrorEngineSpeech> {
         if submission == 0 || submission > self.last_request_setting {
@@ -472,7 +472,7 @@ impl Espeak {
         if self.phoneme_pending.is_some() {
             return Err(ErrorPhonemes::Busy);
         }
-        let contents_value = TextValidated::new_item(spoken_text).map_err(|error| match error {
+        let contents_value = TextValidated::new(spoken_text).map_err(|error| match error {
             ErrorValidationText::Long => ErrorPhonemes::TextLong,
             ErrorValidationText::Nul => ErrorPhonemes::TextWithNul,
         })?;
@@ -482,7 +482,7 @@ impl Espeak {
         if self.phonemes_closed() {
             return Err(ErrorPhonemes::Disconnected);
         }
-        let id = IdPhonemes::new_item(
+        let id = IdPhonemes::new(
             self.last_id_phonemes
                 .checked_add(1)
                 .ok_or(ErrorPhonemes::IdExhausted)?,
@@ -567,7 +567,7 @@ impl Espeak {
     /// Cancels cooperatively and wakes the thread that owns eSpeak.
     ///
     /// # Errors
-    /// Returns `IdInvalido` if there is no longer a pending request with that id.
+    /// Returns `IdInvalid` if there is no longer a pending request with that id.
     pub fn cancel_phonemes(&mut self, id: IdPhonemes) -> Result<(), ErrorPhonemes> {
         let Some(submission) = self.phoneme_pending.as_ref() else {
             return Err(ErrorPhonemes::IdInvalid);
@@ -610,12 +610,7 @@ impl Espeak {
             .checked_add(1)
             .ok_or(ErrorEngineSpeech::IdentifiersExhausted)?;
         let epoch = self.shared_value.epoch.current_item();
-        let order = Order::TextContent(OrderText::new_instance(
-            id,
-            spoken_text,
-            epoch,
-            operation_mode,
-        )?);
+        let order = Order::TextContent(OrderText::new(id, spoken_text, epoch, operation_mode)?);
         if let Some(error) = self.shared_value.error() {
             return Err(error);
         }
@@ -638,13 +633,13 @@ impl Espeak {
         match precedence {
             Priority::Interrupt => {
                 self.cutoff = Cutoff {
-                    hasta: self.last_entry,
+                    until: self.last_entry,
                     preserve: 0,
                 }
             }
             Priority::Replace => {
                 self.cutoff = Cutoff {
-                    hasta: self.last_entry,
+                    until: self.last_entry,
                     preserve: self.next_to_sound(start_epoch),
                 }
             }
@@ -746,14 +741,14 @@ impl SpeechEngine for Espeak {
 
     fn cancel(&mut self) -> Result<(), Self::Error> {
         // Idempotency also when the revisions are exhausted.
-        if self.cutoff.hasta == self.last_entry && self.cutoff.preserve == 0 {
+        if self.cutoff.until == self.last_entry && self.cutoff.preserve == 0 {
             return Ok(());
         }
         let audit = match self.next_review() {
             Ok(audit) => audit,
             Err(error) => {
                 self.cutoff = Cutoff {
-                    hasta: self.last_entry,
+                    until: self.last_entry,
                     preserve: 0,
                 };
                 self.partial = None;
@@ -764,7 +759,7 @@ impl SpeechEngine for Espeak {
             }
         };
         self.cutoff = Cutoff {
-            hasta: self.last_entry,
+            until: self.last_entry,
             preserve: 0,
         };
         self.audit = audit;
@@ -915,7 +910,7 @@ fn apply_setting(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)] // los fallos de preparación deben fallar la prueba.
+#[allow(clippy::unwrap_used)] // the failures of the preparation have to fail the test.
 mod test_suite {
     use std::thread;
     use std::time::Duration;
@@ -1009,7 +1004,7 @@ mod test_suite {
         order
     }
     pub(super) fn epoch_initial() -> MarkGeneration {
-        CounterGeneration::new_item().current_item()
+        CounterGeneration::new().current_item()
     }
     pub(super) fn block_segment(id: u64, input_values: &[f32]) -> MessageText {
         block_in_epoch(id, epoch_initial(), input_values)
@@ -1044,7 +1039,7 @@ mod test_suite {
         assert_eq!(engine.last_entry, 1);
         assert!(!engine.cutoff.stops(1));
         assert_eq!(
-            OrderText::new_instance(
+            OrderText::new(
                 2,
                 &"a".repeat(4096),
                 epoch_initial(),
@@ -1178,7 +1173,7 @@ mod test_suite {
         pcm.transmit_message(MessageText::End(new_item.id, new_item.epoch))
             .unwrap();
 
-        // Tres vueltas alcanzan a limpiar el parcial y retirar dos bloques obsoletos.
+        // Three turns are enough to clean the partial block and take away two old ones.
         engine.budget = 3;
         let mut destination = [9.0; 4];
         let without_prefix_old = engine.synthesize(&mut destination).unwrap();
@@ -1498,7 +1493,7 @@ mod test_suite {
         let current_status = Arc::new(Shared::default());
         current_status.publish_value(
             &Cutoff {
-                hasta: 1,
+                until: 1,
                 preserve: 1,
             },
             2,
@@ -1519,7 +1514,7 @@ mod test_suite {
         current_status.preserve.store(0, Ordering::SeqCst);
         keep_going.send(()).unwrap();
         assert!(!outcome.recv_timeout(Duration::from_secs(2)).unwrap());
-        current_status.hasta.store(2, Ordering::SeqCst);
+        current_status.until.store(2, Ordering::SeqCst);
         current_status.audit.store(4, Ordering::SeqCst);
         keep_going.send(()).unwrap();
         assert!(outcome.recv_timeout(Duration::from_secs(2)).unwrap());
@@ -1535,7 +1530,7 @@ mod test_suite {
         let current_status = Shared::default();
         current_status.publish_value(
             &Cutoff {
-                hasta: 2,
+                until: 2,
                 preserve: 0,
             },
             2,

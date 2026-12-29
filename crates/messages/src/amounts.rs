@@ -15,7 +15,7 @@ enum Coin {
     DollarUs,
     Euro,
     RealBrazilian,
-    GuaraniParaguayo,
+    ParaguayanGuarani,
     SolPeruvian,
     Boliviano,
 }
@@ -73,7 +73,7 @@ fn analyze_coin(bytes: &[u8]) -> Option<Coin> {
         b"USD" | b"US$" => Some(Coin::DollarUs),
         b"EUR" | EURO_SIGN => Some(Coin::Euro),
         b"BRL" => Some(Coin::RealBrazilian),
-        b"PYG" | GUARANI_SIGN => Some(Coin::GuaraniParaguayo),
+        b"PYG" | GUARANI_SIGN => Some(Coin::ParaguayanGuarani),
         b"MXN" => Some(Coin::Weight(CountryOfWeight::Mexican)),
         _ => analyze_coin_andean(bytes),
     }
@@ -122,7 +122,7 @@ fn analyze_parts(coin: Coin, bytes: &[u8]) -> Option<MonetaryAmount> {
     let remainder = &bytes[item_index..];
     let (units, cents) = if matches!(
         coin,
-        Coin::Weight(CountryOfWeight::Chilean) | Coin::GuaraniParaguayo
+        Coin::Weight(CountryOfWeight::Chilean) | Coin::ParaguayanGuarani
     ) {
         (analyze_integer_groupable(units, remainder)?, Cents::Missing)
     } else {
@@ -248,7 +248,7 @@ fn name_coin(coin: Coin) -> (&'static str, &'static str) {
         Coin::DollarUs => ("dólar estadounidense", "dólares estadounidenses"),
         Coin::Euro => ("euro", "euros"),
         Coin::RealBrazilian => ("real brasileño", "reales brasileños"),
-        Coin::GuaraniParaguayo => ("guaraní paraguayo", "guaraníes paraguayos"),
+        Coin::ParaguayanGuarani => ("guaraní paraguayo", "guaraníes paraguayos"),
         Coin::SolPeruvian => ("sol peruano", "soles peruanos"),
         Coin::Boliviano => ("boliviano", "bolivianos"),
     }

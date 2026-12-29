@@ -28,7 +28,7 @@ pub struct EntryRecord<'a> {
 }
 
 impl<'a> EntryRecord<'a> {
-    pub fn new_instance(file_path: &'a str, path_parent: &'a str) -> Self {
+    pub fn new(file_path: &'a str, path_parent: &'a str) -> Self {
         Self {
             bus: BUS,
             file_path,
@@ -46,13 +46,13 @@ impl<'a> EntryRecord<'a> {
 }
 
 fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-    TypeUnique::new_item(spoken_text.as_bytes()).unwrap()
+    TypeUnique::new(spoken_text.as_bytes()).unwrap()
 }
 
 fn reference(e: &mut Writer<'_>, bus: &str, file_path: &str) {
     e.open_structure().unwrap();
     e.write_string(bus).unwrap();
-    e.write_path(DirectoryPath::new_instance(file_path.as_bytes()).unwrap())
+    e.write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
         .unwrap();
     e.close_structure();
 }
@@ -96,10 +96,10 @@ pub fn items(cards: &[EntryRecord<'_>], former: bool) -> Vec<u8> {
     };
     let mut buffer_data = vec![0_u8; 64 * 1024];
     let data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(b"/org/a11y/atspi/cache").unwrap(),
+        DirectoryPath::new(b"/org/a11y/atspi/cache").unwrap(),
         "org.a11y.atspi.Cache",
         "GetItems",
-        MethodSignature::new_instance(signature.as_bytes()).unwrap(),
+        MethodSignature::new(signature.as_bytes()).unwrap(),
     );
     let mut correspondence =
         WriterMessage::event_signal(&mut buffer_data, OrderBytes::Small, 1, &data_fields).unwrap();
@@ -112,14 +112,14 @@ pub fn items(cards: &[EntryRecord<'_>], former: bool) -> Vec<u8> {
     correspondence.complete().unwrap().to_vec()
 }
 
-/// señal `AddAccessible`.
+/// Signal `AddAccessible`.
 pub fn add_to_end(f: &EntryRecord<'_>) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 8192];
     let mut data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(b"/org/a11y/atspi/cache").unwrap(),
+        DirectoryPath::new(b"/org/a11y/atspi/cache").unwrap(),
         "org.a11y.atspi.Cache",
         "AddAccessible",
-        MethodSignature::new_instance(b"((so)(so)(so)iiassusau)").unwrap(),
+        MethodSignature::new(b"((so)(so)(so)iiassusau)").unwrap(),
     );
     data_fields.sender = Some(StringValue::of_text(f.bus));
     let mut correspondence =
@@ -128,14 +128,14 @@ pub fn add_to_end(f: &EntryRecord<'_>) -> Vec<u8> {
     correspondence.complete().unwrap().to_vec()
 }
 
-/// señal `RemoveAccessible`.
+/// Signal `RemoveAccessible`.
 pub fn remove_from(bus: &str, file_path: &str) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 1024];
     let mut data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(b"/org/a11y/atspi/cache").unwrap(),
+        DirectoryPath::new(b"/org/a11y/atspi/cache").unwrap(),
         "org.a11y.atspi.Cache",
         "RemoveAccessible",
-        MethodSignature::new_instance(b"(so)").unwrap(),
+        MethodSignature::new(b"(so)").unwrap(),
     );
     data_fields.sender = Some(StringValue::of_text(bus));
     let mut correspondence =
@@ -148,10 +148,10 @@ pub fn remove_from(bus: &str, file_path: &str) -> Vec<u8> {
 pub fn listing(bus: &str) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 512];
     let mut data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(b"/org/a11y/atspi/cache").unwrap(),
+        DirectoryPath::new(b"/org/a11y/atspi/cache").unwrap(),
         "org.a11y.atspi.Cache",
         "Ready",
-        MethodSignature::new_instance(b"").unwrap(),
+        MethodSignature::new(b"").unwrap(),
     );
     data_fields.sender = Some(StringValue::of_text(bus));
     let correspondence =
@@ -197,7 +197,7 @@ impl<'a> EventTest<'a> {
         }
     }
 
-    pub fn con(mut self, data1: i32, input_value: ValueEvent<'a>) -> Self {
+    pub fn with(mut self, data1: i32, input_value: ValueEvent<'a>) -> Self {
         self.data1 = data1;
         self.input_value = input_value;
         self
@@ -209,10 +209,10 @@ pub fn input_event(e: &EventTest<'_>) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 4096];
     let interface = format!("org.a11y.atspi.Event.{}", e.class_kind);
     let mut data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(e.file_path.as_bytes()).unwrap(),
+        DirectoryPath::new(e.file_path.as_bytes()).unwrap(),
         &interface,
         e.value_type,
-        MethodSignature::new_instance(b"siiva{sv}").unwrap(),
+        MethodSignature::new(b"siiva{sv}").unwrap(),
     );
     data_fields.sender = Some(StringValue::of_text(e.bus));
     let mut correspondence =

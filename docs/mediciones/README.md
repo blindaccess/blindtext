@@ -8,6 +8,8 @@ Algunos textos y guiones nombran archivos de datos, programas de prueba o carpet
 por eso no se encuentran. Lo que se puede repetir hoy está en
 [las pruebas con programas reales](../../scripts/acceptance/README.md) y en `scripts/`.
 
+- 2026-12-29. [More pieces of the reader loop against 1.08.20](2026-12-29-second-half-of-the-loop/README.md)
+- 2026-12-29. [The reader loop in pieces against 1.08.19](2026-12-29-reader-loop-pieces/README.md)
 - 2026-12-26. [The graphics of an old AMD laptop, for the voice](2026-12-26-radeon-hd-6320/README.md)
 - 2026-12-25. [The f01 scenarios with Daniela's own pace](2026-12-25-neural-scenarios/README.md)
 - 2026-12-25. [Long texts and fast speech with Daniela](2026-12-25-long-texts/README.md)

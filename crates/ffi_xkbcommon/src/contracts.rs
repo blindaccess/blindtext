@@ -14,7 +14,7 @@ impl CodeXkb {
     ///
     /// # Errors
     /// Rejects codes below eight and the reserved sentinel `u32::MAX`.
-    pub fn new_item(input_value: u32) -> Result<Self, ErrorXkb> {
+    pub fn new(input_value: u32) -> Result<Self, ErrorXkb> {
         if input_value < 8 || input_value == u32::MAX {
             return Err(ErrorXkb::CodeInvalid { input_value });
         }
@@ -25,7 +25,7 @@ impl CodeXkb {
     ///
     /// # Errors
     /// Rejects the reserved zero code and values outside the keyboard evdev range.
-    pub fn desde_evdev(input_value: u16) -> Result<Self, ErrorXkb> {
+    pub fn from_evdev(input_value: u16) -> Result<Self, ErrorXkb> {
         if !(1..=767).contains(&input_value) {
             return Err(ErrorXkb::CodeEvdevInvalid { input_value });
         }
@@ -40,7 +40,7 @@ impl CodeXkb {
 
 /// Serialized state associated with the same map; modifiers are opaque.
 ///
-/// `grupo` is the effective group, as in `wl_keyboard.modifiers`. Whoever receives the transport
+/// `object_group` is the effective group, as in `wl_keyboard.modifiers`. Whoever receives the transport
 /// guarantees its origin and validity; it is not inferred from keys.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StateModifiersXkb {

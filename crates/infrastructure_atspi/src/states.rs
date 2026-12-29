@@ -65,8 +65,8 @@ pub const ALIAS_STATE_DEFAULT: (u32, &str) = (39, "ATSPI_STATE_DEFAULT");
 
 /// joins the two integers of `GetState` into a 64-bit set without losing unknown bits.
 #[must_use]
-pub const fn set_from_integers(bajo: u32, high: u32) -> StateSet {
-    StateSet::desde_bits((high as u64) << 32 | bajo as u64)
+pub const fn set_from_integers(low: u32, high: u32) -> StateSet {
+    StateSet::from_bits((high as u64) << 32 | low as u64)
 }
 
 /// splits a set into the two integers that travel over the wire: the low one first.
@@ -96,8 +96,8 @@ pub fn set_from_list(listing: List<'_>) -> Result<StateSet, ErrorCable> {
             }
         }
     }
-    let [bajo, high] = integers;
-    Ok(set_from_integers(bajo, high))
+    let [low, high] = integers;
+    Ok(set_from_integers(low, high))
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -162,21 +162,20 @@ mod tests_detail {
         let mut bytes = [0u8; 256];
         let data_fields = DataFields {
             serial_response: Some(1),
-            signature: Some(MethodSignature::new_instance(b"au").unwrap()),
+            signature: Some(MethodSignature::new(b"au").unwrap()),
             ..DataFields::default()
         };
-        let mut output_writer = WriterMessage::new_item(
+        let mut output_writer = WriterMessage::new(
             &mut bytes,
             OrderBytes::Small,
-            TypeMessage::ReturnMethod,
-            Flags::default(),
+            (TypeMessage::ReturnMethod, Flags::default()),
             1,
             &data_fields,
         )
         .unwrap();
         let message_body = output_writer.message_body();
         let listing = message_body
-            .open_list(TypeUnique::new_item(b"u").unwrap())
+            .open_list(TypeUnique::new(b"u").unwrap())
             .unwrap();
         for &data_record in project_data {
             message_body.write_u32(data_record).unwrap();
@@ -205,7 +204,7 @@ mod tests_detail {
         assert!(can_request_children(Some(states)));
         states.insert_item(State::ManagesDescendants);
         assert!(!can_request_children(Some(states)));
-        assert!(!can_request_children(Some(StateSet::desde_bits(1))));
+        assert!(!can_request_children(Some(StateSet::from_bits(1))));
     }
 
     #[test]

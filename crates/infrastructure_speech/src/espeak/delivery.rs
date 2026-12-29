@@ -21,7 +21,7 @@ pub(super) fn send_pcm(
     deadline: Duration,
 ) -> bool {
     let mut progress = shared_value.consumed_values.load(Ordering::Acquire);
-    let mut desde = Instant::now();
+    let mut from = Instant::now();
     loop {
         if !shared_value.current_state(epoch) || shared_value.cancelled_request(id) {
             return false;
@@ -38,9 +38,9 @@ pub(super) fn send_pcm(
         let current_item = shared_value.consumed_values.load(Ordering::Acquire);
         if current_item != progress {
             progress = current_item;
-            desde = Instant::now();
+            from = Instant::now();
         }
-        let remaining = deadline.saturating_sub(desde.elapsed());
+        let remaining = deadline.saturating_sub(from.elapsed());
         if remaining.is_zero() {
             // Only this order fails: the cut and the epoch have other writers.
             if shared_value.current_state(epoch) && !shared_value.cancelled_request(id) {

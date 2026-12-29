@@ -213,14 +213,14 @@ catalog_elements! {
     LinkNoVisited => (("al enlace no visitado", "enlaces no visitados"), ("unvisited link", "unvisited links")),
     LinkVisited => (("al enlace visitado", "enlaces visitados"), ("visited link", "visited links")),
     ObjectLarge => (("al objeto grande", "objetos grandes"), ("large object", "large objects")),
-    ElementClicable => (("al elemento en el que se puede hacer clic", "elementos en los que se puede hacer clic"), ("clickable item", "clickable items")),
+    ClickableElement => (("al elemento en el que se puede hacer clic", "elementos en los que se puede hacer clic"), ("clickable item", "clickable items")),
     FrameInternal => (("al marco interno", "marcos internos"), ("frame", "frames")),
     Annotation => (("a la anotación", "anotaciones"), ("annotation", "annotations")),
     Equation => (("a la fórmula", "fórmulas"), ("math formula", "math formulas")),
 }
 #[cfg(test)]
 mod test_suite {
-    #![allow(clippy::unwrap_used)] // Un fallo del montaje debe fallar la prueba.
+    #![allow(clippy::unwrap_used)] // A failure of the setup has to fail the test.
     use super::*;
     #[test]
     fn describes_representative_actions_and_parameters() {

@@ -3,19 +3,18 @@
 //! Some providers announce from an object that no other event mentions, like the workspace notice
 //! of niri. The reader asks for its role first, so that a password field stays silent.
 
-use domain::{ClassAnnouncement, Role, object_current};
-use infrastructure_atspi::input_event::ReferenceObject;
+use domain::{ClassAnnouncement, ObjectAddress, ReferenceObject, Role, object_current};
 use infrastructure_atspi::mirror::{Mirror, table::option_flags};
 use infrastructure_atspi::service::{BatchFocus, ServiceMirror, StateBatchFocus};
 
-use super::super::live_regions::{Address, restart_batch};
+use super::super::live_regions::restart_batch;
 use super::{Phrase, allows_provider_text};
 
 /// How many announcements can wait for a role at once.
 const MAXIMUM_WAITING: usize = 4;
 
 struct Waiting {
-    source: Address,
+    source: ObjectAddress,
     phrase: Phrase,
     class_kind: ClassAnnouncement,
 }
@@ -38,7 +37,7 @@ impl UnknownSources {
     pub(super) fn hold(
         &mut self,
         service: &mut ServiceMirror,
-        source: &Address,
+        source: &ObjectAddress,
         (phrase, class_kind): (Phrase, ClassAnnouncement),
     ) -> bool {
         let urgent = ClassAnnouncement::AnnouncementAssertive;
@@ -104,7 +103,7 @@ impl Slot {
 // Tell whether the mirror still has to learn the role of the object.
 pub(super) fn role_missing(mirror: &Mirror, source: ReferenceObject<'_>) -> bool {
     mirror
-        .id_de(source.sender, source.file_path)
+        .id_of(source.sender, source.file_path)
         .and_then(|id| mirror.accessible_object(id))
         .is_none_or(|view| {
             object_current(view.states)
@@ -125,7 +124,7 @@ mod tests {
     // Only an object without a role is asked about; a password is known and stays silent.
     #[test]
     fn only_an_object_without_a_role_is_asked_about() {
-        let mut mirror = Mirror::new_item(LimitsMirror {
+        let mut mirror = Mirror::new(LimitsMirror {
             applications: 1,
             objects_per_application: 8,
             bytes_arena: 4096,

@@ -39,7 +39,7 @@ pub struct Interfaces(u32);
 impl Interfaces {
     /// The raw mask.
     #[must_use]
-    pub const fn desde_bits(bits: u32) -> Self {
+    pub const fn from_bits(bits: u32) -> Self {
         Self(bits)
     }
 
@@ -51,7 +51,7 @@ impl Interfaces {
 
     /// The bit of an interface by its full name, or zero if it is not known.
     #[must_use]
-    pub fn bit_de(object_name: &str) -> u32 {
+    pub fn bit_of(object_name: &str) -> u32 {
         for (item_position, recognized) in INTERFACES_OBJECT.iter().enumerate() {
             if *recognized == object_name {
                 return 1_u32 << item_position;
@@ -62,13 +62,13 @@ impl Interfaces {
 
     /// Adds an interface by its name.
     pub fn add_to_end(&mut self, object_name: &str) {
-        self.0 |= Self::bit_de(object_name);
+        self.0 |= Self::bit_of(object_name);
     }
 
     /// `true` if the object has the interface with that name.
     #[must_use]
     pub fn has(self, object_name: &str) -> bool {
-        let bit = Self::bit_de(object_name);
+        let bit = Self::bit_of(object_name);
         bit != 0 && self.0 & bit == bit
     }
 }

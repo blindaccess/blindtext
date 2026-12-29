@@ -36,7 +36,7 @@ mod test_suite {
     fn a_text_that_does_not_fit_says_that_there_is_more() {
         let twice = |phrase: &mut TextFixed<40>, text: &str| write!(phrase, "{text}{text}");
         let said = |text: &str, is_cut| {
-            let mut phrase = TextFixed::new_item();
+            let mut phrase = TextFixed::new();
             write_or_notice(&mut phrase, (text, is_cut), "More.", twice).unwrap();
             assert!(!phrase.trimmed());
             phrase.as_str().to_owned()

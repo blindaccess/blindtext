@@ -1,25 +1,26 @@
 //! The name that another object gives to the focus, and the question about it.
 
+use domain::ObjectAddress;
 use infrastructure_atspi::service::{
     ErrorService, RelatedNameState, RequestNameRelated, ServiceMirror,
 };
 
-use super::{Destination, TextContent};
+use super::TextContent;
 
 pub(super) struct SourceState {
     request: RequestNameRelated,
     pub(super) spoken_text: TextContent,
     pub(super) pending: bool,
     /// The object of the text, while the question about it has no room.
-    waiting: Option<Destination>,
-    place: Option<Destination>,
+    waiting: Option<ObjectAddress>,
+    place: Option<ObjectAddress>,
 }
 
 impl SourceState {
-    pub(super) fn new_instance() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            request: RequestNameRelated::new_item(),
-            spoken_text: TextContent::new_item(),
+            request: RequestNameRelated::new(),
+            spoken_text: TextContent::new(),
             pending: false,
             waiting: None,
             place: None,
@@ -29,7 +30,7 @@ impl SourceState {
     pub(super) fn launch(
         &mut self,
         service: &mut ServiceMirror,
-        destination: Option<&Destination>,
+        destination: Option<&ObjectAddress>,
     ) {
         let Some(destination) = destination else {
             return;
@@ -42,12 +43,9 @@ impl SourceState {
     }
 
     // Send the question, or leave it for when there is room.
-    fn ask(&mut self, service: &mut ServiceMirror, destination: &Destination) {
-        let sent = service.start_name_related(
-            &mut self.request,
-            destination.bus.as_str(),
-            destination.file_path.as_str(),
-        );
+    fn ask(&mut self, service: &mut ServiceMirror, destination: &ObjectAddress) {
+        let source = destination.as_reference();
+        let sent = service.start_name_related(&mut self.request, source.sender, source.file_path);
         let lacks_room = sent.as_ref().is_err_and(ErrorService::lacks_room);
         self.waiting = lacks_room.then_some(*destination);
         self.pending = sent.is_ok() || lacks_room;
@@ -56,9 +54,9 @@ impl SourceState {
     pub(super) fn read_mirror(
         &mut self,
         service: &mut ServiceMirror,
-        destination: &Destination,
+        destination: &ObjectAddress,
     ) -> bool {
-        let source = destination.reference();
+        let source = destination.as_reference();
         service.known_name_related(&mut self.request, source, &mut self.spoken_text)
     }
 

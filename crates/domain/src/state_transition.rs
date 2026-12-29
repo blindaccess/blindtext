@@ -2,25 +2,25 @@
 //!
 //! The decision is pure: it receives what has already been said about the object, what the mirror
 //! knows now and the state that changed, and returns the item to say, or nothing. The rules for
-//! which states are said are those of focusing (`orden_presentacion`): they are not repeated here.
-//! The texts come from `mensajes`.
+//! which states are said are those of focusing (`presentation_order`): they are not repeated here.
+//! The texts come from `messages`.
 
 use crate::presentation_order::{allows_say_state, says_per_absence};
 use crate::{PresentationData, Role, State, StateSet};
 
-/// Says whether the object is still alive and up to date: an `obsoleto` (defunct) or
-/// `desactualizado` (stale) object is no longer announced, neither when focused nor when its states
+/// Says whether the object is still alive and up to date: an `Obsolete` or
+/// `Stale` object is no longer announced, neither when focused nor when its states
 /// change.
 #[must_use]
 pub const fn object_current(states: StateSet) -> bool {
     !states.includes(State::Obsolete) && !states.includes(State::Stale)
 }
 
-/// What is said when `estado` changed on the focused object, or `None` if nothing is said.
+/// What is said when `current_status` changed on the focused object, or `None` if nothing is said.
 ///
-/// `dicho` is the set the last announcement was built with; `actual`, the mirror's current one.
+/// `declared_value` is the set the last announcement was built with; `current_item`, the mirror's current one.
 /// Nothing is said if the object is not current or has lost focus, nor if the state is left as
-/// already said. When it is turned on, the state is said, and its text is decided by `mensajes`
+/// already said. When it is turned on, the state is said, and its text is decided by `messages`
 /// (internal states have none). When it is turned off, it is considered whether a phrase for
 /// absence applies, or an opposite state not yet announced.
 #[must_use]
@@ -79,7 +79,7 @@ fn opposite(current_item: StateSet, other_item: State) -> Option<PresentationDat
         .then_some(PresentationData::State(other_item))
 }
 
-/// The set of what has been said after handling the change of `estado`: a copy of `actual` with
+/// The set of what has been said after handling the change of `current_status`: a copy of `current_item` with
 /// only that bit. Losing the expanded state already says the opposite one, which may come later.
 #[must_use]
 pub fn remember_state(
@@ -117,7 +117,7 @@ mod test_suite {
         item_set
     }
 
-    /// The set for a focused and enabled object, with `mas`.
+    /// The set for a focused and enabled object, with `more`.
     fn focused(more: &[State]) -> StateSet {
         let mut item_set = item_set(more);
         item_set.insert_item(State::Focused);
@@ -453,7 +453,7 @@ mod test_suite {
 
     fn accessible_object(role: Role, states: StateSet) -> AccessibleObject<'static> {
         AccessibleObject {
-            id: ObjectId::new_item(1).unwrap(),
+            id: ObjectId::new(1).unwrap(),
             role,
             states,
             object_name: None,

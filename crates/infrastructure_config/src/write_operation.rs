@@ -1,4 +1,4 @@
-//! `blindtext config poner`: changes a key and keeps the rest of the file as it is.
+//! `blindtext config set`: changes a key and keeps the rest of the file as it is.
 //!
 //! The document is edited with `toml_edit`, which keeps comments, order, spaces and the keys the
 //! reader does not know. A file with a syntax error is not touched: the user is asked to fix it.
@@ -46,7 +46,7 @@ pub enum ErrorWriting {
 ///
 /// # Errors
 ///
-/// [`ErrorEscritura::Sintaxis`] if `texto` is not valid TOML.
+/// [`ErrorWriting::Syntax`] if `spoken_text` is not valid TOML.
 pub fn put_in_text(
     spoken_text: &str,
     input_value: PreferenceValue,
@@ -104,12 +104,12 @@ fn has_table(value: &Value) -> bool {
     }
 }
 
-/// Sets the key in the file at `ruta`; creates it, with its folder, if it does not exist. If `ruta`
+/// Sets the key in the file at `file_path`; creates it, with its folder, if it does not exist. If `file_path`
 /// is a symbolic link, it is written to its target.
 ///
 /// # Errors
 ///
-/// [`ErrorEscritura`] if it could not be read, has a syntax error, or could not be written.
+/// [`ErrorWriting`] if it could not be read, has a syntax error, or could not be written.
 pub fn put_in_file(file_path: &Path, input_value: PreferenceValue) -> Result<(), ErrorWriting> {
     put_values_in_file(file_path, &[input_value])
 }
@@ -228,7 +228,7 @@ mod test_suite {
     fn a_group_is_not_replaced_by_a_value() {
         let values = [
             PreferenceValue::Echo(EchoMode::No),
-            PreferenceValue::PauseMaximum(PauseMaximum::new_instance(80).unwrap()),
+            PreferenceValue::PauseMaximum(PauseMaximum::new(80).unwrap()),
         ];
         let key = key_name(values[1].keycode());
         let legacy = legacy_key_name(values[1].keycode()).unwrap();
@@ -271,7 +271,7 @@ mod test_suite {
     use crate::reading::{extract_text, read_file};
 
     fn pause(ms: u64) -> PreferenceValue {
-        PreferenceValue::PauseMaximum(PauseMaximum::new_instance(ms).unwrap())
+        PreferenceValue::PauseMaximum(PauseMaximum::new(ms).unwrap())
     }
 
     #[test]

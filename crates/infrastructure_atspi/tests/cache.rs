@@ -1,4 +1,4 @@
-//! `Cache.GetItems` y `AddAccessible` con mensajes armados byte a byte.
+//! `Cache.GetItems` and `AddAccessible` with messages built byte by byte.
 
 #![allow(clippy::unwrap_used)]
 
@@ -12,13 +12,13 @@ const NEW: &str = "a((so)(so)(so)iiassusau)";
 const OLD: &str = "a((so)(so)(so)a(so)assusau)";
 
 fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-    TypeUnique::new_item(spoken_text.as_bytes()).unwrap()
+    TypeUnique::new(spoken_text.as_bytes()).unwrap()
 }
 
 fn reference(e: &mut Writer<'_>, object_name: &str, file_path: &str) {
     e.open_structure().unwrap();
     e.write_string(object_name).unwrap();
-    e.write_path(DirectoryPath::new_instance(file_path.as_bytes()).unwrap())
+    e.write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
         .unwrap();
     e.close_structure();
 }
@@ -59,10 +59,10 @@ fn message_of_items(
     names: &[&str],
 ) -> usize {
     let data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(b"/org/a11y/atspi/cache").unwrap(),
+        DirectoryPath::new(b"/org/a11y/atspi/cache").unwrap(),
         "org.a11y.atspi.Cache",
         "GetItems",
-        MethodSignature::new_instance(signature.as_bytes()).unwrap(),
+        MethodSignature::new(signature.as_bytes()).unwrap(),
     );
     let mut correspondence =
         WriterMessage::event_signal(buffer_data, OrderBytes::Small, 1, &data_fields).unwrap();
@@ -144,10 +144,10 @@ fn both_signatures_produce_the_same_common_result() {
 fn unknown_signature_is_rejected() {
     let mut buffer_data = [0_u8; 256];
     let data_fields = DataFields::event_signal(
-        DirectoryPath::new_instance(b"/x").unwrap(),
+        DirectoryPath::new(b"/x").unwrap(),
         "org.a11y.atspi.Cache",
         "GetItems",
-        MethodSignature::new_instance(b"as").unwrap(),
+        MethodSignature::new(b"as").unwrap(),
     );
     let mut correspondence =
         WriterMessage::event_signal(&mut buffer_data, OrderBytes::Small, 1, &data_fields).unwrap();
@@ -186,10 +186,10 @@ fn add_accessible_accepts_both_signatures() {
     for (signature, former) in [(&NEW[1..], false), (&OLD[1..], true)] {
         let mut buffer_data = [0_u8; 1024];
         let data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(b"/org/a11y/atspi/cache").unwrap(),
+            DirectoryPath::new(b"/org/a11y/atspi/cache").unwrap(),
             "org.a11y.atspi.Cache",
             "AddAccessible",
-            MethodSignature::new_instance(signature.as_bytes()).unwrap(),
+            MethodSignature::new(signature.as_bytes()).unwrap(),
         );
         let mut correspondence =
             WriterMessage::event_signal(&mut buffer_data, OrderBytes::Small, 1, &data_fields)

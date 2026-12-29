@@ -30,7 +30,7 @@ impl ApplicationDictionaryKey {
     ///
     /// # Errors
     /// Rejects empty keys, keys over 128 bytes, or keys with spaces or control characters.
-    pub fn new_item(keycode: &str) -> Result<Self, ApplicationDictionaryKeyError> {
+    pub fn new(keycode: &str) -> Result<Self, ApplicationDictionaryKeyError> {
         if keycode.is_empty() {
             return Err(ApplicationDictionaryKeyError::Empties);
         }
@@ -87,13 +87,13 @@ pub fn validate_keys_dictionaries<'a>(
 pub enum CodeErrorLoadDictionaries {
     /// Number of profiles above the limit.
     TooManyProfiles,
-    /// Clave repetida.
+    /// The key is repeated.
     KeyDuplicate,
     /// The file could not be read.
     Io,
     /// Content with invalid encoding.
     Utf8,
-    /// Archivo demasiado grande.
+    /// The file is too large.
     LimitFile,
     /// Too many entries in a file.
     LimitEntries,
@@ -113,15 +113,15 @@ mod test_suite {
     #[test]
     fn validates_bytes_and_characters_without_normalizing() {
         assert_eq!(
-            ApplicationDictionaryKey::new_item(""),
+            ApplicationDictionaryKey::new(""),
             Err(ApplicationDictionaryKeyError::Empties)
         );
         assert_eq!(
-            ApplicationDictionaryKey::new_item(&"ñ".repeat(65)),
+            ApplicationDictionaryKey::new(&"ñ".repeat(65)),
             Err(ApplicationDictionaryKeyError::TooMuchLong)
         );
         assert_eq!(
-            ApplicationDictionaryKey::new_item(&"ñ".repeat(64))
+            ApplicationDictionaryKey::new(&"ñ".repeat(64))
                 .unwrap()
                 .string_view()
                 .len(),
@@ -129,24 +129,24 @@ mod test_suite {
         );
         for keycode in ["a b", "a\u{2003}b", "a\0b", "a\nb"] {
             assert_eq!(
-                ApplicationDictionaryKey::new_item(keycode),
+                ApplicationDictionaryKey::new(keycode),
                 Err(ApplicationDictionaryKeyError::CharacterInvalid)
             );
         }
         assert_ne!(
-            ApplicationDictionaryKey::new_item("App").unwrap(),
-            ApplicationDictionaryKey::new_item("app").unwrap()
+            ApplicationDictionaryKey::new("App").unwrap(),
+            ApplicationDictionaryKey::new("app").unwrap()
         );
         assert_ne!(
-            ApplicationDictionaryKey::new_item("é").unwrap(),
-            ApplicationDictionaryKey::new_item("e\u{301}").unwrap()
+            ApplicationDictionaryKey::new("é").unwrap(),
+            ApplicationDictionaryKey::new("e\u{301}").unwrap()
         );
     }
 
     #[test]
     fn limits_profiles_and_rejects_exact_duplicates() {
         let key_codes: Vec<_> = (0..33)
-            .map(|i| ApplicationDictionaryKey::new_item(&i.to_string()).unwrap())
+            .map(|i| ApplicationDictionaryKey::new(&i.to_string()).unwrap())
             .collect();
         assert_eq!(validate_keys_dictionaries(key_codes[..32].iter()), Ok(()));
         assert_eq!(

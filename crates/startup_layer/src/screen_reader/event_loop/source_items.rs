@@ -16,8 +16,7 @@ pub(super) mod progress_bar;
 pub(super) mod selection_change;
 pub(super) mod unsaid;
 
-/// Room for what an application says by itself, such as a chat reply of several lines.
-pub(super) type NoticeText = domain::TextFixed<1_024>;
+pub(super) use application_layer::waiting_speech::NoticeText;
 
 impl ReaderLoop {
     /// checks whether the bus was lost and, if so, tries to reconnect.
@@ -34,15 +33,15 @@ impl ReaderLoop {
                 self.discard_changes_token();
                 self.discard_changes_table();
                 self.discard_echo_pending();
-                self.revision_edit.discard_item();
+                self.writing.edits.clear();
                 self.discard_selection_text();
                 self.announcement.descendant = DescendantActive::default();
-                self.announcement.unavailable = None;
-                self.announcement.sayings = None;
+                self.announcement.last_focus.take_left_window();
+                self.announcement.spoken = None;
                 self.discard_page_summary();
                 self.commands.loading = MemoryLoad::default();
-                self.olvidar_announcement();
-                self.cancel_it_previous();
+                self.forget_announcement();
+                self.cancel_previous();
                 self.leave_say_all();
                 self.forget_held_speech();
                 self.cancel_structural_background();

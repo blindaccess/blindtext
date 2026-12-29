@@ -1,4 +1,4 @@
-//! the character echo stages. they are numbered after the cut ones so that `diagnostico latencia`
+//! the character echo stages. they are numbered after the cut ones so that `diagnostics latency`
 //! summarizes the echo in its own section.
 
 use messages::speak_focus::{

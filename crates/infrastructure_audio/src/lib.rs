@@ -1,4 +1,4 @@
-//! pipewire, alsa, anillo y mezcla.
+//! pipewire, alsa, ring and mix.
 
 #![forbid(unsafe_code)]
 

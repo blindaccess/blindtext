@@ -4,7 +4,8 @@
 //! each paragraph sends its own events. Their text is read only once the mirror knows what they
 //! are and that they belong to the focus.
 
-use domain::{ObjectId, Role, State, object_current};
+use application_layer::typed_letters::Author;
+use domain::{ObjectAddress, ObjectId, Role, State, object_current};
 use infrastructure_atspi::input_event::{AtspiEvent, ReferenceObject};
 use infrastructure_atspi::mirror::{Mirror, table::option_flags};
 use infrastructure_atspi::navigation_target::web_document;
@@ -12,47 +13,27 @@ use infrastructure_atspi::service::{BatchFocus, ErrorService, StateBatchFocus};
 
 use super::super::ReaderLoop;
 use super::super::descendant::ancestor_check;
-use super::super::relations::Destination;
 use super::super::reverberation::allows_provider_text;
 
 /// Objects without a card that may write at the same time.
 const WRITERS: usize = 4;
 
-/// Who wrote a change of the text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in super::super) enum Author {
-    Known,
-    /// An object without a card, by its place among those that wrote.
-    Unknown(usize),
-}
-
-impl Author {
-    // Once a writer is known, tell whether this change stays.
-    pub(in super::super) fn settle(&mut self, writer: usize, allowed: bool) -> bool {
-        if *self != Self::Unknown(writer) {
-            return true;
-        }
-        *self = Self::Known;
-        allowed
-    }
-}
-
 /// The paragraph where the cursor is, and the question about what an object is.
 pub(in super::super) struct InnerSource {
-    place: Option<Destination>,
+    place: Option<ObjectAddress>,
     /// The objects without a card that wrote in the focus. Their text waits until they are known.
-    writers: [Option<Destination>; WRITERS],
+    writers: [Option<ObjectAddress>; WRITERS],
     card: Box<BatchFocus>,
     /// The object whose card was asked.
-    asked: Option<Destination>,
+    asked: Option<ObjectAddress>,
 }
 
 impl InnerSource {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             place: None,
             writers: [None; WRITERS],
-            card: Box::new(BatchFocus::new_item()),
+            card: Box::new(BatchFocus::new()),
             asked: None,
         }
     }
@@ -77,7 +58,7 @@ impl InnerSource {
         if object.file_path == focus.file_path || known_object(mirror, object).is_some() {
             return Some(Author::Known);
         }
-        let writer = Destination::desde(object)?;
+        let writer = ObjectAddress::from_reference(object)?;
         let mut places = self.writers.iter();
         let place = places
             .position(|known| known.as_ref() == Some(&writer))
@@ -109,7 +90,7 @@ pub(in super::super) fn event_in_focus(
         return object.sender == focus.sender;
     }
     let Some(focus) = mirror
-        .id_de(focus.sender, focus.file_path)
+        .id_of(focus.sender, focus.file_path)
         .filter(|focus| writes_inside(mirror, *focus))
     else {
         return false;
@@ -123,7 +104,7 @@ pub(in super::super) fn event_in_focus(
 // The object, if the mirror has its card.
 fn known_object(mirror: &Mirror, object: ReferenceObject<'_>) -> Option<ObjectId> {
     mirror
-        .id_de(object.sender, object.file_path)
+        .id_of(object.sender, object.file_path)
         .filter(|source| mirror.accessible_object(*source).is_some())
 }
 
@@ -135,7 +116,10 @@ impl ReaderLoop {
             file_path: self.file_path.as_str(),
         };
         let inner = &self.spoken_text.inner;
-        inner.place.as_ref().map_or(focus, Destination::reference)
+        inner
+            .place
+            .as_ref()
+            .map_or(focus, ObjectAddress::as_reference)
     }
 
     // Find out what each unknown writer is, and leave out the changes that cannot be said.
@@ -147,10 +131,10 @@ impl ReaderLoop {
             if !self.card_ready(&writer) {
                 return false;
             }
-            let allowed = self.is_text_of_focus(writer.reference());
+            let allowed = self.is_text_of_focus(writer.as_reference());
             self.spoken_text.inner.writers[place] = None;
-            self.confirmed_echo.settle_author(place, allowed);
-            self.revision_edit.settle_author(place, allowed);
+            self.writing.confirmed.letters.settle_author(place, allowed);
+            self.writing.edits.settle_author(place, allowed);
         }
         true
     }
@@ -159,14 +143,14 @@ impl ReaderLoop {
     pub(in super::super) fn is_text_of_focus(&self, object: ReferenceObject<'_>) -> bool {
         let mirror = self.live.service_ref().mirror();
         mirror
-            .id_de(self.bus.as_str(), self.file_path.as_str())
+            .id_of(self.bus.as_str(), self.file_path.as_str())
             .zip(known_object(mirror, object))
             .is_some_and(|(focus, source)| focus == source || ancestor_check(mirror, focus, source))
             && allows_provider_text(mirror, object)
     }
 
     // Keep the object of the last movement, unless it is the focus.
-    pub(super) fn note_text_source(&mut self, source: Option<&Destination>) {
+    pub(super) fn note_text_source(&mut self, source: Option<&ObjectAddress>) {
         if self.spoken_text.inner.place.as_ref() != source {
             self.cancel_text_card();
             self.spoken_text.inner.place = source.copied();
@@ -191,8 +175,8 @@ impl ReaderLoop {
     }
 
     // Ask for the card of an object, and tell when there is nothing more to wait for.
-    fn card_ready(&mut self, object: &Destination) -> bool {
-        let is_proven = self.is_text_of_focus(object.reference());
+    fn card_ready(&mut self, object: &ObjectAddress) -> bool {
+        let is_proven = self.is_text_of_focus(object.as_reference());
         let inner = &mut self.spoken_text.inner;
         let service = self.live.service();
         let mut asked = inner.asked.take();
@@ -204,7 +188,7 @@ impl ReaderLoop {
             }
             asked = None;
         }
-        let source = object.reference();
+        let source = object.as_reference();
         // its card may have come before the ones of the way to the focus
         if known_object(service.mirror(), source).is_some() && (is_proven || asked.is_none()) {
             if asked.is_some() {
@@ -223,12 +207,12 @@ impl ReaderLoop {
 
     // Tell whether the text on its way can still be said: the one of "say all", or the one of the
     // object that a movement asked, although the cursor is already in another one.
-    pub(super) fn asked_text_allowed(&self) -> bool {
+    pub(in super::super) fn asked_text_allowed(&self) -> bool {
         if self.spoken_text.say_everything {
             return self.reading_source_allowed();
         }
         let asked = self.spoken_text.asked.as_ref();
-        asked.is_some_and(|source| self.is_text_of_focus(source.reference()))
+        asked.is_some_and(|source| self.is_text_of_focus(source.as_reference()))
     }
 
     // Drop the question about a paragraph that no longer matters.
@@ -263,8 +247,8 @@ mod test_suite {
     // Each unknown object has its own place, and one too many is left out.
     #[test]
     fn each_unknown_writer_has_its_place() {
-        let mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
-        let mut inner = InnerSource::new_item();
+        let mirror = Mirror::new(LimitsMirror::default()).unwrap();
+        let mut inner = InnerSource::new();
         let focus = object("/focus");
         let mut author = |path| inner.author(&mirror, focus, object(path));
         assert_eq!(author("/focus"), Some(Author::Known));

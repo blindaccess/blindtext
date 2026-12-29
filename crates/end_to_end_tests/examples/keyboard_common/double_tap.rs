@@ -29,7 +29,7 @@ pub fn execute(
     let runtime = keyboard_common::validate_session_private()?;
     let direction_value = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
     let upper_bound = Instant::now() + Duration::from_secs(20);
-    let mut modifiers = ModifiersVirtual::new_item(&[AssignmentModifier {
+    let mut modifiers = ModifiersVirtual::new(&[AssignmentModifier {
         symbol: 0xFFE5,
         mask: 2,
     }])?;

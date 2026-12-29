@@ -154,9 +154,9 @@ mod test_suite {
     // A web process can focus a link before desktop registration.
     #[test]
     fn rescues_fresh_focus_after_registration() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         mirror.register_application(":1.4").unwrap();
-        let empty = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let empty = Mirror::new(LimitsMirror::default()).unwrap();
         for (age, rescued) in [(249, true), (250, false)] {
             let mut navigation_target = FocusInReconnection::default();
             let hour = observe(&mut navigation_target, ":1.4", 1, false);
@@ -173,7 +173,7 @@ mod test_suite {
 
     #[test]
     fn keeps_last_focus_until_its_application_is_known() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         let mut navigation_target = FocusInReconnection::default();
         navigation_target.begin_state();
         observe(&mut navigation_target, ":1.3", 1, false);
@@ -200,7 +200,7 @@ mod test_suite {
 
     #[test]
     fn discards_lost_raised_or_unknown_application_focus() {
-        let mut mirror = Mirror::new_item(LimitsMirror::default()).unwrap();
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
         let mut navigation_target = FocusInReconnection::default();
         navigation_target.begin_state();
         observe(&mut navigation_target, ":1.3", 1, false);

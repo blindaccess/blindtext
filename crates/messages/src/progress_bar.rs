@@ -42,10 +42,10 @@ mod tests {
                 (SessionLanguage::Spanish, ", 100 por ciento."),
                 (SessionLanguage::English, ", 100 percent."),
             ] {
-                let mut label = TextFixed::<CAPACITY_LABEL>::new_item();
+                let mut label = TextFixed::<CAPACITY_LABEL>::new();
                 label.write_str(&name).unwrap();
                 label.drop_cut_word();
-                let mut phrase = TextFixed::<CAPACITY_PHRASE_FOCUS>::new_item();
+                let mut phrase = TextFixed::<CAPACITY_PHRASE_FOCUS>::new();
                 let whole = ProgressPercent::from_range(100.0, 0.0, 100.0).unwrap();
                 write_progress(&mut phrase, Some(label.as_str()), whole, language).unwrap();
                 assert!(phrase.as_str().ends_with(end) && !phrase.trimmed());

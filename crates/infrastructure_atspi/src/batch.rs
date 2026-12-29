@@ -59,7 +59,7 @@ pub enum ModeToken {
 impl ModeToken {
     /// Select the property mode for the declared toolkit.
     #[must_use]
-    pub fn de_toolkit(toolkit: Option<&str>) -> Self {
+    pub fn of_toolkit(toolkit: Option<&str>) -> Self {
         ToolkitAdapter::from_toolkit_name(toolkit).property_mode()
     }
 }
@@ -70,7 +70,7 @@ pub struct IndexLink(i32);
 
 impl IndexLink {
     #[must_use]
-    pub const fn new_item(input_value: i32) -> Option<Self> {
+    pub const fn new(input_value: i32) -> Option<Self> {
         if input_value < 0 {
             None
         } else {
@@ -262,7 +262,7 @@ pub(crate) fn reference(input_value: Amount<'_>) -> Option<(&str, &str)> {
     Some((bus.spoken_text().ok()?, file_path.spoken_text()))
 }
 
-/// Saves to the mirror the reply of a query. `borrador` is the working buffer for packing
+/// Saves to the mirror the reply of a query. `draft` is the working buffer for packing
 /// attributes and relations.
 ///
 /// # Errors
@@ -310,7 +310,7 @@ pub fn apply_response(
 /// batch task and does not grow.
 pub const QUERIES_OF_PLAN: usize = 10;
 
-/// Writes to `destino` the requests still missing according to the plan, one per flag, and returns
+/// Writes to `destination` the requests still missing according to the plan, one per flag, and returns
 /// how many there are. Does not allocate: the destination is lent by the caller.
 pub fn queries_of_plan(
     plan: PlanQuery,
@@ -371,10 +371,10 @@ mod test_suite {
 
     #[test]
     fn unknown_toolkit_and_qt_do_not_receive_get_all() {
-        assert_eq!(ModeToken::de_toolkit(None), ModeToken::PerProperties);
+        assert_eq!(ModeToken::of_toolkit(None), ModeToken::PerProperties);
         for object_name in ["Qt", "Qt5", "qt", "QT"] {
             assert_eq!(
-                ModeToken::de_toolkit(Some(object_name)),
+                ModeToken::of_toolkit(Some(object_name)),
                 ModeToken::PerProperties,
                 "{object_name}"
             );
@@ -382,7 +382,7 @@ mod test_suite {
         // The rest keeps with a single request.
         for object_name in ["gtk", "Gecko", "Chromium", "atspi", "工具"] {
             assert_eq!(
-                ModeToken::de_toolkit(Some(object_name)),
+                ModeToken::of_toolkit(Some(object_name)),
                 ModeToken::GetAll,
                 "{object_name}"
             );

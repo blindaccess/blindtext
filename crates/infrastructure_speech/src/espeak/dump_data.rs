@@ -1,8 +1,8 @@
 //! Diagnostic dump of the PCM that the worker delivers, in order, off by default.
 //!
 //! With `BLINDTEXT_VOLCAR_VOZ=RUTA` the worker saves the samples it publishes, order by order, to
-//! RUTA.pcm (i16 little endian, a single sequence) and the index to RUTA.txt (`orden id inicio
-//! muestras`). Useful for seeing exactly where the zeros of a presentation fall.
+//! PATH.pcm (i16 little endian, a single sequence) and the index to PATH.txt (`order id start
+//! samples`). Useful for seeing exactly where the zeros of a presentation fall.
 //!
 //! The buffer is reserved when the engine starts and the worker only copies: there are no
 //! allocations on the voice path. If the buffer fills up, dumping stops and this is noted.

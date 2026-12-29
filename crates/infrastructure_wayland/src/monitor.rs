@@ -2,7 +2,7 @@
 //!
 //! Open, close and drop belong to the control thread: they may allocate and wait. Authentication
 //! and RPC have a total limit; launching the loop and its join use the current API, without
-//! promising a hard deadline against the system scheduler. `siguiente_evento` does not wait or
+//! promising a hard deadline against the system scheduler. `next_event` does not wait or
 //! allocate. Optional shortcuts are fixed on open. Reconfiguration is scheduled and attended
 //! explicitly in control, without waiting for RPC. The getter only collects results; it does not
 //! start sends or manage timers.
@@ -65,7 +65,7 @@ struct GuardCapture {
 }
 
 impl GuardCapture {
-    fn new_instance() -> Self {
+    fn new() -> Self {
         Self {
             origin_state: Instant::now(),
             deadline: AtomicU64::new(0),
@@ -182,7 +182,7 @@ pub struct NameUniqueInline {
 }
 
 impl NameUniqueInline {
-    fn new_item(object_name: &str) -> Result<Self, ErrorResponse> {
+    fn new(object_name: &str) -> Result<Self, ErrorResponse> {
         if !object_name.starts_with(':')
             || object_name.len() > MAXIMUM_NAME
             || validate_name_bus(object_name.as_bytes()).is_err()
@@ -199,7 +199,7 @@ impl NameUniqueInline {
 
     #[must_use]
     pub fn spoken_text(&self) -> &str {
-        // nuevo copia exclusivamente utf8 validado y estos campos son privados.
+        // new only copies validated utf8, and these fields are private.
         std::str::from_utf8(&self.bytes[..self.sequence_length]).unwrap_or_default()
     }
 }
@@ -211,12 +211,12 @@ pub struct ChangeOwnerInline {
 }
 
 impl ChangeOwnerInline {
-    fn desde(change_event: ChangeOwner<'_>) -> Result<Self, ErrorResponse> {
+    fn from(change_event: ChangeOwner<'_>) -> Result<Self, ErrorResponse> {
         let transform = |object_name: &str| {
             if object_name.is_empty() {
                 Ok(None)
             } else {
-                NameUniqueInline::new_item(object_name).map(Some)
+                NameUniqueInline::new(object_name).map(Some)
             }
         };
         Ok(Self {
@@ -227,7 +227,7 @@ impl ChangeOwnerInline {
 }
 
 /// Signal failure, copyable and stored only once by the callback.
-#[allow(clippy::large_enum_variant)] // payload inline preasignado; no box en input.
+#[allow(clippy::large_enum_variant)] // inline payload reserved before; no box in the input.
 #[derive(Debug, Clone, Copy, Error)]
 pub enum ErrorReceptionMonitor {
     #[error("teclado.evento")]
@@ -288,7 +288,7 @@ pub struct ErrorRemoteMonitor {
     pub spoken_text: Option<String>,
 }
 
-#[allow(clippy::large_enum_variant)] // conserva el fallo copiable sin reservar en input.
+#[allow(clippy::large_enum_variant)] // keeps the failure, which can be copied, without reserving in the input.
 #[derive(Debug, Error)]
 pub enum ErrorMonitorKeyboard {
     #[error("teclado.capacidad_atajos")]
@@ -413,7 +413,7 @@ fn process_signal(
     }
     let failure = match decode_change_owner(correspondence) {
         Ok(Some(change_event)) if change_event.object_name == NAME_MANAGER => {
-            Some(match ChangeOwnerInline::desde(change_event) {
+            Some(match ChangeOwnerInline::from(change_event) {
                 Ok(change_event) => ErrorReceptionMonitor::ChangeOwner(change_event),
                 Err(error) => ErrorReceptionMonitor::NameOwner(error),
             })
@@ -506,10 +506,7 @@ struct FailureUpdateMonitor {
 }
 
 impl FailureUpdateMonitor {
-    fn new_item(
-        failure: &ErrorUpdateShortcuts,
-        shut: impl FnOnce() -> std::io::Result<()>,
-    ) -> Self {
+    fn new(failure: &ErrorUpdateShortcuts, shut: impl FnOnce() -> std::io::Result<()>) -> Self {
         // Requests close before the owner publishes the local diagnostic.
         let close_out = shut().err().map(ErrorShutdownMonitor::from);
         Self {
@@ -573,8 +570,8 @@ impl MonitorKeyboard {
     /// resources in control and keeps the necessary ones alive.
     ///
     /// To sleep, clear the notice descriptor before draining events until `None`, and wait with
-    /// epoll on both that notice and `descriptor_resultados_control`. Also consume the control
-    /// results notice with `atender_control` before waiting: `siguiente_evento` collects replies
+    /// epoll on both that notice and `descriptor_results_control`. Also consume the control
+    /// results notice with `handle_control` before waiting: `next_event` collects replies
     /// but does not clear that descriptor. The signal notice does not cover loop closes or RPC
     /// replies from control. A panic does not ensure a final notice; if shutdown fails, it does not
     /// guarantee a wake-up either.
@@ -600,7 +597,7 @@ impl MonitorKeyboard {
             .uid();
         let mut connection = ConnectionUnix::establish_connection(direction_value, upper_bound)?;
         let mut authentication = vec![0_u8; 64 * 1024];
-        let mut reception = Reception::new_instance(&mut authentication);
+        let mut reception = Reception::new(&mut authentication);
         let descriptors =
             authenticate_connection(&mut connection, uid, false, &mut reception, upper_bound)?;
         // Dup owned by the authenticated socket: shutdown also affects the loop's fd. Creating and
@@ -611,14 +608,14 @@ impl MonitorKeyboard {
                 .try_clone_to_owned()
                 .map_err(ErrorConnection::Platform)?,
         ));
-        let input_entry = InputConnection::new_instance(reception, descriptors);
+        let input_entry = InputConnection::new(reception, descriptors);
         let (mut send_events, events) = create_ring(config.capacity_events)?;
         let current_status = Arc::new(StateMonitor::served_by(config.own_service));
         let state_callback = Arc::clone(&current_status);
         let shutdown_control = Arc::downgrade(&close_out);
         let shutdown_guard = Arc::clone(&close_out);
         let shutdown_callback = close_out;
-        let guard = Arc::new(GuardCapture::new_instance());
+        let guard = Arc::new(GuardCapture::new());
         let guard_loop = Arc::clone(&guard);
         let configuration = ConfigurationLoop {
             requests: 1,
@@ -714,7 +711,7 @@ impl MonitorKeyboard {
     /// Opens with exact pairs, without adding implicit lock variants. The caller may supply here
     /// all the variants it has already prepared.
     /// # Errors
-    /// The same errors and local validation as `abrir_con_atajos`.
+    /// The same errors and local validation as `open_with_shortcuts`.
     pub fn open_with_shortcuts_exact(
         direction_value: &str,
         config: ConfigurationMonitor,
@@ -758,9 +755,9 @@ impl MonitorKeyboard {
         )
     }
 
-    /// Explicit alias of `abrir_con_atajos`, with masks supplied by the caller.
+    /// Explicit alias of `open_with_shortcuts`, with masks supplied by the caller.
     /// # Errors
-    /// The same errors and local validation as `abrir_con_atajos`.
+    /// The same errors and local validation as `open_with_shortcuts`.
     pub fn open_with_shortcuts_and_locks(
         direction_value: &str,
         config: ConfigurationMonitor,
@@ -862,7 +859,7 @@ impl MonitorKeyboard {
     /// Belongs to control. Stores at most 256 original entries of each list; the full expanded
     /// message must also fit in 4096 bytes with the real destination. Excess returns the required
     /// bytes and the emitted pairs without modifying what is pending. `None` keeps exact pairs;
-    /// `Some` expands masks. Does not query the compositor nor send yet. `ahora` must be monotonic.
+    /// `Some` expands masks. Does not query the compositor nor send yet. `currently` must be monotonic.
     ///
     /// # Errors
     /// Keeps the previous change on invalid capacity or deadline, or on a serialization error.
@@ -917,9 +914,9 @@ impl MonitorKeyboard {
 
     /// Compatibility: serves all control and returns only the grab state.
     ///
-    /// Whoever programs total capture must use `estado_control` to learn the global occupancy.
+    /// Whoever programs total capture must use `state_control` to learn the global occupancy.
     /// # Errors
-    /// Keeps the errors of `atender_control`.
+    /// Keeps the errors of `handle_control`.
     pub fn handle_shortcuts(
         &mut self,
         currently: Instant,
@@ -1060,7 +1057,7 @@ impl MonitorKeyboard {
         self.descriptor_results_control()
     }
 
-    /// Descriptor to wake control; `atender_control` consumes the notice without waiting.
+    /// Descriptor to wake control; `handle_control` consumes the notice without waiting.
     #[must_use]
     pub fn descriptor_results_control(&self) -> BorrowedFd<'_> {
         self.client.descriptor_results()
@@ -1156,7 +1153,7 @@ impl MonitorKeyboard {
         if let Some(registration) = self.current_status.error.get().copied() {
             return registration.error();
         }
-        let registration = FailureUpdateMonitor::new_item(failure, || {
+        let registration = FailureUpdateMonitor::new(failure, || {
             // The only strong reference lives in the callback.
             self.close_out
                 .upgrade()
@@ -1242,7 +1239,7 @@ impl MonitorKeyboard {
             RequestBus::GetNameOwner(NAME_MANAGER),
             upper_bound,
             |correspondence| {
-                Ok(NameUniqueInline::new_item(decode_response_get_name_owner(
+                Ok(NameUniqueInline::new(decode_response_get_name_owner(
                     correspondence,
                 )?)?)
             },
@@ -1290,7 +1287,7 @@ impl MonitorKeyboard {
             RequestBus::GetNameOwner(NAME_MANAGER),
             upper_bound,
             |correspondence| {
-                Ok(NameUniqueInline::new_item(decode_response_get_name_owner(
+                Ok(NameUniqueInline::new(decode_response_get_name_owner(
                     correspondence,
                 )?)?)
             },
@@ -1309,9 +1306,7 @@ impl MonitorKeyboard {
             |buffer_data, serial| {
                 ObjectDiagnostic {
                     destination: Some(asset_owner.spoken_text()),
-                    file_path: DirectoryPath::new_instance(
-                        keyboard::PATH_MONITOR_KEYBOARD.as_bytes(),
-                    )?,
+                    file_path: DirectoryPath::new(keyboard::PATH_MONITOR_KEYBOARD.as_bytes())?,
                 }
                 .ping(buffer_data, OrderBytes::Small, serial)
                 .map(<[u8]>::len)
@@ -1335,7 +1330,7 @@ impl MonitorKeyboard {
             |buffer_data, serial| {
                 let data_fields = DataFields::call_method(
                     Some(asset_owner.spoken_text()),
-                    DirectoryPath::new_instance(keyboard::PATH_MONITOR_KEYBOARD.as_bytes())?,
+                    DirectoryPath::new(keyboard::PATH_MONITOR_KEYBOARD.as_bytes())?,
                     keyboard::INTERFACE_MONITOR_KEYBOARD,
                     "WatchKeyboard",
                     MethodSignature::EMPTIES,
@@ -1683,10 +1678,10 @@ mod test_suite {
     ) -> Vec<u8> {
         let mut buffer_data = [0_u8; 1024];
         let mut data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(file_path.as_bytes()).unwrap(),
+            DirectoryPath::new(file_path.as_bytes()).unwrap(),
             keyboard::INTERFACE_MONITOR_KEYBOARD,
             member,
-            MethodSignature::new_instance(signature).unwrap(),
+            MethodSignature::new(signature).unwrap(),
         );
         data_fields.sender = Some(StringValue::of_text(sender));
         let mut correspondence =
@@ -1708,10 +1703,10 @@ mod test_suite {
     fn asset_owner(object_name: &str, previous: &str, new_item: &str, sender: &str) -> Vec<u8> {
         let mut buffer_data = [0_u8; 1024];
         let mut data_fields = DataFields::event_signal(
-            DirectoryPath::new_instance(b"/org/freedesktop/DBus").unwrap(),
+            DirectoryPath::new(b"/org/freedesktop/DBus").unwrap(),
             "org.freedesktop.DBus",
             "NameOwnerChanged",
-            MethodSignature::new_instance(b"sss").unwrap(),
+            MethodSignature::new(b"sss").unwrap(),
         );
         data_fields.sender = Some(StringValue::of_text(sender));
         let mut correspondence =
@@ -1730,7 +1725,7 @@ mod test_suite {
         let current_status = StateMonitor::default();
         current_status
             .asset_owner
-            .set(NameUniqueInline::new_item(":1.42").unwrap())
+            .set(NameUniqueInline::new(":1.42").unwrap())
             .unwrap();
         current_status
     }
@@ -1923,9 +1918,9 @@ mod test_suite {
 
     #[test]
     fn rejects_duplicate_and_oversized_names() {
-        assert!(NameUniqueInline::new_item(NAME_MANAGER).is_err());
-        assert!(NameUniqueInline::new_item("").is_err());
-        assert!(NameUniqueInline::new_item(&format!(":1.{}", "a".repeat(255))).is_err());
+        assert!(NameUniqueInline::new(NAME_MANAGER).is_err());
+        assert!(NameUniqueInline::new("").is_err());
+        assert!(NameUniqueInline::new(&format!(":1.{}", "a".repeat(255))).is_err());
     }
 
     #[test]
@@ -1935,15 +1930,14 @@ mod test_suite {
         let data_fields = DataFields {
             name_error: Some(StringValue::of_text(object_name)),
             serial_response: Some(17),
-            signature: Some(MethodSignature::new_instance(b"s").unwrap()),
+            signature: Some(MethodSignature::new(b"s").unwrap()),
             ..DataFields::default()
         };
         let mut buffer_data = [0_u8; 1024];
-        let mut correspondence = WriterMessage::new_item(
+        let mut correspondence = WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            TypeMessage::Error,
-            Flags::default(),
+            (TypeMessage::Error, Flags::default()),
             18,
             &data_fields,
         )
@@ -2263,11 +2257,10 @@ mod test_suite {
             signature: Some(MethodSignature::EMPTIES),
             ..DataFields::default()
         };
-        WriterMessage::new_item(
+        WriterMessage::new(
             &mut buffer_data,
             OrderBytes::Small,
-            value_type,
-            Flags::default(),
+            (value_type, Flags::default()),
             18,
             &data_fields,
         )

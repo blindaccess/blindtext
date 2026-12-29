@@ -26,4 +26,9 @@ Las de calidad x_low no sirven. Mirá la licencia de cada voz antes de repartirl
 Voices for BlindText
 
 Leave here the voices that you download, without opening them. Press Insert+0 to go to the next one.
-RHVoice voices are one .zip file. Piper voices are two files, .onnx and .onnx.json.
+With the system in English, BlindText already speaks English with eSpeak.
+
+- RHVoice: one .zip file for the voice, and the .zip file of its language. Only Spanish is included.
+  https://rhvoice.org/languages/
+- Piper: two files, .onnx and .onnx.json.
+  https://huggingface.co/rhasspy/piper-voices/tree/main/en

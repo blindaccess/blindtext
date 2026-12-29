@@ -219,7 +219,7 @@ mod tests {
     // Creates a provider position for the review tests.
     pub(super) fn point(object: u32, offset: usize) -> ReviewPoint {
         ReviewPoint {
-            object: ObjectId::new_item(object).unwrap(),
+            object: ObjectId::new(object).unwrap(),
             offset,
         }
     }

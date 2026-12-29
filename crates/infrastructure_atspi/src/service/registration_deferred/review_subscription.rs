@@ -21,7 +21,7 @@ pub(super) struct ReviewSubscription {
 
 impl ReviewSubscription {
     // Reserve one request before the reader loop starts.
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             confirmed: Some(false),
             pending: None,

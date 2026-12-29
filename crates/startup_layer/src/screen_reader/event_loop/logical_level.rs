@@ -1,27 +1,27 @@
 //! Resolves the logical parents after the first announcement, with a single request in flight.
 
-use domain::{Relation as TypeRelation, level_tree_logical};
+use domain::{ObjectAddress, Relation as TypeRelation, TextFixed, level_tree_logical};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::mirror::attributes::Relation;
 use infrastructure_atspi::service::{RequestParentLogical, ServiceMirror, StateParentLogical};
 
-use super::relations::Destination;
+use super::CAPACITY_REFERENCE;
 
 /// One focus and up to fifteen ancestors. A longer chain is left without a level.
 const MAXIMUM_NODES: usize = 16;
 
 pub(super) struct LevelLogical {
     request: RequestParentLogical,
-    string: [Option<Destination>; MAXIMUM_NODES],
+    string: [Option<ObjectAddress>; MAXIMUM_NODES],
     quantity: usize,
     pending: bool,
     tier: Option<usize>,
 }
 
 impl LevelLogical {
-    pub(super) fn new_item() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            request: RequestParentLogical::new_item(),
+            request: RequestParentLogical::new(),
             string: [None; MAXIMUM_NODES],
             quantity: 0,
             pending: false,
@@ -38,10 +38,10 @@ impl LevelLogical {
         &mut self,
         service: &mut ServiceMirror,
         origin_state: ReferenceObject<'_>,
-        parent_node: Option<&Destination>,
+        parent_node: Option<&ObjectAddress>,
     ) {
         let (Some(origin_state), Some(parent_node)) =
-            (Destination::desde(origin_state), parent_node)
+            (ObjectAddress::from_reference(origin_state), parent_node)
         else {
             return;
         };
@@ -57,18 +57,23 @@ impl LevelLogical {
         if !self.pending {
             return;
         }
-        let mut parent_node = Destination::new_item();
-        match service.advance_parent_logical(
-            &mut self.request,
-            &mut parent_node.bus,
-            &mut parent_node.file_path,
-        ) {
+        let mut bus = TextFixed::<CAPACITY_REFERENCE>::new();
+        let mut path = TextFixed::<CAPACITY_REFERENCE>::new();
+        let state = service.advance_parent_logical(&mut self.request, &mut bus, &mut path);
+        let parent_node = ObjectAddress::from_reference(ReferenceObject {
+            sender: bus.as_str(),
+            file_path: path.as_str(),
+        });
+        match state {
             Ok(StateParentLogical::InProgress) => {}
             Ok(StateParentLogical::WithoutParent) => {
                 self.pending = false;
                 self.tier = self.quantity.checked_sub(1).and_then(level_tree_logical);
             }
-            Ok(StateParentLogical::Found) => self.ask_for(service, &parent_node),
+            Ok(StateParentLogical::Found) => match parent_node {
+                Some(parent_node) => self.ask_for(service, &parent_node),
+                None => self.cancel(service),
+            },
             Ok(StateParentLogical::Unsuccessful) | Err(_) => self.cancel(service),
         }
     }
@@ -88,18 +93,18 @@ impl LevelLogical {
         self.tier
     }
 
-    fn ask_for(&mut self, service: &mut ServiceMirror, parent_node: &Destination) {
+    fn ask_for(&mut self, service: &mut ServiceMirror, parent_node: &ObjectAddress) {
         self.pending = self.register_entry(parent_node)
             && service
-                .start_parent_logical(&mut self.request, parent_node.reference())
+                .start_parent_logical(&mut self.request, parent_node.as_reference())
                 .is_ok();
     }
 
-    fn register_entry(&mut self, destination: &Destination) -> bool {
+    fn register_entry(&mut self, destination: &ObjectAddress) -> bool {
         if self.string[..self.quantity]
             .iter()
             .flatten()
-            .any(|previous| previous.reference() == destination.reference())
+            .any(|previous| previous.as_reference() == destination.as_reference())
         {
             return false;
         }
@@ -115,7 +120,7 @@ impl LevelLogical {
 /// Take the parent only if the set contains a single destination.
 pub(super) fn parent_unique<'a>(
     relations: impl Iterator<Item = Relation<'a>>,
-) -> Option<Destination> {
+) -> Option<ObjectAddress> {
     let mut parent_objects =
         relations.filter(|relation| relation.type_known() == Some(TypeRelation::ChildLogicalOf));
     let parent_node = parent_objects.next()?;
@@ -125,7 +130,7 @@ pub(super) fn parent_unique<'a>(
     {
         return None;
     }
-    Destination::desde(ReferenceObject {
+    ObjectAddress::from_reference(ReferenceObject {
         sender: parent_node.bus,
         file_path: parent_node.file_path,
     })
@@ -152,6 +157,6 @@ pub(super) fn is_root<'a>(
             child != origin_state
                 && !r.bus.is_empty()
                 && r.file_path != "/org/a11y/atspi/null"
-                && Destination::desde(child).is_some()
+                && ObjectAddress::from_reference(child).is_some()
         })
 }

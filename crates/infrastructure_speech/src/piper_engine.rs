@@ -2,7 +2,7 @@
 //!
 //! The text arrives through a fixed-size order ring, and the worker phonemizes it with eSpeak,
 //! encodes it and decodes it in chunks on its own thread. The PCM leaves through an internal ring
-//! larger than two chunks, so `MotorVoz::sintetizar` only copies: it does not allocate, wait or
+//! larger than two chunks, so `SpeechEngine::synthesize` only copies: it does not allocate, wait or
 //! block. The cut advances the generation and validity stops decoding at the next chunk; a new cut
 //! does not wait for the inference in progress.
 //!
@@ -361,7 +361,7 @@ mod test_suite {
     /// Without models, the sole owner of eSpeak is recovered and can be used to speak.
     #[test]
     fn create_without_models_keeps_espeak_as_fallback() {
-        let preparation = PreparationEspeak::new_instance().unwrap();
+        let preparation = PreparationEspeak::new().unwrap();
         let outcome = Piper::create_with_backup(
             preparation,
             ModelsDaniela {

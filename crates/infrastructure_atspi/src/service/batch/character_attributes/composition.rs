@@ -110,19 +110,19 @@ const VARIANTS: &[(&str, VariantCharacter)] = &[
     ("normal", VariantCharacter::Normal),
     (
         "small_caps",
-        VariantCharacter::Versalitas(SmallCapsScope::Lowercase),
+        VariantCharacter::SmallCaps(SmallCapsScope::Lowercase),
     ),
     (
         "all_small_caps",
-        VariantCharacter::Versalitas(SmallCapsScope::Everything),
+        VariantCharacter::SmallCaps(SmallCapsScope::Everything),
     ),
     (
         "petite_caps",
-        VariantCharacter::VersalitasSmall(SmallCapsScope::Lowercase),
+        VariantCharacter::AllSmallCaps(SmallCapsScope::Lowercase),
     ),
     (
         "all_petite_caps",
-        VariantCharacter::VersalitasSmall(SmallCapsScope::Everything),
+        VariantCharacter::AllSmallCaps(SmallCapsScope::Everything),
     ),
     ("unicase", VariantCharacter::BoxSingle),
     ("title_caps", VariantCharacter::UppercaseOfTitle),

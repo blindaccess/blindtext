@@ -33,7 +33,7 @@ const RECORDED: [(&str, &[u8]); 3] = [
 
 // Builds a mirror that knows another application, so every recorded event is inactive.
 fn mirror_without_provider() -> Mirror {
-    let mut mirror = Mirror::new_item(LimitsMirror {
+    let mut mirror = Mirror::new(LimitsMirror {
         applications: 4,
         objects_per_application: 16,
         bytes_arena: 4096,

@@ -48,7 +48,7 @@ pub enum Data {
 }
 
 impl Kind {
-    /// Appends the signature of this type to `salida`.
+    /// Appends the signature of this type to `output_result`.
     pub fn signature(&self, output_result: &mut String) {
         match self {
             Self::Byte => output_result.push('y'),
@@ -277,21 +277,21 @@ pub fn author(data_record: &Data, output_writer: &mut Writer<'_>) -> Result<(), 
         Data::Descriptor(input_value) => output_writer.write_descriptor(*input_value),
         Data::StringValue(input_value) => output_writer.write_string(input_value),
         Data::DirectoryPath(input_value) => {
-            output_writer.write_path(DirectoryPath::new_instance(input_value.as_bytes())?)
+            output_writer.write_path(DirectoryPath::new(input_value.as_bytes())?)
         }
         Data::MethodSignature(input_value) => {
-            output_writer.write_signature(MethodSignature::new_instance(input_value.as_bytes())?)
+            output_writer.write_signature(MethodSignature::new(input_value.as_bytes())?)
         }
         Data::Alternative(type_interior, interior) => {
             let signature = type_interior.signature_text();
-            output_writer.open_variant(TypeUnique::new_item(signature.as_bytes())?)?;
+            output_writer.open_variant(TypeUnique::new(signature.as_bytes())?)?;
             author(interior, output_writer)?;
             output_writer.close_variant();
             Ok(())
         }
         Data::List(element, elements) => {
             let signature = element.signature_text();
-            let listing = output_writer.open_list(TypeUnique::new_item(signature.as_bytes())?)?;
+            let listing = output_writer.open_list(TypeUnique::new(signature.as_bytes())?)?;
             for data_record in elements {
                 author(data_record, output_writer)?;
             }
@@ -303,7 +303,7 @@ pub fn author(data_record: &Data, output_writer: &mut Writer<'_>) -> Result<(), 
                 keycode.signature_text(),
                 input_value.signature_text()
             );
-            let complete_item = TypeUnique::new_item(signature.as_bytes())?;
+            let complete_item = TypeUnique::new(signature.as_bytes())?;
             let input_entry = complete_item
                 .element()
                 .ok_or(ErrorCable::SignatureIncomplete)?;

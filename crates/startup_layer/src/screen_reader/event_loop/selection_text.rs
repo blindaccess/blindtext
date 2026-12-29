@@ -4,7 +4,12 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use domain::{ObjectId, TextFixed};
+use application_layer::selection_watch::{
+    LateCursor, Pending, SelectedRanges, SelectionMemory, SelectionNotice, SelectionQuestions,
+    Sending,
+};
+use application_layer::waiting_speech::Scope;
+use domain::{ObjectAddress, ObjectId, TextFixed};
 use infrastructure_atspi::input_event::ReferenceObject;
 use infrastructure_atspi::service::{
     QuerySelectionText, RequestSelectionText, SelectionDocument, StateSelectionText,
@@ -14,21 +19,14 @@ use messages::selection_text::{
     write_selection_document,
 };
 
-use super::source_items::unsaid::Scope;
-use super::{
-    CAPACITY_REFERENCE, ReaderLoop, relations::Destination, reverberation::focus_allows_reading,
-};
+use super::{CAPACITY_REFERENCE, ReaderLoop, reverberation::focus_allows_reading};
 use crate::screen_reader::stages::Stage;
 
 mod completion;
-mod disambiguation;
 mod document_value;
 mod known;
 mod pending;
-use completion::Notice;
-use disambiguation::Disambiguation;
 use document_value::{allows_document, document_of_event, selection_in_editor};
-use pending::Pending;
 
 const MAXIMUM_CHARACTERS: usize = 64;
 const CAPACITY_FRAGMENT: usize = MAXIMUM_CHARACTERS * 4;
@@ -39,64 +37,46 @@ struct DocumentCurrent {
     selection: SelectionDocument,
 }
 
+/// What the reader knows of the selection, with the request that asks for it.
 pub(super) struct SelectionText {
-    accessible_object: Option<ObjectId>,
-    current_state: Disambiguation,
-    /// What was selected before a change that nobody has said, because its text is on its way.
-    unsaid: Option<Disambiguation>,
-    /// Times that a new question took the place of that text.
-    recalled: u8,
+    pub(super) memory: SelectionMemory,
+    pub(super) questions: SelectionQuestions,
+    cursor: LateCursor,
     document_value: Option<DocumentCurrent>,
-    pending: Option<Pending>,
     /// The focus has just been announced, so its selection is new for the user.
     new_focus: bool,
     /// A selection that came before the mirror knew the focus.
-    early: Option<(Option<Destination>, Instant)>,
+    early: Option<(Option<ObjectAddress>, Instant)>,
     /// A selection that this batch brought.
     in_batch: Option<Instant>,
-    /// A selection whose cursor has not moved yet.
-    before_cursor: Option<Instant>,
-    /// The application told a change that no answer has shown yet.
-    is_told: bool,
-    /// When to ask again after an answer without the change.
-    again: Option<(Instant, Pending)>,
     request: RequestSelectionText,
     spoken_text: TextFixed<CAPACITY_FRAGMENT>,
-    /// The last key moves the cursor, so it did not type over a proposal.
-    is_move: bool,
 }
 
 impl SelectionText {
     // Forget what was selected when the selection loses its context.
     fn reset_range(&mut self) {
         self.request.forget();
-        self.current_state = Disambiguation::NoSelection;
-        self.settle_change();
+        self.memory.forget();
     }
 
-    pub(super) fn new_instance() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            accessible_object: None,
-            current_state: Disambiguation::NoSelection,
-            unsaid: None,
-            recalled: 0,
+            memory: SelectionMemory::default(),
+            questions: SelectionQuestions::default(),
+            cursor: LateCursor::default(),
             document_value: None,
-            pending: None,
             new_focus: false,
             early: None,
             in_batch: None,
-            before_cursor: None,
-            is_told: false,
-            again: None,
-            request: RequestSelectionText::new_item(),
-            spoken_text: TextFixed::new_item(),
-            is_move: false,
+            request: RequestSelectionText::new(),
+            spoken_text: TextFixed::new(),
         }
     }
 
     // Note whether a key may change the selection by moving its end: arrows, Home, End and pages.
     pub(super) const fn note_key(&mut self, symbol: u32) {
-        self.is_move = matches!(symbol, 0xFF50..=0xFF57 | 0xFF95..=0xFF9C);
+        self.memory.is_move = matches!(symbol, 0xFF50..=0xFF57 | 0xFF95..=0xFF9C);
     }
 
     // Take the selection that comes with a new focus as one that was never said.
@@ -124,7 +104,7 @@ impl ReaderLoop {
         self.announcement.selection.in_batch = Some(hour);
         let Some(navigation_target) = focus else {
             let last = self.selections_of_the_batch().last();
-            let last = last.map(|(owner, hour)| (Destination::desde(owner), hour));
+            let last = last.map(|(owner, hour)| (ObjectAddress::from_reference(owner), hour));
             self.announcement.selection.early = last;
             return;
         };
@@ -136,7 +116,7 @@ impl ReaderLoop {
             return;
         }
         if let Some(hour) = in_focus {
-            self.announcement.selection.is_told = true;
+            self.announcement.selection.questions.is_told = true;
             self.request_selection_in_focus(hour);
         }
     }
@@ -169,7 +149,7 @@ impl ReaderLoop {
             .map(|document_value| document_value.accessible_object);
         let (mut in_document, mut in_focus) = (None, None);
         for (source, hour) in self.selections_of_the_batch() {
-            let origin_state = mirror.id_de(source.sender, source.file_path);
+            let origin_state = mirror.id_of(source.sender, source.file_path);
             let document_value =
                 document_of_event(mirror, navigation_target, origin_state, active_state);
             match document_value {
@@ -192,22 +172,15 @@ impl ReaderLoop {
         self.prepare_selection(navigation_target);
         self.request_selection(
             QuerySelectionText::DocumentText,
-            Pending {
-                hour,
-                change_event: None,
-                document_value: Some(document_value),
-                attempts: 0,
-                is_selected: false,
-            },
+            Pending::in_document(hour, document_value),
         )
     }
 
     pub(super) fn request_selection_in_focus(&mut self, hour: Instant) -> bool {
         let selection = &self.announcement.selection;
-        if selection
-            .pending
-            .is_some_and(|request| request.document_value.is_some())
-            && self.focus_current() == selection.accessible_object
+        let pending = selection.questions.pending();
+        if pending.is_some_and(|request| request.document_value.is_some())
+            && self.focus_current() == selection.memory.object()
         {
             return true;
         }
@@ -215,7 +188,7 @@ impl ReaderLoop {
             return false;
         };
         self.prepare_selection(navigation_target);
-        self.request_selection(QuerySelectionText::Quantity, Pending::in_focus(hour, 0))
+        self.request_selection(QuerySelectionText::Quantity, Pending::in_focus(hour))
     }
 
     pub(super) fn focus_for_selection(&self) -> Option<ObjectId> {
@@ -230,7 +203,7 @@ impl ReaderLoop {
 
     // Send a question. Tells whether its answer will come, also when it has to wait for room.
     fn request_selection(&mut self, search_query: QuerySelectionText, pending: Pending) -> bool {
-        let mut path_document = TextFixed::<CAPACITY_REFERENCE>::new_item();
+        let mut path_document = TextFixed::<CAPACITY_REFERENCE>::new();
         let file_path = if let Some(document_value) = pending.document_value {
             let mirror = self.live.service_ref().mirror();
             let Some((bus, file_path)) = mirror.reference(document_value) else {
@@ -249,17 +222,22 @@ impl ReaderLoop {
             file_path,
         };
         let selection = &mut self.announcement.selection;
-        selection.recall_unsaid();
+        selection.memory.recall_unsaid();
         let sent = self.live.service().start_selection_text(
             &mut selection.request,
             accessible_object,
             search_query,
         );
-        selection.follow_question(pending, sent.as_ref().err())
+        let sending = match sent {
+            Ok(()) => Sending::Sent,
+            Err(refusal) if refusal.lacks_room() => Sending::WithoutRoom,
+            Err(_) => Sending::Refused,
+        };
+        selection.questions.follow(pending, sending, Instant::now())
     }
 
     pub(super) fn advance_selection(&mut self) -> Result<(), Box<dyn Error>> {
-        let Some(pending) = self.announcement.selection.pending else {
+        let Some(pending) = self.announcement.selection.questions.pending() else {
             self.repeat_selection_question(Instant::now());
             return Ok(());
         };
@@ -276,20 +254,20 @@ impl ReaderLoop {
         if matches!(current_status, StateSelectionText::InProgress) {
             return Ok(());
         }
-        selection.pending = None;
+        selection.questions.close();
         match current_status {
             StateSelectionText::DocumentText(outcome) => {
                 self.resolve_selection_document(pending, outcome)
             }
             StateSelectionText::Quantity(0) => {
-                self.resolve_selection(Disambiguation::NoSelection, pending)
+                self.resolve_selection(SelectedRanges::Nothing, pending)
             }
             StateSelectionText::Quantity(1) => self.request_first_range(pending),
             StateSelectionText::Quantity(quantity) => {
-                self.resolve_selection(Disambiguation::Various(quantity), pending)
+                self.resolve_selection(SelectedRanges::Several(quantity), pending)
             }
             StateSelectionText::ValueRange(range_extent) => {
-                self.resolve_selection(Disambiguation::ValueRange(range_extent), pending)
+                self.resolve_selection(SelectedRanges::One(range_extent), pending)
             }
             StateSelectionText::Content => self.say_selection_read(pending),
             StateSelectionText::Unsuccessful => self.failure_selection(pending),
@@ -301,11 +279,11 @@ impl ReaderLoop {
         if let Some(document_value) = pending.document_value {
             let mirror = self.live.service_ref().mirror();
             return self.focus_current().is_some_and(|navigation_target| {
-                self.announcement.selection.accessible_object == Some(navigation_target)
+                self.announcement.selection.memory.object() == Some(navigation_target)
                     && allows_document(mirror, navigation_target, document_value)
             });
         }
-        self.focus_for_selection() == self.announcement.selection.accessible_object
+        self.focus_for_selection() == self.announcement.selection.memory.object()
     }
 
     fn resolve_selection_document(
@@ -331,17 +309,21 @@ impl ReaderLoop {
             return Ok(());
         }
         selection.reset_range();
-        self.say_selection(hour, Notice::DocumentText(quantity))
+        self.say_selection(hour, SelectionNotice::InDocument(quantity))
     }
 
     // A field selects its text as it takes the focus: that goes after its name.
-    fn say_selection(&mut self, hour: Instant, notice: Notice) -> Result<(), Box<dyn Error>> {
-        self.announcement.selection.is_told = false;
-        let delivered_value = self.indicator.nanos_de(hour);
+    fn say_selection(
+        &mut self,
+        hour: Instant,
+        notice: SelectionNotice,
+    ) -> Result<(), Box<dyn Error>> {
+        self.announcement.selection.questions.is_told = false;
+        let delivered_value = self.indicator.nanos_of(hour);
         if self.follows_last_answer(delivered_value) {
             self.write_selection(notice)?;
             // a name that waits for the voice takes the selection with it
-            if !self.retry.add(self.phrase.as_str())
+            if !self.retry.add_guarded(self.phrase.as_str())
                 && !self.add_to_focus()?
                 && let Some(focus) = self.focus_current()
             {
@@ -355,25 +337,28 @@ impl ReaderLoop {
         self.write_selection(notice)?;
         self.indicator.stamp(Stage::FocusResolved, cause);
         self.say_first_part(cause)?;
+        self.retry.guard();
         Ok(())
     }
 
     // Describe the change in the phrase buffer.
-    fn write_selection(&mut self, notice: Notice) -> Result<(), std::fmt::Error> {
+    fn write_selection(&mut self, notice: SelectionNotice) -> Result<(), std::fmt::Error> {
         self.phrase.clear();
         let language = self.voice.language();
         match notice {
-            Notice::Change(change_event) => write_selection_change(
+            SelectionNotice::Change(change_event) => write_selection_change(
                 &mut self.phrase,
                 change_event,
                 self.announcement.selection.spoken_text.as_str(),
                 language,
             )?,
-            Notice::Fragments(quantity) => write_fragments(&mut self.phrase, quantity, language)?,
-            Notice::DocumentText(quantity) => {
+            SelectionNotice::Fragments(quantity) => {
+                write_fragments(&mut self.phrase, quantity, language)?;
+            }
+            SelectionNotice::InDocument(quantity) => {
                 write_selection_document(&mut self.phrase, quantity, language)?;
             }
-            Notice::Unread => {
+            SelectionNotice::Unread => {
                 write_selection_current(&mut self.phrase, CurrentSelection::Unavailable, language)?;
             }
         }
@@ -385,11 +370,10 @@ impl ReaderLoop {
         self.live
             .service()
             .cancel_selection_text(&mut selection.request);
-        selection.accessible_object = None;
-        selection.reset_range();
+        selection.request.forget();
+        selection.memory.enter(None);
+        selection.questions.leave();
         selection.document_value = None;
-        selection.pending = None;
-        selection.again = None;
         selection.spoken_text.clear();
     }
 }

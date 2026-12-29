@@ -2,7 +2,7 @@
 //!
 //! The batch stores the bus and the current object in fixed-size buffers, the tasks and their
 //! queries in arrays of the plan's ceiling, the round's targets and the state of the requests in
-//! place. Building a batch reserves once; `reiniciar_lote_foco` leaves it ready for another focus
+//! place. Building a batch reserves once; `restart_batch_focus` leaves it ready for another focus
 //! without reserving again.
 
 use std::time::{Duration, Instant};
@@ -63,33 +63,39 @@ pub struct BatchFocus {
     pub(super) replies_received: usize,
     pub(super) expired_items: usize,
     pub(super) failed_items: usize,
-    /// Something remains to go up: the next object is already in `actual_bus`/`actual_ruta`.
+    /// Something remains to go up: the next object is already in `current_bus`/`current_path`.
     pub(super) rises: Rise,
-    /// Finished: `avanzar_lote_foco` returns the result.
+    /// Finished: `advance_batch_focus` returns the result.
     pub(super) completed_record: bool,
+}
+
+impl Default for BatchFocus {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl BatchFocus {
     /// Empty batch with all its storage; this is the only time it reserves.
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            bus: TextFixed::new_item(),
+            bus: TextFixed::new(),
             startup_state: Instant::now(),
             deadline: Duration::ZERO,
             upper_bound: Instant::now(),
             processing_round: 0,
-            current_bus: TextFixed::new_item(),
-            current_path: TextFixed::new_item(),
+            current_bus: TextFixed::new(),
+            current_path: TextFixed::new(),
             outcome: ResultBatch::default(),
             in_progress: false,
             straight: None,
             question: Question::default(),
-            tasks: [Task::new_instance(); OBJECTS_PER_ROUND],
+            tasks: [Task::new(); OBJECTS_PER_ROUND],
             amount_tasks: 0,
             destinations: [(0, Query::EntryRecord); REQUESTS_PER_ROUND],
             amount_destinations: 0,
-            batch: BatchInFlight::new_item(),
+            batch: BatchInFlight::new(),
             requests: 0,
             replies_received: 0,
             expired_items: 0,

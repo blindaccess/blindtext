@@ -4,7 +4,9 @@ use domain::{PositionCursor, TextFixed};
 use infrastructure_dbus::MessageText;
 
 use super::CAPACITY_REFERENCE;
-use super::individual_query::{EndIndividual, MethodIndividual, NameStep, RequestIndividual};
+use super::individual_query::{
+    EndIndividual, MethodIndividual, NameStep, RequestIndividual, only_value,
+};
 use super::related_name::copy_name;
 use crate::batch::{ArgumentsBatch, IndexLink, Query, reference};
 use crate::generated::constants::{
@@ -45,14 +47,20 @@ pub struct RequestLink {
     is_final: bool,
 }
 
+impl Default for RequestLink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestLink {
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            individual: RequestIndividual::new_item(),
+            individual: RequestIndividual::new(),
             step: Step::Link,
-            bus: TextFixed::new_item(),
-            file_path: TextFixed::new_item(),
+            bus: TextFixed::new(),
+            file_path: TextFixed::new(),
             item_index: None,
             only_object: false,
             is_final: false,
@@ -280,22 +288,17 @@ impl ServiceMirror {
         object_name: &mut TextFixed<N>,
     ) -> Result<StateLink, ErrorService> {
         let end = self.advance_individual(&mut request.individual, |correspondence| {
-            correspondence
-                .masthead()
-                .data_fields
-                .signature_body()
-                .bytes()
-                == b"v"
-                && copy_name(correspondence, object_name)
+            copy_name(correspondence, object_name)
         })?;
         Ok(match end {
             EndIndividual::InProgress => StateLink::InProgress,
-            EndIndividual::Response(true) if self.is_link_public(request) => StateLink::Completed,
-            EndIndividual::Response(_) => {
+            EndIndividual::Response(_) if !self.is_link_public(request) => {
                 request.is_final = true;
                 StateLink::Unsuccessful
             }
-            EndIndividual::Unsuccessful => StateLink::Unsuccessful,
+            EndIndividual::Response(true) => StateLink::Completed,
+            // a name that cannot be read may still come well
+            EndIndividual::Response(false) | EndIndividual::Unsuccessful => StateLink::Unsuccessful,
         })
     }
 
@@ -315,7 +318,7 @@ fn link_index(message: &MessageText<'_>) -> Option<IndexLink> {
     if body.remaining() != 0 {
         return None;
     }
-    IndexLink::new_item(index)
+    IndexLink::new(index)
 }
 
 // Copy the path of an object of the same application, and tell whether there was one.
@@ -342,7 +345,7 @@ pub(super) fn read_path(
     {
         return None;
     }
-    let (bus, file_path) = reference(correspondence.input_values().next()?.ok()?)?;
+    let (bus, file_path) = reference(only_value(correspondence)?)?;
     if file_path == PATH_NULL {
         return Some(false);
     }

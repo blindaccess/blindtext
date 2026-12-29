@@ -18,6 +18,7 @@ use crate::toolkit::ToolkitAdapter;
 
 mod composition;
 mod paragraph;
+mod strike;
 
 const MAXIMUM_ATTRIBUTES: usize = 64;
 const UNITS_PANGO_PER_PIXEL: f64 = 1024.0;
@@ -79,11 +80,17 @@ pub struct RequestAttributesCharacter {
     range_segment: Option<SegmentFormat>,
 }
 
+impl Default for RequestAttributesCharacter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestAttributesCharacter {
     #[must_use]
-    pub fn new_item() -> Self {
+    pub fn new() -> Self {
         Self {
-            individual: RequestIndividual::new_item(),
+            individual: RequestIndividual::new(),
             phase: Phase::Position,
             range_segment: None,
         }
@@ -273,7 +280,7 @@ fn range_of_format(startup_state: i32, end_point: i32, item_position: i32) -> Op
     }
     let startup_state = usize::try_from(startup_state).ok()?;
     let end_point = usize::try_from(end_point).ok()?;
-    RangeText::new_item(startup_state, end_point, end_point).ok()
+    RangeText::new(startup_state, end_point, end_point).ok()
 }
 
 fn save_attribute(
@@ -296,7 +303,7 @@ fn save_attribute(
         "style" => value_format.typography.style = read_style(input_value),
         "underline" => value_format.decoration.underline = read_underline(input_value),
         "strikethrough" => {
-            value_format.decoration.struck_through = !matches!(input_value, "false" | "none" | "");
+            value_format.decoration.strike = strike::read_strike(input_value);
         }
         "bg-color" => value_format.colors.background = read_color(input_value, provider),
         "fg-color" => value_format.colors.first_flat = read_color(input_value, provider),

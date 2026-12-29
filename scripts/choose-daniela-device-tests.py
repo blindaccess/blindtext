@@ -27,7 +27,7 @@ with open(os.environ["RUNS"], "a") as runs:
     print(device, file=runs)
 if device not in times:
     sys.exit(9)
-idle = "--reposo-segundos" in options
+idle = "--rest-seconds" in options
 print("perfil,repeticion,fonemas,frecuencia_hz,muestras,primer_pcm_ns,hueco_ns,total_ns" + (",reposo_ns" if idle else ""))
 for repetition in range(1, int(options[4]) + 1):
     for profile in ("corto", "medio", "largo"):

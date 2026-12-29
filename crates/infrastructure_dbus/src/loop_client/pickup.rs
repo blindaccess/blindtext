@@ -29,7 +29,7 @@ impl ClientLoop {
     }
 
     /// Collects the requests of the accepted contexts. The others keep their slot and their order.
-    /// The buffer is returned only after passing the result to `procesar`, or abandoning it.
+    /// The buffer is returned only after passing the result to `execute_processing`, or abandoning it.
     pub fn collect_if(
         &mut self,
         mut accepts: impl FnMut(u64) -> bool,
@@ -91,7 +91,7 @@ impl ClientLoop {
         accepts: &mut impl FnMut(u64) -> bool,
         execute_processing: &mut impl FnMut(&RequestFinished<'_>),
     ) -> bool {
-        let identifier = IdentifierRequest::desde_serial(outcome.serial);
+        let identifier = IdentifierRequest::from_serial(outcome.serial);
         let abandoned = self
             .emitter
             .index_in_flight(identifier)

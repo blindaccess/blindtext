@@ -19,10 +19,10 @@ fn call(sender: &str, member: &str, grabs: Option<GrabLists>) -> Vec<u8> {
         sender: Some(StringValue::of_text(sender)),
         ..DataFields::call_method(
             Some(MANAGER),
-            DirectoryPath::new_instance(MANAGER_PATH).unwrap(),
+            DirectoryPath::new(MANAGER_PATH).unwrap(),
             INTERFACE,
             member,
-            MethodSignature::new_instance(signature).unwrap(),
+            MethodSignature::new(signature).unwrap(),
         )
     };
     let mut buffer = vec![0; 32 * 1024];
@@ -40,14 +40,12 @@ fn write_grabs(
     modifiers: &[u32],
     keystrokes: &[(u32, u32)],
 ) {
-    let list = body.open_list(TypeUnique::new_item(b"u").unwrap()).unwrap();
+    let list = body.open_list(TypeUnique::new(b"u").unwrap()).unwrap();
     for symbol in modifiers {
         body.write_u32(*symbol).unwrap();
     }
     body.close_list(list).unwrap();
-    let list = body
-        .open_list(TypeUnique::new_item(b"(uu)").unwrap())
-        .unwrap();
+    let list = body.open_list(TypeUnique::new(b"(uu)").unwrap()).unwrap();
     for (symbol, state) in keystrokes {
         body.open_structure().unwrap();
         body.write_u32(*symbol).unwrap();
@@ -82,7 +80,7 @@ fn anybody_may_check_that_the_service_is_alive() {
     let mut buffer = [0; MESSAGE];
     let ping = infrastructure_dbus::ObjectDiagnostic {
         destination: Some(MANAGER),
-        file_path: DirectoryPath::new_instance(MANAGER_PATH).unwrap(),
+        file_path: DirectoryPath::new(MANAGER_PATH).unwrap(),
     }
     .ping(&mut buffer, OrderBytes::Small, 5)
     .unwrap();
@@ -174,8 +172,7 @@ fn a_refused_rule_ends_the_opening() {
         let mut buffer = [0; 512];
         let kind = TypeMessage::Error;
         let flags = Flags::default();
-        let writer =
-            WriterMessage::new_item(&mut buffer, OrderBytes::Small, kind, flags, 9, &fields);
+        let writer = WriterMessage::new(&mut buffer, OrderBytes::Small, (kind, flags), 9, &fields);
         writer.unwrap().complete().unwrap().to_vec()
     };
     let read = |serial| {

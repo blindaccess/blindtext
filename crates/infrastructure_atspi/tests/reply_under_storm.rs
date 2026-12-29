@@ -56,11 +56,10 @@ mod linux {
             serial_response: Some(serial),
             ..DataFields::default()
         };
-        WriterMessage::new_item(
+        WriterMessage::new(
             &mut buffer,
             OrderBytes::Small,
-            TypeMessage::ReturnMethod,
-            Flags::default(),
+            (TypeMessage::ReturnMethod, Flags::default()),
             serial,
             &fields,
         )
@@ -173,7 +172,7 @@ mod linux {
     fn send_ping(client: &mut ClientLoop, context: u64) {
         let target = ObjectDiagnostic {
             destination: Some("org.blindtext.Test"),
-            file_path: DirectoryPath::new_instance(b"/org/blindtext").unwrap(),
+            file_path: DirectoryPath::new(b"/org/blindtext").unwrap(),
         };
         client
             .send_request(context, Some(TIMEOUT), |buffer, serial| {
@@ -197,8 +196,7 @@ mod linux {
             has_answer: AtomicBool::new(false),
         });
         let mut storage = vec![0_u8; CONFIGURATION.bytes_reception];
-        let input_entry =
-            InputConnection::new_instance(Reception::new_instance(&mut storage), false);
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (mut emitter, mut receiver) = create_channel_events(256).unwrap();
         let (threadlet, mut client) =
             LoopDbus::fire(CONFIGURATION, connection, &input_entry, move |message| {

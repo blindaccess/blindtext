@@ -14,7 +14,7 @@ impl<'a> Reader<'a> {
     /// Skips a value of the requested type.
     ///
     /// # Errors
-    /// [`ErrorCable::FueraDeRango`], padding with garbage, a string without a NUL, an array over
+    /// [`ErrorCable::OutsideOfRange`], padding with garbage, a string without a NUL, an array over
     /// the limit, an invalid variant signature, or excessive depth.
     pub fn bypass(&mut self, value_type: TypeUnique<'a>) -> Result<(), ErrorCable> {
         match value_type.source_code() {
@@ -42,7 +42,7 @@ impl<'a> Reader<'a> {
     /// Skips all values of a signature.
     ///
     /// # Errors
-    /// The same as [`Lector::saltar`].
+    /// The same as [`Reader::bypass`].
     pub fn skip_signature(&mut self, signature: MethodSignature<'a>) -> Result<(), ErrorCable> {
         signature
             .types()
@@ -60,7 +60,7 @@ impl<'a> Reader<'a> {
             .ok_or(ErrorCable::SignatureIncomplete)?;
         let mut interior = self.inside()?;
         interior.line_up(Alignment::Eight)?;
-        // Recursion has a limit: `adentro` fails when going past 64 levels.
+        // Recursion has a limit: `inside` fails when going past 64 levels.
         for data_field in data_fields {
             interior.bypass(data_field)?;
         }
@@ -84,14 +84,14 @@ mod test_suite {
     use crate::order::OrderBytes;
 
     fn value_type(spoken_text: &str) -> TypeUnique<'_> {
-        TypeUnique::new_item(spoken_text.as_bytes()).unwrap()
+        TypeUnique::new(spoken_text.as_bytes()).unwrap()
     }
 
     fn compact_object(project_data: &[u8]) -> Reader<'_> {
-        Reader::new_item(project_data, OrderBytes::Small)
+        Reader::new(project_data, OrderBytes::Small)
     }
 
-    /// Position after skipping `tipo` from the start of `datos`.
+    /// Position after skipping `value_type` from the start of `project_data`.
     fn end_point(project_data: &[u8], type_text: &str) -> Result<usize, ErrorCable> {
         let mut reader = compact_object(project_data);
         reader.bypass(value_type(type_text))?;
@@ -143,7 +143,7 @@ mod test_suite {
     fn skips_structure_field_by_field() {
         let project_data = [
             1, 0, 0, 0, b'a', 0, 0, 0, // s
-            7, 0, 0, 0, 0, 0, 0, 0, // u y relleno del t
+            7, 0, 0, 0, 0, 0, 0, 0, // u and padding of the t
             9, 0, 0, 0, 0, 0, 0, 0, // t
         ];
         assert_eq!(end_point(&project_data, "(sut)"), Ok(24));
@@ -201,7 +201,7 @@ mod test_suite {
             3, 0, 0, 0, // i
             1, b'y', 0, 4, // v
         ];
-        let signature = MethodSignature::new_instance(b"siiv").unwrap();
+        let signature = MethodSignature::new(b"siiv").unwrap();
         let mut reader = compact_object(&project_data);
         reader.skip_signature(signature).unwrap();
         assert_eq!(reader.remaining(), 0);
@@ -210,10 +210,10 @@ mod test_suite {
     #[test]
     fn skips_within_value_traversal() {
         let project_data = [
-            1, 0, 0, 0, 0xff, 0, 0, 0, // s con utf-8 inválido
+            1, 0, 0, 0, 0xff, 0, 0, 0, // s with invalid utf-8
             7, 0, 0, 0, // u
         ];
-        let signature = MethodSignature::new_instance(b"su").unwrap();
+        let signature = MethodSignature::new(b"su").unwrap();
         let mut input_values = Values::of_block(compact_object(&project_data), signature);
         assert_eq!(input_values.bypass(), Some(Ok(())));
         assert!(matches!(
