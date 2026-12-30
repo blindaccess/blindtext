@@ -7,17 +7,16 @@ use crate::applications::BatchFocus;
 use crate::applications::Service;
 use accessible_mirror::{Mirror, option_flags};
 use application_layer::queries::{CardQueries, StateBatchFocus};
-use domain::{ClassAnnouncement, ObjectAddress, ReferenceObject, Role, object_current};
+use domain::{ClassAnnouncement, ReferenceObject, Role, object_current};
 
 use super::super::live_regions::restart_batch;
-use super::{Phrase, allows_provider_text};
+use super::{Told, allows_provider_text};
 
 /// How many announcements can wait for a role at once.
 const MAXIMUM_WAITING: usize = 4;
 
 struct Waiting {
-    source: ObjectAddress,
-    phrase: Phrase,
+    told: Told,
     class_kind: ClassAnnouncement,
 }
 
@@ -39,8 +38,7 @@ impl UnknownSources {
     pub(super) fn hold(
         &mut self,
         service: &mut Service,
-        source: &ObjectAddress,
-        (phrase, class_kind): (Phrase, ClassAnnouncement),
+        (told, class_kind): (Told, ClassAnnouncement),
     ) -> bool {
         let urgent = ClassAnnouncement::AnnouncementAssertive;
         let is_polite = |waiting: &Waiting| waiting.class_kind != urgent;
@@ -53,12 +51,8 @@ impl UnknownSources {
             return false;
         };
         slot.waiting = None;
-        if restart_batch(&mut slot.batch, service, source) {
-            slot.waiting = Some(Waiting {
-                source: *source,
-                phrase,
-                class_kind,
-            });
+        if restart_batch(&mut slot.batch, service, &told.0) {
+            slot.waiting = Some(Waiting { told, class_kind });
         }
         !is_full && slot.waiting.is_some()
     }
@@ -67,7 +61,7 @@ impl UnknownSources {
     pub(super) fn next_ready(
         &mut self,
         service: &mut Service,
-    ) -> Option<(Phrase, ClassAnnouncement)> {
+    ) -> Option<(Told, ClassAnnouncement)> {
         self.slots
             .iter_mut()
             .filter(|slot| slot.waiting.is_some())
@@ -87,7 +81,7 @@ impl UnknownSources {
 
 impl Slot {
     // Advance the request without waiting for the provider.
-    fn advance(&mut self, service: &mut Service) -> Option<(Phrase, ClassAnnouncement)> {
+    fn advance(&mut self, service: &mut Service) -> Option<(Told, ClassAnnouncement)> {
         if let Some(batch) = self.batch.as_mut()
             && matches!(
                 service.advance_batch_focus(batch),
@@ -97,8 +91,8 @@ impl Slot {
             return None;
         }
         let waiting = self.waiting.take()?;
-        allows_provider_text(service.mirror(), waiting.source.as_reference())
-            .then_some((waiting.phrase, waiting.class_kind))
+        allows_provider_text(service.mirror(), waiting.told.0.as_reference())
+            .then_some((waiting.told, waiting.class_kind))
     }
 }
 

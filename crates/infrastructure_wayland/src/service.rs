@@ -572,20 +572,25 @@ fn publish_event_physical<V: CutoffImmediate, A: CutoffImmediate>(
     if grabs.is_some_and(|grabs| grabs.already_answered(input_event, &shared_value.capture)) {
         return resources.observe_hold(input_event);
     }
-    let mut plot = cut_per_event(input_event, policy, &resources.voice, &resources.audio);
-    plot.captured_mode = resources.captured_mode();
+    let mode = resources.captured_mode();
+    let cut = || EventWithCutoff {
+        captured_mode: mode,
+        ..cut_per_event(input_event, policy, &resources.voice, &resources.audio)
+    };
+    let repeater = &mut resources.repeater;
+    let plot = cut_if_new((input_event, mode), repeater, Instant::now(), cut)?;
     shared_value
         .capture
         .observe(resources.passed_mode(), input_event);
     resources.observe_hold(input_event)?;
-    if let Some(plot) = continue_repetition(plot, &mut resources.repeater, Instant::now())? {
-        publish_frame(
+    match plot {
+        Some(plot) => publish_frame(
             plot,
             &mut resources.output_result,
             &shared_value.exit_notice,
-        )?;
+        ),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 // Give the release of a held key that never came, so that nobody goes on taking it as down.
@@ -652,33 +657,26 @@ fn cut_and_publish<V: CutoffImmediate, A: CutoffImmediate>(
     publish_frame(plot, output_result, notice)
 }
 
-fn continue_repetition<V, A>(
-    plot: EventWithCutoff<V, A>,
+// Cut with a key, unless it is another press of the one that the repeater gives by itself: that one
+// would silence its answer, and leave its cause to the next key.
+fn cut_if_new<V, A>(
+    (input_event, mode): (KeyEvent, OperatingMode),
     repeater: &mut Option<Repeater>,
     currently: Instant,
+    cut: impl FnOnce() -> EventWithCutoff<V, A>,
 ) -> Result<Option<EventWithCutoff<V, A>>, EndWork<V, A>> {
     let Some(repeater) = repeater else {
-        return Ok(Some(plot));
+        return Ok(Some(cut()));
     };
-    let alone = plot.captured_mode == OperatingMode::Navigation
-        && navigation::moves_web_cursor(plot.input_event.symbol, plot.input_event.current_status);
+    let alone = mode == OperatingMode::Navigation
+        && navigation::moves_web_cursor(input_event.symbol, input_event.current_status);
     repeater.press_alone(alone);
-    match repeater.execute_processing(plot.input_event, currently) {
-        Ok(true) => Ok(Some(plot)),
-        Ok(false) => {
-            if plot.result_cutoff.as_ref().is_some_and(Result::is_err) {
-                return Err(EndWork {
-                    reason_code: ReasonEndInput::Repetition,
-                    detail: Some(DetailEndInput::Repetition(ErrorRepetition::CutoffDuplicate)),
-                    no_published: Some(plot),
-                });
-            }
-            Ok(None)
-        }
+    match repeater.execute_processing(input_event, currently) {
+        Ok(is_new) => Ok(is_new.then(cut)),
         Err(error) => Err(EndWork {
             reason_code: ReasonEndInput::Repetition,
             detail: Some(DetailEndInput::Repetition(error)),
-            no_published: Some(plot),
+            no_published: Some(cut()),
         }),
     }
 }
@@ -803,9 +801,9 @@ mod test_suite {
             source_code: 0,
             ..input_event()
         };
-        let plot = cut_per_event(original, PolicyCutoffKeyboard::AnyKeystroke, &voice, &audio);
-        let Err(end_point) = continue_repetition(plot, &mut Some(repeater()), Instant::now())
-        else {
+        let cut = || cut_per_event(original, PolicyCutoffKeyboard::AnyKeystroke, &voice, &audio);
+        let key = (original, OperatingMode::Focus);
+        let Err(end_point) = cut_if_new(key, &mut Some(repeater()), Instant::now(), cut) else {
             panic!("seguimiento inválido aceptado");
         };
         assert_eq!(sequence_cuts.load(Ordering::SeqCst), 12);
@@ -825,68 +823,38 @@ mod test_suite {
         );
     }
 
+    // The compositor repeats a key that the reader repeats too: only its first press cuts.
     #[test]
-    fn terminal_cutoff_failure_preserves_frame_before_duplicate_is_omitted() {
-        for error in [false, true] {
-            let sequence_cuts = Arc::new(AtomicUsize::new(0));
-            let voice = Control {
-                sequence_cuts: Arc::clone(&sequence_cuts),
-                step: 2,
-                error,
+    fn a_native_repetition_does_not_cut_the_answer() {
+        let sequence_cuts = Arc::new(AtomicUsize::new(0));
+        let control = |step| Control {
+            sequence_cuts: Arc::clone(&sequence_cuts),
+            step,
+            error: false,
+        };
+        let (audio, voice) = (control(1), control(2));
+        let now = Instant::now();
+        let mut repeater = Some(repeater());
+        let mut press = |symbol, source_code, released_resource| {
+            let event = KeyEvent {
+                symbol,
+                source_code,
+                released_resource,
+                ..input_event()
             };
-            let audio = Control {
-                sequence_cuts: Arc::clone(&sequence_cuts),
-                step: 1,
-                error,
-            };
-            let currently = Instant::now();
-            let mut repeater = Some(repeater());
-            let current_status = repeater.as_mut().unwrap();
-            current_status
-                .execute_processing(
-                    KeyEvent {
-                        symbol: 0xFF63,
-                        source_code: 118,
-                        ..input_event()
-                    },
-                    currently,
-                )
-                .unwrap();
-            current_status
-                .execute_processing(input_event(), currently)
-                .unwrap();
-            let expiry = current_status.next_expiration();
-            let plot = cut_per_event(
-                input_event(),
-                PolicyCutoffKeyboard::AnyKeystroke,
-                &voice,
-                &audio,
-            );
-            let outcome = continue_repetition(plot, &mut repeater, currently);
-            assert_eq!(sequence_cuts.load(Ordering::SeqCst), 12);
-            assert_eq!(repeater.as_ref().unwrap().next_expiration(), expiry);
-            if error {
-                let Err(end_point) = outcome else {
-                    panic!("fallo de corte duplicado perdido");
-                };
-                assert_eq!(end_point.reason_code, ReasonEndInput::Repetition);
-                assert!(matches!(
-                    end_point.detail,
-                    Some(DetailEndInput::Repetition(ErrorRepetition::CutoffDuplicate))
-                ));
-                let plot = end_point.no_published.unwrap();
-                assert_eq!(plot.input_event, input_event());
-                assert_eq!(
-                    plot.result_cutoff,
-                    Some(Err(application_layer::ErrorCutoff {
-                        voice: Some(2),
-                        audio: Some(1)
-                    }))
-                );
-            } else {
-                assert!(matches!(outcome, Ok(None)));
-            }
+            let cut = || cut_per_event(event, PolicyCutoffKeyboard::AnyKeystroke, &voice, &audio);
+            sequence_cuts.store(0, Ordering::SeqCst);
+            let outcome = cut_if_new((event, OperatingMode::Focus), &mut repeater, now, cut);
+            let is_published = outcome.is_ok_and(|plot| plot.is_some());
+            (is_published, sequence_cuts.load(Ordering::SeqCst))
+        };
+        assert_eq!(press(0xFF63, 118, false), (true, 12));
+        assert_eq!(press(97, 42, false), (true, 12));
+        for _ in 0..3 {
+            assert_eq!(press(97, 42, false), (false, 0));
         }
+        assert!(press(97, 42, true).0);
+        assert_eq!(press(98, 43, false), (true, 12));
     }
 
     #[test]

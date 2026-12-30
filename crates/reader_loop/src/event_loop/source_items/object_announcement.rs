@@ -29,6 +29,9 @@ const ANNOUNCEMENTS_PER_BATCH: usize = 4;
 
 type Phrase = super::NoticeText;
 
+/// What an object says by itself. The object goes with it, because it may become a password.
+type Told = (ObjectAddress, Phrase);
+
 impl ReaderLoop {
     /// says the batch's announcements: the polite ones are queued and the urgent ones interrupt.
     pub(super) fn say_announcements(&mut self) -> Result<(), LoopError> {
@@ -64,16 +67,15 @@ impl ReaderLoop {
         }
         self.counters.rejections_queue += lost;
         self.hold_unknown_announcements();
-        for (phrase, class_kind) in found.iter().flatten() {
-            self.speak_announcement(phrase.as_str(), *class_kind)?;
+        for ((source, phrase), class_kind) in found.iter().flatten() {
+            self.speak_told(source, phrase.as_str(), *class_kind)?;
         }
         Ok(())
     }
 
     // Keep the announcements whose object has no known role yet.
     fn hold_unknown_announcements(&mut self) {
-        let mut unknown: [Option<((ObjectAddress, Phrase), ClassAnnouncement)>;
-            ANNOUNCEMENTS_PER_BATCH] = [None; ANNOUNCEMENTS_PER_BATCH];
+        let mut unknown = [None; ANNOUNCEMENTS_PER_BATCH];
         let mut lost = 0;
         let language = self.language;
         let mirror = self.live.service_ref().mirror();
@@ -83,28 +85,26 @@ impl ReaderLoop {
             .filter(|(event, _)| role_missing(mirror, event.source))
             .filter_map(|(event, _)| {
                 let class = announcement_class(&event)?;
-                let source = ObjectAddress::from_reference(event.source)?;
-                let (phrase, class) = announcement_text(&event, class, language)?;
-                Some(((source, phrase), class))
+                announcement_text(&event, class, language)
             });
         for announcement in events {
             lost += u32::from(!take_place(&mut unknown, announcement));
         }
-        for ((source, phrase), class) in unknown.into_iter().flatten() {
+        for announcement in unknown.into_iter().flatten() {
             let held = &mut self.announcement.unknown_sources;
-            lost += u32::from(!held.hold(self.live.service(), &source, (phrase, class)));
+            lost += u32::from(!held.hold(self.live.service(), announcement));
         }
         self.counters.rejections_queue += lost;
     }
 
     /// Say the held announcements whose object turned out to be public.
     pub(super) fn advance_unknown_announcements(&mut self) -> Result<(), LoopError> {
-        while let Some((phrase, class_kind)) = self
+        while let Some(((source, phrase), class_kind)) = self
             .announcement
             .unknown_sources
             .next_ready(self.live.service())
         {
-            self.speak_announcement(phrase.as_str(), class_kind)?;
+            self.speak_told(&source, phrase.as_str(), class_kind)?;
         }
         Ok(())
     }
@@ -153,12 +153,13 @@ fn announcement_text(
     event: &AccessibleEvent<'_>,
     class_kind: ClassAnnouncement,
     language: SessionLanguage,
-) -> Option<(Phrase, ClassAnnouncement)> {
+) -> Option<(Told, ClassAnnouncement)> {
+    let source = ObjectAddress::from_reference(event.source)?;
     let text = event.text()?.trim();
     let mut phrase = Phrase::new();
     phrase.write_str(text).ok()?;
     say_if_cut(&mut phrase, sentence_cut(language));
-    (!phrase.is_empty()).then_some((phrase, class_kind))
+    (!phrase.is_empty()).then_some(((source, phrase), class_kind))
 }
 
 // Classify text from the Shell dialog or the Xfwm selector.
@@ -293,7 +294,8 @@ mod test_suite {
                 is_system: false,
             };
             let class = ClassAnnouncement::AnnouncementPolite;
-            let (said, _) = announcement_text(&event, class, SessionLanguage::English).unwrap();
+            let ((_, said), _) =
+                announcement_text(&event, class, SessionLanguage::English).unwrap();
             assert_eq!(said.as_str().ends_with("There is more text."), is_cut);
         }
     }

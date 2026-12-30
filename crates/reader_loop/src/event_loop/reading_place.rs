@@ -4,7 +4,10 @@ use accessible_mirror::{
     Mirror,
     navigation_target::{HEIGHT_MAXIMUM, enclosing_window, find_document},
 };
+use application_layer::waiting_speech::Scope;
 use domain::{ObjectId, Role};
+
+use super::ReaderLoop;
 
 /// The web page and the window of an object, when they are known.
 #[derive(Clone, Copy, Default)]
@@ -42,6 +45,39 @@ impl ReadingPlace {
         let pages = self.page.zip(other.page);
         let places = pages.or_else(|| self.window.zip(other.window));
         places.is_some_and(|(own, other)| own != other)
+    }
+}
+
+/// The application of the focus, by the mark of its name in the bus, and where the focus is in it.
+#[derive(Clone, Copy, Default)]
+pub(super) struct FocusSite {
+    application: Option<Scope>,
+    place: ReadingPlace,
+}
+
+impl FocusSite {
+    fn new(sender: &str, place: ReadingPlace) -> Self {
+        Self {
+            application: Some(Scope::of_application(sender)),
+            place,
+        }
+    }
+
+    // Tell whether both are known to be different ones.
+    pub(super) fn is_another(self, other: &Self) -> bool {
+        let applications = self.application.zip(other.application);
+        applications.is_some_and(|(own, other)| own != other) || self.place.differs(other.place)
+    }
+}
+
+impl ReaderLoop {
+    // Where the focus is now, as far as it is known.
+    pub(super) fn site_of_focus(&self) -> FocusSite {
+        let Some(focus) = self.focus_current() else {
+            return FocusSite::default();
+        };
+        let mirror = self.live.service_ref().mirror();
+        FocusSite::new(self.bus.as_str(), ReadingPlace::of(mirror, focus))
     }
 }
 
@@ -99,6 +135,21 @@ mod tests {
         assert!(field.differs(place("/two/bar")));
         assert!(place("/one/bar").differs(place("/two/bar")));
         assert!(!field.differs(ReadingPlace::default()));
+    }
+
+    // An answer that was asked in a window is not for another one, and what is unknown decides nothing.
+    #[test]
+    fn another_site_is_another_application_or_window() {
+        let mirror = browser();
+        let site = |sender, path| {
+            let object = mirror.id_of(SENDER, path).unwrap();
+            FocusSite::new(sender, ReadingPlace::of(&mirror, object))
+        };
+        let asked = site(SENDER, "/one/bar");
+        assert!(!site(SENDER, "/one/page/field").is_another(&asked));
+        assert!(site(SENDER, "/two/bar").is_another(&asked));
+        assert!(site(":1.8", "/one/bar").is_another(&asked));
+        assert!(!FocusSite::default().is_another(&asked));
     }
 
     // Two pages that say to be inside each other do not hold the reader.

@@ -2277,14 +2277,6 @@
     {
       "regla": "lineas_funcion",
       "archivo": "crates/infraestructura_wayland/src/servicio.rs",
-      "sujeto": "pruebas::duplicado_corta_antes_de_omitirse_y_fallo_de_corte_terminal_conserva_trama@1",
-      "medida": 62,
-      "tope": 50,
-      "linea": 850
-    },
-    {
-      "regla": "lineas_funcion",
-      "archivo": "crates/infraestructura_wayland/src/servicio.rs",
       "sujeto": "pruebas::publica_despues_de_ambos_cortes_conserva_errores_y_corta_aun_con_cola_llena@1",
       "medida": 56,
       "tope": 50,

@@ -167,6 +167,6 @@ impl ReaderLoop {
             language,
         )?;
         self.cancel_copy();
-        self.say_or_keep_echo(key_button.cause, false)
+        self.say_or_keep_echo(key_button.cause, false, None)
     }
 }

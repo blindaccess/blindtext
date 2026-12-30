@@ -201,7 +201,9 @@ fn what_waits_goes_away_with_its_owner() {
     unsaid.stay_in(&here(1), Instant::now(), |_| true);
     assert_eq!(unsaid.waiting.len(), 3);
     unsaid.stay_in(&here(9), Instant::now(), |_| true);
-    unsaid.stay_in(&here(9), Instant::now(), |window| window != object(2));
+    unsaid.stay_in(&here(9), Instant::now(), |scope| {
+        scope != Scope::Window(object(2))
+    });
     unsaid.leave_if(|scope| scope == Scope::Switcher);
     assert_eq!(unsaid.occupancy(), Occupancy::Empty);
 }
@@ -235,6 +237,31 @@ fn an_echo_waits_only_while_its_field_is_public() {
     }
 }
 
+// The object that wrote a phrase, or announced it, may become a password while the phrase waits.
+#[test]
+fn a_phrase_waits_only_while_its_source_is_public() {
+    let [focus, source] = [1, 2].map(|id| ObjectId::new(id).unwrap());
+    let polite = ClassAnnouncement::AnnouncementPolite;
+    let left = |public_focus, is_public: bool| {
+        let mut unsaid = WaitingSpeech::default();
+        for scope in [Scope::Written { focus, source }, Scope::Told(source)] {
+            assert!(unsaid.keep("secreto", polite, (None, scope), Instant::now()));
+        }
+        assert!(unsaid.waits_with(focus) && !unsaid.waits_with(source));
+        let here = UserPlace {
+            web: WebPlace::Outside,
+            application: Scope::of_application(":1.7"),
+            focus: Some(focus),
+            public_focus,
+        };
+        unsaid.stay_in(&here, Instant::now(), |_| is_public);
+        unsaid.waiting.len()
+    };
+    assert_eq!(left(Some(focus), true), 2);
+    assert_eq!(left(None, true), 1);
+    assert_eq!(left(Some(focus), false), 0);
+}
+
 // An urgent notice takes the place of another one, and not of the only one about the keyboard.
 #[test]
 fn an_urgent_notice_does_not_take_the_place_of_the_keyboard() {
@@ -255,7 +282,8 @@ fn an_urgent_notice_does_not_take_the_place_of_the_keyboard() {
     assert!(unsaid.keep("Fuego.", urgent, (None, Scope::Anywhere), Instant::now()));
     assert_eq!(unsaid.waiting.len(), CAPACITY);
     assert_eq!(unsaid.waiting[0].text.as_str(), "Fuego.");
-    assert!(unsaid.waits_in(Scope::Keyboard));
+    let is_kept = |scope| unsaid.waiting.iter().any(|phrase| phrase.scope == scope);
+    assert!(is_kept(Scope::Keyboard));
 }
 
 #[test]

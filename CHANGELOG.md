@@ -1,5 +1,19 @@
 # Cambios
 
+## 1.08.23
+
+- Lo que se escribe en un texto que está dentro de un campo de contraseña no se dice, y tampoco lo que ese texto anuncia.
+- Lo pegado, cortado o borrado no se dice si el lugar donde estaba pasó a ser una contraseña mientras se esperaba otro
+  dato.
+- Al salir de una lista u otra zona de una página, su nombre se dice solo si todavía es esa zona.
+- El contenido del portapapeles no se lee encima de otra ventana si llegó tarde.
+- Con una tecla sostenida en Plasma, el lector ya no corta su propia respuesta ni confunde la tecla siguiente.
+- Un texto muy largo con una voz de Piper se lee entero.
+- Si el sistema está ocupado un momento y no recibe un aviso del lector, el lector sigue y se lo manda después.
+- En el ingreso de SDDM no queda un lector hablando si la pantalla se cerró apenas se abrió, o si no aparece ninguna.
+- Quitar el lector no borra una extensión del menú de Cinnamon ni una regla del teclado que alguien cambió, aunque falte
+  o esté cortado el registro de la instalación.
+
 ## 1.08.22
 
 - «Decir la selección» ya no afirma que no hay nada seleccionado en un campo de texto que en ese momento no se puede

@@ -24,10 +24,12 @@ fi
 # what has ended, so nothing is left behind that could end another process later.
 end_process() {
   kill -TERM "$1" 2>/dev/null || true
-  naps=$(($2 * 20))
-  while [ "$naps" -gt 0 ] && kill -0 "$1" 2>/dev/null; do
+  naps=0
+  while [ "$naps" -lt $(($2 * 20)) ] && kill -0 "$1" 2>/dev/null; do
     sleep 0.05
-    naps=$((naps - 1))
+    naps=$((naps + 1))
+    # a shell that had just begun may have missed the first request, and its reader would be left alone
+    [ "$naps" -ne 10 ] || kill -TERM "$1" 2>/dev/null || true
   done
   ! kill -0 "$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null || true
   wait "$1" 2>/dev/null || true
@@ -118,23 +120,46 @@ follow_greeter() { # PID
   done
 }
 
-# Find the greeter that SDDM runs in this account.
+# Find the greeter that SDDM runs in this account, if there is one. It fails if nobody can know.
 find_sddm_greeter() {
-  pgrep -o -u "$(id -u)" -f '^/usr/bin/sddm-greeter' || true
+  watched_pid=$(pgrep -o -u "$(id -u)" -f '^/usr/bin/sddm-greeter')
+  case $? in 0 | 1) return 0 ;; *) return 1 ;; esac
+}
+
+# Naps of a fifth of a second that a reader speaks without a greeter, and that a search can fail.
+EARLY_NAPS=150
+FAILED_NAPS=50
+
+# Wait for the next greeter. A reader that nobody follows must not go on into the session of a user.
+wait_for_sddm_greeter() {
+  naps_waited=0
+  naps_failed=0
+  while :; do
+    if find_sddm_greeter; then
+      naps_failed=0
+      [ -z "$watched_pid" ] || return 0
+    else
+      naps_failed=$((naps_failed + 1))
+    fi
+    if [ "$naps_failed" -ge "$FAILED_NAPS" ]; then
+      echo "blindtext-login: no puedo saber si SDDM muestra su pantalla" >&2
+      stop_reader
+      exit 1
+    fi
+    naps_waited=$((naps_waited + 1))
+    [ "$naps_waited" -ne "$EARLY_NAPS" ] || stop_reader
+    sleep 0.2
+  done
 }
 
 # Start before the first SDDM greeter so its initial focus is announced.
 if [ "${1:-}" = --watch-sddm ]; then
+  start_reader
   while :; do
-    start_reader
-    until watched_pid=$(find_sddm_greeter) && [ -n "$watched_pid" ]; do
-      sleep 0.2
-    done
+    wait_for_sddm_greeter
+    [ -n "$reader_pid" ] || start_reader
     follow_greeter "$watched_pid"
     stop_reader
-    until [ -n "$(find_sddm_greeter)" ]; do
-      sleep 0.5
-    done
   done
 fi
 

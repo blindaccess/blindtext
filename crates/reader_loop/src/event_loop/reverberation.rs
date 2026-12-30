@@ -12,13 +12,17 @@ use std::time::Instant;
 use accessible_mirror::{
     Mirror,
     interfaces::{Interface, Interfaces},
+    navigation_target::in_password,
     option_flags,
 };
 use application_layer::{
     SpeechRefusal, keyboard_port::ReceivedKey, marks::StageEcho, queries::EventBatch,
     typed_letters::ConfirmedLetter,
 };
-use domain::{AccessibleObject, EchoMode, Happening, ReferenceObject, Role, State, object_current};
+use domain::{
+    AccessibleObject, EchoMode, Happening, ObjectAddress, ObjectId, ReferenceObject, Role, State,
+    object_current,
+};
 use messages::write_character_in;
 
 use super::ReaderLoop;
@@ -35,7 +39,17 @@ pub(super) fn allows_provider_text(mirror: &Mirror, source: ReferenceObject<'_>)
             object_current(view.states)
                 && !view.obsolete(option_flags::OBSOLETE_ROLE)
                 && !view.role.is_private()
+                && !in_password(mirror, view.id)
         })
+}
+
+// Tell whether an object that was public may be secret now. One that is gone cannot change any more.
+pub(super) fn may_be_secret(mirror: &Mirror, object: ObjectId) -> bool {
+    mirror.accessible_object(object).is_some_and(|view| {
+        view.obsolete(option_flags::OBSOLETE_ROLE)
+            || view.role.is_private()
+            || in_password(mirror, object)
+    })
 }
 
 // Tell whether the mirror has the card of an object.
@@ -54,6 +68,9 @@ pub(super) fn focus_allows_reading(
     let Some(accessible_object) = object_of_mirror(service, bus, file_path) else {
         return false;
     };
+    if in_password(service.mirror(), accessible_object.id) {
+        return false;
+    }
     if allows_echo(accessible_object) {
         return true;
     }
@@ -95,6 +112,15 @@ pub(super) fn allows_echo(accessible_object: AccessibleObject<'_>) -> bool {
 }
 
 impl ReaderLoop {
+    // Tell whether an object that wrote something may be secret by now.
+    pub(super) fn may_hide(&self, source: &ObjectAddress) -> bool {
+        let mirror = self.live.service_ref().mirror();
+        let source = source.as_reference();
+        mirror
+            .id_of(source.sender, source.file_path)
+            .is_some_and(|object| may_be_secret(mirror, object))
+    }
+
     // Tell whether the text that "say all" reads now can be said.
     pub(super) fn reading_source_allowed(&self) -> bool {
         self.commands.say_all.as_ref().is_some_and(|reading| {
@@ -153,7 +179,7 @@ impl ReaderLoop {
         }
         self.writing.confirmed.forget_refusal();
         self.say_echo(character, cause)?;
-        self.keep_refused_echo();
+        self.keep_refused_echo(None);
         Ok(())
     }
 
@@ -366,9 +392,9 @@ mod test_suite {
     use domain::{AccessibleObject, Attributes, EchoMode, ObjectId, Role, State, StateSet};
 
     use super::super::test_events::{declare_old, mirror_with};
+    use super::{Field, ReferenceObject, allows_provider_text, may_be_secret};
     use super::{Interface, Interfaces, allows_reading_selectable};
     use super::{MASK_CONTROL, allows_echo, character_of_echo};
-    use super::{ReferenceObject, allows_provider_text};
 
     #[test]
     fn nonwriting_keys_do_not_echo_characters() {
@@ -458,6 +484,35 @@ mod test_suite {
             "accessible-role",
         );
         assert!(!allows_provider_text(&mirror, source));
+    }
+
+    // What is typed in a text inside a password, or announced from there, is as secret as the password.
+    #[test]
+    fn an_object_inside_a_password_is_secret() {
+        let source = ReferenceObject {
+            sender: ":1.7",
+            file_path: "/field/text",
+        };
+        for (parent, is_secret) in [(Role::FieldOfPassword, true), (Role::FieldOfText, false)] {
+            let mut mirror = mirror_with(source.sender, "/field", "", parent);
+            let mut states = StateSet::default();
+            states.insert_item(State::Editable);
+            let mut text = mirror.edit(source.sender, source.file_path).unwrap();
+            text.index_card("", "", 0, Some((source.sender, "/field")));
+            text.role(Role::TextContent.input_value());
+            text.states(states);
+            text.interfaces(Interfaces::default());
+            let id = mirror.id_of(source.sender, source.file_path).unwrap();
+            assert_eq!(allows_provider_text(&mirror, source), !is_secret);
+            assert_eq!(may_be_secret(&mirror, id), is_secret);
+            let field = Field::of_view(&mirror, mirror.accessible_object(id).as_ref());
+            let expected = if is_secret {
+                Field::Password
+            } else {
+                Field::Open
+            };
+            assert_eq!(field, expected);
+        }
     }
 
     #[test]

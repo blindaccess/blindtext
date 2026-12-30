@@ -7,9 +7,16 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::time::{Duration, Instant};
 
+/// How soon a notice is tried again when the manager has no room for it.
+const RETRY: Duration = Duration::from_millis(100);
+/// How long a reader that closes waits for that room.
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
+
 // Track the watchdog deadline while the reader is ready.
 pub struct SystemdNotify {
     socket: UnixDatagram,
+    /// The manager had no room to know that the reader is ready.
+    owes_ready: bool,
     watchdog: Option<Duration>,
     next_watchdog: Option<Instant>,
 }
@@ -33,6 +40,7 @@ impl SystemdNotify {
         );
         Ok(Some(Self {
             socket,
+            owes_ready: false,
             watchdog,
             next_watchdog: None,
         }))
@@ -43,7 +51,7 @@ impl SystemdNotify {
     /// # Errors
     /// Returns a socket error if the notification cannot be sent.
     pub fn ready(&mut self) -> io::Result<()> {
-        self.send(b"READY=1")?;
+        self.owes_ready = !self.send(b"READY=1")?;
         self.heartbeat(Instant::now())
     }
 
@@ -58,6 +66,9 @@ impl SystemdNotify {
                 self.heartbeat(now)?;
             }
         }
+        if self.owes_ready {
+            self.owes_ready = !self.send(b"READY=1")?;
+        }
         Ok(())
     }
 
@@ -67,7 +78,7 @@ impl SystemdNotify {
     /// Returns a socket error if the notification cannot be sent.
     pub fn reloading(&mut self) -> io::Result<()> {
         self.heartbeat(Instant::now())?;
-        self.send(
+        self.send_last(
             format!(
                 "RELOADING=1\nMONOTONIC_USEC={}",
                 ffi_linux::monotonic_micros()
@@ -81,24 +92,43 @@ impl SystemdNotify {
     /// # Errors
     /// Returns a socket error if the notification cannot be sent.
     pub fn stopping(&self) -> io::Result<()> {
-        self.send(b"STOPPING=1")
+        self.send_last(b"STOPPING=1")
     }
 
-    // Send a heartbeat and schedule the next one at half the manager's interval.
+    // Send a heartbeat and schedule the next one at half the manager's interval, or soon if this one
+    // found no room.
     fn heartbeat(&mut self, now: Instant) -> io::Result<()> {
         if let Some(interval) = self.watchdog {
-            self.send(b"WATCHDOG=1")?;
-            self.next_watchdog = Some(now + interval);
+            let is_sent = self.send(b"WATCHDOG=1")?;
+            let pause = if is_sent {
+                interval
+            } else {
+                RETRY.min(interval)
+            };
+            self.next_watchdog = Some(now + pause);
         }
         Ok(())
     }
 
-    // Send one complete datagram without blocking the reader loop.
-    fn send(&self, status: &[u8]) -> io::Result<()> {
-        if self.socket.send(status)? == status.len() {
-            Ok(())
-        } else {
-            Err(io::ErrorKind::WriteZero.into())
+    // Send a notice of a reader that closes, which nobody would send later.
+    fn send_last(&self, status: &[u8]) -> io::Result<()> {
+        let limit = Instant::now() + LONGEST_WAIT;
+        while !self.send(status)? {
+            if Instant::now() >= limit {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            std::thread::sleep(RETRY);
+        }
+        Ok(())
+    }
+
+    // Send one complete datagram without blocking the reader loop. False says that there is no room now.
+    fn send(&self, status: &[u8]) -> io::Result<bool> {
+        match self.socket.send(status) {
+            Ok(length) if length == status.len() => Ok(true),
+            Ok(_) => Err(io::ErrorKind::WriteZero.into()),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(false),
+            Err(error) => Err(error),
         }
     }
 }
@@ -137,6 +167,7 @@ mod tests {
         receiver.set_read_timeout(Some(Duration::from_secs(1)))?;
         let mut manager = SystemdNotify {
             socket,
+            owes_ready: false,
             watchdog: watchdog_interval(Some("42"), Some("10000000"), 42),
             next_watchdog: None,
         };
@@ -158,6 +189,39 @@ mod tests {
             assert!(buffer[..bytes].starts_with(prefix.as_bytes()));
         }
         Ok(())
+    }
+
+    // A manager that is busy for a moment neither ends the reader nor loses what it has to know.
+    #[test]
+    fn a_full_queue_only_delays_the_notices() -> io::Result<()> {
+        let (socket, receiver) = UnixDatagram::pair()?;
+        socket.set_nonblocking(true)?;
+        receiver.set_nonblocking(true)?;
+        while socket.send(b"other").is_ok() {}
+        let mut manager = SystemdNotify {
+            socket,
+            owes_ready: false,
+            watchdog: Some(Duration::from_secs(5)),
+            next_watchdog: None,
+        };
+        manager.ready()?;
+        manager.tick()?;
+        assert!(drain(&receiver).iter().all(|notice| notice == b"other"));
+        std::thread::sleep(RETRY);
+        manager.tick()?;
+        manager.tick()?;
+        assert_eq!(drain(&receiver), [&b"WATCHDOG=1"[..], b"READY=1"]);
+        Ok(())
+    }
+
+    // Take everything that waits in the queue of the manager.
+    fn drain(receiver: &UnixDatagram) -> Vec<Vec<u8>> {
+        let mut buffer = [0; 128];
+        std::iter::from_fn(|| {
+            let length = receiver.recv(&mut buffer).ok()?;
+            Some(buffer[..length].to_vec())
+        })
+        .collect()
     }
 
     // Check both address types and reject unsupported input.

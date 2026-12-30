@@ -1,6 +1,6 @@
 //! What the reader knows of the field where a letter is typed.
 
-use accessible_mirror::ViewObject;
+use accessible_mirror::{Mirror, ViewObject, navigation_target::in_password};
 use domain::{Role, object_current};
 
 use crate::event_loop::{ReaderLoop, reverberation::allows_echo};
@@ -20,14 +20,16 @@ pub(in super::super) enum Field {
 }
 
 impl Field {
-    // Read what the mirror has of the focus.
-    fn of_view(view: Option<&ViewObject<'_>>) -> Self {
+    // Read what the mirror has of the focus and of what it is in.
+    pub(in super::super) fn of_view(mirror: &Mirror, view: Option<&ViewObject<'_>>) -> Self {
         let Some(view) = view else {
             return Self::Unknown;
         };
+        if in_password(mirror, view.id) {
+            return Self::Password;
+        }
         let object = view.as_domain();
         match object.role {
-            Role::FieldOfPassword => Self::Password,
             Role::Invalid => Self::Unknown,
             Role::Terminal => Self::Closed,
             role if role.is_private() || !object_current(view.states) => Self::Closed,
@@ -60,6 +62,6 @@ impl ReaderLoop {
         let view = mirror
             .id_of(self.bus.as_str(), self.file_path.as_str())
             .and_then(|id| mirror.accessible_object(id));
-        Field::of_view(view.as_ref())
+        Field::of_view(mirror, view.as_ref())
     }
 }

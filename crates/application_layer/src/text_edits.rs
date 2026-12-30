@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 
-use domain::{ChangeText, EditionConfirmed, TextFixed};
+use domain::{ChangeText, EditionConfirmed, ObjectAddress, TextFixed};
 
 use crate::typed_letters::{Author, VALIDITY, WrittenChange};
 
@@ -39,6 +39,8 @@ pub struct EditedPiece {
     hour: u64,
     is_insertion: bool,
     pub words: TextFixed<TEXT_BYTES>,
+    /// The object that wrote it, which may become a password before it is said.
+    pub source: ObjectAddress,
 }
 
 impl EditedPiece {
@@ -49,6 +51,7 @@ impl EditedPiece {
         is_qt: impl FnOnce() -> bool,
     ) -> Option<Self> {
         let is_insertion = change.kind? == ChangeText::Insertion;
+        let source = ObjectAddress::from_reference(change.object)?;
         let mut words = TextFixed::new();
         if let Some(text) = change.text {
             let _ = words.write_str(sure_words(text, is_insertion, is_qt));
@@ -59,6 +62,7 @@ impl EditedPiece {
             hour,
             is_insertion,
             words,
+            source,
         })
     }
 

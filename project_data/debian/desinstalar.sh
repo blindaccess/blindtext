@@ -146,7 +146,8 @@ fi
 remove_plasma_switch || leave_pending "No pude devolver el interruptor de Plasma."
 remove_session_start || leave_pending "No pude quitar el arranque en Xfce."
 restore_thunar_view || leave_pending "No pude devolver la vista de Thunar."
-remove_menu_extension || leave_pending "No pude quitar la extensión del menú de Cinnamon."
+remove_menu_extension "$directory/blindtext-menu@blindtext" ||
+  leave_pending "No pude quitar la extensión del menú de Cinnamon."
 remove_voice_support || leave_pending "No pude borrar las bibliotecas de las voces."
 remove_login_voice "$directory" || leave_pending "No pude quitar la voz de la pantalla de ingreso."
 remove_own_keyboard || leave_pending "No pude quitar el permiso del teclado."

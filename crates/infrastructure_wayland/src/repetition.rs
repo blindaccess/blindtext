@@ -46,8 +46,6 @@ pub enum ErrorRepetition {
     CodeAbsent,
     #[error("teclado.repeticion.capacidad_presiones")]
     CapacityPressures { greatest: usize },
-    #[error("teclado.repeticion.corte_duplicado")]
-    CutoffDuplicate,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -161,7 +159,7 @@ impl Repeater {
         Self::prepare(&every_reader_key(modifiers, keystrokes), configuration)
     }
 
-    /// Processes after the physical cut; false omits only a native press already handled.
+    /// Processes before the physical cut; false omits only a native press already handled.
     /// Duplicates keep the delay and never re-arm a repetition cancelled by another key. Releases
     /// are paired by code even if the keysym changes.
     /// # Errors

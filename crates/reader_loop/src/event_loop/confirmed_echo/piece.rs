@@ -131,7 +131,7 @@ impl ReaderLoop {
         if self.phrase.is_empty() {
             return Ok(());
         }
-        self.say_or_keep_echo(search_query.cause, false)
+        self.say_or_keep_echo(search_query.cause, false, Some(&search_query.source))
     }
 
     pub(in crate::event_loop) fn cancel_echo_of_fragment(&mut self) {

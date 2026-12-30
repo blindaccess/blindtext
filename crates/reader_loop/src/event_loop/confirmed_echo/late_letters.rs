@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use crate::event_loop::ReaderLoop;
 use application_layer::waiting_speech::Scope;
+use domain::ObjectAddress;
 
 impl ReaderLoop {
     // Tell whether the letter of a key goes after the last one instead of cutting it.
@@ -31,32 +32,39 @@ impl ReaderLoop {
         self.writing.confirmed.last_voice = self.voice.mark_of_now();
     }
 
-    /// Says the armed echo. Without room for it, it waits in its field until another key.
+    /// Says the armed echo. Without room for it, it waits in its field until another key, while the
+    /// object that wrote it can be said.
     pub(in super::super) fn say_or_keep_echo(
         &mut self,
         cause: u32,
         follows: bool,
+        source: Option<&ObjectAddress>,
     ) -> Result<(), LoopError> {
         self.writing.confirmed.forget_refusal();
-        let waits = |focus| {
-            let unsaid = &self.announcement.unsaid;
-            unsaid.waits_in(Scope::Object(focus)) || unsaid.waits_in(Scope::Echo(focus))
-        };
+        let waits = |focus| self.announcement.unsaid.waits_with(focus);
         if follows && self.focus_current().is_some_and(waits) {
             // it goes after the one that already waits for its place
             self.refuse_letter();
         } else {
             self.order_echo(cause, None, follows)?;
         }
-        self.keep_refused_echo();
+        self.keep_refused_echo(source);
         Ok(())
     }
 
     // Leave for later the armed echo that the voice has just refused, while its field has the focus.
-    pub(in super::super) fn keep_refused_echo(&mut self) {
+    pub(in super::super) fn keep_refused_echo(&mut self, source: Option<&ObjectAddress>) {
         let is_refused = self.writing.confirmed.late.take_refusal();
         if let Some(focus) = self.focus_current().filter(|_| is_refused) {
-            self.keep_unsaid_notice(Scope::Echo(focus), self.phrase.clone().as_str());
+            let mirror = self.live.service_ref().mirror();
+            let writer = source
+                .map(ObjectAddress::as_reference)
+                .and_then(|source| mirror.id_of(source.sender, source.file_path));
+            let scope = writer.map_or(Scope::Echo(focus), |source| Scope::Written {
+                focus,
+                source,
+            });
+            self.keep_unsaid_notice(scope, self.phrase.clone().as_str());
         }
     }
 

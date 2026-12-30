@@ -76,6 +76,23 @@ pub fn privacy_of(mirror: &Mirror, id: ObjectId) -> Privacy {
     privacy
 }
 
+/// Tells whether an object is a password field or is inside one. What was one and may be something else
+/// now still counts, and an object around it that nobody knows does not.
+#[must_use]
+pub fn in_password(mirror: &Mirror, id: ObjectId) -> bool {
+    let mut next = Some(id);
+    for _ in 0..HEIGHT_MAXIMUM {
+        let Some(view) = next.and_then(|id| mirror.accessible_object(id)) else {
+            break;
+        };
+        if view.role == Role::FieldOfPassword {
+            return true;
+        }
+        next = view.parent_node;
+    }
+    false
+}
+
 // Find the nearest live modal ancestor inside the requested web document.
 #[must_use]
 pub fn web_modal(mirror: &Mirror, focus: ObjectId, document: ObjectId) -> Option<ObjectId> {

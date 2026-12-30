@@ -38,6 +38,13 @@ pub enum Scope {
     Object(ObjectId),
     /// What was typed in the object that has the focus, while it is not a password.
     Echo(ObjectId),
+    /// What another object wrote inside the focus, while neither of them is a password.
+    Written {
+        focus: ObjectId,
+        source: ObjectId,
+    },
+    /// What an object announced by itself, wherever the user is, while it is not a password.
+    Told(ObjectId),
     /// What was chosen last while this object has the focus, such as a page tab.
     Choice(ObjectId),
     /// A window without a focus, until something takes it.
@@ -82,6 +89,7 @@ impl Scope {
         match (self, place.web) {
             (
                 Self::Anywhere
+                | Self::Told(_)
                 | Self::Window(_)
                 | Self::UnknownFocus
                 | Self::Switcher
@@ -90,7 +98,9 @@ impl Scope {
                 _,
             ) => true,
             (Self::Object(object) | Self::Choice(object), _) => place.focus == Some(object),
-            (Self::Echo(object), _) => place.public_focus == Some(object),
+            (Self::Echo(focus) | Self::Written { focus, .. }, _) => {
+                place.public_focus == Some(focus)
+            }
             (Self::Page(_), WebPlace::Unknown) => {
                 now.saturating_duration_since(since) < LONGEST_HOLD
             }
@@ -226,17 +236,10 @@ impl WaitingSpeech {
     }
 
     /// Leaves what other pages and applications wanted to say, once the focus is known to be in this
-    /// one or in none, and the windows that are not shown any more.
-    pub fn stay_in(
-        &mut self,
-        place: &UserPlace,
-        now: Instant,
-        is_shown: impl Fn(ObjectId) -> bool,
-    ) {
-        self.waiting.retain(|phrase| match phrase.scope {
-            Scope::Window(window) => is_shown(window),
-            scope => scope.is_in(place, phrase.since, now),
-        });
+    /// one or in none, and what does not hold any more in the applications, such as a closed window.
+    pub fn stay_in(&mut self, place: &UserPlace, now: Instant, holds: impl Fn(Scope) -> bool) {
+        self.waiting
+            .retain(|phrase| phrase.scope.is_in(place, phrase.since, now) && holds(phrase.scope));
     }
 
     /// Leaves what waited in the places that are over.
@@ -244,10 +247,15 @@ impl WaitingSpeech {
         self.waiting.retain(|phrase| !is_over(phrase.scope));
     }
 
-    /// Tells whether something waits in a place, so that what comes later goes after it.
+    /// Tells whether something of the object with the focus waits, so that what comes later goes after it.
     #[must_use]
-    pub fn waits_in(&self, scope: Scope) -> bool {
-        self.waiting.iter().any(|phrase| phrase.scope == scope)
+    pub fn waits_with(&self, object: ObjectId) -> bool {
+        self.waiting.iter().any(|phrase| match phrase.scope {
+            Scope::Object(focus) | Scope::Echo(focus) | Scope::Written { focus, .. } => {
+                focus == object
+            }
+            _ => false,
+        })
     }
 
     /// Tells how much of the room is taken.

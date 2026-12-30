@@ -5,27 +5,36 @@ extensions_cinnamon="${XDG_DATA_HOME:-$HOME/.local/share}/cinnamon/extensions"
 # The sums of the files that were installed, to know later whether somebody has changed them.
 state_menu="$HOME/.config/blindtext/cinnamon-menu"
 
+# Print the sums of both files. It fails if one of them cannot be read.
 sum_menu_extension() { # FOLDER
-  for file_menu in extension.js metadata.json; do cksum <"$1/$file_menu"; done 2>/dev/null
+  for file_menu in extension.js metadata.json; do cksum <"$1/$file_menu" || return 1; done 2>/dev/null
 }
 
 # Tell whether the files are still the ones of the note. The first notes only had the code, and the other file
-# was always the same one then.
+# was always the same one then. 2 says that something cannot be read, and 3 that the note is cut.
 is_menu_noted() {
   [ -f "$state_menu" ] || return 1
-  noted_menu=$(cat -- "$state_menu") || return 1
-  [ "$(grep -c '' "$state_menu")" -ne 1 ] || noted_menu="$noted_menu
+  noted_menu=$(cat -- "$state_menu") || return 2
+  [ "$(printf '%s' "$noted_menu" | grep -c '')" -ne 1 ] || noted_menu="$noted_menu
 2541130692 258"
-  [ "$(sum_menu_extension "$extensions_cinnamon/$menu_extension")" = "$noted_menu" ]
+  [ "$(printf '%s\n' "$noted_menu" | grep -cxE '[0-9]+ [0-9]+')" -eq 2 ] || return 3
+  # without one of the files somebody has changed the extension
+  for file_menu in extension.js metadata.json; do
+    [ -e "$extensions_cinnamon/$menu_extension/$file_menu" ] || return 1
+  done
+  sums_menu=$(sum_menu_extension "$extensions_cinnamon/$menu_extension") || return 2
+  [ "$sums_menu" = "$noted_menu" ]
 }
 
 # Tell whether the files are the ones of this package, or of the versions that left no note.
 is_menu_released() { # SOURCE
-  sums_menu=$(sum_menu_extension "$extensions_cinnamon/$menu_extension" | tr '\n' ' ')
+  sums_menu=$(sum_menu_extension "$extensions_cinnamon/$menu_extension") || return 1
   case $sums_menu in
-    "1668335913 2658 2541130692 258 " | "2437298455 2928 2541130692 258 ") return 0 ;;
+    "1668335913 2658
+2541130692 258" | "2437298455 2928
+2541130692 258") return 0 ;;
   esac
-  [ "$sums_menu" = "$(sum_menu_extension "$1" | tr '\n' ' ')" ]
+  released_menu=$(sum_menu_extension "$1") && [ "$sums_menu" = "$released_menu" ]
 }
 
 # Print the extensions of the user with this one added or removed. ACTION is add or remove.
@@ -56,9 +65,14 @@ install_menu_extension() { # SOURCE
     rmdir -- "$folder_menu" 2>/dev/null
     return 1
   fi
-  mkdir -p "$(dirname -- "$state_menu")" && sum_menu_extension "$folder_menu" >"$state_menu" &&
-    enabled=$(list_extensions add) && [ -n "$enabled" ] &&
+  note_menu_extension && enabled=$(list_extensions add) && [ -n "$enabled" ] &&
     gsettings set org.cinnamon enabled-extensions "$enabled"
+}
+
+# Note the sums of what is installed, all at once: a cut note would say nothing of the files.
+note_menu_extension() {
+  mkdir -p "$(dirname -- "$state_menu")" && sum_menu_extension "$folder_menu" >"$state_menu.new" &&
+    mv -f -- "$state_menu.new" "$state_menu"
 }
 
 # Put both new files in their place, or neither. It fails with 2 if the one of before is only in its copy.
@@ -78,8 +92,17 @@ publish_menu_extension() {
 
 # Turn the extension off and delete its files. One that was not installed here, or that somebody
 # has changed, stays with anything else in the folder.
-remove_menu_extension() {
-  is_menu_noted || return 0
+remove_menu_extension() { # SOURCE
+  is_menu_noted
+  case $? in
+    0) ;;
+    1) return 0 ;;
+    3) is_menu_released "$1" || {
+      echo "Dejo la extensión del menú de Cinnamon, porque su registro está cortado y no sé si cambió."
+      return 0
+    } ;;
+    *) return 1 ;;
+  esac
   if command -v cinnamon >/dev/null 2>&1; then
     enabled=$(list_extensions remove) && [ -n "$enabled" ] &&
       gsettings set org.cinnamon enabled-extensions "$enabled" || return 1

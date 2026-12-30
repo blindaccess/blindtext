@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "accessible_mirror"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "domain",
  "thiserror",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "application_layer"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "accessible_mirror",
  "concurrency",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "architecture_tests"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "serde_json",
 ]
@@ -244,7 +244,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "concurrency"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "proptest",
 ]
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "domain"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "proptest",
  "thiserror",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "end_to_end_tests"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "application_layer",
  "concurrency",
@@ -324,7 +324,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "ffi_alsa"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "libloading",
  "thiserror",
@@ -332,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "ffi_espeak"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "libc",
  "libloading",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "ffi_linux"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "libc",
  "rustix",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "ffi_onnxruntime"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "libc",
  "libloading",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "ffi_pipewire"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "cc",
  "libloading",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "ffi_rhvoice"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "libloading",
  "thiserror",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "ffi_rubberband"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "libloading",
  "thiserror",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "ffi_xkbcommon"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "libloading",
  "thiserror",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_acceleration"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "ffi_linux",
  "tempfile",
@@ -481,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_atspi"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "accessible_mirror",
  "application_layer",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_audio"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "application_layer",
  "concurrency",
@@ -508,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_config"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "domain",
  "ffi_linux",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_dbus"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "concurrency",
  "ffi_linux",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_input"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "application_layer",
  "domain",
@@ -543,7 +543,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_speech"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "application_layer",
  "concurrency",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_system"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "application_layer",
  "domain",
@@ -573,7 +573,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_voice_output"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "application_layer",
  "concurrency",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "infrastructure_wayland"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "application_layer",
  "concurrency",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "interface_generator"
-version = "1.8.22"
+version = "1.8.23"
 
 [[package]]
 name = "is_terminal_polyfill"
@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "keyboard_capture"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "ffi_linux",
  "rustix",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "latency_benchmark"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "concurrency",
  "ffi_linux",
@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "messages"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "domain",
  "unicode-segmentation",
@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "reader_loop"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "accessible_mirror",
  "application_layer",
@@ -936,7 +936,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "startup_layer"
-version = "1.8.22"
+version = "1.8.23"
 dependencies = [
  "accessible_mirror",
  "application_layer",
@@ -1203,9 +1203,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "6.9.0"
+version = "6.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
+checksum = "8be2b504253f0d71dd7b6ac3c8e192b8074715b8a1ab368be6701223a8f35788"
 dependencies = [
  "async-trait",
  "bitflags",
@@ -1229,9 +1229,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.9.0"
+version = "6.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375"
+checksum = "18e51f77d7cf7051b9b5857d3e9b96f441b6465aa7b32c50010ee87b67b9b404"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1241,9 +1241,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_utils"
-version = "6.2.0"
+version = "6.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6"
+checksum = "a7e8e49bed430910cae6500b5908ba2ed2cecdcf7a1a545a28cf0b7b31bc7434"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1269,23 +1269,23 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zocket"
-version = "0.2.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c1011bb7a399425406a26c6f596feccb54832e0aa26faec7281561a5c514cc1"
+checksum = "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "zruntime"
-version = "0.2.5"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23"
+checksum = "e2cd8a3fd6e3ebdf7f59450972a15f22d86fb97c6e6b07b574f9c7391ec20e4f"
 dependencies = [
  "futures-core",
  "futures-io",
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zocket",
 ]

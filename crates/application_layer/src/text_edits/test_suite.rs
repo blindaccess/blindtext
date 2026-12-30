@@ -82,6 +82,16 @@ fn only_the_text_of_the_allowed_writer_is_said() {
     assert!(!edits.may_meet() && edits.pieces.is_empty());
 }
 
+// Whoever says a change can ask first if its object is still public.
+#[test]
+fn a_change_keeps_the_object_that_wrote_it() {
+    let mut edits = TextEdits::default();
+    edits.save_key(key(EditionConfirmed::Stuck, 5, 1));
+    edits.save_piece(Author::Known, piece(2, ChangeText::Insertion, "secreto"));
+    let source = edits.take_next(3).map(|(_, piece)| piece.source);
+    assert_eq!(source, ObjectAddress::from_reference(FIELD));
+}
+
 #[test]
 fn a_deletion_from_before_does_not_confirm_the_next_key() {
     let mut edits = TextEdits::default();

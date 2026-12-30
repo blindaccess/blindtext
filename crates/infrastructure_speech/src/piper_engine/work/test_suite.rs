@@ -2,7 +2,6 @@ use super::blocks::write_segment;
 use super::publishing::publish_failure;
 use super::{ErrorPiperEngine, Order, StateThread};
 use crate::piper::{AcceptancePcmPiper, SAMPLES_PER_FRAME};
-use crate::piper_engine::IPA_MAX;
 use crate::piper_engine::pcm::{BlockPcm, ReaderPcm, WriterPcm, create_pcm};
 use crate::piper_engine::replacement::Replaced;
 use concurrency::CounterGeneration;
@@ -123,17 +122,6 @@ fn rejects_embedded_nul_and_missing_terminator() {
     assert!(text_c(&order).is_err());
     order.spoken_text[..4].copy_from_slice(b"abcd");
     assert!(text_c(&order).is_err());
-}
-
-#[test]
-fn ipa_limit_does_not_add_excess_clause() {
-    use super::add_ipa;
-
-    let mut ipa = "a".repeat(IPA_MAX - 2);
-    assert!(add_ipa(&mut ipa, "é"));
-    assert_eq!(ipa.len(), IPA_MAX);
-    assert!(!add_ipa(&mut ipa, "a"));
-    assert_eq!(ipa.len(), IPA_MAX);
 }
 
 #[test]

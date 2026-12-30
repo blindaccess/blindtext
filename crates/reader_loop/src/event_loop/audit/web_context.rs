@@ -2,7 +2,11 @@
 
 use std::fmt;
 
-use accessible_mirror::{Mirror, ViewObject, navigation_target::HEIGHT_MAXIMUM, option_flags};
+use accessible_mirror::{
+    Mirror, ViewObject,
+    navigation_target::{HEIGHT_MAXIMUM, in_password},
+    option_flags,
+};
 use domain::{ObjectId, Role, TablePosition, WebContainer, object_current};
 use messages::{
     language::SessionLanguage,
@@ -94,7 +98,7 @@ impl WebContext {
     }
 }
 
-// Takes the current meaning of the name and keeps the container's role.
+// Keeps the container's role, and takes its name of now while it is still that container.
 fn write_container(
     output: &mut impl fmt::Write,
     mirror: &Mirror,
@@ -104,8 +108,30 @@ fn write_container(
 ) -> fmt::Result {
     let name = mirror
         .accessible_object(container.object)
+        .filter(|view| lends_name(mirror, *view, container.kind))
         .and_then(|view| view.as_domain().object_name);
     write_web_container(output, language, container.kind, name, entering)
+}
+
+// Tell whether the name of an object is still the one of a container of this kind.
+fn lends_name(mirror: &Mirror, view: ViewObject<'_>, kind: WebContainer) -> bool {
+    is_current(view)
+        && !view.role.is_private()
+        && !in_password(mirror, view.id)
+        && (kind_of(mirror, view) == Some(kind)
+            || WebContainer::depends_on_attributes(view.role)
+                && view.obsolete(option_flags::OBSOLETE_ATTRIBUTES))
+}
+
+// The role and the states of an object are the ones of now.
+fn is_current(view: ViewObject<'_>) -> bool {
+    !view.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES)
+        && object_current(view.states)
+}
+
+// The container that an object is, if it is one.
+fn kind_of(mirror: &Mirror, view: ViewObject<'_>) -> Option<WebContainer> {
+    WebContainer::from_role(view.role, attribute(mirror, view, "xml-roles"))
 }
 
 // Goes up through current parents to the queried web root.
@@ -136,22 +162,19 @@ fn chain(mirror: &Mirror, origin: WebContextOrigin) -> DocumentContext {
 impl DocumentContext {
     // Takes only current containers and cells from the chain.
     fn visit(&mut self, mirror: &Mirror, view: ViewObject<'_>) {
-        if view.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES)
-            || !object_current(view.states)
-        {
+        if !is_current(view) {
             return;
         }
         if self.cell.is_none() {
             self.cell = web_cell(mirror, view);
         }
-        if self.containers.len() < MAXIMUM_WEB_CONTEXTS {
-            let xml_roles = attribute(mirror, view, "xml-roles");
-            if let Some(kind) = WebContainer::from_role(view.role, xml_roles) {
-                self.containers.push(Container {
-                    object: view.id,
-                    kind,
-                });
-            }
+        if self.containers.len() < MAXIMUM_WEB_CONTEXTS
+            && let Some(kind) = kind_of(mirror, view)
+        {
+            self.containers.push(Container {
+                object: view.id,
+                kind,
+            });
         }
     }
 }
@@ -187,4 +210,58 @@ fn attribute<'a>(mirror: &'a Mirror, view: ViewObject<'_>, key: &str) -> Option<
         return None;
     }
     mirror.attributes(view.id)?.retrieve_value(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::test_events::mirror_with;
+    use super::*;
+
+    const SENDER: &str = ":1.7";
+
+    // What is said on leaving a list whose object has this role and this name now.
+    fn leave(role: Role) -> String {
+        let mut mirror = mirror_with(SENDER, "/page", "", Role::DocumentWeb);
+        let mut add = |path, parent, role: Role, name| {
+            let mut object = mirror.edit(SENDER, path).unwrap();
+            object.index_card(name, "", 0, Some((SENDER, parent)));
+            object.role(role.input_value());
+            object.states(domain::StateSet::default());
+            object.interfaces(accessible_mirror::interfaces::Interfaces::default());
+        };
+        add("/list", "/page", Role::List, "Fruits");
+        add("/item", "/list", Role::Paragraph, "");
+        add("/after", "/page", Role::Paragraph, "");
+        let origin = |mirror: &Mirror, path| WebContextOrigin {
+            document: mirror.id_of(SENDER, "/page").unwrap(),
+            object: mirror.id_of(SENDER, path).unwrap(),
+        };
+        let mut context = WebContext::default();
+        let mut said = String::new();
+        let language = SessionLanguage::English;
+        let place = origin(&mirror, "/item");
+        context
+            .write_transition(&mut said, &mirror, place, language)
+            .unwrap();
+        assert!(said.contains("Fruits"));
+        let mut object = mirror.edit(SENDER, "/list").unwrap();
+        object.index_card("hunter2", "", 0, Some((SENDER, "/page")));
+        object.role(role.input_value());
+        said.clear();
+        let place = origin(&mirror, "/after");
+        context
+            .write_transition(&mut said, &mirror, place, language)
+            .unwrap();
+        said
+    }
+
+    // A list that turned into a password is left without saying the name that it has now.
+    #[test]
+    fn a_container_that_is_another_thing_does_not_lend_its_name() {
+        assert!(leave(Role::List).contains("hunter2"));
+        for role in [Role::FieldOfPassword, Role::Caption] {
+            let said = leave(role);
+            assert!(!said.is_empty() && !said.contains("hunter2"), "{said}");
+        }
+    }
 }

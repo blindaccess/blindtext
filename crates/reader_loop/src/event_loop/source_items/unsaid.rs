@@ -7,9 +7,9 @@ use application_layer::{
     SpeechRefusal,
     waiting_speech::{Admission, Occupancy, Scope, UserPlace},
 };
-use domain::{ClassAnnouncement, object_current};
+use domain::{ClassAnnouncement, ObjectAddress, object_current};
 
-use super::super::ReaderLoop;
+use super::super::{ReaderLoop, reverberation::may_be_secret};
 
 impl ReaderLoop {
     /// sends an announcement to the voice with its class and notes it in the journal.
@@ -20,6 +20,20 @@ impl ReaderLoop {
     ) -> Result<(), LoopError> {
         self.speak_in(Scope::Anywhere, phrase, class_kind)
             .map(|_| ())
+    }
+
+    /// The same for what an object says by itself, which waits only while it is not a password.
+    pub(super) fn speak_told(
+        &mut self,
+        source: &ObjectAddress,
+        phrase: &str,
+        class_kind: ClassAnnouncement,
+    ) -> Result<(), LoopError> {
+        let source = source.as_reference();
+        let mirror = self.live.service_ref().mirror();
+        let object = mirror.id_of(source.sender, source.file_path);
+        let scope = object.map_or(Scope::Anywhere, Scope::Told);
+        self.speak_in(scope, phrase, class_kind).map(|_| ())
     }
 
     // Give an announcement to the voice, or keep it until there is room while the user stays where it
@@ -98,12 +112,16 @@ impl ReaderLoop {
         let place = self.user_place();
         let left = self.announcement.last_focus.left_window();
         let mirror = self.live.service_ref().mirror();
-        let is_shown = |window| {
-            let view = mirror.accessible_object(window);
-            left != Some(window) && view.is_some_and(|view| object_current(view.states))
+        let holds = |scope| match scope {
+            Scope::Window(window) => {
+                let view = mirror.accessible_object(window);
+                left != Some(window) && view.is_some_and(|view| object_current(view.states))
+            }
+            Scope::Told(source) | Scope::Written { source, .. } => !may_be_secret(mirror, source),
+            _ => true,
         };
         let unsaid = &mut self.announcement.unsaid;
-        unsaid.stay_in(&place, Instant::now(), is_shown);
+        unsaid.stay_in(&place, Instant::now(), holds);
         while let Some(phrase) = self.announcement.unsaid.take_next(key, place.web) {
             if !self.send_announcement(phrase.text.as_str(), phrase.class_kind, 0)? {
                 self.announcement.unsaid.give_back(phrase);

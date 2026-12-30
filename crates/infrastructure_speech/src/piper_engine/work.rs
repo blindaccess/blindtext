@@ -12,11 +12,13 @@ mod hints;
 mod loading;
 mod pcm_settings;
 mod publishing;
+mod round;
 pub(super) mod run;
 #[cfg(test)]
 mod test_suite;
 
 use std::ffi::CStr;
+use std::ops::ControlFlow;
 use std::sync::atomic::AtomicU64;
 
 use crate::piper::{
@@ -26,10 +28,12 @@ use crate::piper::{
 
 use super::pcm::WriterPcm;
 use super::replacement::Replaced;
+use super::tone_pcm::Publisher as _;
 use super::{ErrorPiperEngine, IPA_MAX, ModelsDaniela, Order, RETRY};
 use blocks::wake_consumer;
 pub(super) use cache::TEXT_MAX as CACHED_TEXT_MAX;
 use pcm_settings::{Destination, Setting};
+use round::Round;
 
 /// What the thread shares with each turn: the PCM ring, the generation and the flags.
 pub(super) struct StateThread<'a> {
@@ -90,67 +94,73 @@ impl Session<'_, '_> {
         order: &Order,
         current_status: &mut StateThread<'_>,
         ipa: &mut String,
-        areas: (&mut String, &mut String),
+        (clean, prepared_item): (&mut String, &mut String),
         capture: Option<&mut cache::Capture>,
     ) -> Result<(), ErrorPiperEngine> {
-        ipa.clear();
-        if self.engine.is_some() {
-            let text_c = text_c(order)?;
-            let is_wanted = || current_status.is_wanted(order.mark);
-            let outcome = self.phonemize(text_c, ipa, areas, is_wanted);
+        let mut destination = Destination::new(current_status, order).with_capture(capture);
+        if self.engine.is_none() {
+            ipa.clear();
+            ipa.push_str(text_of(order)?);
+            return self.speak_pieces(ipa, order, &mut destination);
+        }
+        let spoken_text = text_c(order)?;
+        let mut first = 0;
+        loop {
+            let round = Round::new(ipa, first);
+            let is_wanted = || destination.current_state();
+            let outcome = self.phonemize(spoken_text, round, (clean, prepared_item), is_wanted);
             // nobody waits for the rest of an order that was cut
-            if !current_status.is_wanted(order.mark) {
+            if !destination.current_state() {
                 return Ok(());
             }
-            outcome?;
-        } else {
-            let bytes = order
-                .spoken_text
-                .get(..order.length)
-                .ok_or(ErrorPiperEngine::TextContent)?;
-            ipa.push_str(std::str::from_utf8(bytes).map_err(|_| ErrorPiperEngine::TextContent)?);
+            let next = outcome?;
+            self.speak_pieces(ipa, order, &mut destination)?;
+            match next {
+                Some(next) => first = next,
+                None => return Ok(()),
+            }
         }
-        let mut destination = Destination::new(current_status, order).with_capture(capture);
+    }
+
+    /// Speaks the phonemes of a round piece by piece.
+    fn speak_pieces(
+        &mut self,
+        ipa: &str,
+        order: &Order,
+        destination: &mut Destination<'_, '_>,
+    ) -> Result<(), ErrorPiperEngine> {
         let configuration = self.configuration;
         let symbol = |text: &str| configuration.length_of_symbol(text);
         for piece in pieces(ipa, symbol).filter(|piece| !piece.trim().is_empty()) {
-            self.speak(piece, order, &mut destination)?;
+            self.speak(piece, order, destination)?;
         }
         Ok(())
     }
 
-    /// The phrase's IPA with eSpeak's phonemizer, clause by clause.
+    /// The IPA of a round with eSpeak's phonemizer, clause by clause. Gives the first clause of the next
+    /// one, if not all of them fitted.
     fn phonemize(
         &mut self,
         spoken_text: &CStr,
-        ipa: &mut String,
+        mut round: Round<'_>,
         (clean, prepared_item): (&mut String, &mut String),
         is_wanted: impl FnMut() -> bool,
-    ) -> Result<(), ErrorPiperEngine> {
-        let mut problem = None;
+    ) -> Result<Option<usize>, ErrorPiperEngine> {
         let engine = self
             .engine
             .as_mut()
             .ok_or(ErrorPiperEngine::ModeIncompatible)?;
-        let outcome = engine.phonemize_clauses(
-            spoken_text,
-            self.area_phonemes,
-            is_wanted,
-            // The two branches decide whether to continue with the next clause
-            #[allow(clippy::single_match_else)]
-            |clause| match adapt_in(clause.ipa, clause.terminator, clean, prepared_item) {
-                Ok(_) if add_ipa(ipa, prepared_item) => std::ops::ControlFlow::Continue(()),
-                Ok(_) => std::ops::ControlFlow::Break(()),
-                Err(_) => {
-                    problem = Some(ErrorPiperEngine::Clause);
-                    std::ops::ControlFlow::Break(())
-                }
-            },
-        );
-        let _ = outcome.map_err(ErrorPiperEngine::Espeak)?;
-        match problem {
-            Some(problem) => Err(problem),
-            None => Ok(()),
+        let outcome =
+            engine.phonemize_clauses(spoken_text, self.area_phonemes, is_wanted, |clause| {
+                round.take(|| {
+                    adapt_in(clause.ipa, clause.terminator, clean, prepared_item)
+                        .map_err(|_| ErrorPiperEngine::Clause)?;
+                    Ok(prepared_item.as_str())
+                })
+            });
+        match outcome.map_err(ErrorPiperEngine::Espeak)? {
+            ControlFlow::Break(next) => next.map(Some),
+            ControlFlow::Continue(()) => Ok(None),
         }
     }
 
@@ -198,22 +208,18 @@ impl Session<'_, '_> {
     }
 }
 
-/// Adds a clause if it fits. A text that lasts longer is spoken up to there.
-fn add_ipa(ipa: &mut String, clause: &str) -> bool {
-    let fits = ipa.len().saturating_add(clause.len()) <= IPA_MAX;
-    if fits {
-        ipa.push_str(clause);
-    }
-    fits
-}
-
-/// Checks the order's text and lends its bytes with the terminator included.
-fn text_c(order: &Order) -> Result<&CStr, ErrorPiperEngine> {
+/// Lends the order's text.
+fn text_of(order: &Order) -> Result<&str, ErrorPiperEngine> {
     let bytes = order
         .spoken_text
         .get(..order.length)
         .ok_or(ErrorPiperEngine::TextContent)?;
-    std::str::from_utf8(bytes).map_err(|_| ErrorPiperEngine::TextContent)?;
+    std::str::from_utf8(bytes).map_err(|_| ErrorPiperEngine::TextContent)
+}
+
+/// Checks the order's text and lends its bytes with the terminator included.
+fn text_c(order: &Order) -> Result<&CStr, ErrorPiperEngine> {
+    text_of(order)?;
     let with_terminator = order
         .spoken_text
         .get(..=order.length)

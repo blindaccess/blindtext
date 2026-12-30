@@ -474,7 +474,7 @@ esac""")
         source = DEBIAN.parent / "cinnamon/blindtext-menu@blindtext"
         self.script = self.home / "menu.sh"
         self.write(self.script, f""". '{DEBIAN / "cinnamon-menu.sh"}'
-if [ "$1" = install ]; then install_menu_extension '{source}'; else remove_menu_extension; fi
+case $1 in install) install_menu_extension '{source}' ;; *) remove_menu_extension '{source}' ;; esac
 """)
 
     # The extension is added once, and removing it leaves the one of the user.
@@ -594,6 +594,35 @@ exec {shutil.which("mv")} "$@\"""")
         self.run_script(self.script, "remove", status=0)
         self.assertFalse(self.copied.exists())
 
+    # A cut note does not say that the files are the installed ones, and unreadable files are not
+    # the same as the installed ones either.
+    def test_a_cut_note_deletes_nothing(self) -> None:
+        self.run_script(self.script, "install", status=0)
+        note = self.home / ".config/blindtext/cinnamon-menu"
+        whole = note.read_text()
+        files = [self.copied / name for name in ("extension.js", "metadata.json")]
+        self.program("cksum", f"""[ ! -e "$HOME/broken-cksum" ] || exit 1
+exec {shutil.which("cksum")} "$@\"""")
+        for path in files:
+            self.write(path, "mine")
+        cases = ("", True, 0), ("", False, 0), ("12", False, 0), (whole, True, 1)
+        for text, broken, status in cases:
+            with self.subTest(text=text, broken=broken):
+                self.write(note, text)
+                (self.home / "broken-cksum").unlink(missing_ok=True)
+                if broken:
+                    self.write(self.home / "broken-cksum", "")
+                output = self.run_script(self.script, "remove", status=status)
+                self.assertEqual("está cortado" in output, status == 0)
+                self.assertEqual([path.read_text() for path in files], ["mine", "mine"])
+        # the files of the package are known without the note
+        (self.home / "broken-cksum").unlink()
+        source = DEBIAN.parent / "cinnamon/blindtext-menu@blindtext"
+        shutil.copytree(source, self.copied, dirs_exist_ok=True)
+        self.write(note, "")
+        self.run_script(self.script, "remove", status=0)
+        self.assertFalse(self.copied.exists())
+
     # A list that was never written has its own form.
     def test_an_empty_list_is_understood(self):
         self.write(self.enabled, "@as []\n")
@@ -635,6 +664,8 @@ esac""")
         self.write(self.script, f""". '{DEBIAN / "own-keyboard.sh"}'
 keyboard_rule="$HOME/rule"
 keyboard_rule_note="$HOME/shared/keyboard-rule"
+older_keyboard_rules="$older_keyboard_rules
+$(printf rule | sha256sum | cut -d ' ' -f 1)"
 case $1 in
   prepare) prepare_own_keyboard "$HOME/source" ;;
   undo) prepare_own_keyboard "$HOME/source" && undo_own_keyboard ;;
@@ -698,6 +729,22 @@ esac
                 self.assertEqual(self.state(), ([], changed))
                 self.rule.unlink(missing_ok=True)
                 (self.home / "shared/keyboard-rule").unlink(missing_ok=True)
+
+    # An installation from before left no note for all the accounts. The rule that the
+    # administrator put in its place stays, and nothing says later that it was installed.
+    def test_a_changed_rule_without_its_note_stays(self) -> None:
+        note = self.home / ".config/blindtext/keyboard-access"
+        cases = ("prepared", "mine"), (" member rule", "mine"), ("prepared", "rule")
+        for kept, text in cases:
+            stays = text == "mine"
+            with self.subTest(kept=kept, text=text):
+                self.write(self.members, "ana\n")
+                self.write(self.rule, text)
+                self.write(note, f"{kept}\n")
+                output = self.run_script(self.script, "remove", status=0)
+                self.assertEqual(self.state(), ([], stays))
+                self.assertEqual("no es como la instala" in output, stays)
+                self.assertFalse((self.home / "shared/keyboard-rule").exists() or note.exists())
 
     # Two accounts take turns, so that the rule never goes away behind the one that has just come.
     def test_an_account_waits_for_the_other_one(self) -> None:

@@ -3,6 +3,7 @@
 mod copied;
 
 use crate::LoopError;
+use accessible_mirror::navigation_target::in_password;
 use application_layer::{
     queries::EventBatch,
     text_edits::{EditKey, EditedPiece},
@@ -107,6 +108,10 @@ impl ReaderLoop {
         // what came together goes one after the other
         let mut follows = false;
         while let Some((key, piece)) = self.writing.edits.take_next(currently) {
+            // the object may have become a password while another one was asked for its card
+            if self.may_hide(&piece.source) {
+                continue;
+            }
             self.discard_selection_text();
             self.phrase.clear();
             let text = EditedText {
@@ -115,19 +120,20 @@ impl ReaderLoop {
             };
             let language = self.language;
             write_edition(&mut self.phrase, key.edition, text, language)?;
-            self.say_or_keep_echo(key.cause, follows)?;
+            self.say_or_keep_echo(key.cause, follows, Some(&piece.source))?;
             follows = true;
         }
         Ok(())
     }
 
     fn focus_allows_edition(&self) -> bool {
-        object_of_mirror(
-            self.live.service_ref(),
-            self.bus.as_str(),
-            self.file_path.as_str(),
+        let service = self.live.service_ref();
+        object_of_mirror(service, self.bus.as_str(), self.file_path.as_str()).is_some_and(
+            |object| {
+                (allows_echo(object) || object.role == Role::Terminal)
+                    && !in_password(service.mirror(), object.id)
+            },
         )
-        .is_some_and(|object| allows_echo(object) || object.role == Role::Terminal)
     }
 }
 

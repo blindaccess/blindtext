@@ -26,7 +26,7 @@ de lo que hace falta para el uso diario. No dice que no haya errores.
 
 ## Cómo se revisó
 
-El código entero pasó por varias lecturas estrictas en diciembre de 2026, con cerca de mil hallazgos.
-La última lectura todavía sigue. Lo que encontró hasta esta versión en el lector está corregido; quedan cerca de cien
-arreglos de pruebas y mediciones, que no se oyen y van en las próximas. Las reglas que dejaron están en la
+El código entero pasó por varias lecturas estrictas en diciembre de 2026, con más de mil hallazgos.
+La última terminó el 30 de diciembre, con 234. Los 35 graves están corregidos; quedan 101 medios y bajos de esa
+lectura y cerca de cien arreglos de pruebas y mediciones de las anteriores. Las reglas que dejaron están en la
 [decisión 0133](../decisiones/0133-what-the-strict-audit-changed.md).

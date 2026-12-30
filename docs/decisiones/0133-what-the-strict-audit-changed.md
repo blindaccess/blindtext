@@ -213,6 +213,14 @@ The last readings added these:
 - An order of the user leaves the places where an earlier jump was still trying to go.
 - More than 4096 calls that wait at once for an answer of the reader get none. To stop reading the bus until they fit
   would also stop the answers that the reader waits for.
+- What is inside a password is as secret as the password. An object around it that nobody knows does not count, or
+  whole applications would be silent.
+- A text that waits keeps the object that wrote it, and it is asked again just before speaking.
+- An answer that was asked in a window is not said in another one.
+- A key that is not given to the reader neither cuts the voice nor counts as the cause of what comes later.
+- A manager that has no room for a notice of the reader gets it later. That is not a failure of the reader.
+- A reader that nobody follows on a login screen ends, because it could go on into the session of a user.
+- Without a note that can be read whole, a file is not of the installer unless its content is a published one.
 
 ## Why
 

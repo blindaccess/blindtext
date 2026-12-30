@@ -4,6 +4,9 @@ keyboard_rule=/etc/udev/rules.d/90-blindtext-input.rules
 # The sum of the rule that an installation left, for all the accounts: the one that leaves last removes it.
 keyboard_rule_note=/var/lib/blindtext/keyboard-rule
 state_keyboard="$HOME/.config/blindtext/keyboard-access"
+# The sums of the rules that were published before that note.
+older_keyboard_rules="452f627046085d6c7d97c411dc619af487d6d609de07ceffae3b8e9782ba1632
+8e010cf8a4cc717bb5a07fd3f58b45903058c3baf5f619a2f3119b16db73364a"
 
 # Tell whether this computer has one of those desktops.
 needs_own_keyboard() {
@@ -118,6 +121,18 @@ is_rule_noted() {
   [ "$rule_noted" = "$rule_now" ]
 }
 
+# Leave that note for a rule from before it, if it is one of the published ones. Any other one is of whoever
+# administers the computer, and it stays.
+adopt_keyboard_rule() {
+  [ ! -e "$keyboard_rule_note" ] || return 0
+  rule_now=$(sha256sum <"$keyboard_rule") || return 1
+  if printf '%s\n' "$older_keyboard_rules" | grep -qxF -- "${rule_now%% *}"; then
+    note_keyboard_rule
+  else
+    echo "Dejo $keyboard_rule, porque no es como la instala Blindtext."
+  fi
+}
+
 # Undo some changes. The installers from before wrote one word for both, and only this account knew of the rule.
 take_back_keyboard() { # CHANGES
   changed=$1
@@ -133,7 +148,7 @@ take_back_keyboard() { # CHANGES
   esac
   [ -e "$keyboard_rule" ] || return 0
   case " $changed " in
-    *" rule "* | *" prepared "*) [ -e "$keyboard_rule_note" ] || note_keyboard_rule || return 1 ;;
+    *" rule "* | *" prepared "*) adopt_keyboard_rule || return 1 ;;
   esac
   is_rule_noted
   case $? in 0) remove_keyboard_rule ;; 1) ;; *) return 1 ;; esac

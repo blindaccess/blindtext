@@ -1,5 +1,7 @@
 """Check the login screen launcher with substitute reader and greeter programs."""
 
+import os
+import re
 import shutil
 import signal
 import subprocess
@@ -49,6 +51,57 @@ class LoginReaderTests(unittest.TestCase):
         result = subprocess.run(["sh", str(self.launcher), str(greeter)], timeout=10, check=False,
                                 input="ana\n", text=True)
         self.assertEqual(result.returncode, 0)
+
+    # Follow the greeters of SDDM that a substitute search finds, with a line of ANSWERS each time.
+    def watch_sddm(self, answers: str, **limits: int) -> subprocess.Popen[bytes]:
+        text = self.launcher.read_text()
+        for name, value in limits.items():
+            text = re.sub(rf"^{name}=.*$", f"{name}={value}", text, flags=re.MULTILINE)
+        self.launcher.write_text(text)
+        (self.directory / "answers").write_text(answers)
+        self.write_program("pgrep", f"""answers='{self.directory}/answers'
+line=$(sed -n 1p "$answers")
+sed 1d "$answers" >"$answers.rest" && mv "$answers.rest" "$answers"
+case $line in
+  fail) exit 3 ;;
+  '') exit 1 ;;
+  *) echo "$line" ;;
+esac
+""")
+        environment = os.environ | {"PATH": f"{self.directory}:{os.environ['PATH']}"}
+        watcher = subprocess.Popen(["sh", str(self.launcher), "--watch-sddm"], env=environment,
+                                   stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(watcher.wait)
+        self.addCleanup(watcher.terminate)
+        return watcher
+
+    # The words that the substitute readers have written until now.
+    def recorded(self) -> list[str]:
+        return self.record.read_text().split() if self.record.exists() else []
+
+    # The second greeter is found once and ends at once: no reader stays waiting for the third one.
+    def test_a_short_greeter_leaves_no_reader(self) -> None:
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        watcher = self.watch_sddm(f"\n\n{ended.pid}\n\n{ended.pid}\n")
+        self.wait_until(lambda: not (self.directory / "answers").read_text())
+        time.sleep(1)
+        search = ["pgrep", "-s", str(watcher.pid), "-f", str(self.directory / "blindtext")]
+        readers = lambda: subprocess.run(search, check=False, capture_output=True).stdout
+        self.wait_until(lambda: not readers())
+
+    # Without a greeter the reader ends, and it comes back with the next one.
+    def test_a_reader_without_a_greeter_ends(self) -> None:
+        self.watch_sddm("", EARLY_NAPS=5)
+        self.wait_until(lambda: self.recorded() == ["started", "stopped"])
+        (self.directory / "answers").write_text(f"{os.getpid()}\n")
+        self.wait_until(lambda: self.recorded() == ["started", "stopped", "started"])
+
+    # A search that always fails says nothing of the greeter, so the service ends and tells it.
+    def test_a_search_that_fails_ends_the_reader(self) -> None:
+        watcher = self.watch_sddm("fail\n" * 100, FAILED_NAPS=5)
+        self.assertEqual(watcher.wait(timeout=10), 1)
+        self.assertEqual(self.recorded(), ["started", "stopped"])
 
     # Wait for something that another program does.
     def wait_until(self, condition: Callable[[], bool]) -> None:
