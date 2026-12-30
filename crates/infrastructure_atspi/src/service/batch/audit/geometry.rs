@@ -33,9 +33,9 @@ impl ServiceMirror {
     ) -> Result<(), QueryRefusal> {
         let reference = ReferenceObject {
             sender: &request.accessible_object.sender,
-            file_path: &request.accessible_object.file_path,
+            path: &request.accessible_object.file_path,
         };
-        let id = self.mirror.id_of(reference.sender, reference.file_path);
+        let id = self.mirror.id_of(reference.sender, reference.path);
         // Read logical lines directly when the object exposes no geometry interface.
         if request.scope == ReviewScope::Document
             && id

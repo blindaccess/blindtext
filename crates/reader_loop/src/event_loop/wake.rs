@@ -17,7 +17,7 @@ impl ReaderLoop {
         if let Some(observed_lag) = observed_lag {
             self.wakeups.note(cause, observed_lag);
         }
-        self.wait_period.on_progress();
+        self.idle_wait.on_progress();
     }
 }
 

@@ -4,10 +4,12 @@ use accessible_mirror::{Mirror, ViewObject, attributes::Relations, option_flags}
 use domain::{ObjectAddress, ReferenceObject, SourcesSpoken};
 
 use super::super::inverse_label::label_previous;
-use super::super::logical_level::{is_root, parent_unique};
 use super::{
-    RelationsSpoken, destinations_in_focus, is_unnamed_row, option_position::position_of_option,
-    table_row::RowCell, web_position, without_text,
+    RelationsSpoken, destinations_in_focus, is_unnamed_row, table_row::RowCell, without_text,
+};
+use application_layer::known_objects::{
+    group_position::{position_of_option, position_of_web_item},
+    logical_parent::{is_root, parent_unique},
 };
 
 // Gathers the confirmed destinations before sending the requests.
@@ -33,7 +35,7 @@ impl RelationsSpoken {
             return None;
         }
         if !only_error {
-            self.item_position = web_position::position_of_web_item(mirror, &view);
+            self.item_position = position_of_web_item(mirror, &view);
             self.origin_state = self.item_position.map(|_| view.id);
         }
         if view.obsolete(option_flags::OBSOLETE_RELATIONS) {
@@ -49,7 +51,7 @@ impl RelationsSpoken {
             relations,
             accessible_object,
             reference.sender,
-            reference.file_path,
+            reference.path,
             only_error,
         );
         let unnamed = !only_error

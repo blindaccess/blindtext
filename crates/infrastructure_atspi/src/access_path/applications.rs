@@ -62,14 +62,14 @@ pub(crate) fn read_children(
             let Amount::Structure(mut data_fields) = element? else {
                 return Err(ErrorSession::TypeUnexpected("GetChildren"));
             };
-            let (Some(Ok(Amount::StringValue(sender))), Some(Ok(Amount::DirectoryPath(file_path)))) =
+            let (Some(Ok(Amount::StringValue(sender))), Some(Ok(Amount::DirectoryPath(path)))) =
                 (data_fields.next(), data_fields.next())
             else {
                 return Err(ErrorSession::TypeUnexpected("GetChildren"));
             };
             children.push(AccessibleObject {
                 sender: sender.spoken_text()?.to_owned(),
-                file_path: file_path.spoken_text().to_owned(),
+                file_path: path.spoken_text().to_owned(),
             });
         }
     }

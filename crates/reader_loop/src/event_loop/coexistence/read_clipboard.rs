@@ -1,12 +1,14 @@
 //! Reads the clipboard text only when requested with the keyboard.
 
 use crate::LoopError;
-use application_layer::session_bus::{CLIPBOARD_TEXT, ClipboardAnswer, ClipboardQuestion};
 use domain::TextFixed;
 use messages::clipboard::{ClipboardText, write_clipboard};
 
 use super::ReaderLoop;
-use crate::event_loop::reading_place::FocusSite;
+use application_layer::{
+    reading_place::FocusSite,
+    session_bus::{CLIPBOARD_TEXT, ClipboardAnswer, ClipboardQuestion},
+};
 
 #[derive(Clone, Copy)]
 enum ReadUse {
@@ -35,7 +37,7 @@ impl ReaderLoop {
 
     // Starts a read for the command that requested it.
     fn start_read_clipboard(&mut self, use_for: ReadUse) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let site = self.site_of_focus();
         let pending = PendingRead {
             cause,

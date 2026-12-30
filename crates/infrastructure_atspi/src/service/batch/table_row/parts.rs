@@ -42,7 +42,7 @@ impl ServiceMirror {
         let public = !role.is_private() && !self.may_be_protected_paragraph(request);
         let paragraph = ReferenceObject {
             sender: request.bus.as_str(),
-            file_path: request.paragraph.as_str(),
+            path: request.paragraph.as_str(),
         };
         if public
             && self
@@ -106,7 +106,7 @@ impl ServiceMirror {
         request.part += 1;
         let cell = ReferenceObject {
             sender: request.bus.as_str(),
-            file_path: request.cell_path.as_str(),
+            path: request.cell_path.as_str(),
         };
         if request.cell.as_str().trim().is_empty() {
             if request.part < MAXIMUM_PARTS

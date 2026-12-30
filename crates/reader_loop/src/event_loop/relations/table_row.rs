@@ -158,8 +158,8 @@ fn place_of(mirror: &Mirror, focus: ObjectId) -> Option<RowCell> {
 }
 
 fn destination_of(mirror: &Mirror, object: ObjectId) -> Option<ObjectAddress> {
-    let (sender, file_path) = mirror.reference(object)?;
-    ObjectAddress::from_reference(ReferenceObject { sender, file_path })
+    let (sender, path) = mirror.reference(object)?;
+    ObjectAddress::from_reference(ReferenceObject { sender, path })
 }
 
 #[cfg(test)]
@@ -185,15 +185,15 @@ mod tests {
         ] {
             let mut object = mirror.edit(SENDER, path).unwrap();
             object.index_card("", "", 0, Some((SENDER, parent)));
-            object.role(role.input_value());
+            object.role(role.number());
             object.states(StateSet::default());
             object.interfaces(Interfaces::default());
         }
         let place = |path| place_of(&mirror, mirror.id_of(SENDER, path).unwrap());
         for path in ["/cell", "/text"] {
             let place = place(path).unwrap();
-            assert_eq!(place.cell.as_reference().file_path, "/cell");
-            assert_eq!(place.table.as_reference().file_path, "/list");
+            assert_eq!(place.cell.as_reference().path, "/cell");
+            assert_eq!(place.table.as_reference().path, "/list");
         }
         assert!(place("/lone").is_none());
     }

@@ -85,7 +85,7 @@ impl ReaderLoop {
             Toggled::Full => return self.say_command_notice(CommandNotice::TooManyAsleep),
         };
         self.voice.sleep(false);
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         self.phrase.clear();
         let _ = self
             .phrase

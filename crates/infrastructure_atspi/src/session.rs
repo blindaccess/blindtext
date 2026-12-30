@@ -142,6 +142,8 @@ pub struct SessionBus {
     client: ClientLoop,
     name_unique: String,
     deadline: Duration,
+    /// when several requests in a row have to end, whatever the deadline of each one.
+    limit: Option<Instant>,
     context: u64,
     /// last batch identifier handed out in this session.
     batch_next: u64,
@@ -152,11 +154,6 @@ impl SessionBus {
     #[must_use]
     pub fn name_unique(&self) -> &str {
         &self.name_unique
-    }
-
-    /// changes the deadline of the requests that follow.
-    pub fn set_timeout(&mut self, deadline: Duration) {
-        self.deadline = deadline;
     }
 
     /// calls a method of the d-bus bus itself (`AddMatch` and company) and waits for the reply.

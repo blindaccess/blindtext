@@ -4,9 +4,13 @@ use std::fmt::{self, Write as _};
 
 use domain::{TextFixed, whole_words};
 
-// Write as much of a text as fits, in whole words. If something of it is missing, the notice says
-// so. Numbers grow when they are written as words, so a text that was received whole may not fit.
-pub(super) fn write_or_notice<const N: usize>(
+/// Writes as much of a text as fits, in whole words. If something of it is missing, the notice says
+/// so. Numbers grow when they are written as words, so a text that was received whole may not fit.
+///
+/// # Errors
+///
+/// If the text cannot be written.
+pub fn write_or_notice<const N: usize>(
     phrase: &mut TextFixed<N>,
     (text, is_cut): (&str, bool),
     notice: &str,

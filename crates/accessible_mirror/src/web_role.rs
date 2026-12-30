@@ -44,7 +44,7 @@ mod test_suite {
 
     #[test]
     fn chromium_sections_take_the_aria_edit_role() {
-        let section = Role::Section.input_value();
+        let section = Role::Section.number();
         for (xml_role, expected) in [
             ("suggestion", Role::Suggestion),
             ("insertion", Role::TextInserted),
@@ -60,7 +60,7 @@ mod test_suite {
     #[test]
     fn other_roles_ignore_xml_roles() {
         let bundle = with_xml_roles("suggestion");
-        let paragraph = Role::Paragraph.input_value();
+        let paragraph = Role::Paragraph.number();
         assert_eq!(presented_role(paragraph, Some(&bundle)), Role::Paragraph);
     }
 }

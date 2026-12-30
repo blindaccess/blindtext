@@ -178,6 +178,7 @@ mod text_granularity;
 mod voice_settings;
 mod web_place;
 mod web_settings;
+mod wire_values;
 pub use text_granularity::TextGranularity;
 pub use voice_settings::{ReaderVoice, VoiceKey, VoiceValue};
 pub use web_place::WebPlace;

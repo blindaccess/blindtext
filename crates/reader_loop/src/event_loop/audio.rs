@@ -32,7 +32,7 @@ impl ReaderLoop {
         }
         let written = self.awaited.take_written();
         if let Some(cause) = written.first {
-            self.indicator.stamp(Stage::FirstPcmWritten, cause);
+            self.marker.stamp(Stage::FirstPcmWritten, cause);
         }
         self.counters.first_pcm_after_wait_of_place += u32::from(written.lacked_room);
         if let Some(cause) = written.continuation {
@@ -47,7 +47,7 @@ impl ReaderLoop {
 
     // Marks the first PCM of the continuation.
     fn note_pcm_continuation(&mut self, cause: u32) {
-        self.indicator
+        self.marker
             .mark_number(StageContinuation::FirstPcm.number(), cause);
         let depth = self.depth();
         self.counters.depth_continuation = self.counters.depth_continuation.max(depth);
@@ -64,8 +64,8 @@ impl ReaderLoop {
                 (StageSpeech::End, hours.end_point),
             ] {
                 if let Some(hour) = hour {
-                    let nanos = self.indicator.nanos_of(hour);
-                    self.indicator.mark_number_in(stage.number(), cause, nanos);
+                    let nanos = self.marker.nanos_of(hour);
+                    self.marker.mark_number_in(stage.number(), cause, nanos);
                 }
             }
         }

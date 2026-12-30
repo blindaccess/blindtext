@@ -129,7 +129,7 @@ impl ReaderLoop {
             return;
         };
         if let Some(hour) = session.clipboard().last_copy() {
-            self.value_copy.last_change = Some(self.indicator.nanos_of(hour));
+            self.value_copy.last_change = Some(self.marker.nanos_of(hour));
         }
         if session.is_closed() {
             coexistence.renewal.note_loss(Instant::now());
@@ -302,7 +302,7 @@ impl ReaderLoop {
         self.announcement
             .unsaid
             .leave_if(|scope| scope == Scope::Keyboard);
-        self.origin_state.replace_keys(opened.cuts);
+        self.causes.replace_keys(opened.cuts);
         // The release of a reader key may have been lost with the previous service.
         if let Some(shortcuts) = self.commands.shortcuts.as_mut() {
             shortcuts.restart_service();

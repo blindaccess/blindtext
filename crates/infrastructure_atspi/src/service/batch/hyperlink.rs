@@ -100,7 +100,7 @@ impl LinkQueries for ServiceMirror {
         self.start_individual(
             &mut request.individual,
             origin_state.sender,
-            origin_state.file_path,
+            origin_state.path,
             Query::Link(item_index),
         )
     }
@@ -119,7 +119,7 @@ impl LinkQueries for ServiceMirror {
     fn is_link_public(&self, request: &RequestLink) -> bool {
         let source = ReferenceObject {
             sender: request.bus.as_str(),
-            file_path: request.file_path.as_str(),
+            path: request.file_path.as_str(),
         };
         self.stayed_public(&request.individual, source)
     }
@@ -154,7 +154,7 @@ impl ServiceMirror {
             return Ok(false);
         };
         request.prepare(source.sender, Step::Index, true);
-        let _ = request.file_path.write_str(source.file_path);
+        let _ = request.file_path.write_str(source.path);
         if request.bus.trimmed() || request.file_path.trimmed() {
             return Ok(false);
         }
@@ -177,7 +177,7 @@ impl ServiceMirror {
     ) -> Result<(), QueryRefusal> {
         let source = ReferenceObject {
             sender: request.bus.as_str(),
-            file_path: request.file_path.as_str(),
+            path: request.file_path.as_str(),
         };
         let step = self.start_public_name(&mut request.individual, source)?;
         // a private object ends the way, and it would end in the same way again
@@ -194,7 +194,7 @@ impl ServiceMirror {
     fn advance_link_role(&mut self, request: &mut RequestLink) -> Result<Reply, QueryRefusal> {
         let source = ReferenceObject {
             sender: request.bus.as_str(),
-            file_path: request.file_path.as_str(),
+            path: request.file_path.as_str(),
         };
         Ok(
             match self.follow_public_name(&mut request.individual, source)? {

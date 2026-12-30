@@ -13,7 +13,7 @@ impl ReaderLoop {
     pub(in super::super) fn close_per_shortcut(&mut self) -> Result<(), LoopError> {
         self.commands.exit_request = Some(Instant::now());
         self.announcement.unsaid.leave_if(|_| true);
-        self.commands.cause = self.origin_state.of_source(self.indicator.now_ns());
+        self.commands.cause = self.causes.of_source(self.marker.now_ns());
         self.voice.cut_off()?;
         self.voice.assign_cause(self.commands.cause);
         let closed = messages::screen_reader::ReaderAnnouncement::Closed.text(self.language);

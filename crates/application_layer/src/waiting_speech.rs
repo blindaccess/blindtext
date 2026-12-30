@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use domain::{ClassAnnouncement, ObjectId, Priority, TextFixed, WebPlace, priority_of};
 
+use crate::live_regions::PhraseSources;
+
 /// Room for what an application says by itself, such as a chat reply of several lines.
 pub type NoticeText = TextFixed<1_024>;
 
@@ -32,6 +34,11 @@ pub struct WaitingSpeech {
 pub enum Scope {
     Anywhere,
     Page(ObjectId),
+    /// What a live region of a page said, while the objects that have its words are public.
+    Region {
+        page: ObjectId,
+        sources: PhraseSources,
+    },
     /// An application, by the mark of its name in the bus.
     Application(u64),
     /// The object that has the focus.
@@ -101,11 +108,13 @@ impl Scope {
             (Self::Echo(focus) | Self::Written { focus, .. }, _) => {
                 place.public_focus == Some(focus)
             }
-            (Self::Page(_), WebPlace::Unknown) => {
+            (Self::Page(_) | Self::Region { .. }, WebPlace::Unknown) => {
                 now.saturating_duration_since(since) < LONGEST_HOLD
             }
-            (Self::Page(page), WebPlace::Inside(document)) => page == document,
-            (Self::Page(_), WebPlace::Outside) => false,
+            (Self::Page(page) | Self::Region { page, .. }, WebPlace::Inside(document)) => {
+                page == document
+            }
+            (Self::Page(_) | Self::Region { .. }, WebPlace::Outside) => false,
             (Self::Application(_), _) => self == place.application,
         }
     }
@@ -272,7 +281,8 @@ impl WaitingSpeech {
     pub fn take_next(&mut self, key: Option<u32>, web: WebPlace) -> Option<WaitingPhrase> {
         self.waiting.retain(|phrase| phrase.is_current(key));
         let is_held = |phrase: &WaitingPhrase| {
-            matches!((phrase.scope, web), (Scope::Page(_), WebPlace::Unknown))
+            web == WebPlace::Unknown
+                && matches!(phrase.scope, Scope::Page(_) | Scope::Region { .. })
         };
         let index = self.waiting.iter().position(|phrase| !is_held(phrase))?;
         self.waiting.remove(index)

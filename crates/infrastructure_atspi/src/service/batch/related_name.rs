@@ -46,7 +46,7 @@ impl RequestNameRelated {
     fn source(&self) -> ReferenceObject<'_> {
         ReferenceObject {
             sender: self.place[0].as_str(),
-            file_path: self.place[1].as_str(),
+            path: self.place[1].as_str(),
         }
     }
 }
@@ -79,13 +79,10 @@ impl NameQueries for ServiceMirror {
         &mut self,
         request: &mut RequestNameRelated,
         bus: &str,
-        file_path: &str,
+        path: &str,
     ) -> Result<(), QueryRefusal> {
-        request.address(bus, file_path);
-        let source = ReferenceObject {
-            sender: bus,
-            file_path,
-        };
+        request.address(bus, path);
+        let source = ReferenceObject { sender: bus, path };
         request.step = self.start_public_name(&mut request.request, source)?;
         Ok(())
     }
@@ -98,7 +95,7 @@ impl NameQueries for ServiceMirror {
     ) -> bool {
         let name = self
             .mirror
-            .id_of(source.sender, source.file_path)
+            .id_of(source.sender, source.path)
             .and_then(|id| self.mirror.accessible_object(id))
             .filter(|view| !view.defunct() && !view.as_domain().role.is_private())
             .and_then(|view| view.as_domain().object_name);
@@ -107,7 +104,7 @@ impl NameQueries for ServiceMirror {
         };
         destination.clear();
         let _ = std::fmt::Write::write_str(destination, name);
-        request.address(source.sender, source.file_path);
+        request.address(source.sender, source.path);
         self.expect_individual(&mut request.request, source);
         true
     }
@@ -125,7 +122,7 @@ impl NameQueries for ServiceMirror {
             let [bus, path] = &*request.place;
             let source = ReferenceObject {
                 sender: bus.as_str(),
-                file_path: path.as_str(),
+                path: path.as_str(),
             };
             return Ok(
                 match self.follow_public_name(&mut request.request, source)? {

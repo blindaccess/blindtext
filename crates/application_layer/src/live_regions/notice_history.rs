@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use domain::{LiveRegionNavigation, ObjectId};
 
+use super::Expansion;
 use crate::waiting_speech::NoticeText;
 
 const HISTORY_LENGTH: usize = 9;
@@ -17,8 +18,33 @@ pub struct Notice {
     /// The object that has these words.
     pub part: ObjectId,
     pub text: NoticeText,
+    /// The objects inside the part whose words are among these.
+    pub expansion: Option<Expansion>,
     pub when: Instant,
     pub key: Option<u32>,
+}
+
+impl Notice {
+    /// The words that can still be said. The ones of an object that may be secret now are left out, and
+    /// with them the whole notice if they are its own.
+    #[must_use]
+    pub fn public_words(&self, is_public: impl Fn(ObjectId) -> bool) -> Option<&NoticeText> {
+        if !is_public(self.object) || !is_public(self.part) {
+            return None;
+        }
+        let Some(expansion) = &self.expansion else {
+            return Some(&self.text);
+        };
+        if expansion
+            .objects
+            .iter()
+            .flatten()
+            .all(|&object| is_public(object))
+        {
+            return Some(&self.text);
+        }
+        (!expansion.own.is_empty()).then_some(&expansion.own)
+    }
 }
 
 /// The last notices, from the newest, and the one that the user read.
@@ -78,7 +104,7 @@ impl NoticeHistory {
     }
 
     /// Goes through the notices from the newest.
-    pub fn read(&mut self, movement: LiveRegionNavigation) -> Option<&NoticeText> {
+    pub fn read(&mut self, movement: LiveRegionNavigation) -> Option<&Notice> {
         let index = match movement {
             LiveRegionNavigation::Previous => self.cursor.saturating_add(1),
             LiveRegionNavigation::Next => self.cursor.checked_sub(1)?,
@@ -86,7 +112,7 @@ impl NoticeHistory {
         };
         let notice = self.notices.get(index)?.as_ref()?;
         self.cursor = index;
-        Some(&notice.text)
+        Some(notice)
     }
 
     /// Erases every notice.

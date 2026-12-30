@@ -19,7 +19,7 @@ pub(super) fn change_children(
     };
     let child = child
         .filter(|child| child.sender == table.bus())
-        .and_then(|child| table.look_up(child.file_path));
+        .and_then(|child| table.look_up(child.path));
     let change_event = ChangeOfChildren {
         parent_node: place.id,
         slot_index: place.slot_index,
@@ -50,7 +50,7 @@ fn locate_child(table: &mut TableApplication, comp: &mut Shared, change_event: &
     };
     if change_event.adds {
         if let Some(h) = table.slot_in_order(child) {
-            h.set_parent(change_event.parent_node.input_value());
+            h.set_parent(change_event.parent_node.number());
             h.item_index = change_event.item_index.max(UNKNOWN);
             h.option_flags &= !(option_flags::OBSOLETE_PARENT
                 | option_flags::OBSOLETE_INDEX
@@ -65,7 +65,7 @@ fn locate_child(table: &mut TableApplication, comp: &mut Shared, change_event: &
         }
     } else if table
         .slot_index(child)
-        .is_some_and(|h| h.parent_node == change_event.parent_node.input_value())
+        .is_some_and(|h| h.parent_node == change_event.parent_node.number())
     {
         table.remove_from(child, comp);
     }
@@ -83,7 +83,7 @@ fn adjust_amount(table: &mut TableApplication, change_event: &ChangeOfChildren) 
     let counted = change_event
         .child
         .and_then(|child| table.slot_index(child))
-        .is_some_and(|h| h.parent_node == change_event.parent_node.input_value());
+        .is_some_and(|h| h.parent_node == change_event.parent_node.number());
     let Some(r) = table.slot_mut(change_event.slot_index) else {
         return;
     };

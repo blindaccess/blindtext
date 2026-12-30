@@ -104,16 +104,14 @@ fn includes_normal_transitive_dependencies() {
 #[test]
 fn failed_cargo_command_reports_clear_error() {
     // a folder with its own broken manifest, wherever the temporary folder is
-    let name = format!("broken-manifest-{}", std::process::id());
-    let folder = std::env::temp_dir().join(&name);
-    std::fs::create_dir_all(&folder).expect("a new folder");
-    std::fs::write(folder.join("Cargo.toml"), "[package]\n").expect("a manifest");
-    let outcome = execute_cargo_metadata(&binary_cargo(), &folder);
-    std::fs::remove_dir_all(&folder).expect("the folder goes away");
+    let folder = tempfile::tempdir().expect("a new folder");
+    std::fs::write(folder.path().join("Cargo.toml"), "[package]\n").expect("a manifest");
+    let outcome = execute_cargo_metadata(&binary_cargo(), folder.path());
     let error = outcome.expect_err("cargo cannot read a broken manifest");
     assert!(matches!(error, ErrorCargoMetadata::CargoFailure { .. }));
     assert!(error.to_string().starts_with("cargo metadata falló con"));
-    let manifest = format!("{name}/Cargo.toml");
+    let name = folder.path().file_name().and_then(std::ffi::OsStr::to_str);
+    let manifest = format!("{}/Cargo.toml", name.expect("a name"));
     assert!(error.to_string().contains(&manifest), "{error}");
 }
 

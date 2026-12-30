@@ -56,7 +56,7 @@ impl ReaderLoop {
     pub(super) fn collect_progress_event(&mut self) {
         let mirror = self.live.service_ref().mirror();
         let active_bus = self.bus.as_str();
-        for (event, _) in self.verification_batch.told() {
+        for (event, _) in self.events.told() {
             if event.property() != Some(ObjectProperty::Value) || event.source.sender != active_bus
             {
                 continue;
@@ -94,8 +94,7 @@ impl ReaderLoop {
         };
         let source = destination.as_reference();
         if role_in_doubt(mirror, object) {
-            let sent =
-                service.send_patient_focus(&mut progress.card, source.sender, source.file_path);
+            let sent = service.send_patient_focus(&mut progress.card, source.sender, source.path);
             progress.pending = sent.is_ok().then_some(Asked::Card(object));
         } else {
             let sent = service.start_progress(&mut progress.request, source);
@@ -192,7 +191,7 @@ impl ReaderLoop {
 
 /// Validates the bar's role and state before querying the value.
 fn visible_bar(mirror: &Mirror, source: ReferenceObject<'_>) -> Option<ObjectId> {
-    let object = mirror.id_of(source.sender, source.file_path)?;
+    let object = mirror.id_of(source.sender, source.path)?;
     let view = mirror.accessible_object(object)?;
     (view.role == Role::BarOfProgress
         && view.states.includes(State::VisibleInScreen)
@@ -209,8 +208,8 @@ fn role_in_doubt(mirror: &Mirror, object: ObjectId) -> bool {
 
 /// Verifies it belongs to the active application and stores its full address.
 fn progress_source(mirror: &Mirror, object: ObjectId, active_bus: &str) -> Option<ObjectAddress> {
-    let (sender, file_path) = mirror.reference(object)?;
-    let source = ReferenceObject { sender, file_path };
+    let (sender, path) = mirror.reference(object)?;
+    let source = ReferenceObject { sender, path };
     (sender == active_bus && visible_bar(mirror, source).is_some())
         .then(|| ObjectAddress::from_reference(source))
         .flatten()

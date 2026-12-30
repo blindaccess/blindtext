@@ -57,6 +57,16 @@ antes qué va a instalar:
 - `librubberband2`: acorta el audio de Daniela en las velocidades altas. Es opcional: si no se puede
   instalar, el instalador lo avisa y sigue.
 
+**With PulseAudio, `pipewire-audio` takes its place.** Debian with Xfce brings PulseAudio. The installer used to
+put PipeWire beside it, and both wanted the sound card. Now it does this (`sound-server.sh`, 2026-12-30):
+
+- It asks before the change. Without a yes, it installs nothing.
+- It stops if `apt` would remove something else, and says what.
+- PulseAudio goes on sounding, also without its package, until PipeWire is there. Orca may be speaking through it.
+- If PipeWire has no output in ten seconds, the installation fails and the account goes back to its reader.
+- `desinstalar.sh` leaves PipeWire installed.
+- In Fedora and Arch Linux it only tells the user, because nobody has tried the change there.
+
 En un escritorio GNOME normal ya están todos; en la VM no faltaba ninguno.
 
 **At-spi del sistema, no del prefijo.** La VM de pruebas tiene at-spi 2.62 en

@@ -36,7 +36,7 @@ impl ReaderLoop {
     pub(super) fn note_windows_for_preheat(&mut self) {
         let windows = &mut self.prewarm.windows;
         windows.start_batch();
-        for (event, _) in self.verification_batch.told() {
+        for (event, _) in self.events.told() {
             let Happening::Window(change, title) = event.what else {
                 continue;
             };
@@ -68,7 +68,7 @@ impl ReaderLoop {
         // walking the mirror to find the focused one costs O(n) just when the focus is about to
         // arrive.
         let window = window.as_reference();
-        let Some(batch) = self.take_batch(window.sender, window.file_path) else {
+        let Some(batch) = self.take_batch(window.sender, window.path) else {
             return;
         };
         self.prewarm.batch = Some(batch);

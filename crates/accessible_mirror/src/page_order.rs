@@ -91,7 +91,7 @@ pub fn page_order_in<'a>(
         let index = view
             .index_in_parent
             .filter(|_| !view.obsolete(option_flags::OBSOLETE_INDEX));
-        steps[cursor - 1] = (index.unwrap_or(u32::MAX), current.input_value());
+        steps[cursor - 1] = (index.unwrap_or(u32::MAX), current.number());
         current = view
             .parent_node
             .filter(|_| !view.obsolete(option_flags::OBSOLETE_PARENT))?;

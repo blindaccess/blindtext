@@ -23,7 +23,7 @@ impl ReaderLoop {
             ReaderCommand::ReadTheNotificationNext => HistoryMove::Next,
             _ => return Ok(()),
         };
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let history = &mut self.announcement.notifications.history;
         let mention_position = history.stays_open(movement);
         self.phrase.clear();
@@ -47,7 +47,7 @@ impl ReaderLoop {
 
     /// Opens or closes the spoken list and announces the initial notice.
     pub(in crate::event_loop) fn toggle_notification_list(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let history = &mut self.announcement.notifications.history;
         let language = self.language;
         self.phrase.clear();

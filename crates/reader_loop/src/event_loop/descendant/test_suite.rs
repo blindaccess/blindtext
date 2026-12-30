@@ -17,7 +17,7 @@ fn accessible_object(
 ) -> ObjectId {
     let mut editor = mirror.edit(BUS, file_path).unwrap();
     editor.index_card(file_path, "", 0, Some((BUS, parent_node)));
-    editor.role(role.input_value());
+    editor.role(role.number());
     editor.states(states);
     editor.interfaces(Interfaces::default());
     editor.id().unwrap()
@@ -49,7 +49,7 @@ fn focused_table_can_refresh_a_cell_that_lost_focus() {
 
     let current_item = ReferenceObject {
         sender: BUS,
-        file_path: grid_cell,
+        path: grid_cell,
     };
     let descendant = DescendantActive::default();
     assert!(descendant.allows(&mirror, origin_state, current_item));

@@ -229,7 +229,7 @@ impl DocumentDiscovery {
         self.step = Step::Next;
         let reference = ReferenceObject {
             sender,
-            file_path: self.current_path.as_str(),
+            path: self.current_path.as_str(),
         };
         match can_visit(service, reference, root, self.scope) {
             Some(true) => self.request_children(service, sender, root),
@@ -258,7 +258,7 @@ impl DocumentDiscovery {
         let timeout = self.child_request_timeout(service, sender, wide);
         let reference = ReferenceObject {
             sender,
-            file_path: self.current_path.as_str(),
+            path: self.current_path.as_str(),
         };
         if service
             .send_individual_with_timeout(&mut self.children, reference, children_method(), timeout)
@@ -363,7 +363,7 @@ fn can_visit(
     scope: DiscoveryScope,
 ) -> Option<bool> {
     let mirror = service.mirror();
-    let id = mirror.id_of(reference.sender, reference.file_path)?;
+    let id = mirror.id_of(reference.sender, reference.path)?;
     let view = mirror.accessible_object(id)?;
     if view.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES) {
         return None;

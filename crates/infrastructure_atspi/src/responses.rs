@@ -174,7 +174,7 @@ pub(crate) fn apply_relations(
         };
         // `ATSPI_RELATION_NULL` is the zero value: the provider uses it as a marker with no
         // meaning, even though it includes a target. It is kept on the wire, not in the mirror.
-        if value_type == domain::Relation::WithoutRelation.input_value() {
+        if value_type == domain::Relation::WithoutRelation.number() {
             continue;
         }
         let is_group = domain::Relation::from_value(value_type) == Some(domain::Relation::MemberOf);

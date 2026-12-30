@@ -37,10 +37,10 @@ impl ExtentsRequest {
 impl ReaderLoop {
     /// requests the focus rectangle in its window's coordinates (f20.005).
     pub(super) fn say_size_position(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let accessible_object = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let request = &mut self.commands.extents.request;
         if self
@@ -59,7 +59,7 @@ impl ReaderLoop {
     pub(in super::super) fn focus_destination(&self) -> Option<ObjectAddress> {
         ObjectAddress::from_reference(ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         })
     }
 

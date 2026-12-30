@@ -25,10 +25,9 @@ impl ReaderLoop {
     // Say whether the batch deleted text of the focus, as a completion does before refilling it.
     fn text_of_focus_replaced(&self, navigation_target: ObjectId) -> bool {
         let mirror = self.live.service_ref().mirror();
-        self.verification_batch.told().any(|(event, _)| {
+        self.events.told().any(|(event, _)| {
             event.change_of_text() == Some(ChangeText::Deletion)
-                && mirror.id_of(event.source.sender, event.source.file_path)
-                    == Some(navigation_target)
+                && mirror.id_of(event.source.sender, event.source.path) == Some(navigation_target)
         })
     }
 
@@ -84,7 +83,7 @@ impl ReaderLoop {
                 && self
                     .live
                     .service_ref()
-                    .has_text_of_objects(self.bus.as_str(), self.file_path.as_str()))
+                    .has_text_of_objects(self.bus.as_str(), self.path.as_str()))
             .then_some(QuerySelectionText::Objects(whole)),
         }
     }

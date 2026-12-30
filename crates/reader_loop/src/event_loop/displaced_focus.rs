@@ -15,7 +15,7 @@ pub(super) fn focused_object<'a>(
     mirror: &Mirror,
     reference: ReferenceObject<'a>,
 ) -> FocusedObject<'a> {
-    let id = mirror.id_of(reference.sender, reference.file_path);
+    let id = mirror.id_of(reference.sender, reference.path);
     FocusedObject {
         reference,
         is_known: id.is_some_and(|id| mirror.accessible_object(id).is_some()),
@@ -53,7 +53,7 @@ impl ReaderLoop {
                 .accessible_object(id)
                 .is_some_and(|view| is_focus_placeholder(service, bus, &view.as_domain()))
         };
-        let panel = mirror.id_of(bus, self.file_path.as_str());
+        let panel = mirror.id_of(bus, self.path.as_str());
         let Some(id) = panel.filter(|id| mirror.accessible_object(*id).is_some()) else {
             // The application has not answered yet.
             return Ok(());
@@ -63,7 +63,7 @@ impl ReaderLoop {
             return Ok(());
         }
         let is_hidden_panel = |object: ReferenceObject<'_>| {
-            let id = mirror.id_of(object.sender, object.file_path);
+            let id = mirror.id_of(object.sender, object.path);
             id.is_some_and(is_panel)
         };
         let Some(control) = self.announcement.displaced.take_last(is_hidden_panel) else {
@@ -73,7 +73,7 @@ impl ReaderLoop {
         let announced = self.announcement.last_focus.place();
         // A control that nobody has asked about yet has only just taken the focus.
         let returns = mirror
-            .id_of(reference.sender, reference.file_path)
+            .id_of(reference.sender, reference.path)
             .is_none_or(|id| {
                 let is_announced = announced.is_some_and(|last| last.object == id);
                 hidden_state(mirror, id, panel, is_announced).takes_back()
@@ -82,9 +82,9 @@ impl ReaderLoop {
             self.announcement.displaced.clear();
             return Ok(());
         }
-        self.file_path.clear();
-        let _ = self.file_path.write_str(control.as_reference().file_path);
-        let now = self.indicator.now_ns();
+        self.path.clear();
+        let _ = self.path.write_str(control.as_reference().path);
+        let now = self.marker.now_ns();
         self.speak(now, now, None)
     }
 }
@@ -119,7 +119,7 @@ mod tests {
         ] {
             let mut object = mirror.edit(SENDER, path).unwrap();
             object.index_card("", "", 0, Some((SENDER, parent)));
-            object.role(role.input_value());
+            object.role(role.number());
             object.states(states);
             object.interfaces(Interfaces::default());
         }

@@ -316,10 +316,10 @@ mod test_suite {
 
     use super::*;
 
-    fn ref_(file_path: &str) -> ReferenceLive {
+    fn ref_(path: &str) -> ReferenceLive {
         ReferenceLive {
             bus: ":1.1".to_owned(),
-            file_path: file_path.to_owned(),
+            file_path: path.to_owned(),
         }
     }
 

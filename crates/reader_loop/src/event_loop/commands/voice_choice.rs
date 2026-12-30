@@ -192,7 +192,7 @@ impl ReaderLoop {
 
     // Say the answer in the place of whatever sounds.
     fn answer_voice(&mut self, text: &str) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         self.phrase.clear();
         let _ = self.phrase.write_str(text);
         self.say_response_command(cause)

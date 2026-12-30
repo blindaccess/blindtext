@@ -1,10 +1,6 @@
 //! Writes the reviewed unit and its context changes.
 
 use crate::LoopError;
-use application_layer::{
-    continuous_reading::write_part,
-    voice_port::{TurnOfReading, VoiceMark},
-};
 use std::fmt::Write as _;
 
 use domain::{ReviewCursor, ReviewUnit, TextFixed};
@@ -14,8 +10,12 @@ use messages::screen_reader::{ReviewNotice, audit_boundary};
 use messages::speak_focus::CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS;
 
 use super::super::CAPACITY_TEXT;
-use super::web_context::WebContextOrigin;
 use super::{AuditResponse, ReaderLoop, ReviewAction, ReviewFlat, action};
+use application_layer::{
+    continuous_reading::write_part,
+    voice_port::{TurnOfReading, VoiceMark},
+    web_context::WebContextOrigin,
+};
 
 /// What the change of context can take of a phrase, so that the reviewed text always has room.
 const CAPACITY_CONTEXT: usize = CAPACITY_TEXT / 2;
@@ -140,7 +140,7 @@ impl ReaderLoop {
             return Ok((None, Box::default()));
         }
         let before = self.phrase;
-        let capitals = self.spoken_text.capitals;
+        let capitals = self.cursor_text.capitals;
         action::write_unit(&mut self.phrase, text, (unit, capitals), language);
         // The numbers of a long line may grow until it does not fit.
         let mut left_out = Box::default();
@@ -226,7 +226,7 @@ impl ReaderLoop {
                 return;
             }
         }
-        let capitals = self.spoken_text.capitals;
+        let capitals = self.cursor_text.capitals;
         action::write_unit(&mut phrase, text, (action.unit, capitals), language);
         self.voice.anticipate(phrase.as_str());
     }

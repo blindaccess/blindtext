@@ -2,7 +2,7 @@
 
 use domain::ObjectId;
 
-use application_layer::marks::Key;
+use crate::marks::Key;
 
 pub(super) const CAPACITY: usize = 8;
 const MAXIMUM_DELAY_NS: u64 = 120_000_000;
@@ -10,7 +10,7 @@ const MAXIMUM_LEAD_NS: u64 = 20_000_000;
 /// A terminal in an old computer takes longer to write what is typed.
 const LONGEST_SPACE_NS: u64 = 1_000_000_000;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct TerminalKey {
     character: char,
     arrival: u64,
@@ -18,7 +18,7 @@ struct TerminalKey {
 }
 
 /// Pending terminal keys of the focus.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct TerminalKeys {
     focus: Option<ObjectId>,
     recent: [Option<TerminalKey>; CAPACITY],

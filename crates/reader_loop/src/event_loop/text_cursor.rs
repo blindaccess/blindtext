@@ -11,7 +11,6 @@
 //! path does not reserve memory.
 
 mod inner_source;
-mod insistence;
 mod next_paragraph;
 mod phrase;
 
@@ -24,16 +23,18 @@ use std::time::Instant;
 use crate::applications::RequestText;
 use application_layer::{
     SpeechRefusal,
+    cursor_moves::{
+        CursorMovement, CursorMoves, Insistence, InsistenceTurn, PlaceAsked, TextArrival,
+    },
     marks::StageText,
-    navigation_keys::{Navigation, NavigationKeys},
-    queries::{EventBatch, Reply, TextQueries},
+    queries::{AskedText, EventBatch, Reply, TextQueries},
 };
+use messages::command_notice::CommandNotice;
+
 use domain::{
     Happening, ObjectAddress, ReferenceObject, StyleUppercase, TextFixed, TextGranularity,
 };
 
-use self::insistence::Insistence;
-use self::next_paragraph::NextParagraph;
 use super::ReaderLoop;
 use crate::event_loop::CAPACITY_TEXT;
 use inner_source::InnerSource;
@@ -41,30 +42,18 @@ use inner_source::InnerSource;
 /// keyboard-state mask that marks control on (`XKB_MOD_NAME_CTRL`).
 pub(super) use application_layer::navigation_keys::MASK_CONTROL;
 
-/// The place of a cursor that the application has not told.
-const AT_CARET: i32 = -1;
-
-#[derive(Clone, Copy)]
-struct MovementCursor {
-    hour: Instant,
-    displacement: i32,
-    operating_system: bool,
-}
-
 /// the cursor text state that lives in the loop.
 pub(super) struct TextCursor {
     pub(super) indentation: bool,
     pub(super) programming_profile: bool,
     /// How a capital letter read alone is marked.
     pub(super) capitals: StyleUppercase,
-    /// the navigation key that awaits its movements.
-    navigation: NavigationKeys,
-    next_paragraph: NextParagraph,
-    movement_pending: Option<MovementCursor>,
-    /// The last movement without a key, whose notice may be late.
-    movement_alone: Option<MovementCursor>,
-    /// The last movement that came while the application answers another.
-    movement_next: Option<(MovementCursor, Navigation)>,
+    /// Which movement answers which key.
+    moves: CursorMoves,
+    /// The paragraph that the cursor has just come to.
+    arrival: TextArrival,
+    /// The place that is asked once more if the application does not give its text.
+    insistence: Insistence,
     /// The last place of the cursor, to start reading there. Nothing until the focus says one.
     pub cursor: Option<i32>,
     /// The object inside the focus where the cursor is.
@@ -75,8 +64,6 @@ pub(super) struct TextCursor {
     pub cause: u32,
     /// the movement whose text is awaited: cause, granularity and offset.
     pub in_progress: Option<(u32, TextGranularity, i32)>,
-    /// The place that is asked once more if the application does not give its text.
-    insistence: Insistence,
     /// Whose text was asked for a movement. The cursor may go to another object meanwhile.
     asked: Option<ObjectAddress>,
     /// the text request, reused movement by movement.
@@ -92,30 +79,27 @@ impl TextCursor {
             indentation: false,
             programming_profile: false,
             capitals: StyleUppercase::Nothing,
-            navigation: NavigationKeys::default(),
-            next_paragraph: NextParagraph::default(),
-            movement_pending: None,
-            movement_alone: None,
-            movement_next: None,
+            moves: CursorMoves::default(),
+            arrival: TextArrival::default(),
+            insistence: Insistence::default(),
             cursor: None,
             inner: InnerSource::new(),
             say_everything: false,
             cause: 0,
             in_progress: None,
-            insistence: Insistence::default(),
             asked: None,
             request: RequestText::default(),
             buffer: TextFixed::new(),
         }
     }
 
+    // Forget the place in the previous focus.
     pub(super) fn change_focus(&mut self) {
-        self.navigation.clear();
-        self.next_paragraph.leave();
-        self.movement_pending = None;
-        self.movement_alone = None;
-        self.cursor = None;
+        self.moves.cancel();
+        self.moves.forget_keys();
+        self.arrival.leave();
         self.insistence = Insistence::default();
+        self.cursor = None;
         self.inner.forget();
     }
 }
@@ -123,17 +107,15 @@ impl TextCursor {
 impl ReaderLoop {
     /// records an application key with the time taken by the input thread.
     pub(super) fn note_navigation(&mut self, symbol: u32, current_status: u32) {
-        let Some(key_button) = self.origin_state.last_key() else {
+        let Some(key_button) = self.causes.last_key() else {
             return;
         };
-        let cursor = &mut self.spoken_text;
-        let navigates = cursor
-            .navigation
-            .press(symbol, current_status, key_button.arrival_ns);
-        if navigates {
-            let alone = cursor.movement_alone.take();
-            cursor.movement_pending = cursor.movement_pending.or(alone);
-        } else if !self.brought_to_paragraph(key_button.arrival_ns) {
+        let cursor = &mut self.cursor_text;
+        let key = (symbol, current_status);
+        if !cursor
+            .moves
+            .press(key, key_button.arrival_ns, &cursor.arrival)
+        {
             // Its line would come late and over the answer of this key.
             self.cancel_text_cursor();
         }
@@ -141,20 +123,20 @@ impl ReaderLoop {
 
     // Note that the application no longer repeats a key.
     pub(super) fn note_release(&mut self, symbol: u32) {
-        let time_ns = self.indicator.now_ns();
-        self.spoken_text.navigation.release(symbol, time_ns);
+        let time_ns = self.marker.now_ns();
+        self.cursor_text.moves.release(symbol, time_ns);
     }
 
     /// The last `object:text-caret-moved` of the batch in the focus, with the object inside it that
     /// sent the event, if it was another one.
-    fn take_cursor(&self) -> Option<(MovementCursor, Option<ObjectAddress>)> {
+    fn take_cursor(&self) -> Option<(CursorMovement, Option<ObjectAddress>)> {
         let mut last_entry = None;
         let mirror = self.live.service_ref().mirror();
         let focus = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
-        for (event, hour) in self.verification_batch.told() {
+        for (event, hour) in self.events.told() {
             let Happening::Caret(displacement @ 0..) = event.what else {
                 continue;
             };
@@ -162,12 +144,13 @@ impl ReaderLoop {
                 continue;
             }
             let object = event.source;
-            let movement = MovementCursor {
+            let movement = CursorMovement {
                 hour,
+                arrival_ns: self.marker.nanos_of(hour),
                 displacement,
-                operating_system: event.is_system,
+                is_system: event.is_system,
             };
-            let inner = object.file_path != focus.file_path;
+            let inner = object.path != focus.path;
             last_entry = Some((
                 movement,
                 inner
@@ -178,34 +161,12 @@ impl ReaderLoop {
         last_entry
     }
 
-    /// decides whether the cursor movement is spoken and requests the text without waiting.
-    fn move_cursor(&mut self, movement: MovementCursor) {
-        if movement.operating_system {
-            return;
-        }
-        let delivered_value = self.indicator.nanos_of(movement.hour);
-        let terminal = self.focused_terminal().is_some();
-        let cursor = &mut self.spoken_text;
-        let navigation = cursor
-            .navigation
-            .take(delivered_value, movement.displacement, terminal);
-        let Some(navigation) = cursor
-            .next_paragraph
-            .take_arrival(navigation, delivered_value)
-        else {
-            cursor.movement_alone = Some(movement);
-            return;
-        };
-        // The application answers in order, so asking again would only delay the last place.
-        if cursor.in_progress.is_some() && !cursor.say_everything {
-            cursor.movement_next = Some((movement, navigation));
-            return;
-        }
-        self.request_place(movement, navigation);
-    }
-
     // Ask for the text of the place where the cursor stopped.
-    fn request_place(&mut self, movement: MovementCursor, navigation: Navigation) {
+    fn request_place(&mut self, place: PlaceAsked) {
+        let PlaceAsked {
+            movement,
+            navigation,
+        } = place;
         self.cancel_text_cursor();
         let Some(source) = ObjectAddress::from_reference(self.text_source()) else {
             return;
@@ -217,35 +178,36 @@ impl ReaderLoop {
         {
             return;
         }
-        let delivered_value = self.indicator.nanos_of(movement.hour);
-        let cause = self.origin_state.of_source(delivered_value);
-        self.spoken_text.cause = cause;
-        self.indicator.mark_number_in(
+        let delivered_value = movement.arrival_ns;
+        let cause = self.causes.of_source(delivered_value);
+        self.cursor_text.cause = cause;
+        self.marker.mark_number_in(
             StageText::KeyNavigation.number(),
             cause,
             navigation.arrival_ns,
         );
-        self.indicator
+        self.marker
             .mark_number_in(StageText::CursorReceived.number(), cause, delivered_value);
         let outcome = self.start_place(source.as_reference(), movement.displacement, navigation);
-        self.spoken_text.insistence.note(movement, navigation);
+        self.cursor_text.insistence.note(place, Instant::now());
         if outcome.is_ok() {
-            self.spoken_text.in_progress =
+            self.cursor_text.in_progress =
                 Some((cause, navigation.granularity, movement.displacement));
-            self.spoken_text.asked = Some(source);
+            self.cursor_text.asked = Some(source);
         } else {
             self.counters.texts_failed += 1;
-            self.spoken_text.insistence.ask_later();
+            self.cursor_text.insistence.ask_later(Instant::now());
         }
     }
 
     /// collects the text request without blocking; when it arrives, says it.
     pub(super) fn advance_text_cursor(&mut self) -> Result<(), LoopError> {
-        let Some((cause, granularity, displacement)) = self.spoken_text.in_progress else {
-            return self.insist_on_place();
+        let Some((cause, granularity, displacement)) = self.cursor_text.in_progress else {
+            let turn = self.cursor_text.insistence.turn(Instant::now());
+            return self.insist_on_place(turn);
         };
         if !self.asked_text_allowed() {
-            if self.spoken_text.say_everything {
+            if self.cursor_text.say_everything {
                 self.cut_say_all();
             } else {
                 self.refuse_asked_text();
@@ -254,63 +216,84 @@ impl ReaderLoop {
         }
         let service = self.live.service();
         let current_status =
-            service.advance_text(&mut self.spoken_text.request, &mut self.spoken_text.buffer);
+            service.advance_text(&mut self.cursor_text.request, &mut self.cursor_text.buffer);
         if !matches!(current_status, Ok(Reply::Pending))
-            && let Some((movement, navigation)) = self.spoken_text.movement_next.take()
+            && let Some(place) = self.cursor_text.moves.take_next()
         {
-            self.request_place(movement, navigation);
+            self.request_place(place);
             return Ok(());
         }
         match current_status {
             Ok(Reply::Pending) => Ok(()),
             Ok(Reply::Ready(())) => {
-                self.spoken_text.in_progress = None;
-                if self.spoken_text.say_everything {
-                    self.spoken_text.say_everything = false;
+                self.cursor_text.in_progress = None;
+                if self.cursor_text.say_everything {
+                    self.cursor_text.say_everything = false;
                     return self.say_all_text_received(granularity);
                 }
                 let place = self.told_place(displacement);
                 self.mark_and_say_text(cause, granularity, place)
             }
             Ok(Reply::Unavailable) | Err(_) => {
-                self.spoken_text.in_progress = None;
+                self.cursor_text.in_progress = None;
                 self.counters.texts_failed += 1;
-                if self.spoken_text.say_everything {
-                    self.spoken_text.say_everything = false;
+                if self.cursor_text.say_everything {
+                    self.cursor_text.say_everything = false;
                     self.say_all_failed(granularity);
                     return Ok(());
                 }
-                self.insist_without_answer()
+                if !self.cursor_text.request.is_unanswered() {
+                    return Ok(());
+                }
+                let turn = self.cursor_text.insistence.note_unanswered();
+                self.insist_on_place(turn)
             }
         }
     }
 
     // Leave the text of an object that cannot be said. The next place is another text.
     fn refuse_asked_text(&mut self) {
-        let next = self.spoken_text.movement_next.take();
+        let next = self.cursor_text.moves.take_next();
         self.cancel_text_cursor();
-        if let Some((movement, navigation)) = next {
-            self.request_place(movement, navigation);
+        if let Some(place) = next {
+            self.request_place(place);
+        }
+    }
+
+    // Ask again for a place whose text did not come, or say that there is none.
+    fn insist_on_place(&mut self, turn: InsistenceTurn) -> Result<(), LoopError> {
+        match turn {
+            InsistenceTurn::Nothing => Ok(()),
+            InsistenceTurn::Again => {
+                let before = std::mem::take(&mut self.cursor_text.insistence);
+                if let Some(place) = before.place() {
+                    self.request_place(place);
+                    self.cursor_text.insistence.go_on(&before);
+                }
+                Ok(())
+            }
+            InsistenceTurn::GiveUp => {
+                self.cursor_text.insistence = Insistence::default();
+                self.say_command_notice(CommandNotice::Unavailable)
+            }
         }
     }
 
     // Leave the arrows without an answer, also those whose movement has not come yet.
     pub(super) fn forget_navigation(&mut self) {
         self.cancel_text_cursor();
-        self.spoken_text.navigation.clear();
-        self.spoken_text.movement_alone = None;
+        self.cursor_text.moves.forget_keys();
     }
 
     /// cancels the request in flight, if there is one.
     pub(super) fn cancel_text_cursor(&mut self) {
-        self.spoken_text.in_progress = None;
-        self.spoken_text.insistence = Insistence::default();
-        self.spoken_text.say_everything = false;
-        self.spoken_text.movement_pending = None;
-        self.spoken_text.movement_next = None;
+        self.cursor_text.in_progress = None;
+        self.cursor_text.moves.cancel();
+        self.cursor_text.insistence = Insistence::default();
+        self.cursor_text.say_everything = false;
         self.cancel_text_card();
         let service = self.live.service();
-        service.cancel_text(&mut self.spoken_text.request);
+        service.cancel_text(&mut self.cursor_text.request);
     }
 
     /// handles the batch's last cursor movement for the current focus.
@@ -320,20 +303,28 @@ impl ReaderLoop {
         self.check_known_selection();
         if let Some((movement, source)) = self.take_cursor() {
             self.note_text_source(source.as_ref());
-            self.spoken_text.cursor = Some(movement.displacement);
-            self.spoken_text.movement_pending = Some(movement);
+            self.cursor_text.cursor = Some(movement.displacement);
+            self.cursor_text.moves.note(movement);
         }
         Ok(())
     }
 
     // Answer the movement once the lost data of the focus is known again.
     pub(super) fn handle_movement_pending(&mut self) {
-        let waiting = self.spoken_text.movement_pending.is_some();
-        if !waiting || self.focus_is_being_asked() || !self.text_source_ready() {
+        if !self.cursor_text.moves.is_waiting()
+            || self.focus_is_being_asked()
+            || !self.text_source_ready()
+        {
             return;
         }
-        if let Some(movement) = self.spoken_text.movement_pending.take() {
-            self.move_cursor(movement);
+        let terminal = self.focused_terminal().is_some();
+        let cursor = &mut self.cursor_text;
+        let is_busy = cursor.in_progress.is_some() && !cursor.say_everything;
+        if let Some(place) = cursor
+            .moves
+            .take_place(&mut cursor.arrival, terminal, is_busy)
+        {
+            self.request_place(place);
         }
     }
 
@@ -344,12 +335,12 @@ impl ReaderLoop {
         granularity: TextGranularity,
         displacement: i32,
     ) -> Result<(), LoopError> {
-        self.indicator
+        self.marker
             .mark_number(StageText::TextReceived.number(), cause);
         if !self.assemble_phrase_text(granularity, displacement) {
             return Ok(());
         }
-        if self.spoken_text.next_paragraph.take_context() {
+        if self.cursor_text.arrival.take_context() {
             return self.add_text_to_context(cause, granularity, displacement);
         }
         self.voice.cut_off()?;
@@ -369,16 +360,16 @@ impl ReaderLoop {
         match self.voice.say(self.phrase.as_str()) {
             Ok(()) => {
                 // A new phrase drops the tone that waited, so its own one comes after it.
-                let letter = self.spoken_text.buffer.as_str().chars().next();
+                let letter = self.cursor_text.buffer.as_str().chars().next();
                 self.arm_capital_tone(letter.filter(|_| granularity == TextGranularity::Character));
-                self.indicator
+                self.marker
                     .mark_number(StageText::OrderTOSpeech.number(), cause);
                 self.journal.note(cause, self.phrase.as_str());
                 self.awaited.note_order(Instant::now());
                 if granularity == TextGranularity::Line {
                     self.note_line_heard();
                 }
-                if self.spoken_text.inner.is_focus() {
+                if self.cursor_text.inner.is_focus() {
                     self.request_format_to_the_navigate(displacement, cause);
                 }
             }

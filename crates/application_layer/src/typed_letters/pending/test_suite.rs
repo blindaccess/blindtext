@@ -9,7 +9,7 @@ impl PendingLetters {
     fn save_insertion(&mut self, insertion: Insertion) {
         let source = ReferenceObject {
             sender: ":1.7",
-            file_path: "/field",
+            path: "/field",
         };
         self.save_written(Written {
             author: Author::Known,
@@ -26,11 +26,11 @@ fn lost(letters: &mut PendingLetters) -> (u32, u32) {
 }
 
 // A change of the whole text of an object, from its beginning.
-fn change<'a>(file_path: &'a str, kind: ChangeText, text: &'a str) -> WrittenChange<'a> {
+fn change<'a>(path: &'a str, kind: ChangeText, text: &'a str) -> WrittenChange<'a> {
     WrittenChange {
         object: ReferenceObject {
             sender: ":1.7",
-            file_path,
+            path,
         },
         kind: Some(kind),
         text: Some(text),
@@ -41,7 +41,7 @@ fn change<'a>(file_path: &'a str, kind: ChangeText, text: &'a str) -> WrittenCha
 
 fn said(letters: &mut PendingLetters, now: Instant) -> Option<(char, i32, String)> {
     let echo = letters.take_next(now)?;
-    let file_path = echo.source.as_reference().file_path.to_owned();
+    let file_path = echo.source.as_reference().path.to_owned();
     Some((echo.character, echo.place, file_path))
 }
 

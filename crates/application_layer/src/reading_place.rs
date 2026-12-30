@@ -4,28 +4,30 @@ use accessible_mirror::{
     Mirror,
     navigation_target::{HEIGHT_MAXIMUM, enclosing_window, find_document},
 };
-use application_layer::waiting_speech::Scope;
 use domain::{ObjectId, Role};
 
-use super::ReaderLoop;
+use crate::waiting_speech::Scope;
 
 /// The web page and the window of an object, when they are known.
-#[derive(Clone, Copy, Default)]
-pub(super) struct ReadingPlace {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReadingPlace {
     page: Option<ObjectId>,
     window: Option<ObjectId>,
 }
 
 impl ReadingPlace {
-    pub(super) fn of(mirror: &Mirror, object: ObjectId) -> Self {
+    /// Reads where an object is.
+    #[must_use]
+    pub fn of(mirror: &Mirror, object: ObjectId) -> Self {
         Self {
             page: page_of(mirror, object),
             window: enclosing_window(mirror, object),
         }
     }
 
-    // The place of a text that is read aloud, which goes through the pages inside its page.
-    pub(super) fn of_text(mirror: &Mirror, object: ObjectId) -> Self {
+    /// The place of a text that is read aloud, which goes through the pages inside its page.
+    #[must_use]
+    pub fn of_text(mirror: &Mirror, object: ObjectId) -> Self {
         let mut place = Self::of(mirror, object);
         let above = |page| mirror.accessible_object(page)?.as_domain().parent_node;
         for _ in 0..HEIGHT_MAXIMUM {
@@ -40,8 +42,9 @@ impl ReadingPlace {
         place
     }
 
-    // Tell whether both are known to be in different pages or, if one has no page, windows.
-    pub(super) fn differs(self, other: Self) -> bool {
+    /// Tells whether both are known to be in different pages or, if one has no page, windows.
+    #[must_use]
+    pub fn differs(self, other: Self) -> bool {
         let pages = self.page.zip(other.page);
         let places = pages.or_else(|| self.window.zip(other.window));
         places.is_some_and(|(own, other)| own != other)
@@ -49,35 +52,27 @@ impl ReadingPlace {
 }
 
 /// The application of the focus, by the mark of its name in the bus, and where the focus is in it.
-#[derive(Clone, Copy, Default)]
-pub(super) struct FocusSite {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FocusSite {
     application: Option<Scope>,
     place: ReadingPlace,
 }
 
 impl FocusSite {
-    fn new(sender: &str, place: ReadingPlace) -> Self {
+    /// The focus is in this application and in this place.
+    #[must_use]
+    pub fn new(sender: &str, place: ReadingPlace) -> Self {
         Self {
             application: Some(Scope::of_application(sender)),
             place,
         }
     }
 
-    // Tell whether both are known to be different ones.
-    pub(super) fn is_another(self, other: &Self) -> bool {
+    /// Tells whether both are known to be different ones.
+    #[must_use]
+    pub fn is_another(self, other: &Self) -> bool {
         let applications = self.application.zip(other.application);
         applications.is_some_and(|(own, other)| own != other) || self.place.differs(other.place)
-    }
-}
-
-impl ReaderLoop {
-    // Where the focus is now, as far as it is known.
-    pub(super) fn site_of_focus(&self) -> FocusSite {
-        let Some(focus) = self.focus_current() else {
-            return FocusSite::default();
-        };
-        let mirror = self.live.service_ref().mirror();
-        FocusSite::new(self.bus.as_str(), ReadingPlace::of(mirror, focus))
     }
 }
 
@@ -116,7 +111,7 @@ mod tests {
         ] {
             let mut object = mirror.edit(SENDER, path).unwrap();
             object.index_card("", "", 0, Some((SENDER, parent)));
-            object.role(role.input_value());
+            object.role(role.number());
             object.states(StateSet::default());
             object.interfaces(Interfaces::default());
         }

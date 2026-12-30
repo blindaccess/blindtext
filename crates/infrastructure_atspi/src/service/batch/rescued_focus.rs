@@ -52,10 +52,10 @@ impl FocusConfirmationQueries for ServiceMirror {
         };
         let states = self
             .mirror
-            .edit(accessible_object.sender, accessible_object.file_path)?
+            .edit(accessible_object.sender, accessible_object.path)?
             .of_question(request.0.question)
             .states(states);
-        let (bus, path) = (accessible_object.sender, accessible_object.file_path);
+        let (bus, path) = (accessible_object.sender, accessible_object.path);
         if self.mirror.doubts_states(bus, path) {
             // some events were lost after the question, so its answer decides nothing
             return Ok(StateFocusRescued::Unanswered);

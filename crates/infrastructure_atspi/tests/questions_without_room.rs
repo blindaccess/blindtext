@@ -50,10 +50,7 @@ mod linux {
 
     // Ask until as many questions as before are in flight, each one kept.
     fn ask_again(service: &mut ServiceMirror, sender: &str, capacity: usize) {
-        let owner = ReferenceObject {
-            sender,
-            file_path: TABS,
-        };
+        let owner = ReferenceObject { sender, path: TABS };
         let upper_bound = std::time::Instant::now() + TIMEOUT;
         let mut again = Vec::new();
         while again.len() < capacity {
@@ -79,10 +76,7 @@ mod linux {
         let silent = open();
         let sender = silent.name_unique();
         let mut service = reader_of(&bus, open(), sender);
-        let owner = |sender| ReferenceObject {
-            sender,
-            file_path: TABS,
-        };
+        let owner = |sender| ReferenceObject { sender, path: TABS };
         let mut requests = Vec::new();
         let refusal = loop {
             assert!(requests.len() <= REQUESTS_SESSION, "there is always room");

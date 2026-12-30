@@ -6,17 +6,13 @@
 use std::time::Instant;
 
 use crate::applications::Service;
-use accessible_mirror::{
-    Mirror,
-    navigation_target::{Privacy, privacy_of, web_document, web_place},
-};
-use application_layer::live_regions::is_too_old;
+use accessible_mirror::navigation_target::web_place;
+use application_layer::live_regions::{is_too_old, permissions::is_page_of};
 use domain::{ObjectId, WebPlace};
 
 use super::super::super::ReaderLoop;
 use super::LiveRegions;
 use super::pending::PendingRegion;
-use super::source::allows_text;
 use super::turns::follow_page;
 
 impl LiveRegions {
@@ -85,7 +81,7 @@ impl ReaderLoop {
         }
         let mirror = self.live.service_ref().mirror();
         mirror
-            .id_of(self.bus.as_str(), self.file_path.as_str())
+            .id_of(self.bus.as_str(), self.path.as_str())
             .map_or(WebPlace::Unknown, |focus| web_place(mirror, focus))
     }
 
@@ -105,29 +101,11 @@ impl ReaderLoop {
     }
 }
 
-// Tell whether an object is a page of this application.
-fn is_page_of(mirror: &Mirror, bus: &str, page: ObjectId) -> bool {
-    let reference = mirror.reference(page);
-    reference.is_some_and(|(sender, _)| sender == bus) && web_document(mirror, page) == Some(page)
-}
-
-// Tell whether what an object said can still be heard. A page may take a message away at once,
-// but its object may also have gone to another page or have become something else.
-pub(super) fn is_still_public(mirror: &Mirror, document: ObjectId, source: ObjectId) -> bool {
-    mirror.accessible_object(source).is_none_or(|view| {
-        let is_here = || match web_place(mirror, source) {
-            WebPlace::Inside(page) => page == document,
-            WebPlace::Outside | WebPlace::Unknown => true,
-        };
-        let is_public = || allows_text(view) && privacy_of(mirror, source) == Privacy::Public;
-        view.defunct() || is_public() && is_here()
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::super::super::test_events::{declare_old, web_page};
     use super::*;
+    use accessible_mirror::Mirror;
+    use accessible_mirror::test_objects::{declare_old, web_page};
 
     const SENDER: &str = ":1.7";
 
@@ -162,7 +140,7 @@ mod tests {
                 let path = format!("/level/{level}");
                 let mut container = mirror.edit(SENDER, &path).unwrap();
                 container.index_card("", "", 0, Some((SENDER, &parent)));
-                container.role(domain::Role::Panel.input_value());
+                container.role(domain::Role::Panel.number());
                 container.states(domain::StateSet::default());
                 container.interfaces(accessible_mirror::interfaces::Interfaces::default());
                 parent = path;
@@ -171,21 +149,5 @@ mod tests {
             let deepest = mirror.id_of(SENDER, &parent).unwrap();
             assert_eq!(web_place(&mirror, deepest), WebPlace::Inside(page));
         }
-    }
-
-    // A message is not said any more when its object may be a password.
-    #[test]
-    fn a_message_whose_object_changed_is_not_said() {
-        let mut mirror = web_page(SENDER, "/page", &["/text", "/other"]);
-        let id = |mirror: &Mirror, path| mirror.id_of(SENDER, path).unwrap();
-        let page = id(&mirror, "/page");
-        assert!(is_still_public(&mirror, page, id(&mirror, "/text")));
-        assert!(!is_still_public(
-            &mirror,
-            id(&mirror, "/other"),
-            id(&mirror, "/text")
-        ));
-        declare_old(&mut mirror, SENDER, "/text", "accessible-role");
-        assert!(!is_still_public(&mirror, page, id(&mirror, "/text")));
     }
 }

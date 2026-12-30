@@ -98,9 +98,9 @@ pub(super) fn window_in_mirror<'a>(
 impl ReaderLoop {
     /// says the title of the window or dialog that contains the focus (f20.003).
     pub(super) fn say_window_title(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let mirror = self.live.service_ref().mirror();
-        let known = window_in_mirror(mirror, self.bus.as_str(), self.file_path.as_str());
+        let known = window_in_mirror(mirror, self.bus.as_str(), self.path.as_str());
         if let Some(window) = known.filter(|view| !view.obsolete(option_flags::OBSOLETE_NAME)) {
             self.phrase.clear();
             // the fixed buffer never returns an error
@@ -121,7 +121,7 @@ impl ReaderLoop {
         if self
             .live
             .service()
-            .start_name_related(&mut title.request, source.sender, source.file_path)
+            .start_name_related(&mut title.request, source.sender, source.path)
             .is_err()
         {
             return self.say_command_notice(CommandNotice::Unavailable);
@@ -134,16 +134,14 @@ impl ReaderLoop {
     // The window of the focus that the mirror knows or, without it, the last one that was activated.
     fn window_of_focus(&self) -> Option<ObjectAddress> {
         let mirror = self.live.service_ref().mirror();
-        window_in_mirror(mirror, self.bus.as_str(), self.file_path.as_str())
+        window_in_mirror(mirror, self.bus.as_str(), self.path.as_str())
             .and_then(|view| mirror.reference(view.id))
             .map_or_else(
                 || {
                     self.window_in_front()
                         .filter(|window| window.as_reference().sender == self.bus.as_str())
                 },
-                |(sender, file_path)| {
-                    ObjectAddress::from_reference(ReferenceObject { sender, file_path })
-                },
+                |(sender, path)| ObjectAddress::from_reference(ReferenceObject { sender, path }),
             )
     }
 
@@ -153,7 +151,7 @@ impl ReaderLoop {
         let Some(asked) = title.asked.as_ref().filter(|_| title.cause.is_some()) else {
             return;
         };
-        let is_left = self.verification_batch.told().any(|(event, _)| {
+        let is_left = self.events.told().any(|(event, _)| {
             matches!(event.what, Happening::Window(change, _) if change.leaves())
                 && event.source == asked.window.as_reference()
         });
@@ -218,7 +216,7 @@ impl ReaderLoop {
         &mut self,
         notice: CommandNotice,
     ) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         self.phrase.clear();
         let _ = self.phrase.write_str(notice.text(self.language));
         self.say_response_command(cause)
@@ -260,9 +258,9 @@ impl ReaderLoop {
 mod test_suite {
     use super::*;
 
-    fn window(file_path: &str) -> ObjectAddress {
+    fn window(path: &str) -> ObjectAddress {
         let sender = ":1.7";
-        ObjectAddress::from_reference(ReferenceObject { sender, file_path }).unwrap()
+        ObjectAddress::from_reference(ReferenceObject { sender, path }).unwrap()
     }
 
     // No window has told that it is active, and the focus goes to a control of another one.

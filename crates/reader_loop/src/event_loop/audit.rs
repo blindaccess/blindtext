@@ -1,5 +1,4 @@
 mod action;
-mod changes;
 mod focus;
 mod incremental;
 mod origin_state;
@@ -7,7 +6,6 @@ mod render;
 mod response;
 mod search;
 mod structural;
-mod web_context;
 mod web_navigation;
 mod web_positions;
 
@@ -17,9 +15,6 @@ use std::fmt::Write as _;
 use crate::applications::RequestWindowReview;
 use crate::applications::Service;
 use accessible_mirror::navigation_target::web_document;
-use application_layer::queries::{
-    AskedReview, EventBatch, ReviewFocusQueries, ReviewQueries, StateReview,
-};
 use domain::{
     ObjectId, ReaderCommand, ReferenceObject, ReviewCursor, ReviewRows, ReviewSearch, ReviewUnit,
 };
@@ -36,7 +31,12 @@ pub(super) use self::web_navigation::WebNavigation;
 pub(super) use self::web_positions::WebPositions;
 use self::web_positions::{SavedWebPosition, WebReviewIdentity};
 use super::ReaderLoop;
-use super::reading_place::ReadingPlace;
+use application_layer::{
+    queries::{AskedReview, EventBatch, ReviewFocusQueries, ReviewQueries, StateReview},
+    reading_place::ReadingPlace,
+    review_changes::ReviewChanges,
+    web_context::WebContext,
+};
 
 pub(super) struct ReviewFlat {
     request: RequestWindowReview,
@@ -51,7 +51,7 @@ pub(super) struct ReviewFlat {
     response: Option<AuditResponse>,
     focus_exchange: Option<Box<FocusExchange>>,
     stale_item: bool,
-    web_context: web_context::WebContext,
+    web_context: WebContext,
     expansion: ReviewExpansion,
     unplaced: Option<ObjectId>,
     /// The last jump had no lines, so the cursor is still in the place of before.
@@ -177,7 +177,7 @@ impl ReaderLoop {
         self.discard_audit();
         let accessible_object = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let Some(origin_state) =
             scope.or_else(|| AuditOrigin::from_focus(self.live.service_ref(), accessible_object))
@@ -207,7 +207,7 @@ impl ReaderLoop {
             response: Some(response),
             focus_exchange: None,
             stale_item: false,
-            web_context: web_context::WebContext::default(),
+            web_context: WebContext::default(),
             expansion,
             unplaced: None,
             misplaced: false,
@@ -250,8 +250,8 @@ impl ReaderLoop {
             .and_then(|label| label.toolkit())
             .is_some_and(|toolkit| toolkit.eq_ignore_ascii_case("chromium"));
         // The mirror already holds the final state of this batch.
-        let mut changes = changes::ReviewChanges::default();
-        for (event, time) in self.verification_batch.told() {
+        let mut changes = ReviewChanges::default();
+        for (event, time) in self.events.told() {
             if is_chromium && !changes.accepts(&event, time) {
                 continue;
             }
@@ -364,7 +364,7 @@ impl ReaderLoop {
     }
 
     fn audit_cause(&mut self) -> u32 {
-        self.origin_state.of_source(self.indicator.now_ns())
+        self.causes.of_source(self.marker.now_ns())
     }
 
     // Say what the review is doing in the language of the session.

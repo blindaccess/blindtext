@@ -3,7 +3,7 @@
 use ffi_linux::{DeviceInput, EventInputRaw};
 
 use super::attempt::FirstKeys;
-use super::held::{HeldKeys, KeyChange, Meaning, last_changes};
+use super::held::{KeyChange, Meaning, changes_to_pay};
 use super::output::Output;
 use super::{ErrorKeyboardSet, KeyboardSet, deliver};
 
@@ -67,21 +67,11 @@ impl KeyboardSet {
         Ok(())
     }
 
-    /// Pays the releases that the applications did not receive.
-    fn pay_owed(&mut self, owed: &[u16]) -> Result<(), ErrorKeyboardSet> {
-        for code in owed {
-            self.output.send(*code, true)?;
-            self.output.send(*code, false)?;
-        }
-        Ok(())
-    }
-
     /// Gives the applications what came while a keyboard was tried and could not be kept. The reader
     /// does not have it, so it hears of nothing.
     pub(super) fn pay_back(&mut self, first: &FirstKeys) -> Result<(), ErrorKeyboardSet> {
-        self.pay_owed(&first.owed)?;
-        for (change, _) in last_changes(HeldKeys::new(), &first.events) {
-            self.output.send(change.code, change.pressed)?;
+        for (code, pressed) in changes_to_pay(&first.owed, &first.events) {
+            self.output.send(code, pressed)?;
         }
         Ok(())
     }

@@ -1,14 +1,14 @@
 //! The window of a control that got the focus before its window was in the mirror.
 
 use accessible_mirror::navigation_target::ancestors_in;
-use application_layer::spoken_focus::AncestorChain;
 use domain::Role;
 
 use super::super::ReaderLoop;
-use super::super::overview::panel_in;
-use super::super::pane::PendingWindow;
 use super::super::spoken_text::{AncestorPresentation, write_ancestors, write_window_title};
 use super::PendingBatch;
+use application_layer::{
+    known_objects::shell::panel_in, spoken_focus::AncestorChain, window_notice::ActivatedWindow,
+};
 
 impl ReaderLoop {
     // The object of a focus that nobody said is known now. It may be another paragraph of a text.
@@ -19,16 +19,16 @@ impl ReaderLoop {
     }
 
     // Keep a window and its title for the phrase that this batch completes.
-    pub(in super::super) fn defer_titled_window(&mut self, window: Option<PendingWindow>) {
+    pub(in super::super) fn defer_titled_window(&mut self, window: Option<ActivatedWindow>) {
         if let Some(batch) = self.details.pending.as_mut() {
             batch.window = window;
         }
     }
 
     // Say the window of a control that arrived before its window was known.
-    pub(super) fn write_deferred_window(&mut self, window: Option<&PendingWindow>) {
+    pub(super) fn write_deferred_window(&mut self, window: Option<&ActivatedWindow>) {
         let mirror = self.live.service_ref().mirror();
-        let Some(id) = mirror.id_of(self.bus.as_str(), self.file_path.as_str()) else {
+        let Some(id) = mirror.id_of(self.bus.as_str(), self.path.as_str()) else {
             return;
         };
         let chain = AncestorChain::read(|ids| ancestors_in(mirror, id, ids));

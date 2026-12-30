@@ -142,7 +142,7 @@ impl DocumentLinks {
         let file_path = file_path.to_owned();
         let source = ReferenceObject {
             sender: &sender,
-            file_path: &file_path,
+            path: &file_path,
         };
         match service.start_link_object_at_offset(&mut self.request, source, marker.offset) {
             Ok(true) => self.current = Some(marker),
@@ -252,9 +252,8 @@ fn embedded_points(source: &WindowReviewSource) -> impl Iterator<Item = Embedded
                     if character != OBJECT_REPLACEMENT {
                         return None;
                     }
-                    let offset = fragment.range_extent.startup_state().checked_add(index)?;
-                    let position =
-                        PositionCursor::new(offset, fragment.range_extent.end_point()).ok()?;
+                    let offset = fragment.range_extent.start().checked_add(index)?;
+                    let position = PositionCursor::new(offset, fragment.range_extent.end()).ok()?;
                     Some(EmbeddedPoint {
                         point: ReviewPoint {
                             object: source.id,
@@ -369,7 +368,7 @@ mod tests {
             let mut interfaces = Interfaces::default();
             interfaces.add(Interface::Hypertext);
             object.index_card("Offline", "", 0, Some((":1.1", parent)));
-            object.role(role.input_value());
+            object.role(role.number());
             object.states(StateSet::default());
             object.interfaces(interfaces);
         }

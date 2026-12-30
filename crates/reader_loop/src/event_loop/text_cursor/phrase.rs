@@ -1,6 +1,5 @@
 //! The phrase that says the text received for a place of the cursor.
 
-use application_layer::{queries::AskedText, voice_port::Tone};
 use std::fmt::{self, Write as _};
 
 use domain::{StyleUppercase, TextGranularity};
@@ -9,7 +8,11 @@ use messages::language::SessionLanguage;
 use messages::screen_reader::{ReaderAnnouncement, text_cut};
 use messages::{write_capital_word, write_character_in, write_code_text, write_text_profile};
 
-use super::super::{ReaderLoop, cut_text::write_or_notice};
+use super::super::ReaderLoop;
+use application_layer::{
+    cut_text::write_or_notice, known_objects::web_metadata::is_code_editor, queries::AskedText,
+    voice_port::Tone,
+};
 
 // Writes one character, with the word for a capital letter first when the user chose it.
 pub(in super::super) fn write_letter(
@@ -38,11 +41,11 @@ impl ReaderLoop {
     ) -> bool {
         self.phrase.clear();
         let programming = self.programming_text();
-        let spoken_text = self.spoken_text.buffer.as_str();
+        let spoken_text = self.cursor_text.buffer.as_str();
         let written = match granularity {
             TextGranularity::Character => match spoken_text.chars().next() {
                 Some(character) => {
-                    let (capitals, language) = (self.spoken_text.capitals, self.language);
+                    let (capitals, language) = (self.cursor_text.capitals, self.language);
                     let written = write_letter(&mut self.phrase, character, capitals, language);
                     if self.phrase.is_empty() {
                         let _ = self.phrase.write_str(messages::control_character(language));
@@ -59,7 +62,7 @@ impl ReaderLoop {
                 let language = self.language;
                 write_or_notice(
                     &mut self.phrase,
-                    (spoken_text.trim(), self.spoken_text.buffer.trimmed()),
+                    (spoken_text.trim(), self.cursor_text.buffer.trimmed()),
                     text_cut(language),
                     |phrase, part| {
                         if programming {
@@ -78,7 +81,7 @@ impl ReaderLoop {
 
     // Say that there is nothing to read in this place, or that it comes after more blanks than fit.
     fn write_blank(&mut self) -> fmt::Result {
-        if self.spoken_text.buffer.trimmed() {
+        if self.cursor_text.buffer.trimmed() {
             return self.phrase.write_str(text_cut(self.language));
         }
         let blank = ReaderAnnouncement::Blank.text(self.language);
@@ -87,7 +90,7 @@ impl ReaderLoop {
 
     // Plays the capital tone before a capital letter read alone, when the user chose it.
     pub(in super::super) fn arm_capital_tone(&mut self, letter: Option<char>) {
-        if self.spoken_text.capitals == StyleUppercase::Tone
+        if self.cursor_text.capitals == StyleUppercase::Tone
             && letter.is_some_and(char::is_uppercase)
         {
             self.voice.play(Tone::Capital);
@@ -96,25 +99,22 @@ impl ReaderLoop {
 
     // The programming profile applies only to the active code editor.
     pub(in super::super) fn programming_text(&self) -> bool {
-        self.spoken_text.programming_profile
-            && self.focus_current().is_some_and(|object| {
-                super::super::batch::web_metadata::is_code_editor(
-                    self.live.service_ref().mirror(),
-                    object,
-                )
-            })
+        self.cursor_text.programming_profile
+            && self
+                .focus_current()
+                .is_some_and(|object| is_code_editor(self.live.service_ref().mirror(), object))
     }
 
     // Speak a provider line with the selected formatting and indentation.
     fn write_line(&mut self, displacement: i32, programming: bool) -> fmt::Result {
-        let (startup_state, end_point) = self.spoken_text.request.range_extent();
+        let (startup_state, end_point) = self.cursor_text.request.range_extent();
         let text_line = self
-            .spoken_text
+            .cursor_text
             .buffer
             .as_str()
             .trim_end_matches(['\n', '\r']);
         // Blanks have no sound, and only the indentation says how many there are.
-        let blank = if self.spoken_text.indentation {
+        let blank = if self.cursor_text.indentation {
             text_line.is_empty()
         } else {
             text_line.trim().is_empty()
@@ -127,10 +127,10 @@ impl ReaderLoop {
             return self.write_blank();
         }
         let language = self.language;
-        let has_indentation = self.spoken_text.indentation;
+        let has_indentation = self.cursor_text.indentation;
         write_or_notice(
             &mut self.phrase,
-            (text_line, self.spoken_text.buffer.trimmed()),
+            (text_line, self.cursor_text.buffer.trimmed()),
             text_cut(language),
             |phrase, part| match (programming, has_indentation) {
                 (true, true) => write_code_line_with_indentation(phrase, part, language),

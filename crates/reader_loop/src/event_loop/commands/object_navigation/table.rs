@@ -12,7 +12,10 @@ use crate::applications::RequestTableNavigation;
 use accessible_mirror::{
     Mirror, ViewObject, interfaces::Interface, navigation_target::HEIGHT_MAXIMUM, option_flags,
 };
-use application_layer::queries::{CellQueries, TableNavigationQuery, TableNavigationReply};
+use application_layer::{
+    known_objects::ancestry::safe_view,
+    queries::{CellQueries, TableNavigationQuery, TableNavigationReply},
+};
 use domain::{
     ObjectAddress, ObjectId, ReaderCommand, ReferenceObject, TablePosition, TableStep, TextFixed,
 };
@@ -22,7 +25,7 @@ use self::cell_name::{CellNaming, RememberedCell};
 use self::headers::{FixedHeaders, FixedKind, HeaderVisit};
 use self::row::RowReading;
 use super::super::super::ReaderLoop;
-use super::{REFERENCE_BYTES, safe_view};
+use super::REFERENCE_BYTES;
 
 #[derive(Default)]
 pub(in super::super) struct TableNavigation {
@@ -77,7 +80,7 @@ impl ReaderLoop {
         if !self.commands.navigation.table.active {
             // The other arrows have another use while the mode is off. This one has none.
             return matches!(command, ReaderCommand::CellOfUp).then(|| {
-                let cause = self.origin_state.of_source(self.indicator.now_ns());
+                let cause = self.causes.of_source(self.marker.now_ns());
                 self.say_table_notice(TableNavigationNotice::Disabled, cause)
             });
         }
@@ -98,7 +101,7 @@ impl ReaderLoop {
 
     // Activates the table arrows only if a candidate was found.
     fn toggle_table_navigation(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         if self.commands.navigation.table.active {
             self.commands.navigation.table.active = false;
             return self.say_table_notice(TableNavigationNotice::Disabled, cause);
@@ -112,7 +115,7 @@ impl ReaderLoop {
 
     // Starts from the current cell or, if the table is being reviewed, from its first cell.
     fn visit_table(&mut self, intent: TableIntent) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let Some(context) = self.table_context() else {
             self.commands.navigation.table.active = false;
             return self.say_table_notice(TableNavigationNotice::Outside, cause);
@@ -166,7 +169,7 @@ impl ReaderLoop {
                     .accessible_object(*id)
                     .is_some_and(|view| safe_view(&view))
             })
-            .or_else(|| mirror.id_of(self.bus.as_str(), self.file_path.as_str()))?;
+            .or_else(|| mirror.id_of(self.bus.as_str(), self.path.as_str()))?;
         table_ancestors(mirror, id)
     }
 
@@ -336,6 +339,6 @@ fn supports(view: ViewObject<'_>, interface: Interface) -> bool {
 
 // Copies the request reference to avoid borrowing the mirror.
 fn mirror_destination(mirror: &Mirror, id: ObjectId) -> Option<ObjectAddress> {
-    let (sender, file_path) = mirror.reference(id)?;
-    ObjectAddress::from_reference(ReferenceObject { sender, file_path })
+    let (sender, path) = mirror.reference(id)?;
+    ObjectAddress::from_reference(ReferenceObject { sender, path })
 }

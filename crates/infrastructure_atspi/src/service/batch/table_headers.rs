@@ -205,15 +205,13 @@ impl ServiceMirror {
     fn ask_header(&mut self, header: &mut Header, table: ReferenceObject<'_>) {
         let cell = ReferenceObject {
             sender: table.sender,
-            file_path: header.path.as_str(),
+            path: header.path.as_str(),
         };
         let request = &mut header.request;
         let sent = match header.stage {
             Stage::Reference => self.send_individual(request, table, header.method),
             Stage::Role => self.start_kept_individual(request, cell, Query::Role),
-            Stage::Name => {
-                self.start_individual(request, cell.sender, cell.file_path, Query::TokenName)
-            }
+            Stage::Name => self.start_individual(request, cell.sender, cell.path, Query::TokenName),
             Stage::End => Ok(()),
         };
         header.is_unsent = sent.is_err();

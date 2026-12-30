@@ -8,8 +8,8 @@ use messages::speak_focus::write_focus;
 use messages::window_title::write_no_default_button;
 
 use super::super::ReaderLoop;
-use super::status_bar::inside;
 use super::window_title::window_in_mirror;
+use application_layer::known_objects::status_bar::inside;
 
 // Tell whether an object is the default button, or a button of which nobody knows it now.
 fn may_be_default(view: &ViewObject<'_>) -> bool {
@@ -20,10 +20,9 @@ fn may_be_default(view: &ViewObject<'_>) -> bool {
 impl ReaderLoop {
     /// says the button that is activated with Enter in the focus window (f20.004).
     pub(super) fn say_default_button(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let mirror = self.live.service_ref().mirror();
-        let Some(window) = window_in_mirror(mirror, self.bus.as_str(), self.file_path.as_str())
-        else {
+        let Some(window) = window_in_mirror(mirror, self.bus.as_str(), self.path.as_str()) else {
             return self.say_command_notice(CommandNotice::Unavailable);
         };
         let candidates = mirror

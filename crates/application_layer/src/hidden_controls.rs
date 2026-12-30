@@ -103,7 +103,7 @@ mod test_suite {
         let object = |file_path| FocusedObject {
             reference: ReferenceObject {
                 sender: ":1.7",
-                file_path,
+                path: file_path,
             },
             is_known: known.contains(&file_path),
         };
@@ -112,8 +112,8 @@ mod test_suite {
             hidden.note(object(pair[0]), object(pair[1]));
         }
         let mut back = Vec::new();
-        while let Some(control) = hidden.take_last(|object| panels.contains(&object.file_path)) {
-            back.push(control.as_reference().file_path.to_owned());
+        while let Some(control) = hidden.take_last(|object| panels.contains(&object.path)) {
+            back.push(control.as_reference().path.to_owned());
         }
         assert!(hidden.is_empty());
         back
@@ -130,8 +130,8 @@ mod test_suite {
     // The panel of another application hides nothing of this one.
     #[test]
     fn another_application_leaves_the_controls() {
-        let object = |sender, file_path| FocusedObject {
-            reference: ReferenceObject { sender, file_path },
+        let object = |sender, path| FocusedObject {
+            reference: ReferenceObject { sender, path },
             is_known: false,
         };
         let mut hidden = HiddenControls::default();

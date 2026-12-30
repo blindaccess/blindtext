@@ -31,7 +31,7 @@ proptest! {
     fn id_object_preserves_each_value_no_null_and_reserve_zero(
         input_value in any::<u32>(),
     ) {
-        let outcome = ObjectId::new(input_value).map(ObjectId::input_value);
+        let outcome = ObjectId::new(input_value).map(ObjectId::number);
         let anticipated = if input_value == 0 { None } else { Some(input_value) };
         prop_assert_eq!(outcome, anticipated);
     }
@@ -48,12 +48,12 @@ proptest! {
         let upper_bound = end_point.saturating_add(margin);
         let range_extent = RangeText::new(startup_state, end_point, upper_bound).unwrap();
 
-        prop_assert_eq!(range_extent.startup_state(), startup_state);
-        prop_assert_eq!(range_extent.end_point(), end_point);
+        prop_assert_eq!(range_extent.start(), startup_state);
+        prop_assert_eq!(range_extent.end(), end_point);
         prop_assert_eq!(range_extent.sequence_length(), sequence_length);
         prop_assert_eq!(range_extent.is_empty_value(), sequence_length == 0);
-        prop_assert!(range_extent.startup_state() <= range_extent.end_point());
-        prop_assert!(range_extent.end_point() <= upper_bound);
+        prop_assert!(range_extent.start() <= range_extent.end());
+        prop_assert!(range_extent.end() <= upper_bound);
     }
 
     #[test]

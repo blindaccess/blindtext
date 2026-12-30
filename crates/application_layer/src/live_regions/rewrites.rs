@@ -288,7 +288,7 @@ mod tests {
 
     const EMITTER: ReferenceObject<'static> = ReferenceObject {
         sender: ":1.7",
-        file_path: "/log",
+        path: "/log",
     };
 
     // What is said of a text that takes the place of another one, perhaps with a new object.
@@ -390,7 +390,7 @@ mod tests {
             );
         }
         let other = ReferenceObject {
-            file_path: "/other",
+            path: "/other",
             ..EMITTER
         };
         assert!(!rewrites.has_told(other, ("Two", now)));
@@ -438,11 +438,8 @@ mod tests {
         let later = now + SAME_CHANGE;
         let old = "Uno\n";
         let removal = (EMITTER, LiveChange::Removal, ChangedContent::Text(old, 0));
-        let text = |file_path, start| {
-            let emitter = ReferenceObject {
-                file_path,
-                ..EMITTER
-            };
+        let text = |path, start| {
+            let emitter = ReferenceObject { path, ..EMITTER };
             let content = ChangedContent::Text("Uno\nDos", start);
             (emitter, LiveChange::Text, content)
         };

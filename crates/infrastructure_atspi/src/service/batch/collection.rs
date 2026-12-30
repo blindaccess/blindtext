@@ -83,7 +83,7 @@ impl CollectionQueries for ServiceMirror {
             &mut request.request,
             ReferenceObject {
                 sender: &sender,
-                file_path: &file_path,
+                path: &file_path,
             },
             MethodIndividual {
                 interface: INTERFACE_ORG_A11Y_ATSPI_COLLECTION,
@@ -174,7 +174,7 @@ impl ServiceMirror {
         };
         mirror
             .objects_of(application)
-            .filter(|view| objects.len() < RESULT_LIMIT || view.id.input_value() > newest)
+            .filter(|view| objects.len() < RESULT_LIMIT || view.id.number() > newest)
             .filter(|view| matches_role(view, roles))
             .filter(|view| !objects.contains(&view.id))
             .any(|view| selected_path(mirror, document, view.id).is_some())

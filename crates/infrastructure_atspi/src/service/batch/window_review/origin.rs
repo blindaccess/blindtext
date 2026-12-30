@@ -43,10 +43,10 @@ impl RequestWindowReview {
             && web_document(mirror, self.anchor) != Some(self.root);
         mirror.reference(self.root).filter(|_| left).map_or_else(
             || (self.anchor, self.origin.clone()),
-            |(sender, file_path)| {
+            |(sender, path)| {
                 let document = AccessibleObject {
                     sender: sender.to_owned(),
-                    file_path: file_path.to_owned(),
+                    file_path: path.to_owned(),
                 };
                 (self.root, document)
             },
@@ -85,7 +85,7 @@ impl ServiceMirror {
             return AnchorCheck::Done;
         }
         let origin = request.origin();
-        self.start_batch_focus(origin.sender, origin.file_path)
+        self.start_batch_focus(origin.sender, origin.path)
             .map_or(AnchorCheck::Done, |batch| {
                 AnchorCheck::Asking(Box::new(batch))
             })

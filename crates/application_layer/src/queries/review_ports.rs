@@ -38,6 +38,10 @@ pub trait AskedReview {
     /// Whether the page gained or lost text objects, and not only changed the text of one.
     #[must_use]
     fn targets_changed(&self) -> bool;
+
+    /// Whether some of its texts changed while it was read and are already old.
+    #[must_use]
+    fn has_late_changes(&self) -> bool;
 }
 
 /// Reads the text of a window or of a page.

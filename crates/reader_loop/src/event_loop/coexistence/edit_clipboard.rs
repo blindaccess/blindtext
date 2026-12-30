@@ -22,7 +22,7 @@ impl ReaderLoop {
         &mut self,
         edit: ClipboardEdit,
     ) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let Some(text) = self.reviewed_text().map(str::to_owned) else {
             return self.say_clipboard_edit(ClipboardEditNotice::NothingReviewed, cause);
         };

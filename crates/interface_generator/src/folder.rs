@@ -93,14 +93,16 @@ fn read_plain(path: &Path) -> std::io::Result<String> {
 /// Returns `ErrorFolder` if reading fails or any XML is invalid.
 pub fn read_files(routes: Vec<PathBuf>) -> Result<Vec<Interface>, ErrorFolder> {
     let mut interfaces = Vec::new();
-    for file_path in routes {
-        let spoken_text = read_plain(&file_path).map_err(|cause| ErrorFolder::Input {
-            file_path: file_path.clone(),
+    for path in routes {
+        let spoken_text = read_plain(&path).map_err(|cause| ErrorFolder::Input {
+            file_path: path.clone(),
             cause,
         })?;
         interfaces.extend(
-            read_interfaces(&spoken_text)
-                .map_err(|cause| ErrorFolder::Reader { file_path, cause })?,
+            read_interfaces(&spoken_text).map_err(|cause| ErrorFolder::Reader {
+                file_path: path,
+                cause,
+            })?,
         );
     }
     Ok(interfaces)

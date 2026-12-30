@@ -11,7 +11,7 @@ impl ReaderLoop {
     // Tell whether the letter of a key goes after the last one instead of cutting it.
     pub(in super::super) fn goes_after_last_letter(&self, cause: u32) -> bool {
         let echo = &self.writing.confirmed;
-        let typed_ns = self.origin_state.arrival_of(cause);
+        let typed_ns = self.causes.arrival_of(cause);
         echo.late.goes_after(
             typed_ns,
             (self.awaited.last_order(), Instant::now()),
@@ -24,7 +24,7 @@ impl ReaderLoop {
 
     // Remember the letter that was just ordered.
     pub(in super::super) fn note_letter_said(&mut self) {
-        let ordered_ns = self.indicator.now_ns();
+        let ordered_ns = self.marker.now_ns();
         self.writing
             .confirmed
             .late
@@ -59,7 +59,7 @@ impl ReaderLoop {
             let mirror = self.live.service_ref().mirror();
             let writer = source
                 .map(ObjectAddress::as_reference)
-                .and_then(|source| mirror.id_of(source.sender, source.file_path));
+                .and_then(|source| mirror.id_of(source.sender, source.path));
             let scope = writer.map_or(Scope::Echo(focus), |source| Scope::Written {
                 focus,
                 source,

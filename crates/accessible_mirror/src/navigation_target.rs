@@ -55,14 +55,14 @@ pub enum Privacy {
     Private,
 }
 
-/// Looks for a private role from an object upwards.
+/// Looks for a private role from an object upwards, as far as its page may be.
 #[must_use]
 pub fn privacy_of(mirror: &Mirror, id: ObjectId) -> Privacy {
     let mut privacy = Privacy::Public;
     let mut next = Some(id);
-    for _ in 0..HEIGHT_MAXIMUM {
+    for _ in 0..PAGE_HEIGHT {
         let Some(view) = next.and_then(|id| mirror.accessible_object(id)) else {
-            break;
+            return privacy;
         };
         let is_old = view.obsolete(option_flags::OBSOLETE_ROLE);
         if view.role == Role::FieldOfPassword || !is_old && view.role.is_private() {
@@ -71,9 +71,10 @@ pub fn privacy_of(mirror: &Mirror, id: ObjectId) -> Privacy {
         if is_old {
             privacy = Privacy::InDoubt;
         }
-        next = view.parent_node;
+        next = view.parent_node.filter(|parent| *parent != view.id);
     }
-    privacy
+    // somebody holds the last one, and nobody has looked at it
+    Privacy::InDoubt
 }
 
 /// Tells whether an object is a password field or is inside one. What was one and may be something else
@@ -81,14 +82,14 @@ pub fn privacy_of(mirror: &Mirror, id: ObjectId) -> Privacy {
 #[must_use]
 pub fn in_password(mirror: &Mirror, id: ObjectId) -> bool {
     let mut next = Some(id);
-    for _ in 0..HEIGHT_MAXIMUM {
+    for _ in 0..PAGE_HEIGHT {
         let Some(view) = next.and_then(|id| mirror.accessible_object(id)) else {
             break;
         };
         if view.role == Role::FieldOfPassword {
             return true;
         }
-        next = view.parent_node;
+        next = view.parent_node.filter(|parent| *parent != view.id);
     }
     false
 }

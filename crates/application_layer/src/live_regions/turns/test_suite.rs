@@ -36,7 +36,7 @@ fn take(
     let index = next_turn(turns, settled, now, holds)?;
     let part = turns[index].said_part().unwrap();
     turns[index].stage = Stage::Free;
-    Some(part.input_value())
+    Some(part.number())
 }
 
 // Say everything that is ready and give the objects.
@@ -54,8 +54,7 @@ fn apart(_outer: ObjectId, _inner: ObjectId) -> bool {
 #[test]
 fn an_object_goes_before_what_it_has_inside() {
     let now = Instant::now();
-    let holds =
-        |outer: ObjectId, inner: ObjectId| (outer.input_value(), inner.input_value()) == (9, 5);
+    let holds = |outer: ObjectId, inner: ObjectId| (outer.number(), inner.number()) == (9, 5);
     let mut turns = vec![ready(5, now), ready(9, now), ready(7, now)];
     let said: Vec<_> = std::iter::from_fn(|| take(&mut turns, true, now, holds)).collect();
     assert_eq!(said, [9, 5, 7]);
@@ -114,7 +113,7 @@ fn simultaneous_changes_follow_the_page() {
         turns[slot].place = place.map(object);
     }
     let compare = |one: Option<ObjectId>, other: Option<ObjectId>| {
-        let place = |object: Option<ObjectId>| object.map_or(u32::MAX, ObjectId::input_value);
+        let place = |object: Option<ObjectId>| object.map_or(u32::MAX, ObjectId::number);
         place(one).cmp(&place(other))
     };
     let orders = page_orders(&turns, 14, compare);

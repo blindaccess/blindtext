@@ -112,9 +112,10 @@ mod tests {
     use application_layer::live_regions::ChangedContent;
     use domain::{LivePoliteness, ReferenceObject};
 
-    use super::super::super::super::test_events::web_page;
-    use super::super::source::{Phrase, UnresolvedChange};
     use super::*;
+    use accessible_mirror::test_objects::web_page;
+    use application_layer::live_regions::sources::UnresolvedChange;
+    use application_layer::waiting_speech::NoticeText as Phrase;
 
     const SENDER: &str = ":1.7";
 
@@ -154,9 +155,9 @@ mod tests {
     // A change whose object has to be asked keeps its slot, and tells what it is about.
     #[test]
     fn a_change_that_is_not_resolved_takes_a_slot() {
-        let object = |file_path| ReferenceObject {
+        let object = |path| ReferenceObject {
             sender: SENDER,
-            file_path,
+            path,
         };
         let content = ChangedContent::Child(object("/gone"));
         let mut slot = PendingRegion::default();

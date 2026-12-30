@@ -148,7 +148,7 @@ fn card_of<'a>(element: &ElementCache<'a>) -> ObjectCard<'a> {
     }
     let address = |reference: &crate::cache::ReferenceObject<'a>| ReferenceObject {
         sender: reference.name_bus,
-        file_path: reference.file_path.spoken_text(),
+        path: reference.file_path.spoken_text(),
     };
     ObjectCard {
         object: address(&element.reference),
@@ -179,8 +179,8 @@ pub(crate) fn reference_in_value(value: Amount<'_>) -> Option<(&str, &str)> {
 
 /// The object that an event brings in its value.
 pub(crate) fn object_of<'a>(event: &AtspiEvent<'a>) -> Option<ReferenceObject<'a>> {
-    let (sender, file_path) = reference_in_value(event.input_value.input_value().ok()?)?;
-    Some(ReferenceObject { sender, file_path })
+    let (sender, path) = reference_in_value(event.input_value.input_value().ok()?)?;
+    Some(ReferenceObject { sender, path })
 }
 
 // The text that an event brings in its value.
@@ -366,7 +366,7 @@ mod test_suite {
     fn an_event_names_the_object_that_it_brings() {
         let object = ReferenceObject {
             sender: BUS,
-            file_path: "/other",
+            path: "/other",
         };
         for (value, expected) in [(Some((BUS, "/other")), Some(object)), (None, None)] {
             let parent = ("Object", "PropertyChange", "accessible-parent");

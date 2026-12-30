@@ -153,7 +153,7 @@ impl AskedNotice for RequestNotification {
     fn matches(&self, source: ReferenceObject<'_>) -> bool {
         self.active_state()
             && self.sender.as_str() == source.sender
-            && self.paths[0].as_str() == source.file_path
+            && self.paths[0].as_str() == source.path
     }
 
     fn is_from(&self, sender: &str) -> bool {
@@ -181,7 +181,7 @@ impl NoticeQueries for ServiceMirror {
         pending.length = 0;
         pending.notice = notice;
         pending.is_cut = false;
-        pending.add_path(source.file_path, 0);
+        pending.add_path(source.path, 0);
         if pending.sender.trimmed() || pending.length == 0 {
             return Err(QueryRefusal::Impossible);
         }
@@ -266,11 +266,8 @@ impl ServiceMirror {
         step: Step,
     ) -> Result<(), QueryRefusal> {
         let bus = pending.sender.as_str();
-        let file_path = pending.paths[pending.next].as_str();
-        let source = ReferenceObject {
-            sender: bus,
-            file_path,
-        };
+        let path = pending.paths[pending.next].as_str();
+        let source = ReferenceObject { sender: bus, path };
         pending.step = step;
         pending.is_postponed = !self.has_room_for_notices(bus);
         if pending.is_postponed {
@@ -404,7 +401,7 @@ mod test_suite {
         assert_eq!(read(&text, Some(Role::Alert)), None);
         let of_role = |role: Role| {
             answer("u", None, |body| {
-                body.write_u32(role.input_value()).unwrap();
+                body.write_u32(role.number()).unwrap();
             })
         };
         assert_eq!(read(&of_role(Role::FieldOfPassword), None), Some(false));
@@ -496,10 +493,8 @@ mod test_suite {
             (sender, path, false),
             (sender, "/org/a11y/atspi/null", false),
         ] {
-            let bytes = response_relations(&[(
-                Relation::PopupOf.input_value(),
-                &[(target_bus, target_path)],
-            )]);
+            let bytes =
+                response_relations(&[(Relation::PopupOf.number(), &[(target_bus, target_path)])]);
             let message = MessageText::decode_message(&bytes).unwrap();
             assert_eq!(has_popup_target(&message, sender, path), expected);
         }

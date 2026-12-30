@@ -40,7 +40,7 @@ const KEYPAD_START: u32 = 0xFF95;
 const KEYPAD_END: u32 = 0xFF9C;
 
 /// What a navigation key asks to read.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Navigation {
     pub arrival_ns: u64,
     pub granularity: TextGranularity,
@@ -48,7 +48,7 @@ pub struct Navigation {
 }
 
 /// The last navigation key and the movements that it still owns.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct NavigationKeys {
     last: Option<Navigation>,
     /// Keys that no movement has answered yet.

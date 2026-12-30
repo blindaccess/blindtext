@@ -3,13 +3,12 @@
 use crate::LoopError;
 use std::time::{Duration, Instant};
 
-use application_layer::{queries::AskedText, waiting_speech::Scope};
 use domain::ClassAnnouncement;
 use messages::command_notice::CommandNotice;
 
 use super::super::ReaderLoop;
-use super::super::reading_place::ReadingPlace;
 use super::{FirstPart, SayAll};
+use application_layer::{queries::AskedText, reading_place::ReadingPlace, waiting_speech::Scope};
 
 /// How long a reading that a key has cut waits for the order to go forward or back.
 const RESUME_WINDOW: Duration = Duration::from_secs(3);
@@ -35,7 +34,7 @@ impl ReaderLoop {
         // what had no room has not sounded either
         if say.waiting_order.take().is_some() | say.refused.take().is_some() {
             say.course
-                .give_up(self.spoken_text.request.range_extent().0);
+                .give_up(self.cursor_text.request.range_extent().0);
         }
         self.commands.paused = Some(PausedSayAll {
             place: self.place_of_reading(&say),
@@ -49,7 +48,7 @@ impl ReaderLoop {
     fn place_of_reading(&self, say: &SayAll) -> ReadingPlace {
         let mirror = self.live.service_ref().mirror();
         let source = say.course.object().as_reference();
-        let object = mirror.id_of(source.sender, source.file_path);
+        let object = mirror.id_of(source.sender, source.path);
         object.map_or_else(ReadingPlace::default, |object| {
             ReadingPlace::of_text(mirror, object)
         })

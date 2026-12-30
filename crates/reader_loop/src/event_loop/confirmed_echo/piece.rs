@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use crate::applications::RequestText;
 use application_layer::{
+    known_objects::text_field::{allows_echo, current_object},
     queries::{AskedText, Reply, TextQueries},
     typed_letters::{ConfirmedLetter, FragmentQuestion},
     waiting_speech::Scope,
@@ -13,9 +14,7 @@ use domain::{ClassAnnouncement, ObjectAddress, ObjectId, TextFixed};
 use messages::command_notice::CommandNotice;
 use messages::write_reader_text;
 
-use crate::event_loop::{
-    CAPACITY_TEXT, ReaderLoop, batch::object_of_mirror, reverberation::allows_echo,
-};
+use crate::event_loop::{CAPACITY_TEXT, ReaderLoop};
 
 /// The word or the sentence that is asked, and its answer.
 pub(in crate::event_loop) struct FragmentEcho {
@@ -66,7 +65,7 @@ impl ReaderLoop {
         let sent = self.live.service().start_text(
             &mut piece.request,
             source.sender,
-            source.file_path,
+            source.path,
             query.place,
             query.granularity(),
         );
@@ -145,8 +144,8 @@ impl ReaderLoop {
     // The focus, while its text and the one of the source can be said.
     fn focus_for_echo_of_fragment(&self, source: &ObjectAddress) -> Option<ObjectId> {
         let navigation_target = self.focus_current()?;
-        let (bus, file_path) = (self.bus.as_str(), self.file_path.as_str());
-        let allowed = object_of_mirror(self.live.service_ref(), bus, file_path)
+        let (bus, file_path) = (self.bus.as_str(), self.path.as_str());
+        let allowed = current_object(self.live.service_ref().mirror(), bus, file_path)
             .is_some_and(allows_echo)
             && self.is_text_of_focus(source.as_reference());
         allowed.then_some(navigation_target)

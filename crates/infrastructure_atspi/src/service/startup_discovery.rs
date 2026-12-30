@@ -3,7 +3,7 @@
 //! Each one that answers is taken whole. One that hangs would hold the reader for its deadline, so all
 //! of them are asked at once, and the silent ones come in later, while the reader already works.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use infrastructure_dbus::EndRequest;
 
@@ -11,6 +11,9 @@ use crate::access_path::{AccessibleObject, list_applications};
 
 use super::deferred_registration::StepAddition;
 use super::{ErrorAtspi, ServiceMirror};
+
+/// The time for all the applications that answered, in times the patience of the first question.
+const TURNS_TO_TAKE: u32 = 3;
 
 impl ServiceMirror {
     /// Takes the applications of the desktop. The ones that do not answer in this time are left for
@@ -27,10 +30,26 @@ impl ServiceMirror {
     /// Takes these applications, first the ones that answer.
     pub fn welcome(&mut self, applications: &[AccessibleObject], patience: Duration) {
         let answered = self.who_answers(applications, patience);
-        for (application, _) in applications.iter().zip(&answered).filter(|(_, it)| **it) {
-            self.incorporate(application);
+        let limit = Instant::now() + patience * TURNS_TO_TAKE;
+        self.take_in(applications, &answered, limit);
+    }
+
+    // Take whole the applications that answered, until the time for all of them is over. One that answers and
+    // then hangs, and the ones that come after the limit, are asked again while the reader already works.
+    fn take_in(&mut self, applications: &[AccessibleObject], answered: &[bool], limit: Instant) {
+        self.bus.set_limit(Some(limit));
+        for (application, _) in applications.iter().zip(answered).filter(|(_, it)| **it) {
+            let bus = application.sender.as_str();
+            if Instant::now() < limit {
+                self.incorporate(application);
+            }
+            if Instant::now() >= limit || self.omitted_item(bus) {
+                self.withdraw_application(bus);
+                self.detect_application(bus, false);
+            }
         }
-        for (application, _) in applications.iter().zip(&answered).filter(|(_, it)| !**it) {
+        self.bus.set_limit(None);
+        for (application, _) in applications.iter().zip(answered).filter(|(_, it)| !**it) {
             self.detect_application(&application.sender, false);
         }
     }
@@ -68,5 +87,50 @@ impl ServiceMirror {
         } else if self.mirror.register_application(bus).is_ok() {
             self.deferred_registration.schedule(bus);
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use accessible_mirror::LimitsMirror;
+
+    use super::*;
+    use crate::service::AtspiServiceConfig;
+    use crate::session::SessionBus;
+    use crate::tests_common::private_bus::BusPrivate;
+
+    // Four applications that answered the first question and then hung cost what one of them does, and they are
+    // taken in later. Each one alone would hold the reader for the whole deadline of a request.
+    #[test]
+    fn applications_that_hang_after_answering_do_not_hold_the_start() {
+        const REQUEST: Duration = Duration::from_secs(5);
+        const LIMIT: Duration = Duration::from_millis(300);
+        let bus = BusPrivate::new();
+        let open = || SessionBus::open_resource(&bus.direction_value, REQUEST, |_| {}).unwrap();
+        let mut configuration = AtspiServiceConfig::with_environment(None);
+        configuration.timeout_request = REQUEST;
+        let (address, limits) = (bus.direction_value.clone(), LimitsMirror::default());
+        let mut service = ServiceMirror::new(open(), address, limits, configuration).unwrap();
+        let hung: Vec<_> = (0..4).map(|_| open()).collect();
+        let applications: Vec<_> = hung
+            .iter()
+            .map(|session| AccessibleObject {
+                sender: session.name_unique().to_owned(),
+                file_path: "/org/a11y/atspi/accessible/root".to_owned(),
+            })
+            .collect();
+        let start = Instant::now();
+        service.take_in(&applications, &[true; 4], start + LIMIT);
+        assert!(start.elapsed() < REQUEST / 2, "{:?}", start.elapsed());
+        for application in &applications {
+            let bus = application.sender.as_str();
+            assert!(service.mirror().application_layer(bus).is_some());
+            // nothing says that it does not answer, so it is asked again at once
+            assert!(service.is_incorporating(bus) && !service.omitted_item(bus));
+        }
+        assert_eq!(service.without_cache(), [] as [String; 0]);
+        // the later requests have their whole time again
+        assert_eq!(service.bus.timeout(), REQUEST);
     }
 }

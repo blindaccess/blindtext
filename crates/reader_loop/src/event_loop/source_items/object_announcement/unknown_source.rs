@@ -6,17 +6,20 @@
 use crate::applications::BatchFocus;
 use crate::applications::Service;
 use accessible_mirror::{Mirror, option_flags};
-use application_layer::queries::{CardQueries, StateBatchFocus};
 use domain::{ClassAnnouncement, ReferenceObject, Role, object_current};
 
 use super::super::live_regions::restart_batch;
-use super::{Told, allows_provider_text};
+use application_layer::{
+    known_objects::privacy::allows_provider_text,
+    object_announcements::ToldText,
+    queries::{CardQueries, StateBatchFocus},
+};
 
 /// How many announcements can wait for a role at once.
 const MAXIMUM_WAITING: usize = 4;
 
 struct Waiting {
-    told: Told,
+    told: ToldText,
     class_kind: ClassAnnouncement,
 }
 
@@ -38,7 +41,7 @@ impl UnknownSources {
     pub(super) fn hold(
         &mut self,
         service: &mut Service,
-        (told, class_kind): (Told, ClassAnnouncement),
+        (told, class_kind): (ToldText, ClassAnnouncement),
     ) -> bool {
         let urgent = ClassAnnouncement::AnnouncementAssertive;
         let is_polite = |waiting: &Waiting| waiting.class_kind != urgent;
@@ -61,7 +64,7 @@ impl UnknownSources {
     pub(super) fn next_ready(
         &mut self,
         service: &mut Service,
-    ) -> Option<(Told, ClassAnnouncement)> {
+    ) -> Option<(ToldText, ClassAnnouncement)> {
         self.slots
             .iter_mut()
             .filter(|slot| slot.waiting.is_some())
@@ -81,7 +84,7 @@ impl UnknownSources {
 
 impl Slot {
     // Advance the request without waiting for the provider.
-    fn advance(&mut self, service: &mut Service) -> Option<(Told, ClassAnnouncement)> {
+    fn advance(&mut self, service: &mut Service) -> Option<(ToldText, ClassAnnouncement)> {
         if let Some(batch) = self.batch.as_mut()
             && matches!(
                 service.advance_batch_focus(batch),
@@ -99,7 +102,7 @@ impl Slot {
 // Tell whether the mirror still has to learn the role of the object.
 pub(super) fn role_missing(mirror: &Mirror, source: ReferenceObject<'_>) -> bool {
     mirror
-        .id_of(source.sender, source.file_path)
+        .id_of(source.sender, source.path)
         .and_then(|id| mirror.accessible_object(id))
         .is_none_or(|view| {
             object_current(view.states)
@@ -134,11 +137,14 @@ mod tests {
         ] {
             let mut object = mirror.edit(sender, path).unwrap();
             object.index_card("", "", 0, Some((sender, "/org/a11y/atspi/null")));
-            object.role(role.input_value());
+            object.role(role.number());
             object.states(states);
             object.interfaces(Interfaces::default());
         }
-        let reference = |file_path| ReferenceObject { sender, file_path };
+        let reference = |file_path| ReferenceObject {
+            sender,
+            path: file_path,
+        };
         assert!(role_missing(&mirror, reference("/new")));
         assert!(!role_missing(&mirror, reference("/label")));
         assert!(!role_missing(&mirror, reference("/password")));

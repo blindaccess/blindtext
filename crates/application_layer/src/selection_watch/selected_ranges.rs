@@ -26,8 +26,8 @@ impl SelectedRanges {
         let ranges = self.range().zip(current.range());
         ranges.is_some_and(|(former, current)| {
             !current.is_empty_value()
-                && current.end_point() == former.end_point()
-                && current.startup_state() == former.startup_state() + 1
+                && current.end() == former.end()
+                && current.start() == former.start() + 1
         })
     }
 

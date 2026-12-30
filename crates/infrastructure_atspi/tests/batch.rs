@@ -172,7 +172,7 @@ fn seven_queries_complete_unknown_object() {
         mirror.attributes(id).unwrap().retrieve_value("class"),
         Some("GtkButton")
     );
-    let destinations: Vec<_> = mirror.relations(id).unwrap().map(|r| r.file_path).collect();
+    let destinations: Vec<_> = mirror.relations(id).unwrap().map(|r| r.path).collect();
     assert_eq!(destinations, ["/etiqueta", "/otra"]);
     assert!(mirror.plan_query(BUS, "/o", true).blank());
 }
@@ -228,9 +228,9 @@ fn null_relation_destination_is_ignored_and_batch_continues() {
     let relations: Vec<_> = mirror.relations(id).unwrap().collect();
     assert_eq!(relations.len(), 2);
     assert_eq!(relations[0].value_type, 2);
-    assert_eq!(relations[0].file_path, "/destino_valido");
+    assert_eq!(relations[0].path, "/destino_valido");
     assert_eq!(relations[1].value_type, 99);
-    assert_eq!(relations[1].file_path, "/tipo_futuro");
+    assert_eq!(relations[1].path, "/tipo_futuro");
 }
 
 #[test]

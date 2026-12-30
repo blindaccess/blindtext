@@ -20,14 +20,14 @@ impl Mirror {
 
     /// Where an object is: its application and its slot.
     pub(super) fn locate(&self, id: ObjectId) -> Option<(ApplicationId, &TableApplication, u32)> {
-        let destination = self.shared_value.global.look_up(id.input_value())?;
+        let destination = self.shared_value.global.look_up(id.number())?;
         let buffer_capacity = u32::try_from(self.limits.objects_per_application).ok()?;
         let application_layer =
             ApplicationId(u16::try_from(destination.checked_div(buffer_capacity)?).ok()?);
         let slot_index = destination.checked_rem(buffer_capacity)?;
         let table = self.table(application_layer)?;
         // The identifier must remain the one of the slot.
-        (table.slot_index(slot_index)?.id == id.input_value()).then_some((
+        (table.slot_index(slot_index)?.id == id.number()).then_some((
             application_layer,
             table,
             slot_index,

@@ -40,7 +40,7 @@ pub fn read_layer(
 ) -> Result<Option<ComponentLayer>, ErrorSession> {
     bus.invoke(
         accessible_object.sender,
-        accessible_object.file_path.as_bytes(),
+        accessible_object.path.as_bytes(),
         INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
         METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_LAYER,
         b"",
@@ -88,7 +88,7 @@ pub fn read_center(
 ) -> Result<Option<PointWindow>, ErrorSession> {
     bus.invoke(
         accessible_object.sender,
-        accessible_object.file_path.as_bytes(),
+        accessible_object.path.as_bytes(),
         INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
         METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_EXTENTS,
         b"u",
@@ -139,7 +139,7 @@ pub fn read_path_in_point(
 ) -> Result<Option<String>, ErrorSession> {
     bus.invoke(
         accessible_object.sender,
-        accessible_object.file_path.as_bytes(),
+        accessible_object.path.as_bytes(),
         INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
         METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_ACCESSIBLE_AT_POINT,
         b"iiu",

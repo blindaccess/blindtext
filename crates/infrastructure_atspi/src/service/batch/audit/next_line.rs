@@ -28,7 +28,7 @@ impl RequestReview {
             return false;
         }
         match usize::try_from(from) {
-            Ok(end) if previous.is_some_and(|line| line.end_point() == end) => {
+            Ok(end) if previous.is_some_and(|line| line.end() == end) => {
                 match next_displacement(end, self.sequence_length) {
                     Some(following) => self.step = Step::Line(view, following),
                     None => self.complete(StateReview::CompleteState),

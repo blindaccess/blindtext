@@ -15,6 +15,7 @@ fn notice(object: ObjectId, text: &str, when: Instant) -> Notice {
         object,
         part: object,
         text: phrase(text),
+        expansion: None,
         when,
         key: None,
     }
@@ -92,7 +93,7 @@ fn a_refused_notice_changes_nothing() {
 
 // The words of a phrase of the history.
 fn read(history: &mut NoticeHistory, movement: LiveRegionNavigation) -> Option<&str> {
-    history.read(movement).map(NoticeText::as_str)
+    history.read(movement).map(|notice| notice.text.as_str())
 }
 
 // Keep different sources and later repetitions audible.
@@ -155,7 +156,7 @@ fn history_walks_from_newest_and_stops_at_edges() {
 fn a_status_is_not_repeated_for_the_same_key() {
     let object = |id| ObjectId::new(id).unwrap();
     let start = Instant::now();
-    let is_status = |id: ObjectId| id.input_value() < 3;
+    let is_status = |id: ObjectId| id.number() < 3;
     let mut history = NoticeHistory::default();
     let told = Notice {
         key: Some(7),
@@ -185,4 +186,28 @@ fn a_status_is_not_repeated_for_the_same_key() {
             expected
         );
     }
+}
+
+// A message that became a password is not read again, and one with a password inside keeps its own words.
+#[test]
+fn what_is_secret_now_is_not_read_again() {
+    let [region, part, inside] = [1, 2, 3].map(|id| ObjectId::new(id).unwrap());
+    let mut objects = [None; super::super::MAXIMUM_EMBEDDED];
+    objects[0] = Some(inside);
+    let told = Notice {
+        part,
+        expansion: Some(Expansion {
+            objects,
+            own: phrase("Your code is"),
+        }),
+        ..notice(region, "Your code is 1234", Instant::now())
+    };
+    let words = |secret: Option<ObjectId>| {
+        let words = told.public_words(|object| Some(object) != secret);
+        words.map(NoticeText::as_str)
+    };
+    assert_eq!(words(None), Some("Your code is 1234"));
+    assert_eq!(words(Some(inside)), Some("Your code is"));
+    assert_eq!(words(Some(part)), None);
+    assert_eq!(words(Some(region)), None);
 }

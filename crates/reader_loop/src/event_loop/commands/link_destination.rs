@@ -112,13 +112,13 @@ impl ReaderLoop {
     // The focus, and the link around it.
     fn link_of_focus(&self) -> Option<(ObjectId, Around)> {
         let mirror = self.live.service_ref().mirror();
-        let focus = mirror.id_of(self.bus.as_str(), self.file_path.as_str())?;
+        let focus = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
         Some((focus, link_around(mirror, focus)))
     }
 
     /// requests the destination of the focus link; outside a link it says so immediately (f20.007).
     pub(super) fn say_link_destination(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         self.commands.link.is_retry = false;
         self.ask_link_destination(cause)
     }
@@ -143,12 +143,15 @@ impl ReaderLoop {
         pending.name_mark = mark_of(mirror, link);
         // The beginning of a path that does not fit would be another object.
         let source = mirror.reference(link).and_then(|(sender, file_path)| {
-            ObjectAddress::from_reference(ReferenceObject { sender, file_path })
+            ObjectAddress::from_reference(ReferenceObject {
+                sender,
+                path: file_path,
+            })
         });
         let started = source.is_some_and(|source| {
             let source = source.as_reference();
             service
-                .start_uri(&mut pending.request, source.sender, source.file_path)
+                .start_uri(&mut pending.request, source.sender, source.path)
                 .is_ok()
         });
         if !started {
@@ -216,8 +219,8 @@ mod test_suite {
     use accessible_mirror::{LimitsMirror, interfaces::Interfaces};
     use domain::StateSet;
 
-    use super::super::super::test_events::declare_old;
     use super::*;
+    use accessible_mirror::test_objects::declare_old;
 
     const BUS: &str = ":1.7";
 
@@ -231,7 +234,7 @@ mod test_suite {
         ] {
             let mut object = mirror.edit(BUS, path).unwrap();
             object.index_card("", "", 0, Some((BUS, parent)));
-            object.role(role.input_value());
+            object.role(role.number());
             object.states(StateSet::default());
             object.interfaces(Interfaces::default());
         }
@@ -280,7 +283,7 @@ mod test_suite {
         let mut add = |path: &str, parent: &str, role: Role| {
             let mut object = mirror.edit(BUS, path).unwrap();
             object.index_card("", "", 0, Some((BUS, parent)));
-            object.role(role.input_value());
+            object.role(role.number());
             object.states(StateSet::default());
             object.interfaces(Interfaces::default());
         };

@@ -67,7 +67,7 @@ impl Mirror {
         let Some((table, comp)) = self.table_and_shared(application_layer) else {
             return Effect::ApplicationUnknown;
         };
-        let Some(slot_index) = table.look_up(notice.object.file_path) else {
+        let Some(slot_index) = table.look_up(notice.object.path) else {
             return Effect::ObjectUnknown;
         };
         let Some(slot) = table.slot_index(slot_index) else {
@@ -101,7 +101,7 @@ impl Mirror {
             Change::Children { .. } | Change::Destroyed => true,
             // Providers announce the parent of every object they expose for the first time.
             Change::Role | Change::Parent(_) => self
-                .id_of(notice.object.sender, notice.object.file_path)
+                .id_of(notice.object.sender, notice.object.path)
                 .is_some(),
             Change::State { state, .. } => {
                 let moves = [State::Obsolete, State::Stale, State::Visible];
@@ -205,9 +205,9 @@ fn set_parent(
     parent: Option<ReferenceObject<'_>>,
 ) -> Effect {
     let solved_state = match parent {
-        Some(parent) if parent.file_path == PATH_NULL => Some((0, false)),
+        Some(parent) if parent.path == PATH_NULL => Some((0, false)),
         Some(parent) if parent.sender == table.bus() => table
-            .get_or_create(parent.file_path, Some(place.slot_index), comp)
+            .get_or_create(parent.path, Some(place.slot_index), comp)
             .ok()
             .and_then(|(parent_node, _)| table.slot_index(parent_node).map(|p| (p.id, false))),
         // A parent from another bus has no identifier in this table.

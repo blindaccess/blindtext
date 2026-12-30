@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use domain::{ObjectAddress, ReferenceObject, TextFixed};
 
 /// Bytes of the title that the event of a window brings.
-const TITLE_BYTES: usize = 256;
+pub const TITLE_BYTES: usize = 256;
 
 /// Something that happened to a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +87,7 @@ impl PreparedWindows {
 
 // Copy a window. One without a name, or whose name does not fit, is not prepared.
 fn address(window: ReferenceObject<'_>) -> Option<ObjectAddress> {
-    let is_named = !window.sender.is_empty() && !window.file_path.is_empty();
+    let is_named = !window.sender.is_empty() && !window.path.is_empty();
     ObjectAddress::from_reference(window).filter(|_| is_named)
 }
 
@@ -137,15 +137,15 @@ impl FocusCount {
 mod test_suite {
     use super::*;
 
-    const fn window(file_path: &str) -> ReferenceObject<'_> {
+    const fn window(path: &str) -> ReferenceObject<'_> {
         ReferenceObject {
             sender: ":1.7",
-            file_path,
+            path,
         }
     }
 
     fn path(window: Option<&ObjectAddress>) -> Option<String> {
-        window.map(|window| window.as_reference().file_path.to_owned())
+        window.map(|window| window.as_reference().path.to_owned())
     }
 
     const ACTIVATED: WindowEvent<'static> = WindowEvent::Activated { title: "Mail" };

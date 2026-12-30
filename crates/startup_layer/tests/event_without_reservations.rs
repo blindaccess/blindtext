@@ -36,7 +36,7 @@ fn decode_and_traverse_event_without_allocation() {
             }
             let object_name = input_event.property("Name").map_err(|_| "nombre")?;
             let accessible_object = input_event.accessible_object.sender.len()
-                + input_event.accessible_object.file_path.len();
+                + input_event.accessible_object.path.len();
             Ok::<_, Box<dyn std::error::Error>>((
                 properties,
                 matches!(object_name, Some(Amount::StringValue(_))),

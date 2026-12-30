@@ -3,13 +3,15 @@
 use crate::LoopError;
 use std::time::Instant;
 
-use application_layer::{
-    SpeechRefusal,
-    waiting_speech::{Admission, Occupancy, Scope, UserPlace},
-};
 use domain::{ClassAnnouncement, ObjectAddress, object_current};
 
-use super::super::{ReaderLoop, reverberation::may_be_secret};
+use super::super::ReaderLoop;
+use application_layer::{
+    SpeechRefusal,
+    known_objects::privacy::may_be_secret,
+    live_regions::permissions::is_still_public,
+    waiting_speech::{Admission, Occupancy, Scope, UserPlace},
+};
 
 impl ReaderLoop {
     /// sends an announcement to the voice with its class and notes it in the journal.
@@ -31,7 +33,7 @@ impl ReaderLoop {
     ) -> Result<(), LoopError> {
         let source = source.as_reference();
         let mirror = self.live.service_ref().mirror();
-        let object = mirror.id_of(source.sender, source.file_path);
+        let object = mirror.id_of(source.sender, source.path);
         let scope = object.map_or(Scope::Anywhere, Scope::Told);
         self.speak_in(scope, phrase, class_kind).map(|_| ())
     }
@@ -48,14 +50,14 @@ impl ReaderLoop {
         if self.commands.exit_request.is_some() {
             return Ok(true);
         }
-        let key = self.origin_state.last_key().map(|key| key.cause);
+        let key = self.causes.last_key().map(|key| key.cause);
         let answer_waits = self.announcement.refused.is_some();
         let unsaid = &mut self.announcement.unsaid;
         let Admission {
             class_kind,
             goes_now,
         } = unsaid.admit(class_kind, key, Instant::now(), answer_waits);
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let taken = goes_now && self.send_announcement(phrase, class_kind, cause)?;
         let unsaid = &mut self.announcement.unsaid;
         if taken {
@@ -83,7 +85,7 @@ impl ReaderLoop {
     }
 
     fn keep_unsaid_as(&mut self, class_kind: ClassAnnouncement, scope: Scope, phrase: &str) {
-        let key = self.origin_state.last_key().map(|key| key.cause);
+        let key = self.causes.last_key().map(|key| key.cause);
         let unsaid = &mut self.announcement.unsaid;
         let is_kept = unsaid.keep(phrase, class_kind, (key, scope), Instant::now());
         self.counters.rejections_queue += u32::from(!is_kept);
@@ -108,7 +110,7 @@ impl ReaderLoop {
         {
             return Ok(());
         }
-        let key = self.origin_state.last_key().map(|key| key.cause);
+        let key = self.causes.last_key().map(|key| key.cause);
         let place = self.user_place();
         let left = self.announcement.last_focus.left_window();
         let mirror = self.live.service_ref().mirror();
@@ -118,6 +120,9 @@ impl ReaderLoop {
                 left != Some(window) && view.is_some_and(|view| object_current(view.states))
             }
             Scope::Told(source) | Scope::Written { source, .. } => !may_be_secret(mirror, source),
+            Scope::Region { page, sources } => {
+                sources.are_public(|object| is_still_public(mirror, page, object))
+            }
             _ => true,
         };
         let unsaid = &mut self.announcement.unsaid;

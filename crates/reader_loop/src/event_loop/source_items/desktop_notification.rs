@@ -6,13 +6,6 @@ use std::fmt::Write as _;
 use crate::applications::RequestNotification;
 use crate::applications::Service;
 use accessible_mirror::option_flags;
-use application_layer::{
-    desktop_notices::{NotificationHistory, WaitingNotices},
-    queries::{
-        AccessibleNotice, Applications, AskedNotice, EventBatch, LabelApplication, NoticeQueries,
-    },
-    waiting_speech::Scope,
-};
 use domain::{
     AccessibleEvent, ClassAnnouncement, Happening, ObjectAddress, ReferenceObject, Role, State,
     TextFixed, WindowChange, is_gnome_shell, say_if_cut,
@@ -21,7 +14,15 @@ use messages::language::SessionLanguage;
 use messages::screen_reader::sentence_cut;
 use messages::speak_focus::CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS;
 
-use super::super::{ReaderLoop, overview::name_application};
+use super::super::ReaderLoop;
+use application_layer::{
+    desktop_notices::{NotificationHistory, WaitingNotices},
+    known_objects::shell::name_application,
+    queries::{
+        AccessibleNotice, Applications, AskedNotice, EventBatch, LabelApplication, NoticeQueries,
+    },
+    waiting_speech::Scope,
+};
 
 mod history;
 
@@ -82,7 +83,7 @@ impl ReaderLoop {
     pub(super) fn start_notifications(&mut self) {
         let notifications = &mut self.announcement.notifications;
         let service = self.live.service();
-        for (event, _) in self.verification_batch.told() {
+        for (event, _) in self.events.told() {
             let Some(notice) = notice_kind(&event, service, self.bus.as_str()) else {
                 continue;
             };
@@ -210,7 +211,7 @@ fn notice_of_object(
     let shell = is_gnome_shell(name_application(mirror, source.sender))
         .then_some(AccessibleNotice::DesktopNotification);
     let object = mirror
-        .id_of(source.sender, source.file_path)
+        .id_of(source.sender, source.path)
         .and_then(|id| mirror.accessible_object(id));
     match object {
         Some(view) if view.defunct() => None,
@@ -228,7 +229,7 @@ fn notice_of_object(
 fn has_known_role(service: &Service, source: ReferenceObject<'_>) -> bool {
     let mirror = service.mirror();
     mirror
-        .id_of(source.sender, source.file_path)
+        .id_of(source.sender, source.path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some_and(|view| !view.obsolete(option_flags::OBSOLETE_ROLE) && !view.role.is_private())
 }

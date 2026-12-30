@@ -6,8 +6,10 @@
 mod arrivals;
 mod notice_history;
 mod page_watch;
+pub mod permissions;
 mod rewrites;
 mod silences;
+pub mod sources;
 mod turns;
 
 pub use arrivals::Arrivals;
@@ -55,9 +57,34 @@ pub struct ReadyRegion {
 }
 
 /// The words of a part that came from the objects inside it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Expansion {
     pub objects: [Option<ObjectId>; MAXIMUM_EMBEDDED],
     /// What the part says by itself.
     pub own: NoticeText,
+}
+
+/// The objects whose words are in a phrase: the region, the part and the ones inside it. The phrase is
+/// only said while all of them are public.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhraseSources([Option<ObjectId>; MAXIMUM_EMBEDDED + 2]);
+
+impl PhraseSources {
+    /// The sources of a phrase that is ready.
+    #[must_use]
+    pub fn of(ready: &ReadyRegion) -> Self {
+        let mut sources = [None; MAXIMUM_EMBEDDED + 2];
+        let inside = ready.expansion.map(|expansion| expansion.objects);
+        let own = [Some(ready.region), Some(ready.part)];
+        let all = own.into_iter().chain(inside.into_iter().flatten());
+        for (place, object) in sources.iter_mut().zip(all) {
+            *place = object;
+        }
+        Self(sources)
+    }
+
+    /// Tells whether every source is still public.
+    pub fn are_public(&self, is_public: impl Fn(ObjectId) -> bool) -> bool {
+        self.0.iter().flatten().all(|&object| is_public(object))
+    }
 }

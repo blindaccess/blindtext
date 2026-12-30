@@ -7,11 +7,13 @@ use accessible_mirror::{
     Mirror,
     navigation_target::{Privacy, privacy_of},
 };
-use application_layer::queries::{Applications, CardQueries, StateBatchFocus};
 use domain::ObjectId;
 
-use super::super::source::address_of;
 use super::{LONGEST_ASKING, PendingRegion, restart_batch};
+use application_layer::{
+    live_regions::permissions::address_of,
+    queries::{Applications, CardQueries, StateBatchFocus},
+};
 
 /// The wait before asking again when an answer left the role in doubt.
 const NEXT_QUESTION: Duration = Duration::from_millis(50);
@@ -111,8 +113,8 @@ mod tests {
     use accessible_mirror::interfaces::Interfaces;
     use domain::{Role, StateSet};
 
-    use super::super::super::super::super::test_events::{declare_old, web_page};
     use super::*;
+    use accessible_mirror::test_objects::{declare_old, web_page};
 
     const SENDER: &str = ":1.7";
 
@@ -126,7 +128,7 @@ mod tests {
             .index_card("", "", 0, Some((SENDER, "/panel")));
         for (path, role) in [("/panel", Role::Panel), ("/region", Role::Paragraph)] {
             let mut edited = mirror.edit(SENDER, path).unwrap();
-            edited.role(role.input_value());
+            edited.role(role.number());
             edited.states(StateSet::default());
             edited.interfaces(Interfaces::default());
         }
@@ -138,7 +140,7 @@ mod tests {
             let question = mirror.new_question();
             mirror.expect_answers(question, SENDER, "/panel");
             let mut edited = mirror.edit(SENDER, "/panel").unwrap();
-            edited.role(role.input_value());
+            edited.role(role.number());
             assert_eq!(in_doubt(&mirror, [region; 2]), None);
             let is_public = privacy_of(&mirror, region) == Privacy::Public;
             assert_eq!(is_public, role == Role::Panel);

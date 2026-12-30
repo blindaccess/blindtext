@@ -64,13 +64,13 @@ impl RangeText {
 
     /// First included character; it may equal the end for an empty range.
     #[must_use]
-    pub const fn startup_state(self) -> usize {
+    pub const fn start(self) -> usize {
         self.startup_state
     }
 
     /// Position of the first excluded character.
     #[must_use]
-    pub const fn end_point(self) -> usize {
+    pub const fn end(self) -> usize {
         self.end_point
     }
 
@@ -165,8 +165,8 @@ mod test_suite {
     #[test]
     fn range_is_half_open_and_allows_empty_at_end() {
         let range_extent = RangeText::new(1, 3, 3).unwrap();
-        assert_eq!(range_extent.startup_state(), 1);
-        assert_eq!(range_extent.end_point(), 3);
+        assert_eq!(range_extent.start(), 1);
+        assert_eq!(range_extent.end(), 3);
         assert_eq!(range_extent.sequence_length(), 2);
         let blank = RangeText::new(3, 3, 3).unwrap();
         assert!(blank.is_empty_value());

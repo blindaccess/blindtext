@@ -4,6 +4,7 @@
 //! which part of its own text is selected. Nothing here talks to the application.
 
 use application_layer::queries::{IndexLink, SelectionDifference};
+use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -11,6 +12,7 @@ use accessible_mirror::Question;
 use domain::{RangeText, SelectedParts, TextFixed};
 
 use super::super::{CAPACITY_REFERENCE, OBJECT_REPLACEMENT};
+use super::measure;
 
 /// What stands for an object whose text cannot be read.
 const UNREADABLE: &str = "\u{fffc}";
@@ -114,9 +116,9 @@ impl Walk {
     fn push(&mut self, object: &Selected<'_>) {
         let mut level = Level {
             path: TextFixed::new(),
-            start: object.range.startup_state(),
-            next: object.range.startup_state(),
-            end: object.range.end_point(),
+            start: object.range.start(),
+            next: object.range.start(),
+            end: object.range.end(),
             marks: 0,
             link: None,
             is_block: object.is_block,
@@ -184,8 +186,25 @@ impl Walk {
         Need::Nothing
     }
 
+    // Take the piece that was asked. One that is longer is left, because nobody knows which part of it is the
+    // selected one.
+    pub(super) fn take_asked<const N: usize>(
+        &mut self,
+        text: &str,
+        out: &mut TextFixed<N>,
+    ) -> bool {
+        let fits = self.levels.last().is_none_or(|level| {
+            let asked = level.end.min(level.next + PIECE) - level.next;
+            measure(text, asked) != Ordering::Greater
+        });
+        if fits {
+            self.take_text(text, out);
+        }
+        fits
+    }
+
     // Take the text up to its first mark, and count the marks that come one after the other.
-    pub(super) fn take_text<const N: usize>(&mut self, text: &str, out: &mut TextFixed<N>) {
+    fn take_text<const N: usize>(&mut self, text: &str, out: &mut TextFixed<N>) {
         let is_inner = self.levels.len() > 1;
         let Some(level) = self.levels.last_mut() else {
             return;

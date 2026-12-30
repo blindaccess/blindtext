@@ -54,14 +54,14 @@ impl ChosenChildQueries for ServiceMirror {
         roles: &'static [Role],
     ) -> Result<(), QueryRefusal> {
         let mut path = TextFixed::new();
-        let _ = path.write_str(parent.file_path);
+        let _ = path.write_str(parent.path);
         if path.trimmed() {
             return Err(QueryRefusal::Omitted);
         }
         self.start_individual(
             &mut request.request,
             parent.sender,
-            parent.file_path,
+            parent.path,
             Query::Role,
         )?;
         request.pending_parent = Some(AskedOwner { path, roles });
@@ -126,7 +126,7 @@ impl ServiceMirror {
             EndIndividual::Response(role) if parent.roles.contains(&role) => {
                 let owner = ReferenceObject {
                     sender: bus,
-                    file_path: parent.path.as_str(),
+                    path: parent.path.as_str(),
                 };
                 self.start_selected_child(request, owner, 0)?;
                 Ok(Search::Pending)

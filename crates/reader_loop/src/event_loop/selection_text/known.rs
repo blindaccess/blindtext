@@ -20,7 +20,7 @@ impl SelectionText {
         self.start_with_focus();
         self.questions.is_told |= owner.zip(focus).is_some_and(|(owner, focus)| {
             let owner = owner.as_reference();
-            selection_in_editor(mirror, focus, mirror.id_of(owner.sender, owner.file_path))
+            selection_in_editor(mirror, focus, mirror.id_of(owner.sender, owner.path))
         });
         Some(hour)
     }
@@ -41,7 +41,7 @@ impl ReaderLoop {
             return;
         }
         let moved = self
-            .verification_batch
+            .events
             .told()
             .filter(|(event, _)| {
                 matches!(event.what, Happening::Caret(_))
@@ -99,8 +99,8 @@ mod test_suite {
     use application_layer::selection_watch::Pending;
     use domain::{ObjectAddress, ReferenceObject, Role};
 
-    use super::super::super::test_events::mirror_with;
     use super::*;
+    use accessible_mirror::test_objects::mirror_with;
 
     // Thunderbird may tell its selection before the reader knows the focus, and answer that there is
     // none for a moment. Nothing else would ask again.
@@ -109,19 +109,16 @@ mod test_suite {
         const BUS: &str = ":1.7";
         let mirror = mirror_with(BUS, "/body", "", Role::DocumentWeb);
         let focus = mirror.id_of(BUS, "/body");
-        for (file_path, is_told) in [("/body", true), ("/other", false)] {
+        for (path, is_told) in [("/body", true), ("/other", false)] {
             let mut selection = SelectionText::new();
             let now = Instant::now();
-            let owner = ReferenceObject {
-                sender: BUS,
-                file_path,
-            };
+            let owner = ReferenceObject { sender: BUS, path };
             selection.early = Some((ObjectAddress::from_reference(owner), now));
             assert_eq!(selection.take_early(&mirror, focus), Some(now));
             assert!(selection.early.is_none());
             let questions = &mut selection.questions;
             questions.note_unchanged(Pending::in_focus(now), now);
-            assert_eq!(questions.deadline().is_some(), is_told, "{file_path}");
+            assert_eq!(questions.deadline().is_some(), is_told, "{path}");
         }
     }
 }

@@ -14,7 +14,10 @@ Installation
 2. Run ./instalar.sh as your desktop user.
 3. Read the progress and recovery instructions, then press Enter when
    prompted. The installer may ask for your password to install missing
-   packages through your distribution's package manager.
+   packages through your distribution's package manager. If your system
+   uses PulseAudio, as Debian with Xfce does, it offers to put PipeWire in
+   its place: with both of them the reader may be left without a voice.
+   PipeWire stays when the reader is removed.
 
 The installer picks the executable for your processor. eSpeak is the
 default voice. GNOME starts BlindText with your session when screen

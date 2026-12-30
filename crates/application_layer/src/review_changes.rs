@@ -2,20 +2,22 @@
 
 use std::time::{Duration, Instant};
 
-use application_layer::queries::EVENTS_PER_BATCH;
 use domain::{AccessibleEvent, ChangeText, Happening, ObjectProperty, ReferenceObject};
+
+use crate::queries::EVENTS_PER_BATCH;
 
 const REVIEW_INTERVAL: Duration = Duration::from_millis(8);
 
 // Keep source invalidation separate from rebuilding the document order.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReviewChange {
     Content,
     Structure,
 }
 
-// Retain borrowed references only until the current batch ends.
-pub(super) struct ReviewChanges<'a> {
+/// The changes of the current batch, whose references are only borrowed until it ends.
+#[derive(Debug)]
+pub struct ReviewChanges<'a> {
     entries: [Option<(ReferenceObject<'a>, ReviewChange, Instant)>; EVENTS_PER_BATCH],
 }
 
@@ -29,8 +31,8 @@ impl Default for ReviewChanges<'_> {
 }
 
 impl<'a> ReviewChanges<'a> {
-    // Leave focus, announcements and unrelated events untouched.
-    pub(super) fn accepts(&mut self, event: &AccessibleEvent<'a>, time: Instant) -> bool {
+    /// Tells whether an event still has to invalidate the review. The ones that do not change it, always.
+    pub fn accepts(&mut self, event: &AccessibleEvent<'a>, time: Instant) -> bool {
         let change = match event.what {
             Happening::Text {
                 change: ChangeText::Insertion,
@@ -81,10 +83,10 @@ mod tests {
         let start = Instant::now();
         let object = ReferenceObject {
             sender: ":1.4",
-            file_path: "/first",
+            path: "/first",
         };
         let other = ReferenceObject {
-            file_path: "/second",
+            path: "/second",
             ..object
         };
         let inside = start + Duration::from_millis(7);

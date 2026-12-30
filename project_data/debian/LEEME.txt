@@ -10,6 +10,7 @@ Instalación
 2. Escribí: ./instalar.sh
 3. El instalador dice qué paquetes necesita.
    Si falta alguno, te pide la contraseña para instalarlo.
+   Si tu sistema usa PulseAudio, como Debian con Xfce, te ofrece poner PipeWire en su lugar. Con los dos a la vez te podés quedar sin voz. Al desinstalar, PipeWire queda.
 
 Al terminar, el lector arranca solo y queda andando en cada sesión.
 En Cinnamon el instalador agrega tu usuario al grupo blindtext, que puede leer el teclado, y al final hay que reiniciar la computadora. También agrega la extensión blindtext-menu, para que el menú de Cinnamon diga todos los programas, incluso los ya visitados.

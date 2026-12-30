@@ -37,9 +37,9 @@ impl fmt::Display for ErrorSources {
 
 impl std::error::Error for ErrorSources {}
 
-fn error_of(file_path: &Path, cause: &std::io::Error) -> ErrorSources {
+fn error_of(path: &Path, cause: &std::io::Error) -> ErrorSources {
     ErrorSources {
-        file_path: file_path.to_path_buf(),
+        file_path: path.to_path_buf(),
         cause: cause.to_string(),
     }
 }

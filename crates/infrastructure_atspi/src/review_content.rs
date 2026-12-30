@@ -106,7 +106,7 @@ mod test_suite {
         let mut interfaces = Interfaces::default();
         interfaces.add(Interface::Text);
         text.interfaces(interfaces);
-        text.role(Role::Paragraph.input_value());
+        text.role(Role::Paragraph.number());
         let mut states = StateSet::default();
         states.insert_item(State::Visible);
         states.insert_item(State::VisibleInScreen);
@@ -127,7 +127,7 @@ mod test_suite {
         mirror
             .edit(":1.1", "/text")
             .unwrap()
-            .role(Role::FieldOfPassword.input_value());
+            .role(Role::FieldOfPassword.number());
         assert!(!reviewable_document_text(
             &mirror.accessible_object(id).unwrap(),
             true
@@ -178,7 +178,7 @@ mod test_suite {
         let reused_content = next[0].content.as_ref().unwrap();
         assert!(Arc::ptr_eq(previous_content, reused_content));
         assert_eq!(reused_content.fragments[0].spoken_text.as_str(), "Station");
-        assert_eq!(reused_content.fragments[0].range_extent.end_point(), 7);
+        assert_eq!(reused_content.fragments[0].range_extent.end(), 7);
         assert_eq!(
             reused_content.fragments[0].strip_off,
             Some(StripReview { y: 12, high: 10 })

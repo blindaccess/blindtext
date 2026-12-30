@@ -181,7 +181,7 @@ mod test_suite {
 
     #[test]
     fn parent_depth_works_for_trees_of_one_to_three_levels() {
-        let look_up = |current_item: ObjectId| match current_item.input_value() {
+        let look_up = |current_item: ObjectId| match current_item.number() {
             3 => Some(id(2)),
             2 => Some(id(1)),
             _ => None,
@@ -204,7 +204,7 @@ mod test_suite {
         assert_eq!(level_per_parents(id(1), 10, cycle_own), LevelTree::Cycle);
 
         let cycle_indirect = |current_item: ObjectId| {
-            Some(match current_item.input_value() {
+            Some(match current_item.number() {
                 2 => id(3),
                 _ => id(2),
             })
@@ -217,7 +217,7 @@ mod test_suite {
 
     #[test]
     fn parent_depth_stops_at_configured_limit() {
-        let string = |current_item: ObjectId| Some(id(current_item.input_value() + 1));
+        let string = |current_item: ObjectId| Some(id(current_item.number() + 1));
         assert_eq!(level_per_parents(id(1), 0, string), LevelTree::LimitReached);
         assert_eq!(level_per_parents(id(1), 2, string), LevelTree::LimitReached);
         assert_eq!(

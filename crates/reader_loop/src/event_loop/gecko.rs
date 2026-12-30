@@ -53,7 +53,7 @@ impl ReaderLoop {
     pub(super) fn doubt_early_attributes(&mut self) {
         let service = self.live.service_ref();
         let mirror = service.mirror();
-        let Some(object) = mirror.id_of(self.bus.as_str(), self.file_path.as_str()) else {
+        let Some(object) = mirror.id_of(self.bus.as_str(), self.path.as_str()) else {
             return;
         };
         if is_gecko(service, self.bus.as_str())
@@ -76,11 +76,11 @@ pub(super) fn menu_shown(
         return false;
     }
     let mirror = service.mirror();
-    let Some(focus) = mirror.id_of(current_item.sender, current_item.file_path) else {
+    let Some(focus) = mirror.id_of(current_item.sender, current_item.path) else {
         return false;
     };
     mirror
-        .id_of(source.sender, source.file_path)
+        .id_of(source.sender, source.path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some_and(|view| {
             matches!(view.as_domain().role, Role::Menu | Role::MenuPopup)
@@ -100,7 +100,8 @@ pub(super) fn is_native_menu(mirror: &Mirror, menu: ObjectId, focus: ObjectId) -
     mirror
         .accessible_object(frame)
         .is_some_and(|view| view.role == Role::Pane)
-        && (frame == focus || super::descendant::ancestor_check(mirror, frame, focus))
+        && (frame == focus
+            || application_layer::known_objects::ancestry::ancestor_check(mirror, frame, focus))
 }
 
 #[cfg(test)]

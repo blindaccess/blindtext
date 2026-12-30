@@ -50,7 +50,7 @@ fn a_line_of_one_letter_is_not_skipped() {
     let view = super::protocol::box_validated(0, 0, 10, 10).unwrap();
     let object = domain::ReferenceObject {
         sender: ":1.1",
-        file_path: "/text",
+        path: "/text",
     };
     let mut request = super::RequestReview::new(object);
     request.sequence_length = 10;
@@ -73,7 +73,7 @@ fn a_line_of_one_letter_is_not_skipped() {
 fn a_line_is_kept_when_its_object_has_no_box() {
     let object = domain::ReferenceObject {
         sender: ":1.1",
-        file_path: "/text",
+        path: "/text",
     };
     let mut request = super::RequestReview::new(object);
     request.chromium = true;

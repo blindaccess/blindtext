@@ -5,8 +5,10 @@ use std::time::Instant;
 
 use crate::applications::BatchFocus;
 use accessible_mirror::{ViewObject, option_flags};
+use application_layer::known_objects::web_metadata::append as append_metadata;
 use application_layer::{
     focus_questions::{FocusQuestions, FocusReply, QuestionTurn},
+    known_objects::text_field::current_object,
     queries::{CardQueries, EventBatch, StateBatchFocus},
     waiting_speech::Scope,
 };
@@ -14,7 +16,6 @@ use domain::{ClassAnnouncement, Role};
 use messages::command_notice::CommandNotice;
 
 use super::ReaderLoop;
-use super::batch::{object_of_mirror, web_metadata};
 use super::source_items::NoticeText;
 
 /// The question for the object that already has the focus, and what decides when to ask it.
@@ -36,7 +37,7 @@ impl FocusRecheck {
 impl ReaderLoop {
     // Schedule the query when the lost events may include those of the focus.
     pub(super) fn note_lost_events(&mut self) {
-        if !self.bus.trimmed() && self.verification_batch.lost_events_of(self.bus.as_str()) {
+        if !self.bus.trimmed() && self.events.lost_events_of(self.bus.as_str()) {
             self.cancel_focus_question();
             let recheck = &mut self.announcement.rescue_focus.recheck;
             recheck.questions.note_loss(Instant::now());
@@ -53,7 +54,7 @@ impl ReaderLoop {
             && self
                 .focused_view()
                 .is_some_and(|view| view.obsolete(option_flags::OBSOLETE_ATTRIBUTES));
-        let last_key = self.origin_state.last_key().map(|key| key.cause);
+        let last_key = self.causes.last_key().map(|key| key.cause);
         let questions = &mut self.announcement.rescue_focus.recheck.questions;
         if lacks_attributes {
             questions.note_missing_attributes(last_key);
@@ -74,7 +75,7 @@ impl ReaderLoop {
     // The object that has the focus, if the mirror knows it.
     fn focused_view(&self) -> Option<ViewObject<'_>> {
         let mirror = self.live.service_ref().mirror();
-        mirror.accessible_object(mirror.id_of(self.bus.as_str(), self.file_path.as_str())?)
+        mirror.accessible_object(mirror.id_of(self.bus.as_str(), self.path.as_str())?)
     }
 
     // Complete the focus in the mirror and announce it if it is still unspoken.
@@ -87,12 +88,12 @@ impl ReaderLoop {
             return self.say_late_attributes();
         }
         let service = self.live.service_ref();
-        let object = object_of_mirror(service, self.bus.as_str(), self.file_path.as_str());
+        let object = current_object(service.mirror(), self.bus.as_str(), self.path.as_str());
         if object.is_none() || self.focus_is_unknown() {
             return self.explain_unknown_focus();
         }
         self.announcement.rescue_focus.recheck.questions.note_told();
-        let time = self.indicator.now_ns();
+        let time = self.marker.now_ns();
         self.speak(time, time, None)
     }
 
@@ -101,14 +102,14 @@ impl ReaderLoop {
         let view = self.focused_view();
         let object = view.filter(|view| !view.obsolete(option_flags::OBSOLETE_ATTRIBUTES));
         let object = object.map(|view| view.id);
-        let last_key = self.origin_state.last_key().map(|key| key.cause);
+        let last_key = self.causes.last_key().map(|key| key.cause);
         let questions = &mut self.announcement.rescue_focus.recheck.questions;
         let Some(object) = object.filter(|_| questions.take_late_attributes(last_key)) else {
             return Ok(());
         };
         let mut text = NoticeText::new();
         let mirror = self.live.service_ref().mirror();
-        web_metadata::append(&mut text, mirror, object, self.language);
+        append_metadata(&mut text, mirror, object, self.language);
         if text.is_empty() {
             return Ok(());
         }
@@ -139,7 +140,7 @@ impl ReaderLoop {
         let reply = match recheck.questions.turn(Instant::now()) {
             QuestionTurn::Nothing => return false,
             QuestionTurn::Send => {
-                let (bus, path) = (self.bus.as_str(), self.file_path.as_str());
+                let (bus, path) = (self.bus.as_str(), self.path.as_str());
                 service.send_patient_focus(&mut recheck.request, bus, path)
             }
             QuestionTurn::Collect => service.advance_batch_focus(&mut recheck.request),
@@ -193,8 +194,8 @@ fn is_blank(view: &ViewObject<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_events::mirror_with;
     use super::*;
+    use accessible_mirror::test_objects::mirror_with;
 
     // A complete answer without a role or a name says as little as no answer.
     #[test]

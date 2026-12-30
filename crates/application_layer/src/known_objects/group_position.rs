@@ -1,9 +1,12 @@
-//! Reads the position of a native option from its group relations.
+//! The position of an object in its group, as the application declares it.
 
-use accessible_mirror::{Mirror, ViewObject, attributes::Relation, option_flags};
+use accessible_mirror::{
+    Mirror, ViewObject, attributes::Relation, navigation_target::web_document, option_flags,
+};
 use domain::{GroupPosition, ObjectId, Role, position_per_members};
 
-pub(super) fn position_of_option<'a>(
+/// Reads the position of a native option from its group relations.
+pub fn position_of_option<'a>(
     mirror: &Mirror,
     view: &ViewObject<'_>,
     relations: impl Iterator<Item = Relation<'a>>,
@@ -12,13 +15,35 @@ pub(super) fn position_of_option<'a>(
         return None;
     }
     position_related(view.id, relations, |relation| {
-        let id = mirror.id_of(relation.bus, relation.file_path)?;
+        let id = mirror.id_of(relation.bus, relation.path)?;
         let member = mirror.accessible_object(id)?;
         (!member.defunct()
             && !member.obsolete(option_flags::OBSOLETE_ROLE)
             && member.role == Role::ButtonOfOption)
             .then_some(id)
     })
+}
+
+/// Reads the position of an object of a web page. The declared member and total go before the index of the
+/// children that the page has made.
+#[must_use]
+pub fn position_of_web_item(mirror: &Mirror, view: &ViewObject<'_>) -> Option<GroupPosition> {
+    if !matches!(
+        view.role,
+        Role::ElementOfList
+            | Role::ElementOfMenu
+            | Role::Tab
+            | Role::ElementOfTree
+            | Role::ButtonOfOption
+    ) || view.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_ATTRIBUTES)
+    {
+        return None;
+    }
+    web_document(mirror, view.id)?;
+    let attributes = mirror.attributes(view.id)?;
+    let number = attributes.retrieve_value("posinset")?.parse::<u32>().ok()?;
+    let total = attributes.retrieve_value("setsize")?.parse::<u32>().ok()?;
+    GroupPosition::from_index(number.checked_sub(1)?, total)
 }
 
 /// Only a complete list of known options is accepted, in the order received.
@@ -47,11 +72,11 @@ mod tests_position {
         ObjectId::new(number).unwrap()
     }
 
-    fn relation(file_path: &str) -> Relation<'_> {
+    fn relation(path: &str) -> Relation<'_> {
         Relation {
-            value_type: domain::Relation::MemberOf.input_value(),
+            value_type: domain::Relation::MemberOf.number(),
             bus: ":1.1",
-            file_path,
+            path,
         }
     }
 
@@ -63,7 +88,7 @@ mod tests_position {
             relation("/a"),
             relation("/c"),
         ];
-        let outcome = position_related(id(2), listing.into_iter(), |r| match r.file_path {
+        let outcome = position_related(id(2), listing.into_iter(), |r| match r.path {
             "/a" => Some(id(1)),
             "/b" => Some(id(2)),
             "/c" => Some(id(3)),
@@ -76,7 +101,7 @@ mod tests_position {
     fn rejects_unknown_destinations_and_missing_focus() {
         let listing = [relation("/a"), relation("/b")];
         assert_eq!(
-            position_related(id(1), listing.into_iter(), |r| (r.file_path == "/a")
+            position_related(id(1), listing.into_iter(), |r| (r.path == "/a")
                 .then_some(id(1))),
             None
         );

@@ -164,7 +164,7 @@ mod tests {
         for parent in [None, Some((BUS, "/new"))] {
             let mut object = mirror.edit(BUS, "/field").unwrap();
             object.index_card("", "", 0, parent);
-            object.role(Role::Paragraph.input_value());
+            object.role(Role::Paragraph.number());
             object.states(StateSet::default());
             object.interfaces(Interfaces::default());
             let plan = PlanOfRound {
@@ -189,7 +189,7 @@ mod tests {
         for (path, parent) in [("/child", "/parent/long"), ("/short", "/par")] {
             let mut object = mirror.edit(BUS, path).unwrap();
             object.index_card("", "", 0, Some((BUS, parent)));
-            object.role(Role::Paragraph.input_value());
+            object.role(Role::Paragraph.number());
             object.states(StateSet::default());
             object.interfaces(Interfaces::default());
         }

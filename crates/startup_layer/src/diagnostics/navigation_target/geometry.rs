@@ -60,16 +60,16 @@ fn window_adjustable(mirror: &Mirror, navigation_target: ObjectId) -> Option<Acc
 }
 
 fn reference(mirror: &Mirror, id: ObjectId) -> Option<AccessibleObject> {
-    let (sender, file_path) = mirror.reference(id)?;
+    let (sender, path) = mirror.reference(id)?;
     Some(AccessibleObject {
         sender: sender.to_owned(),
-        file_path: file_path.to_owned(),
+        file_path: path.to_owned(),
     })
 }
 
 fn borrowed_value(accessible_object: &AccessibleObject) -> ReferenceObject<'_> {
     ReferenceObject {
         sender: &accessible_object.sender,
-        file_path: &accessible_object.file_path,
+        path: &accessible_object.file_path,
     }
 }

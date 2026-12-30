@@ -123,7 +123,7 @@ mod test_suite {
     fn new_in(ancestors: &FocusAncestors, ids: &[u32]) -> Vec<u32> {
         let chain = chain(ids);
         let new = ancestors.new_in(&chain);
-        new.iter().map(|ancestor| ancestor.input_value()).collect()
+        new.iter().map(|ancestor| ancestor.number()).collect()
     }
 
     // Another control of the same dialog does not say the window again.

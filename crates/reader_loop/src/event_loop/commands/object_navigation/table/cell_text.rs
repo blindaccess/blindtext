@@ -159,11 +159,7 @@ impl ReaderLoop {
             return self.say_cell_name(Some(&lookup.fallback), lookup.cause);
         }
         self.commands.navigation.table.current = None;
-        self.load_navigation_token(
-            cell.sender.to_owned(),
-            cell.file_path.to_owned(),
-            lookup.cause,
-        )
+        self.load_navigation_token(cell.sender.to_owned(), cell.path.to_owned(), lookup.cause)
     }
 
     // Withdraws the child or text request if the user browses again.
@@ -182,7 +178,7 @@ impl ReaderLoop {
 // Tell whether a cell may be read: its role is known and it is not a secret one.
 fn is_public(mirror: &Mirror, cell: &ObjectAddress) -> bool {
     mirror
-        .id_of(cell.as_reference().sender, cell.as_reference().file_path)
+        .id_of(cell.as_reference().sender, cell.as_reference().path)
         .and_then(|id| mirror.accessible_object(id))
         .is_some_and(|view| !view.obsolete(option_flags::OBSOLETE_ROLE) && !view.role.is_private())
 }
@@ -192,7 +188,7 @@ impl CellTextLookup {
     fn has_moved(&self, mirror: &Mirror, child: &ViewObject<'_>) -> bool {
         let cell = mirror.id_of(
             self.cell.as_reference().sender,
-            self.cell.as_reference().file_path,
+            self.cell.as_reference().path,
         );
         cell.is_none() || child.obsolete(option_flags::OBSOLETE_PARENT) || child.parent_node != cell
     }
@@ -232,14 +228,14 @@ mod tests {
         for path in ["/cell", "/other"] {
             let mut cell = mirror.edit(SENDER, path).unwrap();
             cell.index_card("", "", 0, Some((SENDER, "/table")));
-            cell.role(Role::SpreadsheetCell.input_value());
+            cell.role(Role::SpreadsheetCell.number());
             cell.states(StateSet::default());
             cell.interfaces(Interfaces::default());
         }
         let mut lookup = CellTextLookup {
             cell: ObjectAddress::from_reference(domain::ReferenceObject {
                 sender: SENDER,
-                file_path: "/cell",
+                path: "/cell",
             })
             .unwrap(),
             child_path: TextFixed::new(),
@@ -262,7 +258,7 @@ mod tests {
         states.insert_item(State::VisibleInScreen);
         let mut child = mirror.edit(SENDER, "/child").unwrap();
         child.index_card("", "", 0, Some(parent));
-        child.role(role.input_value());
+        child.role(role.number());
         child.states(states);
         child.interfaces(Interfaces::default());
         lookup.paragraph(mirror).is_some()
@@ -287,7 +283,7 @@ mod tests {
         assert!(is_read(&mut mirror, &lookup, Role::Paragraph, cell));
         for role in [Role::FieldOfPassword, Role::Unknown] {
             let mut edited = mirror.edit(SENDER, "/cell").unwrap();
-            edited.role(role.input_value());
+            edited.role(role.number());
             assert!(lookup.paragraph(&mirror).is_none(), "{role:?}");
         }
     }

@@ -13,23 +13,17 @@ use std::time::Instant;
 use crate::applications::Batch;
 use accessible_mirror::{navigation_target::ancestors_in, option_flags};
 use domain::{
-    Happening, ObjectId, ReferenceObject, Role, State, StateSet, TextFixed, decide_change_state,
-    is_role_window, object_current, remember_state,
+    Happening, ObjectId, ReferenceObject, Role, State, TextFixed, is_role_window, object_current,
 };
 use messages::{PresentationText, text_data_for_role_in};
 
 use super::{MAXIMUM_ANCESTORS, ReaderLoop, WITHOUT_ANCESTOR};
-use application_layer::{marks::Stage, queries::EventBatch, waiting_speech::Scope};
+use application_layer::{
+    marks::Stage, queries::EventBatch, spoken_states::SpokenStates, waiting_speech::Scope,
+};
 
 /// state changes of a batch handled at most; the extra ones are left.
 const MAXIMUM_CHANGES: usize = 16;
-
-/// the states the last focus announcement was built with, and which object they belong to.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct SpokenStates {
-    accessible_object: ObjectId,
-    states: StateSet,
-}
 
 /// the states that changed in the object of `bus` and `file_path` in the batch, in presentation order,
 /// and the time the bus received the last one. each state appears once: the batch already discarded
@@ -37,15 +31,12 @@ pub(super) struct SpokenStates {
 fn states_changed(
     verification_batch: &Batch,
     bus: &str,
-    file_path: &str,
+    path: &str,
     output_result: &mut [Option<State>; MAXIMUM_CHANGES],
 ) -> (usize, Option<Instant>) {
     let mut how_many = 0;
     let mut delivered_value = None;
-    let object = ReferenceObject {
-        sender: bus,
-        file_path,
-    };
+    let object = ReferenceObject { sender: bus, path };
     for (event, hour) in verification_batch.told() {
         let Happening::State {
             state: current_status,
@@ -79,20 +70,16 @@ impl ReaderLoop {
     /// them now.
     pub(super) fn remember_spoken_states(&mut self, accessible_object: ObjectId) {
         let mirror = self.live.service_ref().mirror();
-        self.announcement.spoken =
-            mirror
-                .accessible_object(accessible_object)
-                .map(|view| SpokenStates {
-                    accessible_object,
-                    states: view.states,
-                });
+        self.announcement.spoken = mirror
+            .accessible_object(accessible_object)
+            .map(|view| SpokenStates::new(accessible_object, view.states));
     }
 
     /// updates what was said with the states the mirror has for the focused object: the focus's
     /// second part says them all, so an earlier change is not announced afterward.
     pub(super) fn synchronize_spoken_states(&mut self) {
         let mirror = self.live.service_ref().mirror();
-        let Some(id) = mirror.id_of(self.bus.as_str(), self.file_path.as_str()) else {
+        let Some(id) = mirror.id_of(self.bus.as_str(), self.path.as_str()) else {
             return;
         };
         self.remember_spoken_states(id);
@@ -115,9 +102,9 @@ impl ReaderLoop {
         }
         let mut changed_values = [None; MAXIMUM_CHANGES];
         let (how_many, hour) = states_changed(
-            &self.verification_batch,
+            &self.events,
             self.bus.as_str(),
-            self.file_path.as_str(),
+            self.path.as_str(),
             &mut changed_values,
         );
         let Some((invalidated, hour)) =
@@ -131,9 +118,9 @@ impl ReaderLoop {
             self.keep_change_of_state(annotated);
             (self.details.turns.current_cause(), annotated)
         } else {
-            let filtered = self.indicator.now_ns();
+            let filtered = self.marker.now_ns();
             let (cause, _) = self.open_announcement(delivered_value, filtered, hour)?;
-            self.indicator.stamp(Stage::FocusResolved, cause);
+            self.marker.stamp(Stage::FocusResolved, cause);
             (cause, self.say_first_part(cause)?)
         };
         if invalidated {
@@ -178,42 +165,34 @@ impl ReaderLoop {
     fn assemble_phrase_of_states(&mut self, changed_values: &[Option<State>]) -> Option<bool> {
         let in_progress = self.there_is_continuation_of_focus();
         let mirror = self.live.service_ref().mirror();
-        let id = mirror.id_of(self.bus.as_str(), self.file_path.as_str())?;
+        let id = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
         let view = mirror.accessible_object(id)?;
         let spoken = self
             .announcement
             .spoken
             .as_mut()
-            .filter(|spoken| spoken.accessible_object == id)?;
+            .filter(|spoken| spoken.is_of(id))?;
         if in_progress {
-            spoken.states = view.states;
+            *spoken = SpokenStates::new(id, view.states);
             return None;
         }
-        let invalidated = changed_values.contains(&Some(State::InputInvalidates))
-            && !spoken.states.includes(State::InputInvalidates)
-            && view.states.includes(State::InputInvalidates);
+        let invalidated = spoken.becomes_invalid(changed_values, view.states);
         self.phrase.clear();
-        let declared_value = spoken.states;
-        for &current_status in changed_values.iter().flatten() {
-            let data_record =
-                decide_change_state(view.role, declared_value, view.states, current_status);
-            spoken.states = remember_state(spoken.states, view.states, current_status);
-            let Some(spoken_text) = data_record.and_then(|data_record| {
-                text_data_for_role_in(self.language, data_record, view.role)
-            }) else {
-                continue;
-            };
-            append_state(&mut self.phrase, spoken_text);
-        }
+        let (phrase, language) = (&mut self.phrase, self.language);
+        spoken.follow(changed_values, (view.role, view.states), |data| {
+            if let Some(text) = text_data_for_role_in(language, data, view.role) {
+                append_state(phrase, text);
+            }
+        });
         (!self.phrase.is_empty() || invalidated).then_some(invalidated)
     }
 
     // Announces the modality of the window that contains the focus.
     fn modal_ancestor_change(&self) -> Option<(PresentationText<'static>, Instant)> {
         let mirror = self.live.service_ref().mirror();
-        let mut changes = self.verification_batch.told().filter_map(|(event, when)| {
+        let mut changes = self.events.told().filter_map(|(event, when)| {
             (event.turns(State::Modal, true) && event.source.sender == self.bus.as_str())
-                .then_some((event.source.file_path, when))
+                .then_some((event.source.path, when))
         });
         let first = changes.next()?;
         let focused = self.focus_current()?;

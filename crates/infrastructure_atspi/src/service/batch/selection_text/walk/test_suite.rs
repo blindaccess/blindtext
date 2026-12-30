@@ -102,7 +102,7 @@ fn read(walk: &mut Walk, root: &Node) -> String {
         let object = find(root, walk.path()).unwrap();
         match need {
             Need::Text(asked) => {
-                let characters = object.text.chars().skip(asked.startup_state());
+                let characters = object.text.chars().skip(asked.start());
                 let text: String = characters.take(asked.sequence_length()).collect();
                 walk.take_text(&text, &mut out);
             }

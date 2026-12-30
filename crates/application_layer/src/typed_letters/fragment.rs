@@ -150,12 +150,12 @@ mod test_suite {
     // The question after a separator in this place of a field.
     fn question(
         mode: EchoMode,
-        file_path: &str,
+        path: &str,
         (character, place): (char, i32),
     ) -> Option<FragmentQuestion> {
         let source = ReferenceObject {
             sender: ":1.7",
-            file_path,
+            path,
         };
         let now = Instant::now();
         let letter = ConfirmedLetter {

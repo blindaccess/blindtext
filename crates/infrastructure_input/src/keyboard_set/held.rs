@@ -190,6 +190,20 @@ pub(super) fn last_changes(mut held: HeldKeys, events: &[EventInputRaw]) -> Vec<
     changes
 }
 
+/// The keys of a keyboard that could not be kept, in their order. The applications saw the owed ones go down,
+/// so they are down from the beginning and go up where they really did, and a chord stays a chord.
+pub(super) fn changes_to_pay(owed: &[u16], events: &[EventInputRaw]) -> Vec<(u16, bool)> {
+    let mut held = HeldKeys::new();
+    let mut changes = Vec::new();
+    for code in owed {
+        held.hold(*code, Duration::ZERO);
+        changes.push((*code, true));
+    }
+    let later = last_changes(held, events).into_iter();
+    changes.extend(later.map(|(change, _)| (change.code, change.pressed)));
+    changes
+}
+
 /// The time of an event; a negative one never comes from the monotonic clock.
 pub(super) fn time(event: EventInputRaw) -> Duration {
     let seconds = u64::try_from(event.seconds).unwrap_or(0);
@@ -270,6 +284,19 @@ mod test_suite {
             read(&[(56, 0), (30, 1), (30, 0)]),
             [(30, true), (30, false)]
         );
+    }
+
+    // Ctrl and Shift went down for everybody, and the letter and the release of Ctrl only came here. Shift is
+    // still down, and its own keyboard will release it.
+    #[test]
+    fn a_keyboard_that_is_given_back_pays_the_whole_chord() {
+        let events = [event(KEY, 46, 1), event(KEY, 46, 0), event(KEY, 29, 0)];
+        let paid = changes_to_pay(&[29], &events);
+        assert_eq!(paid, [(29, true), (46, true), (46, false), (29, false)]);
+        // without its release in the events the key does not stay down
+        assert_eq!(changes_to_pay(&[29], &[]), [(29, true), (29, false)]);
+        let tap = [event(KEY, 30, 1), event(KEY, 30, 0)];
+        assert_eq!(changes_to_pay(&[], &tap), [(30, true), (30, false)]);
     }
 
     // The letter of a chord goes before the release of its Ctrl, and the reader does not know it.

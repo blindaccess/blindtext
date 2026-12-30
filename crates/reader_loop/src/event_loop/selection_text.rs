@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use crate::applications::RequestSelectionText;
 use application_layer::{
+    known_objects::text_field::allows_reading,
     marks::Stage,
     queries::{
         AskedSelection, EventBatch, QuerySelectionText, SelectionDocument, SelectionQueries,
@@ -23,7 +24,7 @@ use messages::selection_text::{
     write_selection_document,
 };
 
-use super::{CAPACITY_REFERENCE, ReaderLoop, reverberation::focus_allows_reading};
+use super::{CAPACITY_REFERENCE, ReaderLoop};
 
 mod completion;
 mod document_value;
@@ -126,7 +127,7 @@ impl ReaderLoop {
 
     // The objects of the application whose selection changed in this batch.
     fn selections_of_the_batch(&self) -> impl Iterator<Item = (ReferenceObject<'_>, Instant)> {
-        self.verification_batch
+        self.events
             .told()
             .filter(|(event, _)| {
                 event.what == Happening::TextSelection && event.source.sender == self.bus.as_str()
@@ -142,7 +143,7 @@ impl ReaderLoop {
         let service = self.live.service_ref();
         let mirror = service.mirror();
         // The objects of an editor or a page tell what they have selected.
-        let reads_objects = service.has_text_of_objects(self.bus.as_str(), self.file_path.as_str());
+        let reads_objects = service.has_text_of_objects(self.bus.as_str(), self.path.as_str());
         let active_state = self
             .announcement
             .selection
@@ -150,7 +151,7 @@ impl ReaderLoop {
             .map(|document_value| document_value.accessible_object);
         let (mut in_document, mut in_focus) = (None, None);
         for (source, hour) in self.selections_of_the_batch() {
-            let origin_state = mirror.id_of(source.sender, source.file_path);
+            let origin_state = mirror.id_of(source.sender, source.path);
             let document_value =
                 document_of_event(mirror, navigation_target, origin_state, active_state);
             match document_value {
@@ -194,10 +195,10 @@ impl ReaderLoop {
 
     pub(super) fn focus_for_selection(&self) -> Option<ObjectId> {
         let navigation_target = self.focus_current()?;
-        focus_allows_reading(
-            self.live.service_ref(),
+        allows_reading(
+            self.live.service_ref().mirror(),
             self.bus.as_str(),
-            self.file_path.as_str(),
+            self.path.as_str(),
         )
         .then_some(navigation_target)
     }
@@ -205,22 +206,22 @@ impl ReaderLoop {
     // Send a question. Tells whether its answer will come, also when it has to wait for room.
     fn request_selection(&mut self, search_query: QuerySelectionText, pending: Pending) -> bool {
         let mut path_document = TextFixed::<CAPACITY_REFERENCE>::new();
-        let file_path = if let Some(document_value) = pending.document_value {
+        let path = if let Some(document_value) = pending.document_value {
             let mirror = self.live.service_ref().mirror();
-            let Some((bus, file_path)) = mirror.reference(document_value) else {
+            let Some((bus, path)) = mirror.reference(document_value) else {
                 return false;
             };
-            if bus != self.bus.as_str() || file_path.len() > CAPACITY_REFERENCE {
+            if bus != self.bus.as_str() || path.len() > CAPACITY_REFERENCE {
                 return false;
             }
-            let _ = path_document.write_str(file_path);
+            let _ = path_document.write_str(path);
             path_document.as_str()
         } else {
-            self.file_path.as_str()
+            self.path.as_str()
         };
         let accessible_object = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path,
+            path,
         };
         let selection = &mut self.announcement.selection;
         selection.memory.recall_unsaid();
@@ -315,7 +316,7 @@ impl ReaderLoop {
     // A field selects its text as it takes the focus: that goes after its name.
     fn say_selection(&mut self, hour: Instant, notice: SelectionNotice) -> Result<(), LoopError> {
         self.announcement.selection.questions.is_told = false;
-        let delivered_value = self.indicator.nanos_of(hour);
+        let delivered_value = self.marker.nanos_of(hour);
         if self.follows_last_answer(delivered_value) {
             self.write_selection(notice)?;
             // a name that waits for the voice takes the selection with it
@@ -328,10 +329,10 @@ impl ReaderLoop {
             }
             return Ok(());
         }
-        let filtered = self.indicator.now_ns();
+        let filtered = self.marker.now_ns();
         let (cause, _) = self.open_announcement(delivered_value, filtered, Some(hour))?;
         self.write_selection(notice)?;
-        self.indicator.stamp(Stage::FocusResolved, cause);
+        self.marker.stamp(Stage::FocusResolved, cause);
         self.say_first_part(cause)?;
         self.retry.guard();
         Ok(())

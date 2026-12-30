@@ -2,186 +2,30 @@
 //! obsolete.
 
 use crate::LoopError;
-use std::fmt::{self, Write as _};
 use std::time::Instant;
 
 use crate::applications::BatchFocus;
-use accessible_mirror::{MAXIMUM_TEXT, Mirror, ViewObject, option_flags};
 use application_layer::{
     SpeechRefusal,
+    focus_card::{CardChange, SaidCard, WHOLE_CARD, field_of, needs_answer},
     marks::Stage,
     queries::{CardQueries, EventBatch, StateBatchFocus},
 };
-use domain::{ObjectId, ObjectProperty, ReferenceObject, Role, TextFixed, object_current};
-use messages::language::SessionLanguage;
-use messages::speak_focus::{write_context_changed, write_focus};
+use domain::ReferenceObject;
 
 use super::ReaderLoop;
 
-const TOKEN: u16 = option_flags::OBSOLETE_NAME
-    | option_flags::OBSOLETE_DESCRIPTION
-    | option_flags::OBSOLETE_ROLE
-    | option_flags::OBSOLETE_PARENT;
-
+/// What was said of the focus, and the change that waits for its data or for the voice.
 pub(super) struct CardChanges {
-    stated_value: TokenSaid,
-    pending: Option<ChangeToken>,
+    said: SaidCard,
+    pending: Option<CardChange>,
     refresh_cycle: Option<BatchFocus>,
-}
-
-#[derive(Clone, Copy)]
-struct ChangeToken {
-    accessible_object: ObjectId,
-    data_fields: u16,
-    asked_for_refresh: bool,
-}
-
-struct TokenSaid {
-    accessible_object: Option<ObjectId>,
-    object_name: TextFixed<MAXIMUM_TEXT>,
-    details: TextFixed<MAXIMUM_TEXT>,
-    role: Role,
-    parent_node: Option<ObjectId>,
-}
-
-impl TokenSaid {
-    fn new() -> Self {
-        Self {
-            accessible_object: None,
-            object_name: TextFixed::new(),
-            details: TextFixed::new(),
-            role: Role::Invalid,
-            parent_node: None,
-        }
-    }
-
-    fn remember(&mut self, view: &ViewObject<'_>, data_fields: u16) {
-        self.accessible_object = Some(view.id);
-        if current_state(view, data_fields, option_flags::OBSOLETE_NAME) {
-            self.object_name.clear();
-            let _ = self
-                .object_name
-                .write_str(view.object_name.unwrap_or_default());
-        }
-        if current_state(view, data_fields, option_flags::OBSOLETE_DESCRIPTION) {
-            self.details.clear();
-            let _ = self.details.write_str(view.details.unwrap_or_default());
-        }
-        if current_state(view, data_fields, option_flags::OBSOLETE_ROLE) {
-            self.role = view.role;
-        }
-        if current_state(view, data_fields, option_flags::OBSOLETE_PARENT) {
-            self.parent_node = view.parent_node;
-        }
-    }
-
-    fn author(
-        &self,
-        change_event: ChangeToken,
-        mirror: &Mirror,
-        view: &ViewObject<'_>,
-        phrase: &mut impl fmt::Write,
-        language: SessionLanguage,
-    ) -> fmt::Result {
-        let data_fields = change_event.data_fields;
-        let identity = self.write_identity(view, data_fields, phrase, language)?;
-        let details = self.description_new(view, data_fields);
-        if let Some(spoken_text) = details {
-            if identity {
-                phrase.write_str(", ")?;
-            }
-            phrase.write_str(spoken_text)?;
-        }
-        if let Some(parent_node) = self.parent_new(mirror, view, data_fields) {
-            write_context_changed(
-                phrase,
-                &parent_node.as_domain(),
-                identity || details.is_some(),
-                language,
-            )?;
-        }
-        Ok(())
-    }
-
-    fn write_identity(
-        &self,
-        view: &ViewObject<'_>,
-        data_fields: u16,
-        phrase: &mut impl fmt::Write,
-        language: SessionLanguage,
-    ) -> Result<bool, fmt::Error> {
-        let object_name = view.object_name.filter(|object_name| {
-            current_state(view, data_fields, option_flags::OBSOLETE_NAME)
-                && *object_name != self.object_name.as_str()
-                && !object_name.is_empty()
-        });
-        let role = if current_state(view, data_fields, option_flags::OBSOLETE_ROLE)
-            && view.role != self.role
-        {
-            view.role
-        } else {
-            Role::Invalid
-        };
-        write_focus(phrase, object_name, role, language)?;
-        Ok(object_name.is_some() || role != Role::Invalid)
-    }
-
-    fn description_new<'a>(&self, view: &ViewObject<'a>, data_fields: u16) -> Option<&'a str> {
-        view.details.filter(|details| {
-            current_state(view, data_fields, option_flags::OBSOLETE_DESCRIPTION)
-                && *details != self.details.as_str()
-                && Some(*details) != view.object_name
-                && !details.is_empty()
-        })
-    }
-
-    fn parent_new<'a>(
-        &self,
-        mirror: &'a Mirror,
-        view: &ViewObject<'_>,
-        data_fields: u16,
-    ) -> Option<ViewObject<'a>> {
-        if !current_state(view, data_fields, option_flags::OBSOLETE_PARENT)
-            || view.parent_node == self.parent_node
-        {
-            return None;
-        }
-        mirror
-            .accessible_object(view.parent_node?)
-            .filter(|parent_node| object_current(parent_node.states))
-    }
-}
-
-fn current_state(view: &ViewObject<'_>, data_fields: u16, data_field: u16) -> bool {
-    data_fields & data_field != 0 && !view.obsolete(data_field)
-}
-
-fn token_requires_refresh(mirror: &Mirror, view: &ViewObject<'_>, data_fields: u16) -> bool {
-    let parent_missing = data_fields & option_flags::OBSOLETE_PARENT != 0
-        && view.parent_node.is_some_and(|parent_node| {
-            mirror
-                .accessible_object(parent_node)
-                .is_none_or(|parent_node| {
-                    parent_node.obsolete(option_flags::OBSOLETE_NAME | option_flags::OBSOLETE_ROLE)
-                })
-        });
-    view.obsolete(data_fields) || parent_missing
-}
-
-const fn field_of(property: ObjectProperty) -> u16 {
-    match property {
-        ObjectProperty::Name => option_flags::OBSOLETE_NAME,
-        ObjectProperty::Description => option_flags::OBSOLETE_DESCRIPTION,
-        ObjectProperty::Role => option_flags::OBSOLETE_ROLE,
-        ObjectProperty::Parent => option_flags::OBSOLETE_PARENT,
-        ObjectProperty::Value | ObjectProperty::Other => 0,
-    }
 }
 
 impl CardChanges {
     pub(super) fn new() -> Self {
         Self {
-            stated_value: TokenSaid::new(),
+            said: SaidCard::default(),
             pending: None,
             refresh_cycle: None,
         }
@@ -196,24 +40,24 @@ impl ReaderLoop {
     pub(super) fn remember_token_of_focus(&mut self) {
         let mirror = self.live.service_ref().mirror();
         let view = mirror
-            .id_of(self.bus.as_str(), self.file_path.as_str())
+            .id_of(self.bus.as_str(), self.path.as_str())
             .and_then(|id| mirror.accessible_object(id));
         let index_card = &mut self.announcement.index_card;
-        if index_card.stated_value.accessible_object != view.as_ref().map(|view| view.id) {
-            index_card.stated_value = TokenSaid::new();
+        if !index_card.said.is_of(view.as_ref().map(|view| view.id)) {
+            index_card.said = SaidCard::default();
         }
         if let Some(view) = view {
-            index_card.stated_value.remember(&view, TOKEN);
+            index_card.said.remember(&view, WHOLE_CARD);
         }
     }
 
     pub(super) fn handle_changes_token(&mut self) {
         let focus = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let data_fields = self
-            .verification_batch
+            .events
             .told()
             .filter(|(event, _)| event.source == focus)
             .filter_map(|(event, _)| event.property())
@@ -228,13 +72,13 @@ impl ReaderLoop {
             .announcement
             .index_card
             .pending
-            .filter(|pending| pending.accessible_object == accessible_object)
-            .map_or(0, |pending| pending.data_fields);
+            .filter(|pending| pending.object == accessible_object)
+            .map_or(0, |pending| pending.fields);
         self.discard_changes_token();
-        self.announcement.index_card.pending = Some(ChangeToken {
-            accessible_object,
-            data_fields: preceding | data_fields,
-            asked_for_refresh: false,
+        self.announcement.index_card.pending = Some(CardChange {
+            object: accessible_object,
+            fields: preceding | data_fields,
+            was_asked: false,
         });
     }
 
@@ -252,7 +96,7 @@ impl ReaderLoop {
         let Some(mut change_event) = self.announcement.index_card.pending else {
             return Ok(());
         };
-        if self.focus_current() != Some(change_event.accessible_object) {
+        if self.focus_current() != Some(change_event.object) {
             self.discard_changes_token();
             return Ok(());
         }
@@ -271,16 +115,16 @@ impl ReaderLoop {
         Ok(())
     }
 
-    fn refresh_of_token_ready(&mut self, change_event: &mut ChangeToken) -> bool {
-        if !change_event.asked_for_refresh {
-            change_event.asked_for_refresh = true;
+    fn refresh_of_token_ready(&mut self, change_event: &mut CardChange) -> bool {
+        if !change_event.was_asked {
+            change_event.was_asked = true;
             let mirror = self.live.service_ref().mirror();
             if mirror
-                .accessible_object(change_event.accessible_object)
-                .is_some_and(|view| token_requires_refresh(mirror, &view, change_event.data_fields))
+                .accessible_object(change_event.object)
+                .is_some_and(|view| needs_answer(mirror, &view, change_event.fields))
             {
                 let bus = self.bus;
-                let file_path = self.file_path;
+                let file_path = self.path;
                 self.announcement.index_card.refresh_cycle =
                     self.take_batch(bus.as_str(), file_path.as_str());
             }
@@ -303,17 +147,17 @@ impl ReaderLoop {
         true
     }
 
-    fn say_changes_token(&mut self, change_event: ChangeToken) -> Result<bool, LoopError> {
+    fn say_changes_token(&mut self, change_event: CardChange) -> Result<bool, LoopError> {
         let mirror = self.live.service_ref().mirror();
-        let Some(view) = mirror.accessible_object(change_event.accessible_object) else {
+        let Some(view) = mirror.accessible_object(change_event.object) else {
             return Ok(true);
         };
         self.phrase.clear();
-        let index_card = &mut self.announcement.index_card.stated_value;
-        if index_card.accessible_object != Some(view.id) {
-            *index_card = TokenSaid::new();
+        let said = &mut self.announcement.index_card.said;
+        if !said.is_of(Some(view.id)) {
+            *said = SaidCard::default();
         }
-        index_card.author(change_event, mirror, &view, &mut self.phrase, self.language)?;
+        said.write_news(change_event, mirror, &view, &mut self.phrase, self.language)?;
         if !self.phrase.is_empty() && !self.enqueue_change_focus()? {
             return Ok(false);
         }
@@ -321,23 +165,23 @@ impl ReaderLoop {
             .live
             .service_ref()
             .mirror()
-            .accessible_object(change_event.accessible_object)
+            .accessible_object(change_event.object)
         {
             self.announcement
                 .index_card
-                .stated_value
-                .remember(&view, change_event.data_fields);
+                .said
+                .remember(&view, change_event.fields);
         }
         Ok(true)
     }
 
     pub(super) fn enqueue_change_focus(&mut self) -> Result<bool, LoopError> {
-        let cause = self.origin_state.new_cause();
+        let cause = self.causes.new_cause();
         self.voice.assign_cause(cause);
         match self.voice.keep_going(self.phrase.as_str()) {
             Ok(()) => {
                 self.journal.note(cause, self.phrase.as_str());
-                self.indicator.stamp(Stage::OrderTOSpeech, cause);
+                self.marker.stamp(Stage::OrderTOSpeech, cause);
                 self.awaited.await_first(cause);
                 self.awaited.note_order(Instant::now());
             }

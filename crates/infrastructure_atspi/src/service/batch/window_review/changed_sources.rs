@@ -4,9 +4,10 @@ use accessible_mirror::{Mirror, page_order::is_inside};
 use domain::{AccessibleEvent, ObjectId};
 
 use super::targets;
-use super::{RequestWindowReview, ReviewScope};
+use super::{DocumentExtent, RequestWindowReview, ReviewScope};
 
-/// Texts that a whole page reads again because they changed. After them it takes what it has.
+/// Texts that a whole page reads again because they changed, before it can be read. After them it takes what it
+/// has, and the changes wait for the next question of the user.
 const MAXIMUM_REREADS: u8 = 64;
 
 impl RequestWindowReview {
@@ -19,7 +20,7 @@ impl RequestWindowReview {
         if event.source.sender != self.origin.sender {
             return false;
         }
-        let id = mirror.id_of(event.source.sender, event.source.file_path);
+        let id = mirror.id_of(event.source.sender, event.source.path);
         // In document review the paragraph owns its static child's text.
         let id = id.map(|object| self.source_object(mirror, object));
         let changes_targets = targets::changes_review_targets(event)
@@ -44,20 +45,39 @@ impl RequestWindowReview {
 
     // Forget the text of an object, and also the one that is on its way.
     fn read_again(&mut self, index: usize) {
-        if self.is_expanded() {
+        let Some(source) = self.sources.get_mut(index) else {
+            return;
+        };
+        if self.in_progress && matches!(self.extent, DocumentExtent::Expanded { .. }) {
             if self.rereads == MAXIMUM_REREADS {
+                if !self.changed_late.contains(&source.id) {
+                    self.changed_late.push(source.id);
+                }
                 return;
             }
             self.rereads += 1;
         }
-        let Some(source) = self.sources.get_mut(index) else {
-            return;
-        };
         source.content = None;
         if let Some(active) = self.active.as_mut().filter(|active| active.id == source.id) {
             active.stale = true;
         }
         self.next_source = self.next_source.min(index);
+    }
+
+    // The user asks again: what changed late is read now, and there are readings for more changes.
+    pub(super) fn renew_rereads(&mut self) {
+        self.rereads = 0;
+        for changed in std::mem::take(&mut self.changed_late) {
+            let source = self.sources.iter_mut().find(|source| source.id == changed);
+            if let Some(source) = source {
+                source.content = None;
+            }
+        }
+    }
+
+    // Tell whether something of what was read is already known to be old.
+    pub(super) const fn has_late_changes(&self) -> bool {
+        !self.changed_late.is_empty()
     }
 
     // Follow the same parent selection used when building the review.
@@ -99,7 +119,7 @@ mod tests {
         );
         let object = ReferenceObject {
             sender: ":1.1",
-            file_path: "/4",
+            path: "/4",
         };
         page.next_source = 3;
         page.active = Some(ActiveReview {
@@ -124,15 +144,36 @@ mod tests {
         assert_eq!(page.next_source, 1);
     }
 
-    // A paragraph that never stops changing does not keep the page from being read.
+    // A paragraph that never stops changing does not keep the page from being read, and its last change
+    // is read when the user asks again.
     #[test]
     fn a_page_reads_again_a_limited_number_of_times() {
         let mut page = page();
+        page.in_progress = true;
         page.rereads = MAXIMUM_REREADS;
-        page.read_again(1);
-        page.read_again(2);
+        for index in [1, 1, 2] {
+            page.read_again(index);
+        }
         assert!(page.sources[1].content.is_some());
         assert!(!page.active.as_ref().unwrap().stale);
         assert_eq!(page.next_source, 3);
+        assert!(page.has_late_changes() && page.changed_late.len() == 2);
+        page.renew_rereads();
+        assert!(page.sources[0].content.is_some() && page.sources[1].content.is_none());
+        assert!(!page.has_late_changes() && page.rereads == 0);
+    }
+
+    // Once the page can be read, a change always makes its text old, however many there were before.
+    #[test]
+    fn a_page_that_was_read_forgets_every_text_that_changes() {
+        let mut page = page();
+        page.active = None;
+        for _ in 0..=MAXIMUM_REREADS {
+            page.sources[0] = source(2, Some(StateReview::CompleteState));
+            page.read_again(0);
+            assert!(page.sources[0].content.is_none());
+        }
+        page.read_again(1);
+        assert!(page.sources[1].content.is_none() && !page.has_late_changes());
     }
 }

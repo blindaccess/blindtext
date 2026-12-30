@@ -136,17 +136,17 @@ mod linux {
     /// the application root of the object: the last ancestor if it is an application, and otherwise
     /// the at-spi root path. an object without its whole chain ends in any other thing.
     fn root_of_application(mirror: &Mirror, id: domain::ObjectId, bus: &str) -> AccessibleObject {
-        let file_path = ancestor_nodes(mirror, id)
+        let path = ancestor_nodes(mirror, id)
             .last()
             .filter(|last| {
                 let view = mirror.accessible_object(**last);
                 view.is_some_and(|view| view.role == domain::Role::ApplicationInstance)
             })
             .and_then(|last_entry| mirror.reference(*last_entry))
-            .map_or(ROOT, |(_, file_path)| file_path);
+            .map_or(ROOT, |(_, path)| path);
         AccessibleObject {
             sender: bus.to_owned(),
-            file_path: file_path.to_owned(),
+            file_path: path.to_owned(),
         }
     }
 
@@ -211,7 +211,7 @@ mod linux {
             texts::TYPE_FOCUS_ROLE,
             &[
                 ("texto", text_role(view.role).into()),
-                ("numero", i64::from(view.role.input_value()).into()),
+                ("numero", i64::from(view.role.number()).into()),
             ],
         )?;
         output_result.text_line(

@@ -22,6 +22,7 @@ concurrency = { path = "../concurrency" }
 thiserror.workspace = true
 
 [dev-dependencies]
+accessible_mirror = { path = "../accessible_mirror", features = ["test_objects"] }
 tempfile = "3.27.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]

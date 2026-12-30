@@ -7,18 +7,22 @@ use crate::applications::RequestLink;
 use crate::applications::RequestText;
 use crate::applications::Service;
 use accessible_mirror::Mirror;
+use domain::{ObjectAddress, ObjectId, ReferenceObject};
+
+use super::super::web_document;
+use super::resolution::restart_batch;
+use application_layer::waiting_speech::NoticeText as Phrase;
 use application_layer::{
-    live_regions::{Expansion, MAXIMUM_EMBEDDED},
+    live_regions::{
+        Expansion, MAXIMUM_EMBEDDED,
+        permissions::{known, permitted_source},
+        sources::EMBEDDED,
+    },
     queries::{
         Applications, AskedLink, CardQueries, IndexLink, LinkQueries, Reply, StateBatchFocus,
         TextQueries,
     },
 };
-use domain::{ObjectAddress, ObjectId, ReferenceObject};
-
-use super::super::source::{EMBEDDED, Phrase, known, permitted_source};
-use super::super::web_document;
-use super::resolution::restart_batch;
 
 // The utterance is held in a fixed buffer without reserving memory when delivered.
 #[allow(clippy::large_enum_variant)]
@@ -250,7 +254,7 @@ impl Embedded {
     fn anchor<'a>(link: &'a RequestLink, parent: &'a ObjectAddress) -> ReferenceObject<'a> {
         ReferenceObject {
             sender: parent.as_reference().sender,
-            file_path: link.path_anchor(),
+            path: link.path_anchor(),
         }
     }
 
@@ -258,7 +262,7 @@ impl Embedded {
     fn child_allowed(&self, mirror: &Mirror, parent: &ObjectAddress) -> bool {
         let reference = parent.as_reference();
         mirror
-            .id_of(reference.sender, reference.file_path)
+            .id_of(reference.sender, reference.path)
             .and_then(|id| web_document(mirror, id))
             .and_then(|document| {
                 permitted_source(mirror, document, Self::anchor(&self.link, parent))
@@ -280,7 +284,7 @@ impl Embedded {
             return Progress::Failed;
         }
         let mirror = service.mirror();
-        let object = mirror.id_of(child.sender, child.file_path);
+        let object = mirror.id_of(child.sender, child.path);
         if let Some(place) = self.objects.get_mut(self.index) {
             *place = object;
         }

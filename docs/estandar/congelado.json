@@ -76,43 +76,11 @@
     },
     {
       "regla": "complejidad",
-      "archivo": "crates/dominio/src/estado.rs",
-      "sujeto": "impl Estado::desde_valor@1",
-      "medida": 45,
-      "tope": 10,
-      "linea": 58
-    },
-    {
-      "regla": "complejidad",
       "archivo": "crates/dominio/src/fechas.rs",
       "sujeto": "impl Hora::parsear@1",
       "medida": 11,
       "tope": 10,
       "linea": 100
-    },
-    {
-      "regla": "complejidad",
-      "archivo": "crates/dominio/src/relacion.rs",
-      "sujeto": "impl Relacion::desde_valor@1",
-      "medida": 24,
-      "tope": 10,
-      "linea": 37
-    },
-    {
-      "regla": "complejidad",
-      "archivo": "crates/dominio/src/rol.rs",
-      "sujeto": "impl Rol::desde_valor@1",
-      "medida": 132,
-      "tope": 10,
-      "linea": 145
-    },
-    {
-      "regla": "complejidad",
-      "archivo": "crates/dominio/src/rol.rs",
-      "sujeto": "impl Rol::valor@1",
-      "medida": 132,
-      "tope": 10,
-      "linea": 286
     },
     {
       "regla": "complejidad",
@@ -1368,14 +1336,6 @@
     },
     {
       "regla": "lineas_archivo",
-      "archivo": "crates/dominio/src/rol.rs",
-      "sujeto": "archivo",
-      "medida": 423,
-      "tope": 400,
-      "linea": 1
-    },
-    {
-      "regla": "lineas_archivo",
       "archivo": "crates/ffi_pipewire/src/linux/output_result.rs",
       "sujeto": "archivo",
       "medida": 1679,
@@ -1416,7 +1376,7 @@
       "regla": "lineas_archivo",
       "archivo": "crates/infraestructura_wayland/src/servicio.rs",
       "sujeto": "archivo",
-      "medida": 695,
+      "medida": 693,
       "tope": 400,
       "linea": 1
     },
@@ -1424,7 +1384,7 @@
       "regla": "lineas_archivo",
       "archivo": "crates/infrastructure_atspi/src/service.rs",
       "sujeto": "archivo",
-      "medida": 663,
+      "medida": 602,
       "tope": 400,
       "linea": 1,
       "excepcion": true,
@@ -1545,22 +1505,6 @@
       "medida": 63,
       "tope": 50,
       "linea": 79
-    },
-    {
-      "regla": "lineas_funcion",
-      "archivo": "crates/dominio/src/rol.rs",
-      "sujeto": "impl Rol::desde_valor@1",
-      "medida": 136,
-      "tope": 50,
-      "linea": 145
-    },
-    {
-      "regla": "lineas_funcion",
-      "archivo": "crates/dominio/src/rol.rs",
-      "sujeto": "impl Rol::valor@1",
-      "medida": 136,
-      "tope": 50,
-      "linea": 286
     },
     {
       "regla": "lineas_funcion",
@@ -2297,17 +2241,6 @@
       "medida": 53,
       "tope": 50,
       "linea": 206
-    },
-    {
-      "regla": "lineas_funcion",
-      "archivo": "crates/infrastructure_atspi/src/service.rs",
-      "sujeto": "impl ServiceMirror::detect_direct@1",
-      "medida": 55,
-      "tope": 50,
-      "linea": 436,
-      "excepcion": true,
-      "motivo": "Renombrado mecánico al inglés: nombres más largos sin cambio de lógica",
-      "decision": "docs/decisiones/0103-topes-del-renombrado-al-ingles.md"
     },
     {
       "regla": "lineas_funcion",

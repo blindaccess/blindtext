@@ -1,75 +1,26 @@
 //! Limited presentation of the metadata that changes in the active table.
 
 use crate::LoopError;
-use std::fmt::Write as _;
 
 use crate::applications::RequestNameRelated;
-use accessible_mirror::{PATH_NULL, interfaces::Interface};
-use application_layer::queries::{EventBatch, NameQueries, Reply};
-use domain::{EventValue, FieldTable, Happening, ObjectId, Role, TextFixed, say_if_cut};
+use accessible_mirror::interfaces::Interface;
+use application_layer::{
+    queries::{EventBatch, NameQueries, Reply},
+    table_changes::{TableChanges, TableContent, TableText},
+};
+use domain::{FieldTable, Happening, ObjectId, Role, say_if_cut};
 use messages::screen_reader::name_cut;
 use messages::speak_focus::write_change_table;
 
-use super::{CAPACITY_REFERENCE, ReaderLoop};
+use super::ReaderLoop;
 
-type TextTable = TextFixed<CAPACITY_REFERENCE>;
-const FIELDS: usize = FieldTable::ALL_MASCULINE.len();
-
-#[derive(Clone, Copy)]
-enum ContentTable {
-    TextContent(TextTable),
-    Reference(TextTable),
-}
-
+/// The changes of the table that has the focus, and the question for the name of a header.
+#[derive(Default)]
 pub(super) struct ChangesTable {
-    origin_state: Option<ObjectId>,
-    pending_items: [Option<ContentTable>; FIELDS],
-    spoken: [TextTable; FIELDS],
+    changes: TableChanges,
     request: RequestNameRelated,
     querying: Option<FieldTable>,
-    response: TextTable,
-}
-
-impl ChangesTable {
-    // Go to another table, of which nothing was said or asked yet.
-    fn follow(&mut self, table: ObjectId) {
-        self.origin_state = Some(table);
-        self.pending_items = [None; FIELDS];
-        self.spoken = [TextTable::new(); FIELDS];
-        self.querying = None;
-    }
-
-    pub(super) fn new() -> Self {
-        Self {
-            origin_state: None,
-            pending_items: [None; FIELDS],
-            spoken: [TextTable::new(); FIELDS],
-            request: RequestNameRelated::default(),
-            querying: None,
-            response: TextTable::new(),
-        }
-    }
-}
-
-fn contents_value(
-    data_field: FieldTable,
-    value: EventValue<'_>,
-    bus: &str,
-) -> Option<ContentTable> {
-    let mut spoken_text = TextTable::new();
-    match value {
-        EventValue::Text(text) if data_field.describe() || data_field == FieldTable::Title => {
-            let _ = spoken_text.write_str(text.read()?);
-            Some(ContentTable::TextContent(spoken_text))
-        }
-        EventValue::Object(header)
-            if !data_field.describe() && header.sender == bus && header.file_path != PATH_NULL =>
-        {
-            let _ = spoken_text.write_str(header.file_path);
-            (!spoken_text.trimmed()).then_some(ContentTable::Reference(spoken_text))
-        }
-        _ => None,
-    }
+    response: TableText,
 }
 
 impl ReaderLoop {
@@ -91,13 +42,12 @@ impl ReaderLoop {
     }
 
     pub(super) fn handle_changes_table(&mut self) {
-        if self.announcement.table.origin_state.is_some()
-            && self.table_in_focus() != self.announcement.table.origin_state
-        {
+        let followed = self.announcement.table.changes.table();
+        if followed.is_some() && self.table_in_focus() != followed {
             self.discard_changes_table();
         }
         let mut changes = self
-            .verification_batch
+            .events
             .told()
             .filter_map(|(event, _)| match event.what {
                 Happening::Table(field, value) => Some((field, value, event.source)),
@@ -112,48 +62,35 @@ impl ReaderLoop {
         };
         let service = self.live.service();
         let changes_table = &mut self.announcement.table;
-        if changes_table.origin_state != Some(origin_state) {
+        if changes_table.changes.table() != Some(origin_state) {
             service.cancel_name_related(&mut changes_table.request);
-            changes_table.follow(origin_state);
+            changes_table.querying = None;
+            changes_table.changes.follow(origin_state);
         }
         for (data_field, value, object) in changes {
-            if service.mirror().id_of(object.sender, object.file_path) != Some(origin_state) {
+            if service.mirror().id_of(object.sender, object.path) != Some(origin_state) {
                 continue;
             }
             if changes_table.querying == Some(data_field) {
                 service.cancel_name_related(&mut changes_table.request);
                 changes_table.querying = None;
             }
-            // a header that goes away may come back with the same name
-            if matches!(value, EventValue::Object(header) if header.file_path == PATH_NULL) {
-                changes_table.spoken[data_field.item_index()] = TextTable::new();
-            }
-            changes_table.pending_items[data_field.item_index()] =
-                contents_value(data_field, value, object.sender);
+            changes_table.changes.note(data_field, value, object.sender);
         }
     }
 
     pub(super) fn discard_changes_table(&mut self) {
         let table = &mut self.announcement.table;
         self.live.service().cancel_name_related(&mut table.request);
-        table.origin_state = None;
         table.querying = None;
-        table.pending_items = [None; FIELDS];
+        table.changes.leave();
     }
 
     pub(super) fn advance_changes_table(&mut self) -> Result<(), LoopError> {
-        let Some(origin_state) = self.announcement.table.origin_state else {
+        let changes = &self.announcement.table.changes;
+        let Some(origin_state) = changes.table().filter(|_| changes.next().is_some()) else {
             return Ok(());
         };
-        if self
-            .announcement
-            .table
-            .pending_items
-            .iter()
-            .all(Option::is_none)
-        {
-            return Ok(());
-        }
         if self.table_in_focus() != Some(origin_state) {
             self.discard_changes_table();
             return Ok(());
@@ -164,24 +101,21 @@ impl ReaderLoop {
         let Some((data_field, spoken_text)) = self.resolve_change_table() else {
             return Ok(());
         };
-        let item_index = data_field.item_index();
-        if !self.say_change_table(data_field, &spoken_text)? {
-            return Ok(());
+        if self.say_change_table(data_field, &spoken_text)? {
+            let changes = &mut self.announcement.table.changes;
+            changes.finish(data_field, spoken_text);
         }
-        self.announcement.table.spoken[item_index] = spoken_text;
-        self.announcement.table.pending_items[item_index] = None;
         Ok(())
     }
 
+    // Say the new text of a field, if it has one. Tells whether nothing is left to say of it.
     fn say_change_table(
         &mut self,
         data_field: FieldTable,
-        spoken_text: &TextTable,
+        spoken_text: &TableText,
     ) -> Result<bool, LoopError> {
-        let previous = &self.announcement.table.spoken[data_field.item_index()];
-        // two texts that did not fit may differ in the end that is missing
-        let is_same = !spoken_text.trimmed() && spoken_text.as_str() == previous.as_str();
-        if spoken_text.is_empty() || is_same {
+        let changes = &self.announcement.table.changes;
+        if !changes.is_news(data_field, spoken_text) {
             return Ok(true);
         }
         let mut shown = *spoken_text;
@@ -191,16 +125,15 @@ impl ReaderLoop {
         self.enqueue_change_focus()
     }
 
-    fn resolve_change_table(&mut self) -> Option<(FieldTable, TextTable)> {
+    fn resolve_change_table(&mut self) -> Option<(FieldTable, TableText)> {
         let table = &mut self.announcement.table;
-        let data_field = table.querying.or_else(|| {
-            FieldTable::ALL_MASCULINE
-                .into_iter()
-                .find(|data_field| table.pending_items[data_field.item_index()].is_some())
-        })?;
-        let file_path = match table.pending_items[data_field.item_index()]? {
-            ContentTable::Reference(file_path) => file_path,
-            ContentTable::TextContent(spoken_text) => return Some((data_field, spoken_text)),
+        // the answer that is on its way goes before a field that changed later
+        let next = || table.changes.next().map(|(field, _)| field);
+        let data_field = table.querying.or_else(next)?;
+        let content = table.changes.content(data_field)?;
+        let file_path = match content {
+            TableContent::Header(file_path) => file_path,
+            TableContent::Text(spoken_text) => return Some((data_field, spoken_text)),
         };
         let service = self.live.service();
         if table.querying.is_none() {
@@ -209,7 +142,7 @@ impl ReaderLoop {
                 .start_name_related(&mut table.request, self.bus.as_str(), file_path.as_str())
                 .is_err()
             {
-                table.pending_items[data_field.item_index()] = None;
+                table.changes.drop_field(data_field);
                 return None;
             }
             table.querying = Some(data_field);
@@ -224,7 +157,7 @@ impl ReaderLoop {
             Ok(Reply::Unavailable) | Err(_) => {
                 service.cancel_name_related(&mut table.request);
                 table.querying = None;
-                table.pending_items[data_field.item_index()] = None;
+                table.changes.drop_field(data_field);
                 None
             }
         }

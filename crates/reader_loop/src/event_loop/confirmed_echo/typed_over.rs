@@ -3,6 +3,7 @@
 use crate::LoopError;
 use crate::applications::RequestSelectionText;
 use application_layer::{
+    known_objects::privacy::allows_provider_text,
     queries::{EventBatch, QueryRefusal, QuerySelectionText, SelectionQueries, StateSelectionText},
     selection_watch::Sending,
     typed_letters::{LetterPlace, LetterPlaces},
@@ -12,9 +13,7 @@ use domain::{
 };
 
 use super::ConfirmedEcho;
-use crate::event_loop::{
-    ReaderLoop, reverberation::allows_provider_text, text_cursor::event_in_focus,
-};
+use crate::event_loop::{ReaderLoop, text_cursor::event_in_focus};
 
 const LETTER_BYTES: usize = 4;
 /// What an event says about the place of a letter that it does not name.
@@ -87,22 +86,20 @@ impl ReaderLoop {
         let mirror = self.live.service_ref().mirror();
         let focus = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let selected = mirror
-            .id_of(focus.sender, focus.file_path)
+            .id_of(focus.sender, focus.path)
             .and_then(|focus| self.announcement.selection.memory.known_range(focus));
         let (mut place, mut caret) = (None, None);
-        for (event, hour) in self.verification_batch.told() {
+        for (event, hour) in self.events.told() {
             let change = Change::read(&event);
             if change == Change::Nothing || !event_in_focus(mirror, focus, &event) {
                 continue;
             }
             let offset = match change {
                 Change::Removed(offset) => Some(offset),
-                Change::Selection if place.is_none() => {
-                    selected.map(domain::RangeText::startup_state)
-                }
+                Change::Selection if place.is_none() => selected.map(domain::RangeText::start),
                 Change::Caret(offset) => {
                     caret = Some(offset);
                     None

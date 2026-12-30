@@ -9,60 +9,16 @@
 //! activation did not take, and saying the old window after the other focus would be confusing.
 
 use crate::LoopError;
-use std::fmt::Write as _;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use application_layer::{SpeechRefusal, marks::Stage, queries::EventBatch, waiting_speech::Scope};
-use domain::{
-    AccessibleObject, ClassAnnouncement, Happening, ObjectAddress, ReferenceObject, State,
-    TextFixed, WindowChange, object_current,
+use application_layer::{
+    SpeechRefusal, known_objects::shell::is_object_internal_of_shell, marks::Stage,
+    queries::EventBatch, waiting_speech::Scope, window_notice::ActivatedWindow,
 };
+use domain::{AccessibleObject, ClassAnnouncement, Happening, State, WindowChange, object_current};
 use messages::speak_focus::write_focus;
 
-use super::{CAPACITY_REFERENCE, ReaderLoop};
-
-/// how long a focus within the activated window is waited for before it is said alone.
-pub(super) const TIMEOUT_WINDOW: Duration = Duration::from_millis(150);
-
-/// the activated window waiting on its deadline: where to take it from the mirror and when to
-/// expire.
-pub(super) struct PendingWindow {
-    bus: TextFixed<CAPACITY_REFERENCE>,
-    file_path: TextFixed<CAPACITY_REFERENCE>,
-    title: TextFixed<CAPACITY_REFERENCE>,
-    deadline: Instant,
-}
-
-impl PendingWindow {
-    fn new(bus: &str, file_path: &str, deadline: Instant) -> Option<Self> {
-        if bus.is_empty() || file_path.is_empty() {
-            return None;
-        }
-        let mut pane = Self {
-            bus: TextFixed::new(),
-            file_path: TextFixed::new(),
-            title: TextFixed::new(),
-            deadline,
-        };
-        // The fixed buffers never return an error.
-        let _ = pane.bus.write_str(bus);
-        let _ = pane.file_path.write_str(file_path);
-        (!pane.bus.trimmed() && !pane.file_path.trimmed()).then_some(pane)
-    }
-
-    // The title that the activation brought.
-    pub(super) fn title(&self) -> &str {
-        self.title.as_str()
-    }
-
-    // The window itself, to know it among the ancestors of a later control.
-    pub(super) fn reference(&self) -> Option<ObjectAddress> {
-        ObjectAddress::from_reference(domain::ReferenceObject {
-            sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
-        })
-    }
-}
+use super::ReaderLoop;
 
 impl ReaderLoop {
     pub(super) fn window_of_focus_disabled(&self) -> bool {
@@ -90,14 +46,14 @@ impl ReaderLoop {
         let mut disabling = None;
         {
             let mirror = self.live.service_ref().mirror();
-            for (event, delivered_value) in self.verification_batch.told() {
+            for (event, delivered_value) in self.events.told() {
                 let is_activation = match event.what {
                     Happening::Window(WindowChange::Activated, _) => true,
                     Happening::Window(change, _) if change.leaves() => false,
                     _ => continue,
                 };
                 let source = event.source;
-                let Some(id) = mirror.id_of(source.sender, source.file_path) else {
+                let Some(id) = mirror.id_of(source.sender, source.path) else {
                     // a window the mirror does not yet know cannot be compared
                     continue;
                 };
@@ -121,18 +77,12 @@ impl ReaderLoop {
         self.leave_title_of_window();
     }
 
+    // Leave the notice of a window that is not in front any more.
     fn cancel_notice_of_window_inactive(&mut self) {
-        if self.pane.as_ref().is_some_and(|pending| {
-            let window = ReferenceObject {
-                sender: pending.bus.as_str(),
-                file_path: pending.file_path.as_str(),
-            };
-            self.verification_batch.told().any(|(event, _)| {
-                matches!(event.what, Happening::Window(change, _) if change.goes_away())
-                    && event.source == window
-            })
-        }) {
-            self.pane = None;
+        for (event, _) in self.events.told() {
+            if matches!(event.what, Happening::Window(change, _) if change.goes_away()) {
+                self.window_notice.leave(event.source);
+            }
         }
     }
 
@@ -160,7 +110,7 @@ impl ReaderLoop {
             .live
             .service_ref()
             .mirror()
-            .id_of(window.sender, window.file_path)
+            .id_of(window.sender, window.path)
             .is_some_and(|id| {
                 // the current focus is already inside, or its last announcement was with this
                 // window as ancestor: in both cases the window has already been said
@@ -168,46 +118,33 @@ impl ReaderLoop {
             });
         if already_said {
             // another window that was about to be said is not in front any more
-            self.pane = None;
+            self.window_notice.clear();
             return;
         }
-        let deadline = Instant::now() + TIMEOUT_WINDOW;
-        self.pane = PendingWindow::new(window.sender, window.file_path, deadline);
-        if let Some(pane) = self.pane.as_mut() {
-            pane.title = *self.prewarm.windows.title();
-        }
+        let title = self.prewarm.windows.title();
+        self.window_notice
+            .await_focus(*activation, title, Instant::now());
     }
 
-    // Limit the fallback to the next focus from this application.
-    pub(super) fn take_titled_window(&mut self) -> Option<PendingWindow> {
-        self.pane.take().filter(|pane| {
-            pane.bus.as_str() == self.bus.as_str()
-                && !pane.title.is_empty()
-                && !pane.title.trimmed()
-                && Instant::now() <= pane.deadline
-        })
+    // The window of this focus, if its title came with its activation.
+    pub(super) fn take_titled_window(&mut self) -> Option<ActivatedWindow> {
+        let bus = self.bus.as_str();
+        self.window_notice.take_titled(bus, Instant::now())
     }
 
     /// a focus arrived: the activated window's notice is no longer needed.
     pub(super) fn cancel_window_per_focus(&mut self) {
-        self.pane = None;
+        self.window_notice.clear();
     }
 
     /// when the pending notice expires, so that the loop's wait respects it.
     pub(super) fn timeout_window(&self) -> Option<Instant> {
-        self.pane.as_ref().map(|pane| pane.deadline)
+        self.window_notice.deadline()
     }
 
     /// if the activated window's deadline expired, says «name, window» with what the mirror knows.
     pub(super) fn advance_window(&mut self, currently: Instant) -> Result<(), LoopError> {
-        let expired_deadline = self
-            .pane
-            .as_ref()
-            .is_some_and(|pane| currently >= pane.deadline);
-        if !expired_deadline {
-            return Ok(());
-        }
-        let Some(pane) = self.pane.take() else {
+        let Some(pane) = self.window_notice.take_due(currently) else {
             return Ok(());
         };
         self.say_window(&pane)
@@ -220,21 +157,22 @@ impl ReaderLoop {
         self.announcement.last_focus.left_window() != Some(window.id)
             && !window.states.includes(State::Minimized)
             && object_current(window.states)
-            && !super::overview::is_object_internal_of_shell(mirror, bus, window)
+            && !is_object_internal_of_shell(mirror, bus, window)
     }
 
     /// arms and says the window's phrase, without a second part: the window alone adds no data.
-    fn say_window(&mut self, pane: &PendingWindow) -> Result<(), LoopError> {
+    fn say_window(&mut self, pane: &ActivatedWindow) -> Result<(), LoopError> {
+        let window = pane.address().as_reference();
         let mirror = self.live.service_ref().mirror();
         let Some(view) = mirror
-            .id_of(pane.bus.as_str(), pane.file_path.as_str())
+            .id_of(window.sender, window.path)
             .and_then(|id| mirror.accessible_object(id))
         else {
             // the window is not yet in the mirror: the next focus will say it as an ancestor
             return Ok(());
         };
         let accessible_object = view.as_domain();
-        if !self.is_in_front(pane.bus.as_str(), &accessible_object) {
+        if !self.is_in_front(window.sender, &accessible_object) {
             return Ok(());
         }
         self.phrase.clear();
@@ -243,14 +181,14 @@ impl ReaderLoop {
         if write_focus(&mut self.phrase, name, role, self.language).is_err() {
             return Ok(());
         }
-        let cause = self.origin_state.new_cause();
+        let cause = self.causes.new_cause();
         self.voice.assign_cause(cause);
         match self
             .voice
             .announce(self.phrase.as_str(), ClassAnnouncement::WindowWithoutFocus)
         {
             Ok(()) => {
-                self.indicator.stamp(Stage::OrderTOSpeech, cause);
+                self.marker.stamp(Stage::OrderTOSpeech, cause);
                 self.journal.note(cause, self.phrase.as_str());
                 self.awaited.await_first(cause);
                 self.awaited.note_order(Instant::now());

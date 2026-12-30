@@ -28,11 +28,14 @@ pub(super) use application_layer::pending_phrase::CAPACITY_TEXT;
 use application_layer::{
     ReaderHost,
     awaited_sound::AwaitedSound,
+    idle_wait::IdleWait,
     keyboard_port::KeyReader,
     marks::{Causes, Key, Marker, NoticeFrame},
+    minimized_window::MinimizedWindow,
     pending_phrase::PendingPhrase,
     queries::ApplicationLink,
     voice_port::VoiceOutput,
+    window_notice::WindowNotice,
 };
 use concurrency::{Consumer, PolicyWait};
 use domain::{MAXIMUM_ANCESTORS, ObjectId, TextFixed};
@@ -48,14 +51,12 @@ mod commands;
 mod confirmed_echo;
 mod continuous_reading;
 mod counters;
-mod cut_text;
 mod descendant;
 mod displaced_focus;
 mod document_load;
 mod focus_details;
 mod focus_recheck;
 mod gecko;
-mod hits;
 mod hyperlink;
 mod initial_focus;
 mod input_entry;
@@ -70,9 +71,7 @@ mod pane;
 mod prewarmed;
 mod properties;
 mod property_table;
-mod reading_place;
 mod refused_answer;
-mod related_context;
 mod relations;
 mod rescue_focus;
 mod reservations;
@@ -87,8 +86,6 @@ mod spoken_text;
 mod startup_notices;
 mod states;
 mod terminal;
-#[cfg(test)]
-mod test_events;
 mod text_cursor;
 mod text_preferences;
 mod value_copy;
@@ -97,17 +94,13 @@ mod wake;
 mod writing;
 pub use coexistence::Coexistence;
 pub use counters::{Counters, ShutdownEvent};
-pub use hits::SourceName;
 pub use text_preferences::TextPreferences;
-use wait_period::WaitLoop;
 pub use wake::SamplesWake;
 
 use super::journal::Log;
 use super::origin_state::Origin;
 use crate::Live;
 
-/// how long to wait for the last phrase to finish once `--events` is fulfilled.
-const TIMEOUT_SHUTDOWN: Duration = Duration::from_secs(5);
 /// bytes of the bus name and of the path of the focused object. a unique bus name takes a few bytes
 /// (`:1.123`), and an accessibility path is around 40 (`/org/a11y/atspi/accessible/` plus a
 /// number); 256 leaves ample margin without reserving. if either does not fit, the focus is
@@ -129,10 +122,10 @@ pub struct ReaderLoop {
     pub voice: Box<dyn VoiceOutput>,
     /// The language of what the reader says by itself.
     language: SessionLanguage,
-    indicator: Marker,
+    marker: Marker,
     /// the cause waiting for its first frame in the audio callback.
     frame_state: Arc<NoticeFrame>,
-    verification_batch: Batch,
+    events: Batch,
     journal: Log,
     phrase: TextFixed<CAPACITY_TEXT>,
     value_copy: value_copy::Duplicate,
@@ -142,9 +135,9 @@ pub struct ReaderLoop {
     /// with Orca in the keyboard monitor, if the session bus could be watched.
     coexistence: Option<coexistence::Coexistence>,
     bus: TextFixed<CAPACITY_REFERENCE>,
-    file_path: TextFixed<CAPACITY_REFERENCE>,
+    path: TextFixed<CAPACITY_REFERENCE>,
     /// where the causes come from: the shared generator and the keys that originate them.
-    origin_state: Origin,
+    causes: Origin,
     /// the orders whose first sound has not been written.
     awaited: AwaitedSound,
     counters: Counters,
@@ -159,17 +152,17 @@ pub struct ReaderLoop {
     /// what the user writes, and what is said of it.
     writing: writing::Writing,
     /// the wait policy and the idle streak.
-    wait_period: WaitLoop,
+    idle_wait: IdleWait,
     /// how long the loop took to take each focus since the bus published it.
     wakeups: SamplesWake,
     /// the window that is prepared before its focus (f06.035, f18.028).
     prewarm: prewarmed::Prewarm,
     /// the activated window waiting for its deadline to speak on its own, if no focus arrives
     /// (f11.008).
-    pane: Option<pane::PendingWindow>,
-    minimized_window: minimized_window::MinimizedWindow,
+    window_notice: WindowNotice,
+    minimized_window: MinimizedWindow,
     /// the cursor text state (f11.012).
-    spoken_text: text_cursor::TextCursor,
+    cursor_text: text_cursor::TextCursor,
     /// the state of the reader's commands (f11.015 to f11.017).
     commands: commands::CommandState,
     /// the notice of the cursor text's first audible frame.
@@ -194,17 +187,17 @@ impl ReaderLoop {
             host,
             voice,
             language,
-            indicator: marker,
+            marker,
             frame_state: frame,
-            verification_batch: Batch::default(),
+            events: Batch::default(),
             journal: Log::without_text(),
             phrase: TextFixed::new(),
             value_copy: value_copy::new(),
             announcement: announcement_memory::AnnouncementMemory::new(),
             coexistence: None,
             bus: TextFixed::new(),
-            file_path: TextFixed::new(),
-            origin_state: Origin::new(),
+            path: TextFixed::new(),
+            causes: Origin::new(),
             awaited: AwaitedSound::starting(Instant::now()),
             counters: Counters::default(),
             details: focus_details::FocusDetails::default(),
@@ -212,12 +205,12 @@ impl ReaderLoop {
             keyboard: None,
             pause_pending: None,
             writing: writing::Writing::new(),
-            wait_period: WaitLoop::new(PolicyWait::WITHOUT_ROTATION),
+            idle_wait: IdleWait::new(PolicyWait::WITHOUT_ROTATION),
             wakeups: SamplesWake::new(),
             prewarm: prewarmed::Prewarm::default(),
-            pane: None,
-            minimized_window: minimized_window::MinimizedWindow::default(),
-            spoken_text: text_cursor::TextCursor::new(),
+            window_notice: WindowNotice::default(),
+            minimized_window: MinimizedWindow::default(),
+            cursor_text: text_cursor::TextCursor::new(),
             commands: commands::CommandState::new(),
             notice_text: Arc::new(NoticeFrame::default()),
             #[cfg(feature = "count-reservations")]
@@ -235,7 +228,7 @@ impl ReaderLoop {
     /// the wait policy: by default it sleeps directly, without spinning.
     #[must_use]
     pub const fn with_wait(mut self, policy: PolicyWait) -> Self {
-        self.wait_period = WaitLoop::new(policy);
+        self.idle_wait = IdleWait::new(policy);
         self
     }
 
@@ -260,7 +253,7 @@ impl ReaderLoop {
     /// key: whatever a key causes carries its cause.
     #[must_use]
     pub fn with_source(mut self, causes: Arc<Causes>, keycaps: Consumer<Key>) -> Self {
-        self.origin_state = Origin::new().with_keys(causes, keycaps);
+        self.causes = Origin::new().with_keys(causes, keycaps);
         self
     }
 
@@ -312,11 +305,11 @@ impl ReaderLoop {
     /// whether there was a focus to handle; a focus whose reference did not fit in its buffer is
     /// discarded and counted, and the round goes on as if it had not arrived.
     fn handle_events(&mut self) -> Result<bool, LoopError> {
-        if self.live.populate(&mut self.verification_batch) == 0 {
+        if self.live.populate(&mut self.events) == 0 {
             return Ok(false);
         }
-        let delivered_value = self.indicator.now_ns();
-        self.live.apply(&mut self.verification_batch);
+        let delivered_value = self.marker.now_ns();
+        self.live.apply(&mut self.events);
         self.handle_audit_changes();
         self.note_windows_for_preheat();
         self.note_minimized_window();
@@ -345,7 +338,7 @@ impl ReaderLoop {
             return self.meet_unreadable_focus();
         }
         // the batch is already filtered: the focus's cause is assigned inside `speak`
-        let filtered = self.indicator.now_ns();
+        let filtered = self.marker.now_ns();
         self.speak(delivered_value, filtered, received_bus)?;
         self.manage_the_focus_changes(delivered_value, received_bus);
         // a cursor of the new focus in the same batch is also handled

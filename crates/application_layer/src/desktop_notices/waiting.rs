@@ -93,8 +93,8 @@ impl<K> WaitingNotices<K> {
 mod test_suite {
     use super::*;
 
-    fn object(sender: &str, file_path: &str) -> ObjectAddress {
-        ObjectAddress::from_reference(ReferenceObject { sender, file_path }).unwrap()
+    fn object(sender: &str, path: &str) -> ObjectAddress {
+        ObjectAddress::from_reference(ReferenceObject { sender, path }).unwrap()
     }
 
     fn keep(notices: &mut WaitingNotices<()>, path: &str, is_sure: bool) -> bool {
@@ -108,7 +108,7 @@ mod test_suite {
         assert!(notices.keep(object(":1.9", "/busy"), (), true));
         assert!(keep(&mut notices, "/free", true));
         let taken = notices.take(|bus| bus != ":1.9").unwrap();
-        assert_eq!(taken.source.as_reference().file_path, "/free");
+        assert_eq!(taken.source.as_reference().path, "/free");
         assert!(notices.take(|bus| bus != ":1.9").is_none());
         // it keeps the turn in which it came
         assert_eq!((taken.turn, notices.take(|_| true).unwrap().turn), (2, 1));
@@ -128,7 +128,7 @@ mod test_suite {
         let paths: Vec<_> = notices
             .notices
             .iter()
-            .map(|notice| notice.source.as_reference().file_path)
+            .map(|notice| notice.source.as_reference().path)
             .collect();
         assert_eq!(paths[..3], ["/first", "/second", "/0"]);
         assert_eq!(paths.len(), CAPACITY);

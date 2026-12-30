@@ -2,7 +2,6 @@
 
 mod activation;
 mod table;
-mod tree;
 
 use self::activation::ObjectActivation;
 use self::table::TableNavigation;
@@ -13,8 +12,11 @@ use std::fmt::Write as _;
 
 use crate::applications::BatchFocus;
 use crate::applications::RequestObjectChild;
-use application_layer::queries::{CardQueries, ChildQueries, Search, StateBatchFocus};
-use domain::{ObjectId, PresentationData, ReaderCommand, ReferenceObject, Role, TextFixed};
+use application_layer::{
+    known_objects::ancestry::{first_child, safe_view, sibling_anchor, simplify, unwrapped_parent},
+    queries::{CardQueries, ChildQueries, Search, StateBatchFocus},
+};
+use domain::{ObjectId, PresentationData, ReaderCommand, ReferenceObject, TextFixed};
 use messages::screen_reader::object_navigation_unavailable;
 use messages::{text_data_for_role_in, write_reader_text};
 
@@ -82,10 +84,10 @@ impl ObjectMove {
     fn destination(self, mirror: &Mirror, current: ViewObject<'_>) -> Option<ObjectId> {
         match self {
             Self::Current => Some(current.id),
-            Self::Parent => tree::parent(mirror, current),
+            Self::Parent => unwrapped_parent(mirror, current),
             Self::FirstChild => first_child(mirror, current),
-            Self::Previous => sibling_previous(mirror, tree::sibling_anchor(mirror, current).id),
-            Self::Next => sibling_next(mirror, tree::sibling_anchor(mirror, current).id),
+            Self::Previous => sibling_previous(mirror, sibling_anchor(mirror, current).id),
+            Self::Next => sibling_next(mirror, sibling_anchor(mirror, current).id),
         }
     }
 
@@ -94,10 +96,10 @@ impl ObjectMove {
         let object = current.as_domain();
         match self {
             Self::Current => None,
-            Self::Parent => tree::parent(mirror, current).map(DestinationQuery::Known),
+            Self::Parent => unwrapped_parent(mirror, current).map(DestinationQuery::Known),
             Self::FirstChild => indexed_query(mirror, object.id, 0),
             Self::Previous | Self::Next => {
-                let object = tree::sibling_anchor(mirror, current).as_domain();
+                let object = sibling_anchor(mirror, current).as_domain();
                 let parent = object.parent_node?;
                 let original = i32::try_from(object.index_in_parent?).ok()?;
                 let difference = if matches!(self, Self::Previous) {
@@ -124,21 +126,6 @@ fn indexed_query(mirror: &Mirror, parent: ObjectId, index: i32) -> Option<Destin
     Some(DestinationQuery::Indexed { parent, index })
 }
 
-// Accepts only the child with index zero and without duplicates.
-fn first_child(mirror: &Mirror, parent: ViewObject<'_>) -> Option<ObjectId> {
-    let mut candidates = mirror.objects_of(parent.application_layer).filter(|view| {
-        let object = view.as_domain();
-        object.parent_node == Some(parent.id) && object.index_in_parent == Some(0)
-    });
-    let item = candidates.next()?;
-    (candidates.next().is_none() && safe_view(&item)).then_some(item.id)
-}
-
-// Excludes destinations that have already lost their entry or role.
-fn safe_view(view: &ViewObject<'_>) -> bool {
-    !view.defunct() && view.as_domain().role != Role::Invalid
-}
-
 impl ReaderLoop {
     // Discards identifiers that belonged to the previous connection.
     pub(in super::super) fn discard_object_navigation(&mut self) {
@@ -152,12 +139,12 @@ impl ReaderLoop {
 
     // Move at once, or after learning the place of an object whose siblings have changed.
     pub(super) fn navigate_object(&mut self, direction: ObjectMove) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let mirror = self.live.service_ref().mirror();
         let misplaced = self
             .navigated_object(direction)
             .filter(|_| matches!(direction, ObjectMove::Previous | ObjectMove::Next))
-            .map(|view| tree::sibling_anchor(mirror, view))
+            .map(|view| sibling_anchor(mirror, view))
             .filter(|view| view.obsolete(option_flags::OBSOLETE_INDEX))
             .and_then(|view| mirror.reference(view.id))
             .map(|(bus, path)| (bus.to_owned(), path.to_owned()));
@@ -178,7 +165,7 @@ impl ReaderLoop {
     fn navigated_object(&self, direction: ObjectMove) -> Option<ViewObject<'_>> {
         let mirror = self.live.service_ref().mirror();
         let focused = || {
-            let id = mirror.id_of(self.bus.as_str(), self.file_path.as_str())?;
+            let id = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
             mirror.accessible_object(id).filter(safe_view)
         };
         if matches!(direction, ObjectMove::Current) {
@@ -238,7 +225,7 @@ impl ReaderLoop {
                     let mut request = Box::new(RequestObjectChild::default());
                     let target = ReferenceObject {
                         sender: &bus,
-                        file_path: &path,
+                        path: &path,
                     };
                     if self
                         .live
@@ -359,7 +346,7 @@ impl ReaderLoop {
         let destination = id
             .and_then(|id| mirror.accessible_object(id))
             .filter(safe_view)
-            .map(|view| tree::simplify(mirror, view));
+            .map(|view| simplify(mirror, view));
         let language = self.language;
         self.phrase.clear();
         if let Some(destination) = destination {

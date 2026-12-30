@@ -199,7 +199,7 @@ mod tests {
         AccessibleEvent {
             source: ReferenceObject {
                 sender: ":1.7",
-                file_path: "/3",
+                path: "/3",
             },
             is_system: false,
             what,

@@ -306,11 +306,8 @@ mod tests {
     const BUS: &str = ":1.7";
 
     // Tell the mirror that an object of the application has changed.
-    fn apply(mirror: &mut Mirror, file_path: &str, change: Change<'_>) {
-        let object = ReferenceObject {
-            sender: BUS,
-            file_path,
-        };
+    fn apply(mirror: &mut Mirror, path: &str, change: Change<'_>) {
+        let object = ReferenceObject { sender: BUS, path };
         mirror.apply(&ChangeNotice { object, change });
     }
 
@@ -358,7 +355,7 @@ mod tests {
             }
             let mut text = mirror.edit(BUS, "/text").unwrap().of_question(old);
             text.index_card("", "", 0, Some((BUS, "/page")));
-            text.role(domain::Role::Paragraph.input_value());
+            text.role(domain::Role::Paragraph.number());
             text.states(StateSet::default());
             text.interfaces(crate::interfaces::Interfaces::default());
             if change != Moment::BeforeCard {
@@ -401,7 +398,7 @@ mod tests {
         assert!(!known.has(option_flags::OBSOLETE_PARENT));
         let parent = ReferenceObject {
             sender: BUS,
-            file_path: "/bb",
+            path: "/bb",
         };
         apply(&mut mirror, "/a", Change::Parent(Some(parent)));
         assert_eq!(mirror.id_of(BUS, "/a"), Some(child));
@@ -443,7 +440,7 @@ mod tests {
         mirror.register_application(BUS).unwrap();
         let mut page = mirror.edit(BUS, "/page").unwrap();
         page.index_card("", "", 0, Some((BUS, "/window")));
-        page.role(domain::Role::DocumentWeb.input_value());
+        page.role(domain::Role::DocumentWeb.number());
         page.states(StateSet::from_bits(loading));
         page.interfaces(crate::interfaces::Interfaces::default());
         let question = mirror.new_question();
@@ -539,7 +536,7 @@ mod tests {
                 let question = mirror.new_question();
                 mirror.expect_answers(question, BUS, "/label");
                 let mut label = mirror.edit(BUS, "/label").unwrap().of_question(question);
-                label.role(role.input_value());
+                label.role(role.number());
                 question
             };
             ask(&mut mirror, Role::Caption);
@@ -576,7 +573,7 @@ mod tests {
             let question = mirror.new_question();
             mirror.expect_answers(question, BUS, "/label");
             let mut label = mirror.edit(BUS, "/label").unwrap().of_question(question);
-            label.role(role.input_value());
+            label.role(role.number());
             label.index_card("Label", "", 0, Some((BUS, "/window")));
             questions.push(question);
         }
@@ -595,7 +592,7 @@ mod tests {
         mirror.invalidate_per_loss(Some(BUS));
         assert!(mirror.may_be_protected(question, BUS, "/field"));
         // the answer to the question from before the loss leaves the role to be asked again
-        let role = domain::Role::Paragraph.input_value();
+        let role = domain::Role::Paragraph.number();
         let mut field = mirror.edit(BUS, "/field").unwrap().of_question(question);
         field.role(role);
         assert!(mirror.plan_query(BUS, "/field", false).role);

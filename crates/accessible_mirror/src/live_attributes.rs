@@ -157,7 +157,7 @@ mod test_suite {
         let mut knows = |pairs: Option<&[(&str, &str)]>| {
             let mut element = mirror.edit(":1.7", "/p").unwrap();
             element.index_card("", "", 0, Some((":1.7", "/page")));
-            element.role(Role::Paragraph.input_value());
+            element.role(Role::Paragraph.number());
             element.states(StateSet::default());
             element.interfaces(Interfaces::default());
             if let Some(pairs) = pairs {

@@ -117,6 +117,7 @@ mod test_suite {
     fn graph_valid() -> GraphCrates {
         GraphCrates::new()
             .with_own("domain")
+            .with_own("accessible_mirror")
             .with_own("application_layer")
             .with_own("messages")
             .with_own("concurrency")
@@ -141,7 +142,13 @@ mod test_suite {
 
     #[test]
     fn each_forbidden_technology_fails_in_every_internal_layer() {
-        for name in ["domain", "application_layer", "messages", "concurrency"] {
+        for name in [
+            "domain",
+            "accessible_mirror",
+            "application_layer",
+            "messages",
+            "concurrency",
+        ] {
             let layer = crate::layers::layer_of(name).expect("internal crate has a layer");
             for technology in TECHNOLOGIES_FORBIDDEN {
                 let object_graph = graph_valid().with_dependency(name, technology, Normal);

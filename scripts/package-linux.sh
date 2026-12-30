@@ -128,6 +128,7 @@ install -m 755 "$root/project_data/debian/instalar.sh" "$destination/instalar.sh
 install -m 755 "$root/project_data/debian/desinstalar.sh" "$destination/desinstalar.sh" || exit 1
 install -m 644 "$root/project_data/debian/package-platform.sh" "$destination/package-platform.sh" || exit 1
 install -m 644 "$root/project_data/debian/package-dependencies.sh" "$destination/package-dependencies.sh" || exit 1
+install -m 644 "$root/project_data/debian/sound-server.sh" "$destination/sound-server.sh" || exit 1
 install -m 644 "$root/project_data/debian/own-keyboard.sh" "$destination/own-keyboard.sh" || exit 1
 install -m 644 "$root/project_data/debian/cinnamon-menu.sh" "$destination/cinnamon-menu.sh" || exit 1
 install -d "$destination/blindtext-menu@blindtext" || exit 1

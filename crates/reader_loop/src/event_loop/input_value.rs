@@ -43,9 +43,9 @@ impl ReaderLoop {
         self.discard_value_without_focus();
         let focus = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
-        let change_event = self.verification_batch.told().find(|(event, _)| {
+        let change_event = self.events.told().find(|(event, _)| {
             event.property() == Some(ObjectProperty::Value) && event.source == focus
         });
         let Some((event, hour)) = change_event else {
@@ -146,10 +146,10 @@ impl ReaderLoop {
         }
         self.phrase.clear();
         write_control_value(&mut self.phrase, input_value, self.language)?;
-        let filtered = self.indicator.now_ns();
+        let filtered = self.marker.now_ns();
         let (cause, _) =
             self.open_announcement(pending.delivered_value, filtered, Some(pending.hour))?;
-        self.indicator.stamp(Stage::FocusResolved, cause);
+        self.marker.stamp(Stage::FocusResolved, cause);
         self.say_first_part(cause)?;
         self.retry.guard();
         self.announcement.input_value.declared_value =

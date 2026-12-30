@@ -7,23 +7,23 @@ use crate::LoopError;
 use std::time::Instant;
 
 use crate::applications::Service;
-use accessible_mirror::{Mirror, navigation_target::desktop_window};
+use domain::{ClassAnnouncement, Happening, ReferenceObject, TextFixed, say_if_cut};
+
+use super::super::ReaderLoop;
 use application_layer::{
+    chosen_item::{
+        SelectionScope, ancestors_of, is_in_another_window, selection_scope, selection_title,
+    },
     queries::{EventBatch, NameQueries, Reply},
     waiting_speech::Scope,
 };
-use domain::{ClassAnnouncement, Happening, ReferenceObject, Role, TextFixed, say_if_cut};
-
-use super::super::{ReaderLoop, overview::name_application};
 use messages::screen_reader::name_cut;
 
 mod choice;
-use choice::{Choice, ChoiceStep, SelectionScope};
+use choice::{Choice, ChoiceStep};
 
 const REFERENCE_BYTES: usize = 256;
 const NAME_BYTES: usize = 256;
-// A GTK3 combo box is the grandparent of the button that receives focus.
-const ANCESTOR_LEVELS: usize = 4;
 
 /// The last choice of a known owner, and the one of an owner that is asked what it is. That one may be
 /// nothing that the user wants to hear, so it does not take the place of the other until it answers.
@@ -60,30 +60,6 @@ impl SelectionChange {
     }
 }
 
-// Tell whether an object is known to be in another window than the focus.
-fn is_in_another_window(mirror: &Mirror, focus: (&str, &str), owner: (&str, &str)) -> bool {
-    let window_of = |(bus, path)| desktop_window(mirror, mirror.id_of(bus, path)?);
-    window_of(focus)
-        .zip(window_of(owner))
-        .is_some_and(|(focused, other)| focused != other)
-}
-
-// The objects that have the focus inside, from the nearest one.
-fn ancestors_of<'m>(
-    mirror: &'m Mirror,
-    mut current: (&'m str, &'m str),
-) -> [Option<(&'m str, &'m str)>; ANCESTOR_LEVELS] {
-    let mut ancestors = [None; ANCESTOR_LEVELS];
-    for slot in &mut ancestors {
-        let Some(parent) = mirror.parent_of(current.0, current.1) else {
-            break;
-        };
-        *slot = Some(parent);
-        current = parent;
-    }
-    ancestors
-}
-
 impl ReaderLoop {
     /// Requests the chosen child of the focus or of an ancestor if the batch brings a selection
     /// change.
@@ -93,11 +69,11 @@ impl ReaderLoop {
         }
         let service = self.live.service();
         let mirror = service.mirror();
-        let focus = (self.bus.as_str(), self.file_path.as_str());
+        let focus = (self.bus.as_str(), self.path.as_str());
         let ancestors = ancestors_of(mirror, focus);
         let mut sources = [None, None];
         let mut arrived = self.announcement.selection_change.arrived;
-        for (event, _) in self.verification_batch.told() {
+        for (event, _) in self.events.told() {
             if event.what != Happening::ChosenItems {
                 continue;
             }
@@ -128,7 +104,7 @@ impl ReaderLoop {
             }
             let focus = ReferenceObject {
                 sender: focus.0,
-                file_path: focus.1,
+                path: focus.1,
             };
             *slot = Choice::start(service, focus, source);
         }
@@ -147,14 +123,14 @@ impl ReaderLoop {
 
     // Take a choice a step further, and give it back if it is not finished.
     fn advance_choice(&mut self, mut choice: Choice) -> Result<Option<Choice>, LoopError> {
-        let focus = (self.bus.as_str(), self.file_path.as_str());
+        let focus = (self.bus.as_str(), self.path.as_str());
         let asked_from = choice.focus.as_reference();
-        let is_same_focus = (asked_from.sender, asked_from.file_path) == focus;
+        let is_same_focus = (asked_from.sender, asked_from.path) == focus;
         let owner = choice.owner.as_reference();
         let service = self.live.service();
         // The window of the owner may only be known by now.
         let is_elsewhere =
-            is_in_another_window(service.mirror(), focus, (owner.sender, owner.file_path));
+            is_in_another_window(service.mirror(), focus, (owner.sender, owner.path));
         if !is_same_focus || is_elsewhere {
             choice.cancel(service);
             return Ok(None);
@@ -209,7 +185,7 @@ impl ReaderLoop {
 
     // A suggestion goes after the letter that brought it; any other choice cuts what sounds.
     fn class_of_choice(&mut self) -> ClassAnnouncement {
-        let now = self.indicator.now_ns();
+        let now = self.marker.now_ns();
         if self.follows_last_answer(now) {
             return ClassAnnouncement::ContinuationFocus;
         }
@@ -223,160 +199,6 @@ impl ReaderLoop {
             if let Some(mut choice) = slot.take() {
                 choice.cancel(self.live.service());
             }
-        }
-    }
-}
-
-// Keep page content outside the focus chain silent.
-fn selection_scope(
-    mirror: &Mirror,
-    focus: (&str, &str),
-    ancestors: &[Option<(&str, &str)>],
-    from: ReferenceObject<'_>,
-) -> Option<SelectionScope> {
-    let place = (from.sender, from.file_path);
-    if place == focus || ancestors.contains(&Some(place)) {
-        return Some(SelectionScope::Local);
-    }
-    if from.sender != focus.0 || is_in_another_window(mirror, focus, place) {
-        return None;
-    }
-    let role = mirror
-        .id_of(from.sender, from.file_path)
-        .and_then(|id| mirror.accessible_object(id))
-        .map(|view| view.as_domain().role);
-    // the name of the application may not be known yet
-    let roles = browser_roles(mirror, from.sender).unwrap_or(&[Role::ListOfTabs]);
-    match role {
-        None | Some(Role::Unknown | Role::Invalid) => Some(SelectionScope::Asked(roles)),
-        Some(role) => roles.contains(&role).then_some(SelectionScope::Local),
-    }
-}
-
-// What a browser may choose away from the focus. The suggestions of its address bar are not said.
-fn browser_roles(mirror: &Mirror, bus: &str) -> Option<&'static [Role]> {
-    if is_chromium(mirror, bus) {
-        return Some(&[Role::ListOfTabs, Role::Menu, Role::MenuPopup]);
-    }
-    let name = name_application(mirror, bus)?;
-    let is_mozilla = ["firefox", "thunderbird"]
-        .iter()
-        .any(|browser| name.eq_ignore_ascii_case(browser));
-    is_mozilla.then_some(&[Role::ListOfTabs])
-}
-
-// Identify the browser from the AT-SPI application root.
-fn is_chromium(mirror: &Mirror, bus: &str) -> bool {
-    name_application(mirror, bus).is_some_and(|name| {
-        ["chromium", "Chromium Web Browser", "Google Chrome"]
-            .iter()
-            .any(|browser| name.eq_ignore_ascii_case(browser))
-    })
-}
-
-// Strip only a measured memory suffix reported by Chromium.
-fn selection_title(name: &str, chromium: bool) -> &str {
-    if chromium
-        && let Some((title, suffix)) = name.rsplit_once(" - Memory usage - ")
-        && !title.trim().is_empty()
-        && let Some((number, unit)) = suffix.split_once(' ')
-        && matches!(unit, "KB" | "MB" | "GB")
-        && number
-            .parse::<f64>()
-            .is_ok_and(|value| value.is_finite() && value >= 0.0)
-    {
-        return title;
-    }
-    name
-}
-
-#[cfg(test)]
-mod test_suite {
-    use accessible_mirror::{LimitsMirror, Mirror, PATH_ROOT, interfaces::Interfaces};
-    use domain::{ReferenceObject, Role, StateSet};
-
-    use super::super::super::test_events::mirror_with;
-    use super::{SelectionScope, selection_scope, selection_title};
-
-    // Another window of the same application may change its tab while the user is in this one.
-    #[test]
-    fn only_the_tabs_of_the_focused_window_are_said() {
-        const BUS: &str = ":1.7";
-        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
-        mirror.register_application(BUS).unwrap();
-        for (path, role, parent) in [
-            ("/root", Role::ApplicationInstance, "/registry"),
-            ("/one", Role::Pane, "/root"),
-            ("/one/tabs", Role::ListOfTabs, "/one"),
-            ("/one/dialog", Role::Dialog, "/one"),
-            ("/one/entry", Role::FieldOfText, "/one/dialog"),
-            ("/two", Role::Pane, "/root"),
-            ("/two/tabs", Role::ListOfTabs, "/two"),
-        ] {
-            let mut object = mirror.edit(BUS, path).unwrap();
-            object.index_card("", "", 1, Some((BUS, parent)));
-            object.role(role.input_value());
-            object.states(StateSet::default());
-            object.interfaces(Interfaces::default());
-        }
-        for (path, expected) in [("/one/tabs", true), ("/two/tabs", false)] {
-            let from = ReferenceObject {
-                sender: BUS,
-                file_path: path,
-            };
-            let scope = selection_scope(&mirror, (BUS, "/one/entry"), &[], from);
-            let is_said = matches!(scope, Some(SelectionScope::Local));
-            assert_eq!(is_said, expected, "{path}");
-        }
-    }
-
-    // Suggestions are silent whether the reader already knows what their list is or has to ask.
-    #[test]
-    fn a_browser_says_the_same_choices_before_and_after_its_objects_are_known() {
-        const BUS: &str = ":1.7";
-        for (application, role, expected) in [
-            ("Firefox", Role::FrameOfList, false),
-            ("Firefox", Role::ListOfTabs, true),
-            ("Thunderbird", Role::Menu, false),
-            ("Chromium", Role::FrameOfList, false),
-            ("Chromium", Role::Menu, true),
-            ("", Role::ListOfTabs, true),
-            ("", Role::Menu, false),
-        ] {
-            for known in [Role::Invalid, Role::Unknown, role] {
-                let mut mirror =
-                    mirror_with(BUS, PATH_ROOT, application, Role::ApplicationInstance);
-                let mut list = mirror.edit(BUS, "/list").unwrap();
-                list.index_card("", "", 0, Some((BUS, PATH_ROOT)));
-                list.role(known.input_value());
-                list.states(StateSet::default());
-                list.interfaces(Interfaces::default());
-                let from = ReferenceObject {
-                    sender: BUS,
-                    file_path: "/list",
-                };
-                let is_said = match selection_scope(&mirror, (BUS, "/entry"), &[], from) {
-                    Some(SelectionScope::Local) => true,
-                    Some(SelectionScope::Asked(roles)) => roles.contains(&role),
-                    None => false,
-                };
-                assert_eq!(is_said, expected, "{application} {role:?} {known:?}");
-            }
-        }
-    }
-
-    // Preserve ordinary labels and titles from other providers.
-    #[test]
-    fn chromium_memory_suffix() {
-        let name = "Trip choices - Memory usage - 22.7 MB";
-        assert_eq!(selection_title(name, true), "Trip choices");
-        assert_eq!(selection_title(name, false), name);
-        for title in [
-            "Memory usage",
-            "Trip - Memory usage - high MB",
-            "Plan - Memory usage - 4 MB left",
-        ] {
-            assert_eq!(selection_title(title, true), title);
         }
     }
 }

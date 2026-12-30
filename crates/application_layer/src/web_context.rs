@@ -15,44 +15,48 @@ use messages::{
 
 const MAXIMUM_WEB_CONTEXTS: usize = 12;
 
-// Identifies the document and the object under the reading cursor.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct WebContextOrigin {
-    pub(super) document: ObjectId,
-    pub(super) object: ObjectId,
+/// Identifies the document and the object under the reading cursor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebContextOrigin {
+    pub document: ObjectId,
+    pub object: ObjectId,
 }
 
 // Keeps the identifier and the type so the exit can also be announced.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Container {
     object: ObjectId,
     kind: WebContainer,
 }
 
 // Keeps the ARIA coordinates of the reviewed cell.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WebCell {
     object: ObjectId,
     position: TablePosition,
 }
 
-// Groups the chain of zones and the position the table publishes.
-#[derive(Default)]
-pub(super) struct DocumentContext {
+/// Groups the chain of zones and the position the table publishes.
+#[derive(Debug, Default)]
+pub struct DocumentContext {
     containers: Vec<Container>,
     cell: Option<WebCell>,
 }
 
-// Remembers the chain of containers that the web cursor already announced.
-#[derive(Default)]
-pub(super) struct WebContext {
+/// Remembers the chain of containers that the web cursor already announced.
+#[derive(Debug, Default)]
+pub struct WebContext {
     origin: Option<WebContextOrigin>,
     context: DocumentContext,
 }
 
 impl WebContext {
-    // Closes the inner containers before opening the new ones.
-    pub(super) fn write_transition(
+    /// Closes the inner containers before opening the new ones.
+    ///
+    /// # Errors
+    ///
+    /// If the output cannot be written.
+    pub fn write_transition(
         &mut self,
         output: &mut impl fmt::Write,
         mirror: &Mirror,
@@ -66,8 +70,12 @@ impl WebContext {
         Ok(())
     }
 
-    // Write what a move would say without moving; `None` when the cursor stays in place.
-    pub(super) fn write_change(
+    /// Writes what a move would say without moving; `None` when the cursor stays in place.
+    ///
+    /// # Errors
+    ///
+    /// If the output cannot be written.
+    pub fn write_change(
         &self,
         output: &mut impl fmt::Write,
         mirror: &Mirror,
@@ -214,8 +222,8 @@ fn attribute<'a>(mirror: &'a Mirror, view: ViewObject<'_>, key: &str) -> Option<
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::test_events::mirror_with;
     use super::*;
+    use accessible_mirror::test_objects::mirror_with;
 
     const SENDER: &str = ":1.7";
 
@@ -225,7 +233,7 @@ mod tests {
         let mut add = |path, parent, role: Role, name| {
             let mut object = mirror.edit(SENDER, path).unwrap();
             object.index_card(name, "", 0, Some((SENDER, parent)));
-            object.role(role.input_value());
+            object.role(role.number());
             object.states(domain::StateSet::default());
             object.interfaces(accessible_mirror::interfaces::Interfaces::default());
         };
@@ -246,7 +254,7 @@ mod tests {
         assert!(said.contains("Fruits"));
         let mut object = mirror.edit(SENDER, "/list").unwrap();
         object.index_card("hunter2", "", 0, Some((SENDER, "/page")));
-        object.role(role.input_value());
+        object.role(role.number());
         said.clear();
         let place = origin(&mirror, "/after");
         context

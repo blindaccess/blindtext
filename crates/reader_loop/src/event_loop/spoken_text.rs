@@ -5,7 +5,6 @@ use crate::LoopError;
 use std::time::Instant;
 
 use accessible_mirror::{Mirror, navigation_target::ancestors_in};
-use application_layer::{SpeechRefusal, marks::Stage, spoken_focus::AncestorChain};
 use domain::{
     ObjectAddress, ObjectId, Role, State, TextFixed, carries_amount_of_children, is_role_window,
     must_announce_ancestor,
@@ -16,14 +15,20 @@ use messages::speak_focus::{
     write_ancestor_with_amount, write_focus, write_modal_ancestor,
 };
 
-use super::pane::PendingWindow;
 use super::relations::tells_its_row;
 use super::{CAPACITY_TEXT, ReaderLoop};
+use application_layer::{
+    SpeechRefusal,
+    known_objects::shell::{is_frame, name_of_focus, panel_in},
+    marks::Stage,
+    spoken_focus::AncestorChain,
+    window_notice::ActivatedWindow,
+};
 
 /// What is known of a focus before its first part is written.
 #[derive(Clone, Copy)]
 pub(super) struct FirstPart<'a> {
-    pub window: Option<&'a PendingWindow>,
+    pub window: Option<&'a ActivatedWindow>,
     /// It is another paragraph of the text that already had the focus.
     pub same_text: bool,
 }
@@ -53,7 +58,7 @@ impl ReaderLoop {
                     self.counters.seconds_said += 1;
                 }
                 if !pending.annotated() {
-                    self.indicator.stamp(Stage::OrderTOSpeech, pending.cause());
+                    self.marker.stamp(Stage::OrderTOSpeech, pending.cause());
                     self.journal.note(pending.cause(), self.retry.phrase());
                     self.awaited.await_first(pending.cause());
                 }
@@ -84,7 +89,7 @@ impl ReaderLoop {
         let Some(accessible_object) = focus_to_announce(
             self.live.service_ref(),
             self.bus.as_str(),
-            self.file_path.as_str(),
+            self.path.as_str(),
         ) else {
             return (false, false);
         };
@@ -93,13 +98,13 @@ impl ReaderLoop {
         // the window that was said by its title, once it is known where it is
         if let Some(window) = self.announcement.titled.as_ref()
             && let window = window.as_reference()
-            && let Some(window) = mirror.id_of(window.sender, window.file_path)
+            && let Some(window) = mirror.id_of(window.sender, window.path)
             && ancestors.know_title(&chain, window)
         {
             self.announcement.titled = None;
         }
         let ids = chain.as_slice();
-        let panel = super::overview::panel_in(mirror, ids, self.bus.as_str());
+        let panel = panel_in(mirror, ids, self.bus.as_str());
         let presentation = AncestorPresentation::of(panel, self.announcement.overview.announced());
         let language = self.language;
         let is_window = is_role_window(accessible_object.role);
@@ -119,7 +124,7 @@ impl ReaderLoop {
             language,
         );
         ancestors.enter(chain, is_window);
-        let name = super::overview::name_of_focus(panel, &accessible_object, language);
+        let name = name_of_focus(panel, &accessible_object, language);
         let service = self.live.service_ref();
         let by_row = tells_its_row(service, self.bus.as_str(), &accessible_object);
         let object = (&accessible_object, focus.same_text, by_row);
@@ -165,7 +170,7 @@ fn focus_to_announce<'a>(
 // Chromium can expose a focused entry before its frame. Gives the window if its title was written.
 pub(super) fn write_window_title(
     phrase: &mut TextFixed<CAPACITY_TEXT>,
-    window: Option<&PendingWindow>,
+    window: Option<&ActivatedWindow>,
     ancestors: &[ObjectId],
     mirror: &Mirror,
     language: SessionLanguage,
@@ -179,7 +184,7 @@ pub(super) fn write_window_title(
     })?;
     let title = Some(window.title());
     let _ = messages::speak_focus::write_ancestor_focus(phrase, title, Role::Pane, language);
-    window.reference()
+    Some(*window.address())
 }
 
 /// Options for presenting an ancestor chain.
@@ -227,7 +232,7 @@ pub(super) fn write_ancestors(
             continue;
         };
         let ancestor = view.as_domain();
-        if presentation.overview.is_some() && super::overview::is_frame(&ancestor) {
+        if presentation.overview.is_some() && is_frame(&ancestor) {
             continue;
         }
         let named = ancestor

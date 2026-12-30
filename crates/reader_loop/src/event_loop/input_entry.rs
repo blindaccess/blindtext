@@ -6,8 +6,8 @@ use messages::command_notice::CommandNotice;
 use domain::OperatingMode;
 
 use super::ReaderLoop;
-use super::lock_keys::LockKeys;
 use application_layer::keyboard_port::{KeyCut, ReceivedKey};
+use application_layer::lock_keys::LockKeys;
 
 impl ReaderLoop {
     /// Uses the same profile that was registered with the compositor.
@@ -55,7 +55,7 @@ impl ReaderLoop {
         let reader_command = self.note_key(input_event);
         // Every cut of the input thread is a cause, also a failed one or in a sleeping application.
         if input_event.answered || cut {
-            self.origin_state.key_cut();
+            self.causes.key_cut();
         }
         if self.voice.is_asleep() {
             return self.handle_sleep_key(reader_command, input_event);

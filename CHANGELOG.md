@@ -1,5 +1,21 @@
 # Cambios
 
+## 1.08.24
+
+- El instalador avisa si el sistema usa PulseAudio, como Debian con Xfce, y ofrece poner PipeWire en su lugar. Antes
+  quedaban los dos y el lector podía quedarse sin voz. Si no aceptás, no instala nada.
+- Un aviso de una página no se dice si está dentro de una contraseña, por más contenedores que haya en el medio.
+- Un aviso que esperaba lugar en la voz, o que se vuelve a pedir, no se dice si lo que lo escribió pasó a ser una
+  contraseña.
+- Con el corrector de Thunderbird, un nombre recibido mientras la etiqueta fue una contraseña no se dice.
+- «Decir la selección» no lee letras que no están seleccionadas si la aplicación contesta con más texto del pedido:
+  dice que no se puede leer.
+- En una página larga que cambia muchas veces, la revisión vuelve a leer el texto nuevo y no se queda con el viejo.
+- Si una aplicación se cierra mientras contesta, su pregunta termina ahí y no toma la respuesta de otra.
+- Varias aplicaciones que se cuelgan al arrancar ya no frenan el lector durante segundos: entran después, con el lector
+  andando.
+- Con el teclado propio, Control+C sigue siendo Control+C si las teclas llegan justo cuando el lector prueba el teclado.
+
 ## 1.08.23
 
 - Lo que se escribe en un texto que está dentro de un campo de contraseña no se dice, y tampoco lo que ese texto anuncia.

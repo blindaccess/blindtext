@@ -65,7 +65,7 @@ impl RequestReview {
         let Some(mut piece) = self.pending.take() else {
             return;
         };
-        let start = i32::try_from(piece.range_extent.startup_state());
+        let start = i32::try_from(piece.range_extent.start());
         if geometry.is_some()
             && let Ok(start) = start
             && self.awakening.doubts_line()
@@ -103,7 +103,7 @@ mod tests {
     fn request(toolkit: &str) -> RequestReview {
         let mut request = RequestReview::new_document_lines(ReferenceObject {
             sender: ":1.7",
-            file_path: "/list",
+            path: "/list",
         });
         request.awakening.note_toolkit(Some(toolkit));
         request.sequence_length = 3;

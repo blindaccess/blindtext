@@ -115,7 +115,7 @@ impl Mirror {
         for (index, path) in (0_i32..).zip(paths) {
             let position = table.look_up(path).filter(|position| {
                 table.slot_index(*position).is_some_and(|child| {
-                    child.parent_node == parent.input_value()
+                    child.parent_node == parent.number()
                         && !child.has(option_flags::OBSOLETE_PARENT | option_flags::DEFUNCT)
                 })
             });
@@ -195,7 +195,7 @@ mod tests {
         let [document, heading, other] = ["/page", "/heading", "/other"].map(|path| {
             let mut object = mirror.edit(":1.7", path).unwrap();
             object.index_card("", "", 0, Some((":1.7", "/window")));
-            object.role(Role::DocumentWeb.input_value());
+            object.role(Role::DocumentWeb.number());
             object.states(domain::StateSet::default());
             object.interfaces(crate::interfaces::Interfaces::default());
             object.id().unwrap()

@@ -208,7 +208,7 @@ mod test_suite {
         ] {
             let mut object = mirror.edit(":1.1", path).unwrap();
             object.index_card("", "", 0, Some((":1.1", parent)));
-            object.role(role.input_value());
+            object.role(role.number());
             object.states(StateSet::default());
             object.interfaces(Interfaces::default());
         }
@@ -251,7 +251,7 @@ mod test_suite {
                 let mut states = StateSet::default();
                 states.insert_item(State::VisibleInScreen);
                 object.index_card("uno dos", "", 0, above.or(Some((":1.1", "/null"))));
-                object.role(role.input_value());
+                object.role(role.number());
                 object.states(states);
                 object.interfaces(interfaces);
             }

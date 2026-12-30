@@ -111,7 +111,7 @@ mod test_suite {
 
     const FIELD: ReferenceObject<'static> = ReferenceObject {
         sender: ":1.7",
-        file_path: "/field",
+        path: "/field",
     };
 
     fn begun(object: ReferenceObject<'_>, now: Instant) -> FocusConfirmation {
@@ -174,7 +174,7 @@ mod test_suite {
     fn a_cut_name_leaves_no_candidate() {
         let path = "/long".repeat(60);
         let object = ReferenceObject {
-            file_path: &path,
+            path: &path,
             ..FIELD
         };
         assert!(begun(object, Instant::now()).candidate().is_none());

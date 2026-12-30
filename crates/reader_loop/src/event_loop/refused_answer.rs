@@ -71,7 +71,7 @@ impl ReaderLoop {
 
     // Tell whether no other text was asked since, and the one of the answer can still be said.
     fn is_asked_text_free(&self) -> bool {
-        self.spoken_text.in_progress.is_none() && self.asked_text_allowed()
+        self.cursor_text.in_progress.is_none() && self.asked_text_allowed()
     }
 
     // Give the answer again if it is still the last thing that the user asked.

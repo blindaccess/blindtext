@@ -22,7 +22,7 @@ use crate::translated_event::translate;
 const KEY_EMPTIES: KeyEvent<'static> = KeyEvent {
     accessible_object: ReferenceObject {
         sender: "",
-        file_path: "",
+        path: "",
     },
     class_kind: "",
     value_type: "",
@@ -349,7 +349,7 @@ mod test_suite {
             .displayable()
             .map(|(input_event, precedence)| {
                 (
-                    input_event.accessible_object.file_path.to_owned(),
+                    input_event.accessible_object.path.to_owned(),
                     format!("{}:{}", input_event.value_type, input_event.detail),
                     precedence,
                 )

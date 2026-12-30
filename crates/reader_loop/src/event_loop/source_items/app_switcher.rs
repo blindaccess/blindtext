@@ -6,18 +6,15 @@ use std::time::Instant;
 use crate::applications::RequestNameRelated;
 use crate::applications::RequestObjectChild;
 use crate::applications::Service;
-use accessible_mirror::Mirror;
+use domain::{ClassAnnouncement, ObjectAddress, ReferenceObject, TextFixed, is_gnome_shell};
+
+use super::super::ReaderLoop;
 use application_layer::{
+    known_objects::shell::name_application,
     queries::{ChildQueries, EventBatch, NameQueries, Reply, Search},
-    switcher_choice::SwitcherChoice,
+    switcher_choice::{SwitcherChoice, is_choice, is_switcher_button, switcher_choice},
     waiting_speech::Scope,
 };
-use domain::{
-    AccessibleEvent, ClassAnnouncement, ObjectAddress, ReferenceObject, Role, State, TextFixed,
-    is_gnome_shell,
-};
-
-use super::super::{ReaderLoop, overview::name_application};
 
 const REFERENCE_BYTES: usize = 256;
 const NAME_BYTES: usize = 256;
@@ -46,7 +43,7 @@ impl ReaderLoop {
         let mirror = self.live.service_ref().mirror();
         let switcher = &mut self.announcement.switcher;
         let mut is_new = false;
-        for (event, _) in self.verification_batch.told() {
+        for (event, _) in self.events.told() {
             let source = event.source;
             let is_unknown = is_choice(&event) && name_application(mirror, source.sender).is_none();
             if is_unknown || switcher_choice(&event, mirror).is_some() {
@@ -194,10 +191,7 @@ fn request_label_part(
     depth: &mut usize,
 ) -> LabelProgress {
     if let Some(index) = LABEL_PATH.get(*depth + 1) {
-        let parent = ReferenceObject {
-            sender: bus,
-            file_path: path,
-        };
+        let parent = ReferenceObject { sender: bus, path };
         if service.start_object_child(request, parent, *index).is_ok() {
             *depth += 1;
             return LabelProgress::Pending;
@@ -217,37 +211,5 @@ fn cancel_step(service: &mut Service, step: &mut SwitcherStep) {
     match step {
         SwitcherStep::Label { request, .. } => service.cancel_object_child(request),
         SwitcherStep::Name(request) => service.cancel_name_related(request),
-    }
-}
-
-/// Recognizes the unnamed button that GNOME Shell marks when switching application.
-pub(in super::super) fn switcher_choice<'a>(
-    event: &AccessibleEvent<'a>,
-    mirror: &Mirror,
-) -> Option<ReferenceObject<'a>> {
-    let source = event.source;
-    (is_choice(event) && is_switcher_button(source, mirror)).then_some(source)
-}
-
-// Tell whether something was chosen, in any application.
-fn is_choice(event: &AccessibleEvent<'_>) -> bool {
-    event.turns(State::Picked, true)
-}
-
-// Tell whether an object of the desktop may be a button of its switcher.
-fn is_switcher_button(source: ReferenceObject<'_>, mirror: &Mirror) -> bool {
-    if !is_gnome_shell(name_application(mirror, source.sender)) {
-        return false;
-    }
-    let known = mirror
-        .id_of(source.sender, source.file_path)
-        .and_then(|id| mirror.accessible_object(id))
-        .map(|view| view.as_domain());
-    match known {
-        Some(object) if object.role != Role::Unknown => {
-            object.role == Role::ControlButton
-                && object.object_name.is_none_or(|name| name.trim().is_empty())
-        }
-        _ => true,
     }
 }

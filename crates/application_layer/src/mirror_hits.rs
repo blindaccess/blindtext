@@ -7,9 +7,10 @@
 
 use std::fmt::Write as _;
 
-use application_layer::queries::{LabelApplication, ResultBatch, SourceLabel};
 use domain::TextFixed;
 use messages::speak_focus::{NAME_OTHERS_TOOLKITS, NAME_TOOLKIT_UNKNOWN};
+
+use crate::queries::{LabelApplication, ResultBatch, SourceLabel};
 
 /// distinct toolkits counted separately; the following ones are added to `others`.
 pub const SLOTS_TOOLKIT: usize = 8;
@@ -150,8 +151,8 @@ mod test_suite {
     fn batch(round_trips: usize, complete_item: bool, deadline_elapsed: bool) -> ResultBatch {
         ResultBatch {
             round_trips,
-            complete_item,
             deadline_elapsed,
+            complete_item,
             ..ResultBatch::default()
         }
     }

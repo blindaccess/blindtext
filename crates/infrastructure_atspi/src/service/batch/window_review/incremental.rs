@@ -102,7 +102,7 @@ impl ServiceMirror {
         let (_, origin) = previous.live_origin(self.mirror());
         let origin = ReferenceObject {
             sender: &origin.sender,
-            file_path: &origin.file_path,
+            path: &origin.file_path,
         };
         let mut request = self.request_review_scope(origin, ReviewScope::Document, extent)?;
         reuse_document_sources(previous, &mut request);
@@ -255,6 +255,7 @@ pub(super) mod test_suite {
             partial: false,
             in_progress: false,
             rereads: 0,
+            changed_late: Vec::new(),
             awakening: super::super::Awakening::default(),
         }
     }

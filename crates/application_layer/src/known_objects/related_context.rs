@@ -7,9 +7,11 @@ use domain::{ObjectId, TextFixed};
 use messages::speak_focus::{relations_of_context, write_relation_of_context};
 use messages::{language::SessionLanguage, screen_reader::ReaderAnnouncement};
 
-use super::CAPACITY_TEXT;
+use super::web_metadata;
+use crate::pending_phrase::CAPACITY_TEXT;
 
-pub(super) fn add_context(
+/// Adds the help, the action, the web data and the relations of an object.
+pub fn add_context(
     phrase: &mut TextFixed<CAPACITY_TEXT>,
     mirror: &Mirror,
     origin_state: ObjectId,
@@ -22,7 +24,7 @@ pub(super) fn add_context(
         return;
     }
     add_notifications_of_state(phrase, &view, language);
-    super::batch::web_metadata::append(phrase, mirror, origin_state, language);
+    web_metadata::append(phrase, mirror, origin_state, language);
     if view.obsolete(option_flags::OBSOLETE_RELATIONS) {
         return;
     }
@@ -40,6 +42,7 @@ pub(super) fn add_context(
     }
 }
 
+// Add the help and the action that the states tell.
 fn add_notifications_of_state(
     phrase: &mut TextFixed<CAPACITY_TEXT>,
     view: &ViewObject<'_>,
@@ -65,12 +68,13 @@ fn add_notifications_of_state(
     }
 }
 
+// The name of the object at the other end of a relation.
 fn name_destination<'a>(
     mirror: &'a Mirror,
     origin_state: ObjectId,
     relation: Relation<'_>,
 ) -> Option<&'a str> {
-    let destination = mirror.id_of(relation.bus, relation.file_path)?;
+    let destination = mirror.id_of(relation.bus, relation.path)?;
     let view = mirror.accessible_object(destination)?;
     if destination == origin_state {
         return None;

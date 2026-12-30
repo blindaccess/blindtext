@@ -102,7 +102,7 @@ fn attributes_and_relations_round_trip_in_order() {
         [Relation {
             value_type: 2,
             bus: BUS,
-            file_path: "/etiqueta"
+            path: "/etiqueta"
         }]
     );
     assert!(

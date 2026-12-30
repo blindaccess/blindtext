@@ -15,7 +15,7 @@ impl AskedReview for RequestWindowReview {
     fn origin(&self) -> ReferenceObject<'_> {
         ReferenceObject {
             sender: &self.origin.sender,
-            file_path: &self.origin.file_path,
+            path: &self.origin.file_path,
         }
     }
 
@@ -37,5 +37,9 @@ impl AskedReview for RequestWindowReview {
 
     fn targets_changed(&self) -> bool {
         self.targets_changed()
+    }
+
+    fn has_late_changes(&self) -> bool {
+        self.has_late_changes()
     }
 }

@@ -52,6 +52,8 @@ pub struct RequestWindowReview {
     partial: bool,
     in_progress: bool,
     rereads: u8,
+    /// The objects that changed when there were no more readings for them.
+    changed_late: Vec<ObjectId>,
     awakening: Awakening,
 }
 
@@ -127,7 +129,7 @@ fn source_fragments(source: &WindowReviewSource) -> impl Iterator<Item = ReviewF
                     .map(|(x, band)| ReviewCoordinates { x, y: band.y }),
                 source: ReviewPoint {
                     object: source.id,
-                    offset: fragment.range_extent.startup_state(),
+                    offset: fragment.range_extent.start(),
                 },
                 continues_line: false,
                 measure: RunMeasure {
@@ -165,6 +167,7 @@ impl ReviewQueries for ServiceMirror {
         if let Some(mut links) = request.links.take() {
             links.cancel(self);
         }
+        request.renew_rereads();
         (request.anchor, request.origin) = request.live_origin(&self.mirror);
         if !request.in_progress {
             request.deadline = Instant::now() + REVIEW_WINDOW_TIMEOUT;
@@ -234,7 +237,7 @@ impl ServiceMirror {
         scope: ReviewScope,
         extent: DocumentExtent,
     ) -> Option<RequestWindowReview> {
-        let anchor = self.mirror.id_of(origin.sender, origin.file_path)?;
+        let anchor = self.mirror.id_of(origin.sender, origin.path)?;
         let root = match scope {
             ReviewScope::Window => {
                 targets::review_root(&self.mirror, anchor, scope).unwrap_or(anchor)
@@ -250,7 +253,7 @@ impl ServiceMirror {
         let mut request = RequestWindowReview {
             origin: AccessibleObject {
                 sender: origin.sender.to_owned(),
-                file_path: origin.file_path.to_owned(),
+                file_path: origin.path.to_owned(),
             },
             anchor,
             anchor_check: AnchorCheck::Pending,
@@ -268,6 +271,7 @@ impl ServiceMirror {
             partial: false,
             in_progress: true,
             rereads: 0,
+            changed_late: Vec::new(),
             awakening: Awakening::default(),
         };
         targets::refresh_review_targets(&self.mirror, &mut request);
@@ -317,8 +321,8 @@ impl ServiceMirror {
             if source.content.is_some() {
                 continue;
             }
-            if let Some((sender, file_path)) = self.mirror.reference(source.id) {
-                let object = ReferenceObject { sender, file_path };
+            if let Some((sender, path)) = self.mirror.reference(source.id) {
+                let object = ReferenceObject { sender, path };
                 let mut text = match request.scope {
                     ReviewScope::Window => RequestReview::new(object),
                     ReviewScope::Document => RequestReview::new_document_lines(object),

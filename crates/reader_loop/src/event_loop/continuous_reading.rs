@@ -75,7 +75,7 @@ impl ReaderLoop {
         self.programming_text()
             && self.commands.say_all.as_ref().is_some_and(|say| {
                 let source = say.course.object().as_reference();
-                source.sender == self.bus.as_str() && source.file_path == self.file_path.as_str()
+                source.sender == self.bus.as_str() && source.path == self.path.as_str()
             })
     }
 
@@ -141,7 +141,7 @@ impl ReaderLoop {
         let say = self.commands.say_all.as_ref();
         say.filter(|say| say.course.text.is_after_a_line())
             .map(|say| say.course.object().as_reference())
-            .and_then(|object| mirror.id_of(object.sender, object.file_path))
+            .and_then(|object| mirror.id_of(object.sender, object.path))
             .and_then(|id| mirror.accessible_object(id))
             .is_some_and(|view| {
                 !view.defunct()
@@ -184,7 +184,7 @@ impl ReaderLoop {
         );
         let destination = ObjectAddress::from_reference(ReferenceObject {
             sender: bus.as_str(),
-            file_path: path.as_str(),
+            path: path.as_str(),
         });
         match current_status {
             Ok(Search::Pending) => {}
@@ -260,7 +260,7 @@ impl ReaderLoop {
         let reference = destination.as_reference();
         let mirror = self.live.service_ref().mirror();
         if mirror
-            .id_of(reference.sender, reference.file_path)
+            .id_of(reference.sender, reference.path)
             .and_then(|id| mirror.accessible_object(id))
             .is_some_and(|view| !view.obsolete(option_flags::OBSOLETE_ROLE))
         {
@@ -268,7 +268,7 @@ impl ReaderLoop {
             return;
         }
         let service = self.live.service();
-        let Ok(batch) = service.start_batch_focus(reference.sender, reference.file_path) else {
+        let Ok(batch) = service.start_batch_focus(reference.sender, reference.path) else {
             self.break_say_all();
             return;
         };
@@ -338,7 +338,7 @@ impl ReaderLoop {
                 .service()
                 .cancel_stream(&mut self.commands.query_stream);
         }
-        if self.spoken_text.say_everything {
+        if self.cursor_text.say_everything {
             self.cancel_text_cursor();
         }
     }
@@ -353,7 +353,7 @@ enum DestinationReading {
 
 fn classify_destination(mirror: &Mirror, reference: ReferenceObject<'_>) -> DestinationReading {
     let view = mirror
-        .id_of(reference.sender, reference.file_path)
+        .id_of(reference.sender, reference.path)
         .and_then(|id| mirror.accessible_object(id));
     let Some(view) = view else {
         return DestinationReading::TextContent;
@@ -377,8 +377,8 @@ fn classify_destination(mirror: &Mirror, reference: ReferenceObject<'_>) -> Dest
 }
 
 fn object_next(mirror: &Mirror, origin_state: ReferenceObject<'_>) -> Option<ObjectAddress> {
-    let id = mirror.id_of(origin_state.sender, origin_state.file_path)?;
+    let id = mirror.id_of(origin_state.sender, origin_state.path)?;
     let sibling = sibling_next(mirror, id)?;
-    let (sender, file_path) = mirror.reference(sibling)?;
-    ObjectAddress::from_reference(ReferenceObject { sender, file_path })
+    let (sender, path) = mirror.reference(sibling)?;
+    ObjectAddress::from_reference(ReferenceObject { sender, path })
 }

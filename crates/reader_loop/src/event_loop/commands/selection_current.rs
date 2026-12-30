@@ -71,7 +71,7 @@ impl SelectionRequest {
 impl ReaderLoop {
     /// requests how many selections the focus text has (f20.006).
     pub(super) fn say_selection_current(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let Some(focus) = self.focus_for_selection() else {
             let selection = if self.is_focus_without_text() {
                 CurrentSelection::Nothing
@@ -102,7 +102,7 @@ impl ReaderLoop {
     fn ask_selection(&mut self, search_query: QuerySelectionText) -> bool {
         let accessible_object = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let selection = &mut self.commands.selection;
         let sent = self.live.service().start_selection_text(
@@ -250,8 +250,8 @@ mod test_suite {
     use application_layer::queries::QueryRefusal;
     use domain::Role;
 
-    use super::super::super::test_events::mirror_with;
     use super::*;
+    use accessible_mirror::test_objects::mirror_with;
 
     // A field whose text cannot be read now may have something selected. A button never does.
     #[test]

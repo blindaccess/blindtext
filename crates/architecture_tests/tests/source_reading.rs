@@ -1,18 +1,18 @@
 //! tests of reading source files, with folders set up in cargo's temporary directory.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::process::Command;
 
 use architecture_tests::model::NodeCrate;
 use architecture_tests::source_items::read_sources;
 
-/// each test's own folder, cleaned before use.
-fn folder_of_test(object_name: &str) -> PathBuf {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(object_name);
-    let _ = fs::remove_dir_all(&folder);
-    fs::create_dir_all(&folder)
-        .unwrap_or_else(|error| panic!("no se pudo crear {}: {error}", folder.display()));
-    folder
+/// A new folder for each test, which goes away with it. Another run at the same time has its own.
+fn folder_of_test(name: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(name)
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .unwrap_or_else(|error| panic!("no folder for {name}: {error}"))
 }
 
 fn author(file_path: &Path, contents_value: &str) {
@@ -27,7 +27,8 @@ fn author(file_path: &Path, contents_value: &str) {
 
 #[test]
 fn reads_src_tests_benches_examples_and_build_rs_in_sorted_relative_path_order() {
-    let base = folder_of_test("fuentes_lee");
+    let folder = folder_of_test("fuentes_lee");
+    let base = folder.path();
     let crate_a = base.join("crates/a");
     author(&crate_a.join("src/lib.rs"), "pub fn f() {}");
     author(&crate_a.join("src/interno/mod.rs"), "// interno");
@@ -44,7 +45,7 @@ fn reads_src_tests_benches_examples_and_build_rs_in_sorted_relative_path_order()
         ..NodeCrate::default()
     };
 
-    let files = read_sources(&base, &node).expect("se puede leer");
+    let files = read_sources(base, &node).expect("se puede leer");
 
     let routes: Vec<_> = files.iter().map(|a| a.file_path.as_str()).collect();
     assert_eq!(
@@ -65,7 +66,8 @@ fn reads_src_tests_benches_examples_and_build_rs_in_sorted_relative_path_order()
 
 #[test]
 fn crate_without_tests_or_known_directory_is_not_an_error() {
-    let base = folder_of_test("fuentes_sin_tests");
+    let folder = folder_of_test("fuentes_sin_tests");
+    let base = folder.path();
     let crate_b = base.join("crates/b");
     author(&crate_b.join("src/lib.rs"), "");
     let node = NodeCrate {
@@ -73,14 +75,15 @@ fn crate_without_tests_or_known_directory_is_not_an_error() {
         directory: Some(crate_b),
         ..NodeCrate::default()
     };
-    assert_eq!(read_sources(&base, &node).expect("se puede leer").len(), 1);
-    let without_folder = read_sources(&base, &NodeCrate::default()).expect("se puede leer");
+    assert_eq!(read_sources(base, &node).expect("se puede leer").len(), 1);
+    let without_folder = read_sources(base, &NodeCrate::default()).expect("se puede leer");
     assert_eq!(without_folder, []);
 }
 
 #[test]
 fn unreadable_file_error_includes_path() {
-    let base = folder_of_test("fuentes_ilegible");
+    let folder = folder_of_test("fuentes_ilegible");
+    let base = folder.path();
     let crate_c = base.join("crates/c");
     // bytes that are not UTF-8
     fs::create_dir_all(crate_c.join("src")).expect("se puede crear");
@@ -90,14 +93,15 @@ fn unreadable_file_error_includes_path() {
         directory: Some(crate_c),
         ..NodeCrate::default()
     };
-    let error = read_sources(&base, &node).expect_err("no es utf-8");
+    let error = read_sources(base, &node).expect_err("no es utf-8");
     assert!(error.to_string().starts_with("no se pudo leer "));
     assert!(error.to_string().contains("lib.rs"));
 }
 
 #[test]
 fn missing_build_rs_file_or_named_directory_is_not_read() {
-    let base = folder_of_test("fuentes_sin_build");
+    let folder = folder_of_test("fuentes_sin_build");
+    let base = folder.path();
     let crate_d = base.join("crates/d");
     author(&crate_d.join("src/lib.rs"), "");
     // a folder with that name is not a build script
@@ -107,7 +111,7 @@ fn missing_build_rs_file_or_named_directory_is_not_read() {
         directory: Some(crate_d),
         ..NodeCrate::default()
     };
-    let routes: Vec<_> = read_sources(&base, &node)
+    let routes: Vec<_> = read_sources(base, &node)
         .unwrap_or_else(|error| panic!("{error}"))
         .into_iter()
         .map(|file_item| file_item.file_path)
@@ -117,7 +121,8 @@ fn missing_build_rs_file_or_named_directory_is_not_read() {
 
 #[test]
 fn reads_declared_targets_outside_standard_directories() {
-    let base = folder_of_test("fuentes_objetivos_personalizados");
+    let folder = folder_of_test("fuentes_objetivos_personalizados");
+    let base = folder.path();
     let directory = base.join("crates/a");
     author(&directory.join("src/lib.rs"), "#![forbid(unsafe_code)]");
     author(&directory.join("otro/main.rs"), "fn main() {}");
@@ -130,7 +135,7 @@ fn reads_declared_targets_outside_standard_directories() {
         sources_additional: vec![directory.join("compilacion/inicio.rs")],
         ..NodeCrate::default()
     };
-    let files = read_sources(&base, &node).expect("se puede leer");
+    let files = read_sources(base, &node).expect("se puede leer");
     assert!(
         files
             .iter()
@@ -152,9 +157,9 @@ fn reads_declared_targets_outside_standard_directories() {
 fn cargo_reports_optional_dependencies_and_custom_targets() {
     use architecture_tests::model::TypeDependency;
     use architecture_tests::reading::read_graph;
-    use std::process::Command;
 
-    let base = folder_of_test("metadata_opcionales_y_objetivos");
+    let folder = folder_of_test("metadata_opcionales_y_objetivos");
+    let base = folder.path();
     author(
         &base.join("Cargo.toml"),
         "[workspace]\nresolver = '2'\nmembers = ['domain', 'messages']\n",
@@ -178,12 +183,12 @@ fn cargo_reports_optional_dependencies_and_custom_targets() {
     assert!(
         Command::new(&cargo)
             .args(["generate-lockfile", "--offline"])
-            .current_dir(&base)
+            .current_dir(base)
             .status()
             .expect("cargo disponible")
             .success()
     );
-    let object_graph = read_graph(&cargo, &base)
+    let object_graph = read_graph(&cargo, base)
         .expect("cargo metadata acepta funciones incompatibles sin compilar");
     assert!(
         object_graph
@@ -191,7 +196,7 @@ fn cargo_reports_optional_dependencies_and_custom_targets() {
             .any(|d| d.destination == "messages" && d.value_type == TypeDependency::Normal)
     );
     let node = object_graph.node("domain").expect("domain existe");
-    let source_items = read_sources(&base, node).expect("fuentes legibles");
+    let source_items = read_sources(base, node).expect("fuentes legibles");
     assert!(
         source_items
             .iter()
@@ -208,7 +213,8 @@ fn cargo_reports_optional_dependencies_and_custom_targets() {
 #[cfg(unix)]
 #[test]
 fn a_linked_module_is_an_error() {
-    let base = folder_of_test("fuentes_enlace");
+    let folder = folder_of_test("fuentes_enlace");
+    let base = folder.path();
     let crate_a = base.join("crates/a");
     author(&crate_a.join("src/lib.rs"), "pub fn f() {}");
     author(&base.join("apart.rs"), "unsafe fn hidden() {}");
@@ -220,13 +226,14 @@ fn a_linked_module_is_an_error() {
         directory: Some(crate_a),
         ..NodeCrate::default()
     };
-    let error = read_sources(&base, &node).err();
+    let error = read_sources(base, &node).err();
     assert!(error.is_some_and(|error| error.file_path.ends_with("aux.rs")));
 }
 
 #[test]
 fn modules_of_a_target_next_to_the_manifest_are_read() {
-    let base = folder_of_test("fuentes_modulos_junto_al_manifiesto");
+    let folder = folder_of_test("fuentes_modulos_junto_al_manifiesto");
+    let base = folder.path();
     let directory = base.join("crates/e");
     author(&directory.join("src/lib.rs"), "");
     author(&directory.join("build.rs"), "mod auxiliar;\nfn main() {}");
@@ -238,7 +245,7 @@ fn modules_of_a_target_next_to_the_manifest_are_read() {
         directory: Some(directory),
         ..NodeCrate::default()
     };
-    let files = read_sources(&base, &node).unwrap_or_else(|error| panic!("{error}"));
+    let files = read_sources(base, &node).unwrap_or_else(|error| panic!("{error}"));
     let routes: Vec<_> = files.iter().map(|file| file.file_path.as_str()).collect();
     assert_eq!(
         routes,
@@ -251,4 +258,14 @@ fn modules_of_a_target_next_to_the_manifest_are_read() {
     );
     let violations = architecture_tests::policy_unsafe::check_unsafe("domain", &files);
     assert_ne!(violations, []);
+}
+
+// Two runs of the same test do not touch the files of each other.
+#[test]
+fn each_run_has_its_own_folder() {
+    let [first, second] = [(); 2].map(|()| folder_of_test("fuentes_propias"));
+    author(&first.path().join("kept.rs"), "// kept");
+    assert_ne!(first.path(), second.path());
+    drop(second);
+    assert!(first.path().join("kept.rs").exists());
 }

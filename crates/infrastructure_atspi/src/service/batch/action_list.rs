@@ -56,7 +56,7 @@ impl ActionQueries for ServiceMirror {
         self.start_individual(
             &mut request.request,
             source.sender,
-            source.file_path,
+            source.path,
             Query::Actions,
         )
     }

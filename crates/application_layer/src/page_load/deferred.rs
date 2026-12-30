@@ -13,19 +13,21 @@ const FOCUS_GRACE: Duration = Duration::from_secs(1);
 /// gives the focus to its page some seconds after the end of the load.
 const OPENING_GRACE: Duration = Duration::from_secs(5);
 
+/// The end of a load, with the page that told it.
+#[derive(Debug)]
 struct DeferredLoad {
     origin: ObjectAddress,
     observed: Instant,
 }
 
 impl DeferredLoad {
-    fn is_of(&self, sender: &str, file_path: &str) -> bool {
-        self.origin.as_reference() == ReferenceObject { sender, file_path }
+    fn is_of(&self, sender: &str, path: &str) -> bool {
+        self.origin.as_reference() == ReferenceObject { sender, path }
     }
 }
 
 /// The last end of each page, in order.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct DeferredLoads(VecDeque<DeferredLoad>);
 
 impl DeferredLoads {
@@ -36,7 +38,7 @@ impl DeferredLoads {
     // Forget what was known of a page, and keep its end if it has ended now.
     pub(super) fn note(&mut self, origin: ReferenceObject<'_>, has_ended: bool, now: Instant) {
         self.0
-            .retain(|load| !load.is_of(origin.sender, origin.file_path));
+            .retain(|load| !load.is_of(origin.sender, origin.path));
         if !has_ended {
             return;
         }
@@ -76,10 +78,10 @@ mod tests {
 
     const BROWSER: &str = ":1.5";
 
-    fn page(file_path: &str) -> ReferenceObject<'_> {
+    fn page(path: &str) -> ReferenceObject<'_> {
         ReferenceObject {
             sender: BROWSER,
-            file_path,
+            path,
         }
     }
 

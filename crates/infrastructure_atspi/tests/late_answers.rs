@@ -34,7 +34,7 @@ fn apply(mirror: &mut Mirror, bytes: &[u8]) {
 
 fn cached(role: Role) -> Vec<u8> {
     let mut entry = EntryRecord::new(FIELD, ROOT);
-    entry.role = role.input_value();
+    entry.role = role.number();
     armed::add_to_end(&entry)
 }
 
@@ -55,7 +55,7 @@ fn a_role_of_the_cache_is_newer_than_the_answer() {
         apply(&mut mirror, &cached(Role::FieldOfPassword));
         assert!(mirror.may_be_protected(question, BUS, FIELD));
         let mut field = mirror.edit(BUS, FIELD).unwrap().of_question(question);
-        field.role(Role::Paragraph.input_value());
+        field.role(Role::Paragraph.number());
         assert_eq!(role_of(&mirror), Role::FieldOfPassword, "{is_removed}");
         // a public role can be read at once, without asking again
         apply(&mut mirror, &cached(Role::Paragraph));
@@ -73,7 +73,7 @@ fn the_answer_of_another_object_is_not_trusted() {
     assert!(!mirror.may_be_protected(later, BUS, FIELD));
     let mut field = mirror.edit(BUS, FIELD).unwrap().of_question(question);
     field.index_card("Old name", "", 0, Some((BUS, ROOT)));
-    field.role(Role::Paragraph.input_value());
+    field.role(Role::Paragraph.number());
     field.states(StateSet::default());
     field.interfaces(Interfaces::default());
     assert_eq!(role_of(&mirror), Role::Invalid);
@@ -88,7 +88,7 @@ fn a_late_card_does_not_undo_the_count_of_children() {
         for (path, parent, children) in [("/list", ROOT, 2), ("/second", "/list", 0)] {
             let mut entry = EntryRecord::new(path, parent);
             entry.children = children;
-            entry.role = Role::List.input_value();
+            entry.role = Role::List.number();
             apply(&mut mirror, &armed::add_to_end(&entry));
         }
         let question = ask(&mut mirror, "/list");
@@ -116,7 +116,7 @@ fn a_page_that_loads_again_is_asked_again() {
         for new_goes_first in [false, true] {
             let (mut mirror, before) = mirror_with_question(FIELD);
             let mut entry = EntryRecord::new(FIELD, ROOT);
-            entry.role = Role::DocumentWeb.input_value();
+            entry.role = Role::DocumentWeb.number();
             apply(&mut mirror, &armed::add_to_end(&entry));
             apply(&mut mirror, &change(FIELD, "Document", value_type, ""));
             let after = ask(&mut mirror, FIELD);
@@ -164,7 +164,7 @@ fn only_a_public_name_is_lent() {
         (Role::Invalid, None),
     ] {
         let mut entry = EntryRecord::new(FIELD, ROOT);
-        entry.role = role.input_value();
+        entry.role = role.number();
         entry.object_name = "Label";
         apply(&mut mirror, &armed::add_to_end(&entry));
         let id = mirror.id_of(BUS, FIELD).unwrap();

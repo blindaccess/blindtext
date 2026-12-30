@@ -138,7 +138,7 @@ impl ServiceMirror {
         search_query: Query,
     ) -> Result<(), QueryRefusal> {
         self.expect_individual(request, source);
-        self.start_individual(request, source.sender, source.file_path, search_query)
+        self.start_individual(request, source.sender, source.path, search_query)
     }
 
     // The same question, with the time that a busy application may need.
@@ -159,7 +159,7 @@ impl ServiceMirror {
         request: &mut RequestIndividual,
         source: ReferenceObject<'_>,
     ) -> Result<NameStep, QueryRefusal> {
-        match self.mirror.current_role(source.sender, source.file_path) {
+        match self.mirror.current_role(source.sender, source.path) {
             Some(role) if role.is_private() => {
                 self.cancel_individual(request);
                 Ok(NameStep::Refused)
@@ -190,7 +190,7 @@ impl ServiceMirror {
         if role.is_private() || self.became_private(request, source) {
             return Ok(EndIndividual::Response(NameStep::Refused));
         }
-        self.start_individual(request, source.sender, source.file_path, Query::TokenName)?;
+        self.start_individual(request, source.sender, source.path, Query::TokenName)?;
         Ok(EndIndividual::Response(NameStep::Name))
     }
 
@@ -200,7 +200,7 @@ impl ServiceMirror {
         request: &RequestIndividual,
         source: ReferenceObject<'_>,
     ) -> bool {
-        let (bus, path) = (source.sender, source.file_path);
+        let (bus, path) = (source.sender, source.path);
         self.mirror.may_be_protected(request.question, bus, path)
     }
 
@@ -211,7 +211,7 @@ impl ServiceMirror {
         request: &RequestIndividual,
         source: ReferenceObject<'_>,
     ) -> bool {
-        let (bus, path) = (source.sender, source.file_path);
+        let (bus, path) = (source.sender, source.path);
         !self.became_private(request, source)
             && !self.mirror.took_private_role(request.question, bus, path)
     }
@@ -223,22 +223,19 @@ impl ServiceMirror {
     ) {
         request.question = self.mirror.new_question();
         self.mirror
-            .expect_answers(request.question, source.sender, source.file_path);
+            .expect_answers(request.question, source.sender, source.path);
     }
 
     pub(super) fn start_individual(
         &mut self,
         request: &mut RequestIndividual,
         bus: &str,
-        file_path: &str,
+        path: &str,
         search_query: Query,
     ) -> Result<(), QueryRefusal> {
         self.send_individual(
             request,
-            ReferenceObject {
-                sender: bus,
-                file_path,
-            },
+            ReferenceObject { sender: bus, path },
             method_of(search_query),
         )
     }
@@ -272,7 +269,7 @@ impl ServiceMirror {
             .ok_or(ErrorSession::WithoutResponse(EndRequest::ClosedState))?;
         let requests = [RequestBatch {
             destination: Some(bus),
-            file_path: accessible_object.file_path.as_bytes(),
+            file_path: accessible_object.path.as_bytes(),
             interface: method.interface,
             member: method.member,
             call_arguments: method.call_arguments,
@@ -426,7 +423,7 @@ pub(crate) mod test_suite {
     // The length of a text read as a number would be a public role.
     #[test]
     fn a_role_is_one_number_and_nothing_else() {
-        let paragraph = Role::Paragraph.input_value();
+        let paragraph = Role::Paragraph.number();
         let text = "a".repeat(paragraph as usize);
         let role = |bytes: &[u8]| role_of(&MessageText::decode_message(bytes).unwrap());
         let number = answer("u", None, |body| body.write_u32(paragraph).unwrap());

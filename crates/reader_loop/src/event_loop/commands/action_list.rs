@@ -121,7 +121,7 @@ impl ReaderLoop {
 
     /// Opens the list for the current focus and selects the first action.
     fn say_actions(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let pending = &mut self.commands.actions;
         if !matches!(pending.stage, RequestStage::Idle) {
             return self.say_action_notice(cause, ActionNotice::Busy);
@@ -130,7 +130,7 @@ impl ReaderLoop {
         pending.list.clear();
         let source = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         pending.focus = ObjectAddress::from_reference(source).map(|destination| ActionFocus {
             destination,
@@ -156,7 +156,7 @@ impl ReaderLoop {
 
     /// Announces the chosen action by its name and position.
     fn select_action(&mut self, forward: bool) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         if !self.actions_belong_to_focus() {
             return self.say_action_notice(cause, ActionNotice::OpenList);
         }
@@ -185,7 +185,7 @@ impl ReaderLoop {
 
     /// Runs the selection only if it is still on the focus it was queried for.
     fn perform_selected_action(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         if !self.actions_belong_to_focus() {
             return self.say_action_notice(cause, ActionNotice::OpenList);
         }
@@ -198,7 +198,7 @@ impl ReaderLoop {
         }
         let source = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let service = self.live.service();
         pending.is_superseded = false;
@@ -217,7 +217,7 @@ impl ReaderLoop {
         };
         let source = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let service = self.live.service();
         let started = service.start_action_execution(&mut pending.request, source, action);
@@ -242,7 +242,7 @@ impl ReaderLoop {
             RequestStage::Listing(_) | RequestStage::Checking(_) => {
                 let source = ReferenceObject {
                     sender: self.bus.as_str(),
-                    file_path: self.file_path.as_str(),
+                    path: self.path.as_str(),
                 };
                 let list = if matches!(stage, RequestStage::Listing(_)) {
                     &mut pending.list
@@ -286,7 +286,7 @@ impl ReaderLoop {
         self.commands.actions.belongs_to(
             ReferenceObject {
                 sender: self.bus.as_str(),
-                file_path: self.file_path.as_str(),
+                path: self.path.as_str(),
             },
             self.details.turns.current_cause(),
         )

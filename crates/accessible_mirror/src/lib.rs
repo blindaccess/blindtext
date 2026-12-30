@@ -38,6 +38,8 @@ pub mod page_order;
 mod search_query;
 mod sibling_order;
 mod table;
+#[cfg(feature = "test_objects")]
+pub mod test_objects;
 mod usage;
 mod view;
 mod web_role;

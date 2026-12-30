@@ -5,12 +5,18 @@ use std::fmt::Write as _;
 use crate::applications::RequestText;
 use crate::applications::Service;
 use accessible_mirror::{Mirror, interfaces::Interface};
-use application_layer::queries::{Applications, Reply, TextQueries};
 use domain::{LivePoliteness, ObjectId};
 
-use super::super::source::{EMBEDDED, Phrase, address_of, allows_text};
 use super::embedded::Embedded;
 use super::{Outcome, Step, embedded_outcome};
+use application_layer::waiting_speech::NoticeText as Phrase;
+use application_layer::{
+    live_regions::{
+        permissions::{address_of, allows_text},
+        sources::EMBEDDED,
+    },
+    queries::{Applications, Reply, TextQueries},
+};
 
 // Requests plain text, with the accessible name as fallback.
 pub(super) fn read_object(

@@ -297,7 +297,7 @@ impl ReaderLoop {
         }
         let reference = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let service = self.live.service();
         let Some(request) = service.request_document_review(reference) else {
@@ -311,7 +311,7 @@ impl ReaderLoop {
         audit.stale_item = false;
         audit.rows = ReviewRows::default();
         audit.cursor = ReviewCursor::default();
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         audit.response = Some(AuditResponse::FollowFragment(cause));
     }
 

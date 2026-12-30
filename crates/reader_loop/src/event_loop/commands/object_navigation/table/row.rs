@@ -1,7 +1,6 @@
 //! Reads the whole row when changing rows if the mode asks for it.
 
 use crate::LoopError;
-use application_layer::queries::{AskedTableRow, TableRowQueries};
 use std::fmt::Write as _;
 
 use crate::applications::RequestTableRow;
@@ -9,8 +8,11 @@ use domain::ObjectAddress;
 use messages::screen_reader::{object_navigation_unavailable, table_row_cut, table_row_reading};
 use messages::write_reader_text;
 
-use super::super::super::super::cut_text::write_or_notice;
 use super::ReaderLoop;
+use application_layer::{
+    cut_text::write_or_notice,
+    queries::{AskedTableRow, TableRowQueries},
+};
 
 pub(super) struct RowReading {
     request: RequestTableRow,
@@ -20,7 +22,7 @@ pub(super) struct RowReading {
 impl ReaderLoop {
     // Toggles between saying the cell or the whole row.
     pub(super) fn toggle_row_reading(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let table = &mut self.commands.navigation.table;
         table.whole_rows = !table.whole_rows;
         let notice = table_row_reading(table.whole_rows, self.language);

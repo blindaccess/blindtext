@@ -1,106 +1,40 @@
+//! Asks for the link that an application marks inside the focus, and says its name.
+
 use crate::LoopError;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::applications::RequestLink;
-use accessible_mirror::{MAXIMUM_TEXT, Mirror};
-use application_layer::queries::{
-    AskedLink, EventBatch, IndexLink, LinkQueries, QueryRefusal, Reply,
+use accessible_mirror::MAXIMUM_TEXT;
+use application_layer::{
+    chosen_link::{ChosenLink, LinkPlace, LinkTurn, contains_focus, marked_link},
+    queries::{AskedLink, EventBatch, LinkQueries, Reply},
 };
-use domain::{
-    AccessibleEvent, Happening, MAXIMUM_ANCESTORS, ObjectAddress, ObjectId, ReferenceObject,
-    TextFixed, object_current,
-};
+use domain::{Happening, ObjectAddress, ReferenceObject, TextFixed};
 use messages::screen_reader::write_link_selected;
 
 use super::ReaderLoop;
 
-/// The wait for a question that does not fit among those in flight.
-const PAUSE_WITHOUT_ROOM: Duration = Duration::from_millis(20);
-/// Times that an application without an answer is asked again. After them the link has no name.
-const MAXIMUM_LATE: u8 = 2;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Disambiguation {
-    navigation_target: ObjectId,
-    hypertext: ObjectId,
-    item_index: IndexLink,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Notice {
-    InProgress(Disambiguation),
-    Resolved(Disambiguation),
-    /// The question had no room, and it is asked again at this time.
-    Waiting(Disambiguation, Instant),
-}
-
-impl Notice {
-    fn selection(self) -> Disambiguation {
-        match self {
-            Self::InProgress(selection)
-            | Self::Resolved(selection)
-            | Self::Waiting(selection, _) => selection,
-        }
-    }
-
-    // What to do after a question. The one of before is already lost, so one without room waits.
-    fn after_question(
-        selection: Disambiguation,
-        refusal: Option<&QueryRefusal>,
-        now: Instant,
-    ) -> Option<Self> {
-        match refusal {
-            None => Some(Self::InProgress(selection)),
-            Some(refusal) => refusal
-                .lacks_room()
-                .then_some(Self::Waiting(selection, now + PAUSE_WITHOUT_ROOM)),
-        }
-    }
-}
-
+/// The question about the marked link, with the name that it brings.
 pub(super) struct SelectionOfLink {
     request: RequestLink,
-    notice: Option<Notice>,
+    chosen: ChosenLink,
     object_name: TextFixed<MAXIMUM_TEXT>,
-    /// Times that the application did not answer in time about the same notice.
-    late: u8,
-    /// What was said last, with the mark of the link that was there.
-    declared_value: Option<(Disambiguation, u64)>,
 }
 
 impl SelectionOfLink {
+    // Reserve the question once.
     pub(super) fn new() -> Self {
         Self {
             request: RequestLink::default(),
-            notice: None,
+            chosen: ChosenLink::default(),
             object_name: TextFixed::new(),
-            late: 0,
-            declared_value: None,
         }
-    }
-
-    // Go on after a question of the way to the link that did not bring it. No other event would.
-    fn after_failure(&mut self, selection: Disambiguation, refusal: Option<&QueryRefusal>) {
-        let now = Instant::now();
-        self.object_name.clear();
-        self.notice = match refusal {
-            Some(refusal) => Notice::after_question(selection, Some(refusal), now),
-            None if self.request.is_final() => None,
-            None if self.late < MAXIMUM_LATE => {
-                self.late += 1;
-                Some(Notice::Waiting(selection, now))
-            }
-            None => Some(Notice::Resolved(selection)),
-        };
     }
 
     // When the reader has to wake up to ask again.
     pub(super) const fn deadline(&self) -> Option<Instant> {
-        match self.notice {
-            Some(Notice::Waiting(_, when)) => Some(when),
-            _ => None,
-        }
+        self.chosen.deadline()
     }
 
     // The mark of the link that answered: the page may put another one in the same place.
@@ -112,41 +46,13 @@ impl SelectionOfLink {
     }
 }
 
-fn contains_the_focus(mirror: &Mirror, hypertext: ObjectId, navigation_target: ObjectId) -> bool {
-    std::iter::successors(Some(navigation_target), |id| {
-        mirror.accessible_object(*id)?.as_domain().parent_node
-    })
-    .take(MAXIMUM_ANCESTORS)
-    .any(|id| id == hypertext)
-        && mirror
-            .accessible_object(hypertext)
-            .is_some_and(|view| !view.defunct() && object_current(view.states))
-}
-
-fn selection_in_focus(
-    mirror: &Mirror,
-    navigation_target: ObjectId,
-    event: &AccessibleEvent<'_>,
-) -> Option<Disambiguation> {
-    let Happening::Link(place) = event.what else {
-        return None;
-    };
-    let item_index = IndexLink::new(place)?;
-    let hypertext = mirror.id_of(event.source.sender, event.source.file_path)?;
-    contains_the_focus(mirror, hypertext, navigation_target).then_some(Disambiguation {
-        navigation_target,
-        hypertext,
-        item_index,
-    })
-}
-
 impl ReaderLoop {
     pub(super) fn handle_links_of_the_batch(&mut self, focus_from: Option<Instant>) {
         if focus_from.is_some() {
             self.revalidate_last_link();
         }
         let mut events = self
-            .verification_batch
+            .events
             .told()
             .filter(|(event, hour)| {
                 matches!(event.what, Happening::Link(_))
@@ -157,69 +63,80 @@ impl ReaderLoop {
         if events.peek().is_none() {
             return;
         }
-        let Some(navigation_target) = self.focus_current() else {
+        let Some(focus) = self.focus_current() else {
             return;
         };
         let mirror = self.live.service_ref().mirror();
         let Some(selection) = events
-            .filter_map(|(event, _)| selection_in_focus(mirror, navigation_target, &event))
+            .filter_map(|(event, _)| marked_link(mirror, focus, &event))
             .last()
         else {
             return;
         };
 
         // The same place may have another link by now, so what waits for the voice is asked again.
-        self.announcement.hyperlink.late = 0;
+        self.announcement.hyperlink.chosen.note_event();
         self.ask_link(selection);
     }
 
     // Ask what link is in this place now, or later if there is no room.
-    fn ask_link(&mut self, selection: Disambiguation) {
+    fn ask_link(&mut self, selection: LinkPlace) {
         let service = self.live.service();
         let hypertext = service.mirror().reference(selection.hypertext);
-        let hypertext = hypertext.and_then(|(sender, file_path)| {
-            ObjectAddress::from_reference(ReferenceObject { sender, file_path })
+        let hypertext = hypertext.and_then(|(sender, path)| {
+            ObjectAddress::from_reference(ReferenceObject { sender, path })
         });
         let hyperlink = &mut self.announcement.hyperlink;
-        hyperlink.notice = hypertext.and_then(|hypertext| {
-            let sent = service.start_link(
-                &mut hyperlink.request,
-                hypertext.as_reference(),
-                selection.item_index,
-            );
-            Notice::after_question(selection, sent.as_ref().err(), Instant::now())
-        });
+        let Some(hypertext) = hypertext else {
+            hyperlink.chosen.finish(None);
+            return;
+        };
+        let sent = service.start_link(
+            &mut hyperlink.request,
+            hypertext.as_reference(),
+            selection.index,
+        );
+        let chosen = &mut hyperlink.chosen;
+        chosen.note_question(selection, sent.as_ref().err(), Instant::now());
     }
 
+    // The focus is another one, so the link that was said may be said again.
     fn revalidate_last_link(&mut self) {
-        if let Some((last_entry, _)) = self.announcement.hyperlink.declared_value
-            && self.focus_current() != Some(last_entry.navigation_target)
-        {
+        let focus = self.focus_current();
+        if self.announcement.hyperlink.chosen.is_of_another(focus) {
             self.discard_link();
         }
     }
 
+    // Ask, collect or say the marked link, while its text is around the focus.
     pub(super) fn advance_link(&mut self) -> Result<(), LoopError> {
-        let Some(selection) = self.announcement.hyperlink.notice.map(Notice::selection) else {
+        let Some(selection) = self.announcement.hyperlink.chosen.place() else {
             return Ok(());
         };
         let mirror = self.live.service_ref().mirror();
-        if self.focus_current() != Some(selection.navigation_target)
-            || !contains_the_focus(mirror, selection.hypertext, selection.navigation_target)
+        if self.focus_current() != Some(selection.focus)
+            || !contains_focus(mirror, selection.hypertext, selection.focus)
         {
             self.discard_link();
             return Ok(());
         }
-        if let Some(when) = self.announcement.hyperlink.deadline() {
-            if when <= Instant::now() {
+        match self.link_turn() {
+            LinkTurn::Ask(selection) => {
                 self.ask_link(selection);
+                return Ok(());
             }
-            return Ok(());
+            LinkTurn::Collect(selection) => self.collect_link(selection),
+            LinkTurn::Nothing | LinkTurn::Say(_) => {}
         }
-        if !self.resolve_link(selection) {
-            return Ok(());
+        if self.link_turn() == LinkTurn::Say(selection) {
+            return self.enqueue_link(selection);
         }
-        self.enqueue_link(selection)
+        Ok(())
+    }
+
+    // What to do now about the marked link.
+    fn link_turn(&self) -> LinkTurn {
+        self.announcement.hyperlink.chosen.turn(Instant::now())
     }
 
     // Tell whether nothing private would be said. A link that never answered has no name to say.
@@ -228,20 +145,20 @@ impl ReaderLoop {
         link.object_name.is_empty() || self.live.service_ref().is_link_public(&link.request)
     }
 
-    fn enqueue_link(&mut self, selection: Disambiguation) -> Result<(), LoopError> {
+    fn enqueue_link(&mut self, selection: LinkPlace) -> Result<(), LoopError> {
         if self.details.pending.is_some() || self.voice.active() || self.retry.pending().is_some() {
             return Ok(());
         }
         let hyperlink = &self.announcement.hyperlink;
         let mark = hyperlink.mark();
-        let is_said = hyperlink.declared_value == Some((selection, mark));
-        if is_said || hyperlink.request.path_anchor() == self.file_path.as_str() {
-            self.announcement.hyperlink.notice = None;
+        let is_said = hyperlink.chosen.was_said(selection, mark);
+        if is_said || hyperlink.request.path_anchor() == self.path.as_str() {
+            self.announcement.hyperlink.chosen.finish(None);
             return Ok(());
         }
         if !self.can_say_link() {
             // it became private while the voice was busy
-            self.announcement.hyperlink.notice = None;
+            self.announcement.hyperlink.chosen.finish(None);
             return Ok(());
         }
         self.phrase.clear();
@@ -254,31 +171,26 @@ impl ReaderLoop {
             self.language,
         )?;
         if self.enqueue_change_focus()? {
-            self.announcement.hyperlink.notice = None;
-            self.announcement.hyperlink.declared_value = Some((selection, mark));
+            let said = Some((selection, mark));
+            self.announcement.hyperlink.chosen.finish(said);
         }
         Ok(())
     }
 
-    fn resolve_link(&mut self, selection: Disambiguation) -> bool {
+    // Read the name of the link, if it came.
+    fn collect_link(&mut self, selection: LinkPlace) {
         let hyperlink = &mut self.announcement.hyperlink;
-        match hyperlink.notice {
-            Some(Notice::Resolved(_)) => true,
-            None | Some(Notice::Waiting(..)) => false,
-            Some(Notice::InProgress(_)) => {
-                let service = self.live.service();
-                match service.advance_link(&mut hyperlink.request, &mut hyperlink.object_name) {
-                    Ok(Reply::Ready(())) => {
-                        hyperlink.notice = Some(Notice::Resolved(selection));
-                        true
-                    }
-                    Ok(Reply::Pending) => false,
-                    outcome => {
-                        service.cancel_link(&mut hyperlink.request);
-                        hyperlink.after_failure(selection, outcome.as_ref().err());
-                        matches!(hyperlink.notice, Some(Notice::Resolved(_)))
-                    }
-                }
+        let service = self.live.service();
+        match service.advance_link(&mut hyperlink.request, &mut hyperlink.object_name) {
+            Ok(Reply::Ready(())) => hyperlink.chosen.note_answer(selection),
+            Ok(Reply::Pending) => {}
+            outcome => {
+                service.cancel_link(&mut hyperlink.request);
+                hyperlink.object_name.clear();
+                let failure = (outcome.as_ref().err(), hyperlink.request.is_final());
+                hyperlink
+                    .chosen
+                    .note_failure(selection, failure, Instant::now());
             }
         }
     }
@@ -286,45 +198,6 @@ impl ReaderLoop {
     pub(super) fn discard_link(&mut self) {
         let hyperlink = &mut self.announcement.hyperlink;
         self.live.service().cancel_link(&mut hyperlink.request);
-        hyperlink.notice = None;
-        hyperlink.declared_value = None;
-    }
-}
-
-#[cfg(test)]
-mod test_suite {
-
-    use super::*;
-
-    // The second notice of a link cancels the question of the first one, so it cannot be lost too.
-    #[test]
-    fn a_link_without_room_is_asked_again() {
-        let object = ObjectId::new(1).unwrap();
-        let selection = Disambiguation {
-            navigation_target: object,
-            hypertext: object,
-            item_index: IndexLink::new(2).unwrap(),
-        };
-        let now = Instant::now();
-        let room = QueryRefusal::NoRoom;
-        let mut link = SelectionOfLink::new();
-        link.notice = Notice::after_question(selection, Some(&room), now);
-        assert_eq!(link.deadline(), Some(now + PAUSE_WITHOUT_ROOM));
-        assert_eq!(link.notice.map(Notice::selection), Some(selection));
-        link.notice = Notice::after_question(selection, None, now);
-        assert_eq!(link.notice, Some(Notice::InProgress(selection)));
-        assert_eq!(link.deadline(), None);
-        // an answer that does not come is asked again, and in the end the link is said without it
-        for late in 1..=MAXIMUM_LATE {
-            link.after_failure(selection, None);
-            assert!(link.deadline().is_some());
-            assert_eq!(link.late, late);
-        }
-        link.after_failure(selection, None);
-        assert_eq!(link.notice, Some(Notice::Resolved(selection)));
-        link.after_failure(selection, Some(&room));
-        assert!(link.deadline().is_some());
-        let gone = QueryRefusal::Omitted;
-        assert_eq!(Notice::after_question(selection, Some(&gone), now), None);
+        hyperlink.chosen = ChosenLink::default();
     }
 }

@@ -221,7 +221,7 @@ fn one_hundred_thousand_focuses_saturated_preserve_the_last_for_confirm() {
     });
     assert_eq!(seen_items, [A, B, "foco :1.8"]);
     let (restored, _) = verification_batch.rescued_focus().unwrap();
-    assert_eq!((restored.sender, restored.file_path), (B, OBJECT));
+    assert_eq!((restored.sender, restored.path), (B, OBJECT));
     assert_eq!(verification_batch.displayable().count(), 1);
     assert_eq!(
         (receiver.incoming(), receiver.discarded_items()),

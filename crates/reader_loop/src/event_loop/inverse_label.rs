@@ -3,7 +3,10 @@
 use crate::applications::RequestStream;
 use crate::applications::Service;
 use accessible_mirror::{Mirror, option_flags, sibling_previous};
-use application_layer::queries::{FlowQueries, Search};
+use application_layer::{
+    known_objects::shell::name_of_focus,
+    queries::{FlowQueries, Search},
+};
 use domain::{
     AccessibleObject, DirectionStream, ObjectAddress, ObjectId, ReferenceObject, Role,
     sources_spoken_iter,
@@ -96,8 +99,8 @@ impl LabelInverse {
 }
 
 fn reference(mirror: &Mirror, id: ObjectId) -> Option<ReferenceObject<'_>> {
-    let (sender, file_path) = mirror.reference(id)?;
-    Some(ReferenceObject { sender, file_path })
+    let (sender, path) = mirror.reference(id)?;
+    Some(ReferenceObject { sender, path })
 }
 
 pub(super) fn label_previous(mirror: &Mirror, id: ObjectId) -> Option<ObjectAddress> {
@@ -116,7 +119,7 @@ pub(super) fn spoken_name<'a>(
     accessible_object: &AccessibleObject<'a>,
     language: SessionLanguage,
 ) -> Option<&'a str> {
-    super::overview::name_of_focus(panel, accessible_object, language)
+    name_of_focus(panel, accessible_object, language)
         .or_else(|| relations.name_of(accessible_object.id))
         .or_else(|| {
             let is_foreign = relations.denies_label(accessible_object.id);
@@ -145,8 +148,8 @@ fn label_in_mirror(mirror: &Mirror, id: ObjectId, is_foreign: bool) -> Option<&s
         .object_name
     });
     if let Some(relation) = related {
-        return named(relation.bus, relation.file_path);
+        return named(relation.bus, relation.path);
     }
     let previous = (!is_foreign).then(|| label_previous(mirror, id)).flatten();
-    previous.and_then(|label| named(label.as_reference().sender, label.as_reference().file_path))
+    previous.and_then(|label| named(label.as_reference().sender, label.as_reference().path))
 }

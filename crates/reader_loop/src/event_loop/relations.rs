@@ -1,12 +1,10 @@
 //! Sources of second-part text, with a fixed request per source.
 
-mod option_position;
 mod plan;
 mod row_name;
 mod source_state;
 mod table_row;
 mod typo;
-mod web_position;
 
 use std::time::{Duration, Instant};
 
@@ -19,15 +17,14 @@ use domain::{
 use messages::language::SessionLanguage;
 use messages::speak_focus::MAXIMUM_BYTES_NAME;
 
-use super::batch::web_metadata::window_without_word;
 use super::inverse_label::LabelInverse;
 use super::logical_level::LevelLogical;
+use application_layer::known_objects::web_metadata::window_without_word;
 use plan::RelationPlan;
 use row_name::RowName;
 use row_name::is_unnamed_row;
 use source_state::SourceState;
 use table_row::row_cell;
-pub(super) use typo::PLACE_OF_WORD;
 use typo::Typo;
 
 const TIMEOUT_RELATIONS: Duration = Duration::from_millis(50);
@@ -51,7 +48,7 @@ pub(super) struct RelationsSpoken {
 fn destination(relation: Relation<'_>) -> Option<ObjectAddress> {
     ObjectAddress::from_reference(ReferenceObject {
         sender: relation.bus,
-        file_path: relation.file_path,
+        path: relation.path,
     })
 }
 
@@ -88,20 +85,17 @@ impl RelationsSpoken {
         &mut self,
         service: &mut Service,
         bus: &str,
-        file_path: &str,
+        path: &str,
         only_error: bool,
     ) {
         let mirror = service.mirror();
         let Some(view) = mirror
-            .id_of(bus, file_path)
+            .id_of(bus, path)
             .and_then(|id| mirror.accessible_object(id))
         else {
             return;
         };
-        let reference = ReferenceObject {
-            sender: bus,
-            file_path,
-        };
+        let reference = ReferenceObject { sender: bus, path };
         let window = (!only_error)
             .then(|| window_without_word(mirror, view.id))
             .flatten();
@@ -283,7 +277,7 @@ fn destinations_in_focus<'a>(
     only_error: bool,
 ) -> SourcesSpoken<ObjectAddress> {
     let source_items = sources_spoken_iter(relations.filter_map(|relation| {
-        if relation.bus == bus && relation.file_path == file_path {
+        if relation.bus == bus && relation.path == file_path {
             return None;
         }
         relation

@@ -127,8 +127,8 @@ impl<'a> AtspiEvent<'a> {
     /// Reads a reference to another object when the event includes it.
     #[must_use]
     pub fn reference_of_value(&self) -> Option<ReferenceObject<'a>> {
-        let (sender, file_path) = crate::batch::reference(self.input_value.input_value().ok()?)?;
-        Some(ReferenceObject { sender, file_path })
+        let (sender, path) = crate::batch::reference(self.input_value.input_value().ok()?)?;
+        Some(ReferenceObject { sender, path })
     }
 
     /// Walks the properties the toolkit sent within the event, without reserving memory. An empty
@@ -205,7 +205,7 @@ pub fn decode_event<'a>(correspondence: &MessageText<'a>) -> Result<AtspiEvent<'
         .sender
         .ok_or(ErrorEvent::FieldMissing("el remitente"))?
         .spoken_text()?;
-    let file_path = data_fields
+    let path = data_fields
         .file_path
         .ok_or(ErrorEvent::FieldMissing("la ruta"))?
         .spoken_text();
@@ -231,7 +231,7 @@ pub fn decode_event<'a>(correspondence: &MessageText<'a>) -> Result<AtspiEvent<'
     };
     let (detail, operating_system) = separate_suffix_system(detail.spoken_text()?);
     Ok(AtspiEvent {
-        accessible_object: ReferenceObject { sender, file_path },
+        accessible_object: ReferenceObject { sender, path },
         class_kind,
         value_type,
         detail,

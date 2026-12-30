@@ -5,13 +5,15 @@ use std::fmt::Write as _;
 
 use crate::applications::RequestActions;
 use accessible_mirror::interfaces::Interface;
-use application_layer::queries::{ActionQueries, AvailableAction, ObjectActions, Reply};
 use domain::{ObjectAddress, ObjectId, ReferenceObject, default_activation_index};
 use messages::action_list::{ActionNotice, write_action_notice};
 use messages::screen_reader::object_activated;
 
 use super::super::super::ReaderLoop;
-use super::safe_view;
+use application_layer::{
+    known_objects::ancestry::safe_view,
+    queries::{ActionQueries, AvailableAction, ObjectActions, Reply},
+};
 
 pub(in super::super) struct ObjectActivation {
     target: ObjectId,
@@ -33,7 +35,7 @@ enum ActivationStage {
 impl ReaderLoop {
     // Starts an action search for the browser's current point.
     pub(in super::super) fn activate_navigated_object(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         if self.commands.navigation.activation.is_some() {
             return self.say_action_notice(cause, ActionNotice::Busy);
         }
@@ -73,8 +75,8 @@ impl ReaderLoop {
         {
             return None;
         }
-        let (sender, file_path) = mirror.reference(id)?;
-        ObjectAddress::from_reference(ReferenceObject { sender, file_path })
+        let (sender, path) = mirror.reference(id)?;
+        ObjectAddress::from_reference(ReferenceObject { sender, path })
     }
 
     // Collects the query and runs only if it still points to the same object.

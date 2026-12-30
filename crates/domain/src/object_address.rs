@@ -13,12 +13,12 @@ pub struct ReferenceObject<'a> {
     /// Unique name of the application.
     pub sender: &'a str,
     /// Path of the object within the application.
-    pub file_path: &'a str,
+    pub path: &'a str,
 }
 
 impl fmt::Display for ReferenceObject<'_> {
     fn fmt(&self, value_format: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(value_format, "{}{}", self.sender, self.file_path)
+        write!(value_format, "{}{}", self.sender, self.path)
     }
 }
 
@@ -38,7 +38,7 @@ impl ObjectAddress {
             path: TextFixed::new(),
         };
         address.sender.write_str(reference.sender).ok()?;
-        address.path.write_str(reference.file_path).ok()?;
+        address.path.write_str(reference.path).ok()?;
         (!address.sender.trimmed() && !address.path.trimmed()).then_some(address)
     }
 
@@ -47,7 +47,7 @@ impl ObjectAddress {
     pub fn as_reference(&self) -> ReferenceObject<'_> {
         ReferenceObject {
             sender: self.sender.as_str(),
-            file_path: self.path.as_str(),
+            path: self.path.as_str(),
         }
     }
 }
@@ -71,7 +71,7 @@ mod test_suite {
         let path = "/long".repeat(60);
         let reference = |file_path| ReferenceObject {
             sender: ":1.7",
-            file_path,
+            path: file_path,
         };
         assert!(ObjectAddress::from_reference(reference(&path)).is_none());
         let whole = ObjectAddress::from_reference(reference("/short")).unwrap();

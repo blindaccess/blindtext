@@ -173,7 +173,7 @@ impl TextQueries for ServiceMirror {
         granularity: TextGranularity,
     ) -> Result<(), QueryRefusal> {
         let search_query = QueryText::AtCaret(granularity);
-        self.start_request_text(request, source.sender, source.file_path, search_query)
+        self.start_request_text(request, source.sender, source.path, search_query)
     }
 
     fn start_character_literal(
@@ -193,7 +193,7 @@ impl TextQueries for ServiceMirror {
         range: std::ops::Range<i32>,
     ) -> Result<(), QueryRefusal> {
         let search_query = QueryText::Between(range.start, range.end);
-        self.start_request_text(request, source.sender, source.file_path, search_query)
+        self.start_request_text(request, source.sender, source.path, search_query)
     }
 
     fn start_whole_text(
@@ -201,7 +201,7 @@ impl TextQueries for ServiceMirror {
         request: &mut RequestText,
         source: domain::ReferenceObject<'_>,
     ) -> Result<(), QueryRefusal> {
-        self.start_request_text(request, source.sender, source.file_path, QueryText::Whole)
+        self.start_request_text(request, source.sender, source.path, QueryText::Whole)
     }
 
     fn advance_text<const N: usize>(
@@ -217,8 +217,8 @@ impl TextQueries for ServiceMirror {
             received.failed = true;
         }
         (request.startup_state, request.end_point) = received.range_extent.unwrap_or_default();
-        if received.failed && request.straight.is_some() && self.ask_through_the_bus(request) {
-            return Ok(Reply::Pending);
+        if received.failed && request.straight.is_some() {
+            return Ok(self.ask_through_the_bus(request));
         }
         if received.expired {
             request.active_state = false;
@@ -282,11 +282,23 @@ impl ServiceMirror {
             .is_some_and(|((bus, path), session)| send(session, request, bus, path).is_ok())
     }
 
-    // A reply that is too long for a direct connection fits in the one of the bus.
-    fn ask_through_the_bus(&mut self, request: &mut RequestText) -> bool {
+    // A reply that is too long for a direct connection fits in the one of the bus. Without the object the
+    // question ends here: its number belongs to its connection, and in the bus it is the one of another.
+    fn ask_through_the_bus(&mut self, request: &mut RequestText) -> Reply {
         let source = request.source.and_then(|id| self.mirror.reference(id));
+        let Some((bus, path)) = source else {
+            self.cancel_text(request);
+            request.unanswered = false;
+            return Reply::Unavailable;
+        };
         request.straight = None;
-        source.is_some_and(|(bus, path)| send(&mut self.bus, request, bus, path).is_ok())
+        if send(&mut self.bus, request, bus, path).is_ok() {
+            return Reply::Pending;
+        }
+        // the bus may only have had no room, so it can be asked again
+        request.active_state = false;
+        request.unanswered = true;
+        Reply::Unavailable
     }
 
     // Read the answer, if it has come. A connection of the application that ended also fails.
@@ -329,12 +341,12 @@ fn send(
     session: &mut SessionBus,
     request: &mut RequestText,
     bus: &str,
-    file_path: &str,
+    path: &str,
 ) -> Result<(), QueryRefusal> {
     let (interface, member, call_arguments) = request.search_query.call();
     let requests = [RequestBatch {
         destination: Some(bus),
-        file_path: file_path.as_bytes(),
+        file_path: path.as_bytes(),
         interface,
         member,
         call_arguments,
@@ -347,4 +359,34 @@ fn send(
     request.active_state = true;
     request.unanswered = false;
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use domain::ReferenceObject;
+
+    use super::*;
+    use crate::service::scripted::{APPLICATION, reader_with};
+
+    // The application goes away with its connection. Its question does not go on in the bus, where its
+    // number may be the one of the question to another application.
+    #[test]
+    fn a_question_ends_with_the_connection_of_its_application() {
+        let (_bus, mut service) = reader_with(|_, _| {});
+        service.mirror.edit(APPLICATION, "/text").unwrap();
+        let source = ReferenceObject {
+            sender: APPLICATION,
+            path: "/text",
+        };
+        let (mut request, mut text) = (RequestText::new(), TextFixed::<64>::new());
+        service.start_whole_text(&mut request, source).unwrap();
+        assert!(request.straight.is_some());
+        let reply = service.advance_text(&mut request, &mut text);
+        assert_eq!(reply.unwrap(), Reply::Pending);
+        service.withdraw_application(APPLICATION);
+        let reply = service.advance_text(&mut request, &mut text);
+        assert_eq!(reply.unwrap(), Reply::Unavailable);
+        assert!(!request.active_state() && !request.is_unanswered());
+    }
 }

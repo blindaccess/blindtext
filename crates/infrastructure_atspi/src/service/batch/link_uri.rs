@@ -67,7 +67,7 @@ impl AddressQueries for ServiceMirror {
             &mut request.0,
             ReferenceObject {
                 sender: &sender,
-                file_path: &path,
+                path: &path,
             },
             MethodIndividual {
                 interface: INTERFACE_ORG_A11Y_ATSPI_DOCUMENT,

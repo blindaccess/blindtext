@@ -7,8 +7,8 @@ use domain::ReaderCommand;
 use messages::window_title::{DetailHeading, write_detail_heading};
 
 use super::super::ReaderLoop;
-use super::status_bar::{status_bar_of, write_known_bar};
 use super::window_title::window_in_mirror;
+use application_layer::known_objects::status_bar::{status_bar_of, write_known_bar};
 use messages::command_notice::CommandNotice;
 
 /// two presses of «where am I» closer together than this request the detailed one.
@@ -76,7 +76,7 @@ impl ReaderLoop {
         }
         let mirror = self.live.service_ref().mirror();
         let language = self.language;
-        if let Some(window) = window_in_mirror(mirror, self.bus.as_str(), self.file_path.as_str()) {
+        if let Some(window) = window_in_mirror(mirror, self.bus.as_str(), self.path.as_str()) {
             // the fixed buffer never returns an error
             let title = window.as_domain().object_name;
             if let Some(title) = title.filter(|title| !title.trim().is_empty()) {
@@ -88,7 +88,7 @@ impl ReaderLoop {
                 let _ = write_known_bar(&mut self.phrase, mirror, &bar, language);
             }
         }
-        self.commands.cause = self.origin_state.of_source(self.indicator.now_ns());
+        self.commands.cause = self.causes.of_source(self.marker.now_ns());
         self.say_response_command(self.commands.cause)?;
         self.add_line_of_paragraph();
         Ok(())

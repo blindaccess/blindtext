@@ -11,7 +11,7 @@ impl RequestReview {
     pub fn accessible_object(&self) -> ReferenceObject<'_> {
         ReferenceObject {
             sender: &self.accessible_object.sender,
-            file_path: &self.accessible_object.file_path,
+            path: &self.accessible_object.file_path,
         }
     }
 }

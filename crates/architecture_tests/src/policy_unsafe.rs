@@ -170,9 +170,9 @@ mod test_suite {
         file_item("crates/x/src/lib.rs", contents_value, true)
     }
 
-    fn file_item(file_path: &str, contents_value: &str, is_root: bool) -> FileSource {
+    fn file_item(path: &str, contents_value: &str, is_root: bool) -> FileSource {
         FileSource {
-            file_path: file_path.to_owned(),
+            file_path: path.to_owned(),
             contents_value: contents_value.to_owned(),
             is_root,
         }

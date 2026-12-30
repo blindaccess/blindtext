@@ -71,7 +71,7 @@ mod test_suite {
     // Registers an object with a full record in the mirror.
     fn register_object(mirror: &mut Mirror, path: &str) -> ObjectId {
         let mut editor = mirror.edit(":1.1", path).unwrap();
-        editor.role(Role::TextContent.input_value());
+        editor.role(Role::TextContent.number());
         editor.states(StateSet::default());
         editor.interfaces(Interfaces::default());
         editor.index_card("Texto", "", 0, Some((":1.1", "/org/a11y/atspi/null")));

@@ -33,7 +33,7 @@ pub(super) fn dump_contents(
     output_result.text_line(
         TYPE_FOCUS_CENTER_COVERED,
         &[
-            ("objeto", i64::from(covered.input_value()).into()),
+            ("objeto", i64::from(covered.number()).into()),
             ("nombre", object_name.into()),
         ],
     )

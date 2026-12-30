@@ -99,7 +99,7 @@ mod test_suite {
     fn letter() -> ConfirmedLetter {
         let source = ReferenceObject {
             sender: ":1.7",
-            file_path: "/field",
+            path: "/field",
         };
         ConfirmedLetter {
             character: 'a',

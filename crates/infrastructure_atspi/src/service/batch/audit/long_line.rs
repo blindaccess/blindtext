@@ -30,10 +30,10 @@ impl RequestReview {
         let text = &text[..text.floor_char_boundary(PART_BYTES)];
         let is_whole = places(text) >= rest.sequence_length();
         let kept = if is_whole { text } else { whole_words(text) };
-        let end = rest.startup_state() + places(kept);
+        let end = rest.start() + places(kept);
         let (Ok(range_extent), Ok(remaining)) = (
-            RangeText::new(rest.startup_state(), end, rest.end_point()),
-            RangeText::new(end, rest.end_point(), rest.end_point()),
+            RangeText::new(rest.start(), end, rest.end()),
+            RangeText::new(end, rest.end(), rest.end()),
         ) else {
             self.incomplete();
             return;
@@ -52,7 +52,7 @@ impl RequestReview {
         if range_extent.is_empty_value() {
             self.incomplete();
         } else if remaining.is_empty_value() {
-            self.advance_after_line(view, rest.end_point(), None, true);
+            self.advance_after_line(view, rest.end(), None, true);
         } else if self.fragments.len() >= MAXIMUM_DOCUMENT_FRAGMENTS {
             self.incomplete();
         } else {
@@ -70,13 +70,13 @@ impl ServiceMirror {
         rest: RangeText,
     ) -> Result<(), QueryRefusal> {
         if !request.text_line.active_state() {
-            let end = rest.end_point().min(rest.startup_state() + PART_BYTES);
+            let end = rest.end().min(rest.start() + PART_BYTES);
             let source = ReferenceObject {
                 sender: &request.accessible_object.sender,
-                file_path: &request.accessible_object.file_path,
+                path: &request.accessible_object.file_path,
             };
             let place = |offset: usize| i32::try_from(offset).unwrap_or(i32::MAX);
-            let range = place(rest.startup_state())..place(end);
+            let range = place(rest.start())..place(end);
             self.start_text_range(&mut request.text_line, source, range)?;
         }
         let mut text = TextFixed::<BYTES_FRAGMENT>::new();
@@ -109,7 +109,7 @@ mod test_suite {
     fn request(length: i32) -> RequestReview {
         let mut request = RequestReview::new_document_lines(ReferenceObject {
             sender: ":1.1",
-            file_path: "/text",
+            path: "/text",
         });
         request.sequence_length = length;
         request
@@ -130,7 +130,7 @@ mod test_suite {
             let mut text = TextFixed::<BYTES_FRAGMENT>::new();
             let asked: String = line
                 .chars()
-                .skip(rest.startup_state())
+                .skip(rest.start())
                 .take(BYTES_FRAGMENT)
                 .collect();
             text.write_str(&asked).unwrap();
@@ -154,7 +154,7 @@ mod test_suite {
             .collect();
         assert_eq!(read, words(&line));
         for part in &request.fragments {
-            let place = line.chars().skip(part.range_extent.startup_state());
+            let place = line.chars().skip(part.range_extent.start());
             let expected: String = place.take(part.range_extent.sequence_length()).collect();
             assert_eq!(part.spoken_text.as_str(), expected);
         }

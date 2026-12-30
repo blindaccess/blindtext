@@ -64,7 +64,7 @@ impl DocumentDiscovery {
         }
         let parent = ReferenceObject {
             sender,
-            file_path: self.current_path.as_str(),
+            path: self.current_path.as_str(),
         };
         let timeout = self.child_request_timeout(service, sender, true);
         if service

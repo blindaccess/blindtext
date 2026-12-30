@@ -1,6 +1,7 @@
 //! What waits is said in order, in its place, and only while it matters.
 
 use super::*;
+use crate::live_regions::ReadyRegion;
 
 #[test]
 fn announcements_wait_in_order_until_a_key_silences_them() {
@@ -157,6 +158,44 @@ fn what_waits_is_only_said_in_its_place() {
         (WebPlace::Outside, other, "Desktop.", 0),
     ] {
         assert_eq!(said(place, application), (expected.to_owned(), held));
+    }
+}
+
+// What a region said waits as its page does, and it goes away if one of its objects may be a password.
+#[test]
+fn what_a_region_says_waits_while_its_objects_are_public() {
+    let [page, part, other] = [1, 2, 3].map(|id| ObjectId::new(id).unwrap());
+    let ready = ReadyRegion {
+        region: page,
+        part,
+        politeness: domain::LivePoliteness::Polite,
+        text: NoticeText::new(),
+        arrival: Instant::now(),
+        expansion: None,
+    };
+    let sources = PhraseSources::of(&ready);
+    let scope = Scope::Region { page, sources };
+    let polite = ClassAnnouncement::AnnouncementPolite;
+    for (web, secret, is_said, is_held) in [
+        (WebPlace::Inside(page), other, true, false),
+        (WebPlace::Inside(page), part, false, false),
+        (WebPlace::Inside(other), other, false, false),
+        (WebPlace::Unknown, other, false, true),
+    ] {
+        let mut unsaid = WaitingSpeech::default();
+        assert!(unsaid.keep("Code 1234.", polite, (None, scope), Instant::now()));
+        let here = UserPlace {
+            web,
+            application: Scope::of_application(":1.7"),
+            focus: None,
+            public_focus: None,
+        };
+        unsaid.stay_in(&here, Instant::now(), |scope| match scope {
+            Scope::Region { sources, .. } => sources.are_public(|object| object != secret),
+            _ => true,
+        });
+        assert_eq!(unsaid.take_next(None, web).is_some(), is_said);
+        assert_eq!(unsaid.waiting.len(), usize::from(is_held));
     }
 }
 

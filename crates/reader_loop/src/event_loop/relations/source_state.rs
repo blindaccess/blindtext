@@ -41,7 +41,7 @@ impl SourceState {
     // Send the question, or leave it for when there is room.
     fn ask(&mut self, service: &mut Service, destination: &ObjectAddress) {
         let source = destination.as_reference();
-        let sent = service.start_name_related(&mut self.request, source.sender, source.file_path);
+        let sent = service.start_name_related(&mut self.request, source.sender, source.path);
         let lacks_room = sent.as_ref().is_err_and(QueryRefusal::lacks_room);
         self.waiting = lacks_room.then_some(*destination);
         self.pending = sent.is_ok() || lacks_room;

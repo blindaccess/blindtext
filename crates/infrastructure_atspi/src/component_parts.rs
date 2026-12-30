@@ -25,7 +25,7 @@ pub fn read_size_component(
 ) -> Result<SizeComponent, ErrorSession> {
     session.invoke(
         accessible_object.sender,
-        accessible_object.file_path.as_bytes(),
+        accessible_object.path.as_bytes(),
         INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
         METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_SIZE,
         b"",

@@ -1,15 +1,18 @@
 //! Adds the current attributes of the focus that belongs to a web document.
 
-use accessible_mirror::{Mirror, navigation_target::web_document, option_flags};
+use accessible_mirror::{Mirror, ViewObject, navigation_target::web_document, option_flags};
 use domain::{
     AriaInvalid, ObjectAddress, ObjectId, ReferenceObject, Role, State, TextFixed, WebMetadata,
 };
 use messages::{language::SessionLanguage, web::append_web_metadata};
 
-use super::super::relations::PLACE_OF_WORD;
+use super::shell::name_application;
 
-// Interprets the attributes already read by the batch, without another round trip.
-pub(in super::super) fn append<const N: usize>(
+/// The place of the misspelled word among the children of its window.
+pub const PLACE_OF_WORD: u32 = 1;
+
+/// Adds what the attributes that the mirror already has say, without another question.
+pub fn append<const N: usize>(
     out: &mut TextFixed<N>,
     mirror: &Mirror,
     object: ObjectId,
@@ -58,7 +61,7 @@ fn present_metadata<const N: usize>(
 }
 
 // The field of Thunderbird where the replacement of a misspelled word is written.
-fn is_replacement(mirror: &Mirror, view: &accessible_mirror::ViewObject<'_>) -> bool {
+fn is_replacement(mirror: &Mirror, view: &ViewObject<'_>) -> bool {
     view.role == Role::FieldOfText
         && !view.obsolete(option_flags::OBSOLETE_ATTRIBUTES)
         && mirror
@@ -66,28 +69,23 @@ fn is_replacement(mirror: &Mirror, view: &accessible_mirror::ViewObject<'_>) -> 
             .is_some_and(|list| list.retrieve_value("id") == Some("ReplaceWordInput"))
         && mirror
             .reference(view.id)
-            .and_then(|(bus, _)| super::super::overview::name_application(mirror, bus))
+            .and_then(|(bus, _)| name_application(mirror, bus))
             .is_some_and(|name| name.eq_ignore_ascii_case("thunderbird"))
 }
 
-// The spelling window of the focus, if the label of its word has not reached the mirror.
-pub(in super::super) fn window_without_word(
-    mirror: &Mirror,
-    entry: ObjectId,
-) -> Option<ObjectAddress> {
+/// The spelling window of the focus, if the label of its word has not reached the mirror.
+#[must_use]
+pub fn window_without_word(mirror: &Mirror, entry: ObjectId) -> Option<ObjectAddress> {
     let view = mirror.accessible_object(entry)?;
     if !is_replacement(mirror, &view) || spelling_word(mirror, entry).is_some() {
         return None;
     }
-    let (sender, file_path) = mirror.reference(view.parent_node?)?;
-    ObjectAddress::from_reference(ReferenceObject { sender, file_path })
+    let (sender, path) = mirror.reference(view.parent_node?)?;
+    ObjectAddress::from_reference(ReferenceObject { sender, path })
 }
 
 // Only the focused replacement field can request the typo.
-fn replacement_field(
-    mirror: &Mirror,
-    entry: ObjectId,
-) -> Option<accessible_mirror::ViewObject<'_>> {
+fn replacement_field(mirror: &Mirror, entry: ObjectId) -> Option<ViewObject<'_>> {
     let input = mirror.accessible_object(entry)?;
     (input.as_domain().index_in_parent == Some(4)
         && !input.obsolete(option_flags::OBSOLETE_ROLE | option_flags::OBSOLETE_STATES)
@@ -117,8 +115,9 @@ fn spelling_word(mirror: &Mirror, entry: ObjectId) -> Option<&str> {
     labels.next().is_none().then_some(word)
 }
 
-// Use the existing editor identification for focused text presentation.
-pub(in crate::event_loop) fn is_code_editor(mirror: &Mirror, object: ObjectId) -> bool {
+/// Tells whether an object is where the code of an editor is written.
+#[must_use]
+pub fn is_code_editor(mirror: &Mirror, object: ObjectId) -> bool {
     let Some(view) = mirror.accessible_object(object) else {
         return false;
     };
@@ -132,11 +131,7 @@ pub(in crate::event_loop) fn is_code_editor(mirror: &Mirror, object: ObjectId) -
 }
 
 // Identify the editor from its application root and input class.
-fn code_editor(
-    mirror: &Mirror,
-    view: &accessible_mirror::ViewObject<'_>,
-    classes: Option<&str>,
-) -> bool {
+fn code_editor(mirror: &Mirror, view: &ViewObject<'_>, classes: Option<&str>) -> bool {
     if view.as_domain().role != Role::FieldOfText
         || !view.states.includes(State::Editable)
         || view.obsolete(option_flags::OBSOLETE_STATES)
@@ -149,7 +144,7 @@ fn code_editor(
     };
     mirror
         .reference(view.id)
-        .and_then(|(bus, _)| super::super::overview::name_application(mirror, bus))
+        .and_then(|(bus, _)| name_application(mirror, bus))
         .and_then(domain::ElectronApplication::from_root_name)
         .is_some_and(|app| app.is_code_editor(classes))
 }

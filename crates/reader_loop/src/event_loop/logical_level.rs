@@ -2,11 +2,8 @@
 
 use crate::applications::RequestParentLogical;
 use crate::applications::Service;
-use accessible_mirror::attributes::Relation;
 use application_layer::queries::{ParentQueries, Search};
-use domain::{
-    ObjectAddress, ReferenceObject, Relation as TypeRelation, TextFixed, level_tree_logical,
-};
+use domain::{ObjectAddress, ReferenceObject, TextFixed, level_tree_logical};
 
 use super::CAPACITY_REFERENCE;
 
@@ -65,7 +62,7 @@ impl LevelLogical {
         let state = service.advance_parent_logical(&mut self.request, &mut bus, &mut path);
         let parent_node = ObjectAddress::from_reference(ReferenceObject {
             sender: bus.as_str(),
-            file_path: path.as_str(),
+            path: path.as_str(),
         });
         match state {
             Ok(Search::Pending) => {}
@@ -118,48 +115,4 @@ impl LevelLogical {
         self.quantity += 1;
         true
     }
-}
-
-/// Take the parent only if the set contains a single destination.
-pub(super) fn parent_unique<'a>(
-    relations: impl Iterator<Item = Relation<'a>>,
-) -> Option<ObjectAddress> {
-    let mut parent_objects =
-        relations.filter(|relation| relation.type_known() == Some(TypeRelation::ChildLogicalOf));
-    let parent_node = parent_objects.next()?;
-    if parent_node.bus.is_empty()
-        || parent_node.file_path == "/org/a11y/atspi/null"
-        || parent_objects.next().is_some()
-    {
-        return None;
-    }
-    ObjectAddress::from_reference(ReferenceObject {
-        sender: parent_node.bus,
-        file_path: parent_node.file_path,
-    })
-}
-
-/// A root must publish a valid child and no parent relation.
-pub(super) fn is_root<'a>(
-    relations: impl Iterator<Item = Relation<'a>> + Clone,
-    origin_state: ReferenceObject<'_>,
-) -> bool {
-    if relations
-        .clone()
-        .any(|r| r.type_known() == Some(TypeRelation::ChildLogicalOf))
-    {
-        return false;
-    }
-    relations
-        .filter(|r| r.type_known() == Some(TypeRelation::ParentLogicalOf))
-        .any(|r| {
-            let child = ReferenceObject {
-                sender: r.bus,
-                file_path: r.file_path,
-            };
-            child != origin_state
-                && !r.bus.is_empty()
-                && r.file_path != "/org/a11y/atspi/null"
-                && ObjectAddress::from_reference(child).is_some()
-        })
 }

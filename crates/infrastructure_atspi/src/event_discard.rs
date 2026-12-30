@@ -202,7 +202,7 @@ mod test_suite {
         KeyEvent {
             accessible_object: ReferenceObject {
                 sender: keycode.accessible_object.sender,
-                file_path: keycode.accessible_object.file_path,
+                path: keycode.accessible_object.path,
             },
             ..keycode
         }

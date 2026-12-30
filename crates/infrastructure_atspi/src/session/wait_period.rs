@@ -15,6 +15,24 @@ pub(crate) struct RequestLoose {
 }
 
 impl SessionBus {
+    /// changes the deadline of the requests that follow.
+    pub fn set_timeout(&mut self, deadline: Duration) {
+        self.deadline = deadline;
+    }
+
+    /// makes the requests that follow end before this moment, or leaves them only with their deadline.
+    pub(crate) const fn set_limit(&mut self, limit: Option<Instant>) {
+        self.limit = limit;
+    }
+
+    /// how long the next request can take.
+    pub(crate) fn timeout(&self) -> Duration {
+        self.limit.map_or(self.deadline, |limit| {
+            let remaining = limit.saturating_duration_since(Instant::now());
+            self.deadline.min(remaining)
+        })
+    }
+
     pub(crate) fn start_loose(
         &mut self,
         request: &RequestBatch<'_>,
@@ -49,12 +67,13 @@ impl SessionBus {
         ) -> Result<IdentifierRequest, ErrorLoop>,
         read_from: impl FnOnce(&MessageText<'_>) -> Result<R, ErrorSession>,
     ) -> Result<R, ErrorSession> {
+        let timeout = self.timeout();
         // The loop expires the request at its deadline. The margin covers the return notice.
         let upper_bound = Instant::now()
-            .checked_add(self.deadline)
+            .checked_add(timeout)
             .and_then(|instant| instant.checked_add(Duration::from_secs(1)))
             .ok_or(ErrorLoop::TimeoutInvalid)?;
-        let request = self.send_loose(self.deadline, transmit_message)?;
+        let request = self.send_loose(timeout, transmit_message)?;
         let outcome = self.receive_loose(&request, upper_bound, read_from);
         if outcome.is_err() {
             self.abandon_loose(&request);

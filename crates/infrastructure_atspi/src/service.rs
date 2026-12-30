@@ -11,8 +11,8 @@
 use application_layer::queries::ResultBatch;
 use std::time::{Duration, Instant};
 
-use accessible_mirror::{ErrorMirror, LimitsMirror, Mirror, PATH_ROOT};
-use infrastructure_dbus::{EndRequest, ErrorCable};
+use accessible_mirror::{ErrorMirror, LimitsMirror, Mirror};
+use infrastructure_dbus::ErrorCable;
 use thiserror::Error;
 
 use crate::access_path::{
@@ -24,14 +24,9 @@ pub use crate::application_latency::LatencyApplication;
 use crate::batch::Query;
 use crate::cache::{ErrorCache, FormatCache};
 use crate::deadline_adaptive::LimitsTimeout;
-use crate::generated::constants::{
-    INTERFACE_ORG_A11Y_ATSPI_APPLICATION,
-    METHOD_ORG_A11Y_ATSPI_APPLICATION_GET_APPLICATION_BUS_ADDRESS,
-};
-use crate::generated::responses::read_response_org_a11y_atspi_application_get_application_bus_address;
 use crate::health::StateHealth;
-use crate::session::{ErrorSession, OptionsSession, SessionBus};
-use crate::straight::{ReasonWithoutDirect, decide_direct, direct_disabled};
+use crate::session::{ErrorSession, SessionBus};
+use crate::straight::{ReasonWithoutDirect, direct_disabled};
 
 mod application_health;
 mod batch;
@@ -42,6 +37,8 @@ mod events;
 mod focus_reconnection;
 mod labels;
 mod registration_deferred;
+#[cfg(all(test, target_os = "linux"))]
+mod scripted;
 mod startup_discovery;
 mod timing_values;
 mod without_cache;
@@ -396,64 +393,6 @@ impl ServiceMirror {
                 (Err(ErrorAtspi::ItemsExceeded(bytes).to_string()), true)
             }
             Err(error) => (Err(error.to_string()), false),
-        }
-    }
-
-    /// Asks the application for its own address and opens the direct connection if it differs from
-    /// the bus. Respects `ATSPI_DISABLE_P2P`.
-    pub(crate) fn detect_direct(&mut self, bus: &str) -> StateDirect {
-        if self.configuration.direct_disabled {
-            return StateDirect::Without(ReasonWithoutDirect::Disabled);
-        }
-        if self.has_direct(bus) {
-            return StateDirect::Open;
-        }
-        if self.omitted_item(bus) {
-            return StateDirect::WithoutResponse(ErrorAtspi::Omitted.to_string());
-        }
-        let direction_value = self.bus.invoke(
-            bus,
-            PATH_ROOT.as_bytes(),
-            INTERFACE_ORG_A11Y_ATSPI_APPLICATION,
-            METHOD_ORG_A11Y_ATSPI_APPLICATION_GET_APPLICATION_BUS_ADDRESS,
-            b"",
-            |_| Ok(()),
-            |correspondence| {
-                let (direction_value,) =
-                    read_response_org_a11y_atspi_application_get_application_bus_address(
-                        &mut correspondence.message_body(),
-                    )?;
-                Ok(direction_value.to_owned())
-            },
-        );
-        let direction_value = match direction_value {
-            Ok(direction_value) => {
-                self.give_life(bus);
-                direction_value
-            }
-            Err(error) => {
-                if matches!(error, ErrorSession::WithoutResponse(EndRequest::Deadline)) {
-                    self.mark_without_response(bus);
-                } else if matches!(error, ErrorSession::ErrorRemote(_)) {
-                    self.give_life(bus);
-                }
-                return StateDirect::WithoutResponse(error.to_string());
-            }
-        };
-        if let Err(reason_code) = decide_direct(false, &direction_value, &self.bus_address) {
-            return StateDirect::Without(reason_code);
-        }
-        match SessionBus::open_with(
-            &direction_value,
-            self.configuration.timeout_request,
-            OptionsSession::straight(),
-            |_| {},
-        ) {
-            Ok(session) => {
-                self.keep_direct(bus, session);
-                StateDirect::Open
-            }
-            Err(error) => StateDirect::Failure(error.to_string()),
         }
     }
 

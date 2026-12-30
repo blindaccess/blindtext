@@ -160,7 +160,7 @@ fn assemble_bounded(listing: List<'_>) -> Option<(Vec<FragmentReview>, StateRevi
         }
         let fragment = read_bounded(item.ok()?)?;
         if fragments.last().is_some_and(|prior_state| {
-            fragment.range_extent.startup_state() < prior_state.range_extent.end_point()
+            fragment.range_extent.start() < prior_state.range_extent.end()
         }) {
             return None;
         }
@@ -229,8 +229,7 @@ pub(super) fn range_line(
     }
     let range_extent = range_extent(startup_state, end_point, sequence_length)?;
     if previous.is_some_and(|prior_state| {
-        range_extent.startup_state() < prior_state.end_point()
-            || range_extent.startup_state() <= prior_state.startup_state()
+        range_extent.start() < prior_state.end() || range_extent.start() <= prior_state.start()
     }) {
         return None;
     }

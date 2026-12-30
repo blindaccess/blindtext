@@ -6,7 +6,7 @@ use accessible_mirror::{Question, option_flags};
 use domain::{PositionCursor, RangeText, ReferenceObject, Role, State, TextFixed, object_current};
 
 use super::walk::{Need, Selected, Walk};
-use super::{RequestSelectionText, range_of, text_of};
+use super::{RequestSelectionText, is_line, range_of, text_of};
 use crate::batch::Query;
 use crate::service::ServiceMirror;
 use crate::service::batch::hyperlink::RequestLink;
@@ -35,7 +35,8 @@ enum Step {
 enum Turn {
     Wait,
     GoOn,
-    /// An object that was being read is no longer what it was, and may be a password.
+    /// The selection cannot be said: an object that was being read may be a password now, or gave
+    /// something else than what was asked.
     Refuse,
 }
 
@@ -205,7 +206,7 @@ impl ServiceMirror {
     fn ask_text(&mut self, request: &mut RequestSelectionText, range: RangeText) -> bool {
         let source = ReferenceObject {
             sender: request.bus.as_str(),
-            file_path: request.objects.walk.path(),
+            path: request.objects.walk.path(),
         };
         let Ok(method) = super::method_of(QuerySelectionText::Content(range)) else {
             return false;
@@ -219,7 +220,7 @@ impl ServiceMirror {
         let objects = &mut *request.objects;
         let source = ReferenceObject {
             sender: request.bus.as_str(),
-            file_path: objects.walk.path(),
+            path: objects.walk.path(),
         };
         if let Some(index) = objects.walk.link() {
             let sent = self.start_link_object(&mut objects.link, source, index);
@@ -248,11 +249,12 @@ impl ServiceMirror {
         drop(roles);
         let walk = &mut request.objects.walk;
         let reply = self.advance_individual(&mut request.individual, |message| {
-            text_of(message).map(|text| walk.take_text(text, out))
+            text_of(message).map(|text| walk.take_asked(text, out))
         })?;
         match reply {
             EndIndividual::InProgress => return Ok(Turn::Wait),
-            EndIndividual::Response(Some(())) => {}
+            EndIndividual::Response(Some(true)) => {}
+            EndIndividual::Response(Some(false)) => return Ok(Turn::Refuse),
             _ => request.objects.walk.give_up(),
         }
         Ok(Turn::GoOn)
@@ -322,7 +324,7 @@ impl ServiceMirror {
         let objects = &mut *request.objects;
         let source = ReferenceObject {
             sender: request.bus.as_str(),
-            file_path: objects.link.path_anchor(),
+            path: objects.link.path_anchor(),
         };
         let method = super::method_of(QuerySelectionText::FirstRange).ok();
         let sent = method
@@ -378,19 +380,5 @@ impl ServiceMirror {
     }
 }
 
-// Links, images and formatted words go on in the same line.
-fn is_line(role: Role) -> bool {
-    !matches!(
-        role,
-        Role::Link
-            | Role::TextStatic
-            | Role::TextContent
-            | Role::AccessibleImage
-            | Role::Subscript
-            | Role::Superscript
-            | Role::TextInserted
-            | Role::TextDeleted
-            | Role::Highlighted
-            | Role::Suggestion
-    )
-}
+#[cfg(all(test, target_os = "linux"))]
+mod test_suite;

@@ -11,7 +11,6 @@ mod dead_key;
 mod field;
 mod late_letters;
 pub(super) use dead_key::is_dead_key;
-pub(super) use field::Field;
 pub(super) mod piece;
 mod typed_over;
 
@@ -126,7 +125,7 @@ mod test_suite {
         let change = WrittenChange {
             object: ReferenceObject {
                 sender: ":1.7",
-                file_path: "/field",
+                path: "/field",
             },
             kind: Some(ChangeText::Insertion),
             text: Some(letter),

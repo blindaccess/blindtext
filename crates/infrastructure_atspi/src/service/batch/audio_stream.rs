@@ -46,7 +46,7 @@ impl FlowQueries for ServiceMirror {
         self.start_individual(
             &mut request.individual,
             accessible_object.sender,
-            accessible_object.file_path,
+            accessible_object.path,
             Query::Relations,
         )
     }
@@ -132,7 +132,7 @@ fn copy_stream<const B: usize, const R: usize>(
         Some(DestinationOfStream::WithoutLink) => Search::Nothing,
         Some(DestinationOfStream::Link(ReferenceObject {
             sender: object_name,
-            file_path: pathway,
+            path: pathway,
         })) => {
             if object_name.len() > B || pathway.len() > R {
                 return Search::Unavailable;
@@ -182,7 +182,7 @@ fn read_relation_with<'a>(
     };
     for relation in relations {
         let (value_type, destinations) = group_relation(relation.ok()?)?;
-        if value_type != relation_sought.input_value() {
+        if value_type != relation_sought.number() {
             continue;
         }
         if let DestinationOfStream::Link(destination) =
@@ -199,12 +199,9 @@ fn first_destination<'a>(
     coincides: &mut impl FnMut(ReferenceObject<'a>) -> bool,
 ) -> Option<DestinationOfStream<'a>> {
     for destination in destinations {
-        let (bus, file_path) = reference(destination.ok()?)?;
-        let reference = ReferenceObject {
-            sender: bus,
-            file_path,
-        };
-        if !bus.is_empty() && file_path != "/org/a11y/atspi/null" && coincides(reference) {
+        let (bus, path) = reference(destination.ok()?)?;
+        let reference = ReferenceObject { sender: bus, path };
+        if !bus.is_empty() && path != "/org/a11y/atspi/null" && coincides(reference) {
             return Some(DestinationOfStream::Link(reference));
         }
     }
@@ -238,14 +235,14 @@ mod test_suite {
             read_stream(&correspondence, DirectionStream::Forward),
             Some(DestinationOfStream::Link(ReferenceObject {
                 sender: ":1.3",
-                file_path: "/b",
+                path: "/b",
             }))
         );
         assert_eq!(
             read_stream(&correspondence, DirectionStream::Back),
             Some(DestinationOfStream::Link(ReferenceObject {
                 sender: ":1.5",
-                file_path: "/d",
+                path: "/d",
             }))
         );
         let bytes = response_relations(&[(10, &[("", "/a")])]);
@@ -262,11 +259,11 @@ mod test_suite {
         let correspondence = MessageText::decode_message(&bytes).unwrap();
         let origin_state = ReferenceObject {
             sender: ":1.2",
-            file_path: "/a",
+            path: "/a",
         };
         let other_item = ReferenceObject {
             sender: ":1.2",
-            file_path: "/b",
+            path: "/b",
         };
         assert_eq!(
             read_stream_with(

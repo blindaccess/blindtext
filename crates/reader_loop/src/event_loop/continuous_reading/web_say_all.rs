@@ -121,7 +121,7 @@ impl ReaderLoop {
         self.cancel_web_say_all();
         let origin = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let service = self.live.service_ref();
         if let Some(request) = service.request_document_review(origin) {
@@ -241,7 +241,7 @@ impl ReaderLoop {
             let length = part.len();
             reading.lines.note_part(length);
             if !self.phrase.as_str().trim().is_empty() {
-                let cause = self.origin_state.of_source(self.indicator.now_ns());
+                let cause = self.causes.of_source(self.marker.now_ns());
                 reading.waiting = None;
                 match self.enqueue_reading_line(cause)? {
                     TurnOfReading::Taken(order) => reading.waiting = Some(order),

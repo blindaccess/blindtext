@@ -1,7 +1,7 @@
 use accessible_mirror::{Mirror, interfaces::Interface, option_flags};
 use domain::{ObjectId, Role, object_current};
 
-use super::super::descendant::ancestor_check;
+use application_layer::known_objects::ancestry::ancestor_check;
 
 pub(super) fn document_of_event(
     mirror: &Mirror,

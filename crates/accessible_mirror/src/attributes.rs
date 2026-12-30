@@ -109,7 +109,7 @@ impl<'a> Iterator for Attributes<'a> {
 pub struct Relation<'a> {
     pub value_type: u32,
     pub bus: &'a str,
-    pub file_path: &'a str,
+    pub path: &'a str,
 }
 
 impl Relation<'_> {
@@ -141,7 +141,7 @@ impl<'a> Iterator for Relations<'a> {
             Some(Relation {
                 value_type,
                 bus: cursor.spoken_text()?,
-                file_path: cursor.spoken_text()?,
+                path: cursor.spoken_text()?,
             })
         });
         self.0 = if relation.is_some() { cursor.0 } else { &[] };
@@ -218,12 +218,12 @@ mod test_suite {
                 Relation {
                     value_type: 4,
                     bus: ":1.5",
-                    file_path: "/a/b"
+                    path: "/a/b"
                 },
                 Relation {
                     value_type: 9,
                     bus: ":1.5",
-                    file_path: "/c"
+                    path: "/c"
                 },
             ]
         );

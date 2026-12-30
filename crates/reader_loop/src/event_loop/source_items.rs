@@ -4,9 +4,12 @@
 use crate::LoopError;
 use std::time::Instant;
 
-use application_layer::queries::{Applications, NoticeBus};
+use application_layer::{
+    minimized_window::MinimizedWindow,
+    queries::{Applications, NoticeBus},
+};
 
-use super::{ReaderLoop, descendant::DescendantActive, document_load::MemoryLoad};
+use super::{ReaderLoop, descendant::DescendantActive, document_load::DocumentLoad};
 
 pub(super) mod app_switcher;
 pub(super) mod desktop_notification;
@@ -39,7 +42,7 @@ impl ReaderLoop {
                 self.announcement.last_focus.take_left_window();
                 self.announcement.spoken = None;
                 self.discard_page_summary();
-                self.commands.loading = MemoryLoad::default();
+                self.commands.loading = DocumentLoad::default();
                 self.forget_announcement();
                 self.cancel_previous();
                 self.leave_say_all();
@@ -51,15 +54,15 @@ impl ReaderLoop {
                 self.discard_notifications();
                 self.discard_live_regions();
                 self.discard_unknown_announcements();
-                self.minimized_window = super::minimized_window::MinimizedWindow::default();
+                self.minimized_window = MinimizedWindow::default();
                 self.discard_app_switcher();
                 self.discard_selection_change();
                 self.discard_progress_bars();
-                self.reset_terminal_output();
+                self.announcement.terminal.restart(None);
                 self.commands.sleeping_apps = super::application_sleep::SleepingApps::default();
                 self.voice.sleep(false);
                 self.bus.clear();
-                self.file_path.clear();
+                self.path.clear();
             }
             Some(NoticeBus::Reconnected) => {
                 self.counters.reconnected_bus += 1;

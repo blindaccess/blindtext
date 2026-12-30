@@ -143,7 +143,7 @@ impl TableRowQueries for ServiceMirror {
         request.bus.clear();
         request.table.clear();
         let _ = std::fmt::Write::write_str(&mut request.bus, table.sender);
-        let _ = std::fmt::Write::write_str(&mut request.table, table.file_path);
+        let _ = std::fmt::Write::write_str(&mut request.table, table.path);
         let copied = !request.bus.trimmed() && !request.table.trimmed();
         request.row = row;
         request.column = 0;
@@ -234,7 +234,7 @@ impl ServiceMirror {
         };
         let table = ReferenceObject {
             sender: request.bus.as_str(),
-            file_path: request.table.as_str(),
+            path: request.table.as_str(),
         };
         if self
             .send_individual(&mut request.request, table, method)
@@ -256,7 +256,7 @@ impl ServiceMirror {
         });
         let cell = ReferenceObject {
             sender: bus.as_str(),
-            file_path: path.as_str(),
+            path: path.as_str(),
         };
         match reply {
             Ok(EndIndividual::InProgress) => Stage::Cell,
@@ -326,7 +326,7 @@ impl ServiceMirror {
         let name = request.cell.as_str().trim();
         let cell = ReferenceObject {
             sender: request.bus.as_str(),
-            file_path: request.cell_path.as_str(),
+            path: request.cell_path.as_str(),
         };
         // Writer keeps the contents of a cell in its first paragraph.
         if hides_cell_content(name) {
@@ -350,7 +350,7 @@ impl ServiceMirror {
             Ok(Search::Found) => {
                 let paragraph = ReferenceObject {
                     sender: bus.as_str(),
-                    file_path: path.as_str(),
+                    path: path.as_str(),
                 };
                 if self
                     .start_kept_individual(&mut request.request, paragraph, Query::Role)

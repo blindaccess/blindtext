@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use domain::{RangeText, ReferenceObject, TextFixed};
+use domain::{RangeText, ReferenceObject, Role, TextFixed};
 use infrastructure_dbus::MessageText;
 
 use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
@@ -71,10 +71,10 @@ pub(super) fn method_of(
             asked: range_extent,
             ..
         } => {
-            let startup_state = i32::try_from(range_extent.startup_state())
-                .map_err(|_| QueryRefusal::Impossible)?;
+            let startup_state =
+                i32::try_from(range_extent.start()).map_err(|_| QueryRefusal::Impossible)?;
             let end_point =
-                i32::try_from(range_extent.end_point()).map_err(|_| QueryRefusal::Impossible)?;
+                i32::try_from(range_extent.end()).map_err(|_| QueryRefusal::Impossible)?;
             (
                 METHOD_ORG_A11Y_ATSPI_TEXT_GET_TEXT,
                 ArgumentsBatch::RangeText(startup_state, end_point),
@@ -153,7 +153,7 @@ impl SelectionQueries for ServiceMirror {
         request.bus.clear();
         request.file_path.clear();
         let _ = request.bus.write_str(accessible_object.sender);
-        let _ = request.file_path.write_str(accessible_object.file_path);
+        let _ = request.file_path.write_str(accessible_object.path);
         if let QuerySelectionText::Objects(range) = search_query {
             self.start_objects(request, range);
             return Ok(());
@@ -271,6 +271,23 @@ fn text_of<'a>(message: &MessageText<'a>) -> Option<&'a str> {
     }
     let (text,) = read_response_org_a11y_atspi_text_get_text(&mut message.message_body()).ok()?;
     Some(text)
+}
+
+// Links, images and formatted words go on in the same line.
+fn is_line(role: Role) -> bool {
+    !matches!(
+        role,
+        Role::Link
+            | Role::TextStatic
+            | Role::TextContent
+            | Role::AccessibleImage
+            | Role::Subscript
+            | Role::Superscript
+            | Role::TextInserted
+            | Role::TextDeleted
+            | Role::Highlighted
+            | Role::Suggestion
+    )
 }
 
 // The selected part of an object, which may be empty.

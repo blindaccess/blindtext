@@ -9,23 +9,19 @@ use std::time::{Duration, Instant};
 use crate::applications::RequestNameRelated;
 use crate::applications::RequestSelectedChild;
 use crate::applications::Service;
-use application_layer::queries::{ChosenChildQueries, NameQueries, QueryRefusal, Search};
-use domain::{ObjectAddress, ReferenceObject, Role, TextFixed};
+use domain::{ObjectAddress, ReferenceObject, TextFixed};
 
-use super::{REFERENCE_BYTES, is_chromium};
+use super::REFERENCE_BYTES;
+use application_layer::{
+    chosen_item::{SelectionScope, is_chromium},
+    queries::{ChosenChildQueries, NameQueries, QueryRefusal, Search},
+};
 
 /// The wait for a question that does not fit among those in flight.
 const PAUSE_WITHOUT_ROOM: Duration = Duration::from_millis(20);
 /// The wait before asking again an owner that has nothing chosen yet, doubled each time.
 const FIRST_RETRY: Duration = Duration::from_millis(15);
 const MAXIMUM_RETRIES: u8 = 5;
-
-/// Whether the choice is followed at once, or only if its owner answers that it has one of the roles.
-#[derive(Clone, Copy)]
-pub(super) enum SelectionScope {
-    Local,
-    Asked(&'static [Role]),
-}
 
 pub(super) enum ChoiceStep {
     /// The owner has to be asked.

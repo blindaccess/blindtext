@@ -27,7 +27,7 @@ fn ask(mirror: &mut Mirror, file_path: &str) -> Question {
 // Add an object to its parent, with the role that it has.
 fn add(mirror: &mut Mirror, path: &str, parent: &str, role: Role, children: i32) {
     let mut entry = EntryRecord::new(path, parent);
-    entry.role = role.input_value();
+    entry.role = role.number();
     entry.children = children;
     apply(mirror, &armed::add_to_end(&entry));
 }
@@ -97,7 +97,7 @@ fn an_old_answer_does_not_undo_the_card_of_the_cache() {
     add(&mut mirror, FIELD, LIST, Role::Paragraph, 0);
     let question = ask(&mut mirror, FIELD);
     let mut entry = EntryRecord::new(FIELD, LIST);
-    entry.role = Role::Paragraph.input_value();
+    entry.role = Role::Paragraph.number();
     entry.object_name = "New";
     entry.children = 2;
     entry.states = [1 << State::Focused as u32, 0];

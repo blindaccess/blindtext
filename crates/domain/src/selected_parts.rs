@@ -62,7 +62,7 @@ impl SelectedParts {
         if range.is_empty_value() {
             return;
         }
-        let (start, end) = (range.startup_state(), range.end_point());
+        let (start, end) = (range.start(), range.end());
         let continued = self.parts[..self.count]
             .iter_mut()
             .find(|part| part.object == object && part.end == start);

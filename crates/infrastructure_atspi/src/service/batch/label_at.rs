@@ -81,12 +81,12 @@ impl LabelQueries for ServiceMirror {
         label.step = step;
         let source = ReferenceObject {
             sender: label.bus.as_str(),
-            file_path: label.path.as_str(),
+            path: label.path.as_str(),
         };
         if matches!(step, Step::Role) {
             self.start_kept_individual(&mut label.request, source, question)?;
         } else {
-            let (bus, path) = (source.sender, source.file_path);
+            let (bus, path) = (source.sender, source.path);
             self.start_individual(&mut label.request, bus, path, question)?;
         }
         Ok(Reply::Pending)
@@ -95,9 +95,10 @@ impl LabelQueries for ServiceMirror {
     fn is_label_public(&self, label: &RequestLabelAt) -> bool {
         let source = ReferenceObject {
             sender: label.bus.as_str(),
-            file_path: label.path.as_str(),
+            path: label.path.as_str(),
         };
-        !self.became_private(&label.request, source)
+        // its name may be the one of a moment as a password
+        self.stayed_public(&label.request, source)
     }
 
     fn cancel_label_at(&mut self, label: &mut RequestLabelAt) {
@@ -149,5 +150,88 @@ impl ServiceMirror {
             EndIndividual::Response(true) if self.is_label_public(label) => Reply::Ready(()),
             _ => Reply::Unavailable,
         })
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::unwrap_used)]
+mod test_suite {
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::time::Instant;
+
+    use infrastructure_dbus::{DirectoryPath, TypeUnique};
+
+    use super::*;
+    use crate::service::scripted::{APPLICATION, TIMEOUT, reader_with};
+    use crate::tests_common::fake_peer::answer;
+    use crate::tests_common::private_bus::BusPrivate;
+
+    // Take a role as the answer of a question of its own.
+    fn learn(service: &mut ServiceMirror, role: Role) {
+        let question = service.mirror.new_question();
+        let (bus, path) = (APPLICATION, "/label");
+        service.mirror.expect_answers(question, bus, path);
+        let label = service.mirror.edit(bus, path).unwrap();
+        label.of_question(question).role(role.number());
+    }
+
+    // An application whose window has a label. It says when its name is asked, and waits to give it.
+    fn window_with_label(asked: Sender<()>, allowed: Receiver<()>) -> (BusPrivate, ServiceMirror) {
+        reader_with(move |call, stream| match call.member.as_str() {
+            "GetChildAtIndex" => answer(stream, call.serial, Some("(so)"), |body| {
+                body.open_structure().unwrap();
+                body.write_string(APPLICATION).unwrap();
+                body.write_path(DirectoryPath::new(b"/label").unwrap())
+                    .unwrap();
+                body.close_structure();
+            }),
+            "GetRole" => answer(stream, call.serial, Some("u"), |body| {
+                body.write_u32(Role::Caption.number()).unwrap();
+            }),
+            _ => {
+                asked.send(()).unwrap();
+                allowed.recv().unwrap();
+                answer(stream, call.serial, Some("v"), |body| {
+                    body.open_variant(TypeUnique::new(b"s").unwrap()).unwrap();
+                    body.write_string("hunter2").unwrap();
+                    body.close_variant();
+                });
+            }
+        })
+    }
+
+    // The word is the one of a label, unless it was a password while its name was on its way.
+    #[test]
+    fn a_name_of_a_moment_as_a_password_is_not_given() {
+        for passes_by_password in [false, true] {
+            let (asked, name_asked) = channel();
+            let (allow, allowed) = channel();
+            let (_bus, mut service) = window_with_label(asked, allowed);
+            let window = ReferenceObject {
+                sender: APPLICATION,
+                path: "/window",
+            };
+            let (mut label, mut name) = (RequestLabelAt::new(), TextFixed::<64>::new());
+            service.start_label_at(&mut label, window, 1).unwrap();
+            let limit = Instant::now() + TIMEOUT;
+            while name_asked.try_recv().is_err() {
+                assert!(Instant::now() < limit, "the name is not asked");
+                let reply = service.advance_label_at(&mut label, &mut name);
+                assert_eq!(reply.unwrap(), Reply::Pending);
+            }
+            if passes_by_password {
+                learn(&mut service, Role::FieldOfPassword);
+            }
+            learn(&mut service, Role::Caption);
+            allow.send(()).unwrap();
+            let reply = loop {
+                match service.advance_label_at(&mut label, &mut name).unwrap() {
+                    Reply::Pending => assert!(Instant::now() < limit, "the name does not come"),
+                    reply => break reply,
+                }
+            };
+            assert_eq!(reply == Reply::Ready(()), !passes_by_password);
+            assert_eq!(service.is_label_public(&label), !passes_by_password);
+        }
     }
 }

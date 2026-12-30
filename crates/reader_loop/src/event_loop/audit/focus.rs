@@ -131,7 +131,7 @@ impl ReaderLoop {
             return self.say_focus_notice(ReviewFocusNotice::OutsideView, cause);
         };
         let mirror = self.live.service_ref().mirror();
-        let focused = mirror.id_of(self.bus.as_str(), self.file_path.as_str());
+        let focused = mirror.id_of(self.bus.as_str(), self.path.as_str());
         let plan = if focused == Some(point.object) {
             FocusPlan::Set(offset)
         } else {
@@ -162,15 +162,15 @@ impl ReaderLoop {
             return Ok(());
         };
         let service = self.live.service_ref();
-        let Some((sender, file_path)) = service.mirror().reference(target) else {
+        let Some((sender, path)) = service.mirror().reference(target) else {
             return self.say_focus_notice(ReviewFocusNotice::Unavailable, cause);
         };
-        let reference = ReferenceObject { sender, file_path };
+        let reference = ReferenceObject { sender, path };
         if !AuditOrigin::from_focus(service, reference).is_some_and(AuditOrigin::permits_caret) {
             return self.say_focus_notice(ReviewFocusNotice::Unavailable, cause);
         }
         if matches!(plan, FocusPlan::Read)
-            && (sender != self.bus.as_str() || file_path != self.file_path.as_str())
+            && (sender != self.bus.as_str() || path != self.path.as_str())
         {
             return self.say_focus_notice(ReviewFocusNotice::Unavailable, cause);
         }
@@ -180,10 +180,10 @@ impl ReaderLoop {
             FocusPlan::Set(offset) => ReviewFocusCall::SetCaret(offset),
         };
         let sender = sender.to_owned();
-        let file_path = file_path.to_owned();
+        let path = path.to_owned();
         let reference = ReferenceObject {
             sender: &sender,
-            file_path: &file_path,
+            path: &path,
         };
         let mut request = RequestReviewFocus::default();
         if self
@@ -256,7 +256,7 @@ impl ReaderLoop {
         if audit.stale_item
             || point.object != audit.request.anchor()
             || target.sender != self.bus.as_str()
-            || target.file_path != self.file_path.as_str()
+            || target.path != self.path.as_str()
         {
             return self.say_review_notice(ReviewNotice::PartialView, cause);
         }

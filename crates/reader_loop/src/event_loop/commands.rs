@@ -15,7 +15,15 @@ use std::time::Instant;
 use crate::applications::RequestStream;
 use accessible_mirror::navigation_target::ancestors_in;
 use application_layer::{
-    continuous_reading::ReadingCourse, spoken_focus::AncestorChain, voice_port::OrderOfReading,
+    continuous_reading::ReadingCourse,
+    held_speech::HeldSpeech,
+    known_objects::{
+        related_context::add_context,
+        shell::panel_in,
+        text_field::{allows_reading, current_object},
+    },
+    spoken_focus::AncestorChain,
+    voice_port::OrderOfReading,
 };
 use domain::{
     CAPACITY_SEGMENTS, ObjectAddress, ReaderCommand, SegmentsPresentation, TextFixed,
@@ -27,7 +35,7 @@ use messages::speak_focus::{
 };
 
 use super::ReaderLoop;
-use super::batch::object_of_mirror;
+use super::continuous_reading::WebSayAll;
 use super::spoken_text::{AncestorPresentation, write_ancestors};
 
 mod action_list;
@@ -63,7 +71,7 @@ pub(super) struct CommandState {
     pub paused: Option<say_all_skip::PausedSayAll>,
     pub query_stream: RequestStream,
     /// What Control silenced, until it goes on or is forgotten.
-    pub held: Option<speech_pause::HeldSpeech>,
+    pub held: Option<HeldSpeech<Box<WebSayAll>>>,
     pub(super) stream_lookup: Option<Box<super::continuous_reading::StreamLookup>>,
     pub window_title: window_title::TitleRequest,
     pub link: link_destination::LinkRequest,
@@ -77,7 +85,7 @@ pub(super) struct CommandState {
     pub stream_pending: bool,
     pub first_part: FirstPart,
     pub candidate_reverse: Option<ObjectAddress>,
-    pub loading: super::document_load::MemoryLoad,
+    pub loading: super::document_load::DocumentLoad,
     /// the focus data for «where am I», in a separate buffer (f11.016).
     pub continuation: TextFixed<CAPACITY_PHRASE_FOCUS>,
     /// cause of the command announcements, for the journal.
@@ -85,7 +93,7 @@ pub(super) struct CommandState {
     /// closing the reader with its shortcut was requested (f11.017).
     pub exit_request: Option<Instant>,
     /// Caps Lock and Num Lock, to say when they change.
-    pub lock_keys: super::lock_keys::LockKeys,
+    pub lock_keys: application_layer::lock_keys::LockKeys,
     /// The voice that speaks and the one that the key goes over.
     pub voice: voice_choice::VoiceChoice,
     /// resolves the shortcuts for each key; if they could not be assembled, there are no shortcuts.
@@ -120,11 +128,11 @@ impl CommandState {
             stream_pending: false,
             first_part: FirstPart::NotAwaited,
             candidate_reverse: None,
-            loading: super::document_load::MemoryLoad::default(),
+            loading: super::document_load::DocumentLoad::default(),
             continuation: TextFixed::new(),
             cause: 0,
             exit_request: None,
-            lock_keys: super::lock_keys::LockKeys::default(),
+            lock_keys: application_layer::lock_keys::LockKeys::default(),
             voice: voice_choice::VoiceChoice::default(),
             shortcuts: application_layer::reader_keys::processor_for(domain::ReaderKey::Insert)
                 .ok(),
@@ -194,17 +202,17 @@ impl ReaderLoop {
 
     /// says everything from the cursor if the focus has text; otherwise it says the full focus.
     fn start_say_all(&mut self) -> Result<(), LoopError> {
-        if !super::reverberation::focus_allows_reading(
-            self.live.service_ref(),
+        if !allows_reading(
+            self.live.service_ref().mirror(),
             self.bus.as_str(),
-            self.file_path.as_str(),
+            self.path.as_str(),
         ) {
             return self.say_where_i_am();
         }
         let Some(destination) = ObjectAddress::from_reference(self.text_source()) else {
             return self.say_command_notice(CommandNotice::Unavailable);
         };
-        let cursor = self.spoken_text.cursor;
+        let cursor = self.cursor_text.cursor;
         let granularity = if self.programming_text() {
             TextGranularity::Line
         } else {
@@ -237,7 +245,7 @@ impl ReaderLoop {
         if !self.assemble_where_i_am() {
             return self.say_command_notice(CommandNotice::NoFocus);
         }
-        self.commands.cause = self.origin_state.of_source(self.indicator.now_ns());
+        self.commands.cause = self.causes.of_source(self.marker.now_ns());
         self.say_response_command(self.commands.cause)?;
         self.add_line_of_paragraph();
         Ok(())
@@ -251,11 +259,11 @@ impl ReaderLoop {
         // a label may be of a password since its name was asked
         self.announcement.relations.leave_private(service, language);
         let mirror = service.mirror();
-        let Some(id) = mirror.id_of(self.bus.as_str(), self.file_path.as_str()) else {
+        let Some(id) = mirror.id_of(self.bus.as_str(), self.path.as_str()) else {
             return false;
         };
         let chain = AncestorChain::read(|ids| ancestors_in(mirror, id, ids));
-        let panel = super::overview::panel_in(mirror, chain.as_slice(), self.bus.as_str());
+        let panel = panel_in(mirror, chain.as_slice(), self.bus.as_str());
         write_ancestors(
             &mut self.phrase,
             chain.as_slice(),
@@ -267,8 +275,7 @@ impl ReaderLoop {
             },
             language,
         );
-        let Some(accessible_object) =
-            object_of_mirror(service, self.bus.as_str(), self.file_path.as_str())
+        let Some(accessible_object) = current_object(mirror, self.bus.as_str(), self.path.as_str())
         else {
             return false;
         };
@@ -286,7 +293,7 @@ impl ReaderLoop {
             let _ = self.phrase.write_str(", ");
             let _ = self.phrase.write_str(self.commands.continuation.as_str());
         }
-        super::related_context::add_context(&mut self.phrase, mirror, id, language);
+        add_context(&mut self.phrase, mirror, id, language);
         !self.phrase.is_empty()
     }
 }

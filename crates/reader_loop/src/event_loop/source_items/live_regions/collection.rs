@@ -4,16 +4,16 @@ use std::time::Instant;
 
 use crate::applications::Service;
 use accessible_mirror::Mirror;
-use application_layer::live_regions::ChangedContent;
 use domain::{LiveChange, ObjectId, ReferenceObject};
 
 use super::LiveRegions;
-use super::changes::{Change, is_told_by_another};
 use super::pending::PendingRegion;
-use super::source::{
-    RegionChange, UnresolvedChange, has_old_name, is_settled, known, may_announce, surely_announces,
-};
 use super::turns::{follow_page, free_slot, idle_slot};
+use application_layer::live_regions::{
+    Change, ChangedContent,
+    permissions::{has_old_name, is_settled, known},
+    sources::{RegionChange, UnresolvedChange, is_told_by_another, may_announce, surely_announces},
+};
 
 impl LiveRegions {
     // Give a slot to each change that the user may want to hear. The added objects go first, because
@@ -115,7 +115,7 @@ fn nearest_known(
         .into_iter()
         .chain([emitter])
         .find(|&object| known(mirror, object))
-        .and_then(|object| mirror.id_of(object.sender, object.file_path))
+        .and_then(|object| mirror.id_of(object.sender, object.path))
 }
 
 // Read a change of known objects at once, or load first the ones that the mirror lacks. Without

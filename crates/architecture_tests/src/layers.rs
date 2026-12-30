@@ -272,11 +272,14 @@ mod test_suite {
     use crate::model::TypeDependency::{Compilation, Development, Normal};
 
     /// the crates of the workspace.
-    const ALL_MASCULINE: [&str; 27] = [
+    const ALL_MASCULINE: [&str; 30] = [
         "concurrency",
         "domain",
         "messages",
+        "accessible_mirror",
         "application_layer",
+        "reader_loop",
+        "infrastructure_voice_output",
         "infrastructure_dbus",
         "infrastructure_atspi",
         "infrastructure_wayland",
@@ -340,6 +343,10 @@ mod test_suite {
                 object_graph.with_dependency(origin_state, destination, Normal)
             },
         );
+        // an arrow whose crate is not own would not be looked at
+        for name in arrows.iter().flat_map(|(from, to)| [from, to]) {
+            assert!(object_graph.is_own(name), "{name}");
+        }
         // in development, test crates and any crate may depend on whatever they need
         for destination in ALL_MASCULINE {
             object_graph.add_dependency("end_to_end_tests", destination, Development);
@@ -361,6 +368,13 @@ mod test_suite {
         value_type: TypeDependency,
     ) -> Vec<String> {
         messages_of(&graph_valid().with_dependency(origin_state, destination, value_type))
+    }
+
+    // The output of the voice joins the engine with the sound, and only through the library that it has.
+    #[test]
+    fn the_output_of_the_voice_is_also_checked() {
+        let origin = "infrastructure_voice_output";
+        assert_eq!(with_arrow(origin, "ffi_alsa", Normal).len(), 1);
     }
 
     #[test]

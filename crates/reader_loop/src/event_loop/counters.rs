@@ -1,10 +1,9 @@
 //! the counts the loop keeps for the run and what it delivers on close.
 
 use super::super::journal::Log;
-use super::hits::HitsMirror;
 use super::wake::SamplesWake;
 use crate::Live;
-use application_layer::voice_port::VoiceOutput;
+use application_layer::{mirror_hits::HitsMirror, voice_port::VoiceOutput};
 
 /// counts of what happened during the run.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

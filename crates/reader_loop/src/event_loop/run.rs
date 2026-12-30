@@ -37,7 +37,7 @@ impl ReaderLoop {
             }
             self.advance_say_all(advance.order)?;
             if advance.advanced {
-                self.wait_period.on_progress();
+                self.idle_wait.on_progress();
             } else {
                 self.sleep_thread(upper_bound);
             }
@@ -92,7 +92,7 @@ impl ReaderLoop {
             Some(SessionOrder::Quit) => Ok(Some(SessionEnd::Stop)),
             Some(SessionOrder::ReloadPreferences) => Ok(Some(SessionEnd::Reload)),
             Some(SessionOrder::Present(message)) => {
-                let cause = self.origin_state.of_source(self.indicator.now_ns());
+                let cause = self.causes.of_source(self.marker.now_ns());
                 self.phrase.clear();
                 let _ = self.phrase.write_str(message.as_str());
                 self.say_response_command(cause)?;

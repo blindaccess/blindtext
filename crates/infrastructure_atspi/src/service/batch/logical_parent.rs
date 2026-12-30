@@ -39,7 +39,7 @@ fn copy_parent<const B: usize, const R: usize>(
 ) -> Search {
     let (object_name, pathway) = match read_parent(correspondence) {
         Some(ParentRead::Root) => return Search::Nothing,
-        Some(ParentRead::Destination(reference)) => (reference.sender, reference.file_path),
+        Some(ParentRead::Destination(reference)) => (reference.sender, reference.path),
         None => return Search::Unavailable,
     };
     if object_name.len() > B || pathway.len() > R {
@@ -68,7 +68,7 @@ fn read_parent<'a>(correspondence: &'a MessageText<'_>) -> Option<ParentRead<'a>
     let mut parent_node = None;
     for relation in relations {
         let (value_type, destinations) = group_relation(relation.ok()?)?;
-        if value_type != domain::Relation::ChildLogicalOf.input_value() {
+        if value_type != domain::Relation::ChildLogicalOf.number() {
             continue;
         }
         if parent_node.is_some() {
@@ -92,12 +92,9 @@ pub(super) fn group_relation(input_value: Amount<'_>) -> Option<(u32, List<'_>)>
 }
 
 fn destination_unique(mut destinations: List<'_>) -> Option<ReferenceObject<'_>> {
-    let (bus, file_path) = reference(destinations.next()?.ok()?)?;
-    (!bus.is_empty() && file_path != "/org/a11y/atspi/null" && destinations.next().is_none())
-        .then_some(ReferenceObject {
-            sender: bus,
-            file_path,
-        })
+    let (bus, path) = reference(destinations.next()?.ok()?)?;
+    (!bus.is_empty() && path != "/org/a11y/atspi/null" && destinations.next().is_none())
+        .then_some(ReferenceObject { sender: bus, path })
 }
 
 impl ParentQueries for ServiceMirror {
@@ -111,7 +108,7 @@ impl ParentQueries for ServiceMirror {
         self.start_individual(
             &mut request.0,
             accessible_object.sender,
-            accessible_object.file_path,
+            accessible_object.path,
             Query::Relations,
         )
     }

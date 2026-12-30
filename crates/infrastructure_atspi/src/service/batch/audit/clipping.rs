@@ -29,12 +29,11 @@ impl LineClipping {
         if text_line.spoken_text.trimmed() || places != text_line.range_extent.sequence_length() {
             return None;
         }
-        let end_point =
-            text_line.range_extent.end_point() - usize::from(spoken_text.ends_with('\n'));
+        let end_point = text_line.range_extent.end() - usize::from(spoken_text.ends_with('\n'));
         let range_extent = RangeText::new(
-            text_line.range_extent.startup_state(),
+            text_line.range_extent.start(),
             end_point,
-            text_line.range_extent.end_point(),
+            text_line.range_extent.end(),
         )
         .ok()?;
         Some(Self {
@@ -50,8 +49,8 @@ impl LineClipping {
         }
         match self.middle_of(range_extent) {
             Some(middle) if !view.contains_in_x(range_segment) => {
-                self.add_to_end(middle, range_extent.end_point());
-                self.add_to_end(range_extent.startup_state(), middle);
+                self.add_to_end(middle, range_extent.end());
+                self.add_to_end(range_extent.start(), middle);
             }
             _ => self.preserve_state(range_extent),
         }
@@ -59,7 +58,7 @@ impl LineClipping {
 
     // Each character with the place where it begins.
     fn places(&self) -> impl Iterator<Item = (usize, char)> {
-        let start = self.text_line.range_extent.startup_state();
+        let start = self.text_line.range_extent.start();
         let characters = self.text_line.spoken_text.as_str().chars();
         characters.scan(start, |place, character| {
             let here = *place;
@@ -70,30 +69,29 @@ impl LineClipping {
 
     // Where the second half of a range begins, if it has more than one character.
     fn middle_of(&self, range_extent: RangeText) -> Option<usize> {
-        let middle = range_extent.startup_state() + range_extent.sequence_length() / 2;
-        let starts = self.places().map(|(place, _)| place).filter(|place| {
-            (range_extent.startup_state() + 1..range_extent.end_point()).contains(place)
-        });
+        let middle = range_extent.start() + range_extent.sequence_length() / 2;
+        let starts = self
+            .places()
+            .map(|(place, _)| place)
+            .filter(|place| (range_extent.start() + 1..range_extent.end()).contains(place));
         starts.min_by_key(|place| place.abs_diff(middle))
     }
 
     fn add_to_end(&mut self, startup_state: usize, end_point: usize) {
-        if let Ok(range_extent) = RangeText::new(
-            startup_state,
-            end_point,
-            self.text_line.range_extent.end_point(),
-        ) {
+        if let Ok(range_extent) =
+            RangeText::new(startup_state, end_point, self.text_line.range_extent.end())
+        {
             self.pending_check.push(range_extent);
         }
     }
 
     fn preserve_state(&mut self, range_extent: RangeText) {
         if let Some(previous) = self.visible_items.last_mut()
-            && previous.end_point() == range_extent.startup_state()
+            && previous.end() == range_extent.start()
             && let Ok(joined) = RangeText::new(
-                previous.startup_state(),
-                range_extent.end_point(),
-                self.text_line.range_extent.end_point(),
+                previous.start(),
+                range_extent.end(),
+                self.text_line.range_extent.end(),
             )
         {
             *previous = joined;
@@ -105,7 +103,7 @@ impl LineClipping {
     fn piece(&self, range_extent: RangeText) -> FragmentReview {
         let mut spoken_text = TextFixed::new();
         for (place, character) in self.places() {
-            if (range_extent.startup_state()..range_extent.end_point()).contains(&place) {
+            if (range_extent.start()..range_extent.end()).contains(&place) {
                 let _ = spoken_text.write_char(character);
             }
         }
@@ -169,7 +167,7 @@ impl RequestReview {
         );
         self.advance_after_line(
             view,
-            clipping.text_line.range_extent.end_point(),
+            clipping.text_line.range_extent.end(),
             clipping.text_line.strip_off,
             complete_values,
         );
@@ -199,7 +197,7 @@ impl RequestReview {
                 return;
             }
             self.start_uncertain |= self.fragments.is_empty()
-                && clipping.text_line.range_extent.startup_state() > 0
+                && clipping.text_line.range_extent.start() > 0
                 && strip_off.y > view.y;
             clipping.text_line.strip_off = Some(strip_off);
         }
@@ -262,8 +260,8 @@ impl ServiceMirror {
 }
 
 fn range_segment_method(range_extent: RangeText) -> Option<super::MethodIndividual<'static>> {
-    let startup_state = i32::try_from(range_extent.startup_state()).ok()?;
-    let end_point = i32::try_from(range_extent.end_point()).ok()?;
+    let startup_state = i32::try_from(range_extent.start()).ok()?;
+    let end_point = i32::try_from(range_extent.end()).ok()?;
     Some(method_text(
         METHOD_ORG_A11Y_ATSPI_TEXT_GET_RANGE_EXTENTS,
         ArgumentsGeometry::Segment {
@@ -298,14 +296,14 @@ mod tests {
             let view = box_validated(20, 0, 10, 10).unwrap();
             while let Some(range) = clipping.pending_check.pop() {
                 // the last letter is the only one inside
-                let left = if range.startup_state() == last { 20 } else { 0 };
-                let right = if range.end_point() == length { 30 } else { 20 };
+                let left = if range.start() == last { 20 } else { 0 };
+                let right = if range.end() == length { 30 } else { 20 };
                 let place = box_validated(left, 0, right - left, 10).unwrap();
                 clipping.observe(view, place, range);
             }
             let seen = clipping.visible_items.clone();
             assert_eq!(seen.len(), 1);
-            assert_eq!(seen[0].startup_state(), last);
+            assert_eq!(seen[0].start(), last);
             assert_eq!(clipping.piece(seen[0]).spoken_text.as_str(), "b");
         }
     }

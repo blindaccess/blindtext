@@ -1,5 +1,5 @@
-use super::super::super::test_events::{declare_old, mirror_with};
 use super::*;
+use accessible_mirror::test_objects::{declare_old, mirror_with};
 
 // A bar that may be something else by now is asked what it is before its value is said.
 #[test]

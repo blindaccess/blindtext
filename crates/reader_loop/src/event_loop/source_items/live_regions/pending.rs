@@ -7,13 +7,17 @@ use crate::applications::RequestObjectAttributes;
 use crate::applications::RequestText;
 use crate::applications::Service;
 use accessible_mirror::{Mirror, ViewObject, live_attributes::knows_live_attributes, option_flags};
-use application_layer::{
-    live_regions::ReadyRegion,
-    queries::{Applications, AttributeQueries, CardQueries, Reply, TextQueries},
-};
 use domain::{LivePoliteness, ObjectId};
 
-use super::source::{Phrase, RegionChange, UnresolvedChange, address_of, allows_text};
+use application_layer::waiting_speech::NoticeText as Phrase;
+use application_layer::{
+    live_regions::{
+        ReadyRegion,
+        permissions::{address_of, allows_text},
+        sources::{RegionChange, UnresolvedChange},
+    },
+    queries::{Applications, AttributeQueries, CardQueries, Reply, TextQueries},
+};
 
 mod confirmation;
 mod content;

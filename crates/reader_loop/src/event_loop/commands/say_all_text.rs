@@ -27,7 +27,7 @@ pub(in super::super) struct RefusedText {
 impl ReaderLoop {
     /// Asks for the next text of a reading: the rest of a long sentence, or a new one.
     pub(in super::super) fn request_text_say_all(&mut self, granularity: TextGranularity) {
-        if self.commands.say_all.is_none() || self.spoken_text.in_progress.is_some() {
+        if self.commands.say_all.is_none() || self.cursor_text.in_progress.is_some() {
             return;
         }
         if !self.reading_source_allowed() {
@@ -37,13 +37,13 @@ impl ReaderLoop {
         let Some(say) = self.commands.say_all.as_mut() else {
             return;
         };
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
-        self.spoken_text.cause = cause;
+        let cause = self.causes.of_source(self.marker.now_ns());
+        self.cursor_text.cause = cause;
         let service = self.live.service();
-        let request = &mut self.spoken_text.request;
+        let request = &mut self.cursor_text.request;
         let question = say.course.text.ask(granularity);
         let source = say.course.object().as_reference();
-        let (sender, path) = (source.sender, source.file_path);
+        let (sender, path) = (source.sender, source.path);
         let outcome = match question {
             TextQuestion::Between(range) => service.start_text_range(request, source, range),
             TextQuestion::AtCursor(unit) => service.start_text_at_caret(request, source, unit),
@@ -53,9 +53,9 @@ impl ReaderLoop {
             TextQuestion::At(place, unit) => service.start_text(request, sender, path, place, unit),
         };
         if outcome.is_ok() {
-            self.spoken_text.say_everything = true;
+            self.cursor_text.say_everything = true;
             // the reading knows the place
-            self.spoken_text.in_progress = Some((cause, granularity, 0));
+            self.cursor_text.in_progress = Some((cause, granularity, 0));
         } else {
             self.counters.texts_failed += 1;
             self.break_say_all();
@@ -71,14 +71,14 @@ impl ReaderLoop {
         let Some(say) = self.commands.say_all.as_mut() else {
             return Ok(());
         };
-        let request = &self.spoken_text.request;
+        let request = &self.cursor_text.request;
         let (start, end) = request.range_extent();
         let received = say.course.text.receive(&ReceivedText {
-            text: self.spoken_text.buffer.as_str(),
+            text: self.cursor_text.buffer.as_str(),
             asked: request.offset(),
             start,
             end,
-            is_trimmed: self.spoken_text.buffer.trimmed(),
+            is_trimmed: self.cursor_text.buffer.trimmed(),
             unit: granularity,
         });
         let piece = match received {
@@ -113,7 +113,7 @@ impl ReaderLoop {
         let Some(say) = self.commands.say_all.as_mut() else {
             return Ok(false);
         };
-        let (start, _) = self.spoken_text.request.range_extent();
+        let (start, _) = self.cursor_text.request.range_extent();
         let heard = say.course.note_end(end, start);
         if heard == Heard::NeverSaid {
             self.tell_unsaid_part()?;
@@ -127,7 +127,7 @@ impl ReaderLoop {
             self.request_after_of_text();
             return Ok(());
         }
-        let turn = self.enqueue_reading_line(self.spoken_text.cause)?;
+        let turn = self.enqueue_reading_line(self.cursor_text.cause)?;
         let Some(say) = self.commands.say_all.as_mut() else {
             return Ok(());
         };
@@ -166,7 +166,7 @@ impl ReaderLoop {
 
     /// Goes on without the text that was asked, if there is another way to read.
     pub(in super::super) fn say_all_failed(&mut self, granularity: TextGranularity) {
-        let request = &self.spoken_text.request;
+        let request = &self.cursor_text.request;
         let (cursor, has_answered) = (request.known_offset(), !request.is_unanswered());
         let Some(say) = self.commands.say_all.as_mut() else {
             return;

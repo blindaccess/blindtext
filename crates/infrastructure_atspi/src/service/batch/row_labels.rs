@@ -133,12 +133,12 @@ impl RowLabelQueries for ServiceMirror {
         pending.sender.clear();
         pending.current.clear();
         let _ = pending.sender.write_str(row.sender);
-        let _ = pending.current.write_str(row.file_path);
+        let _ = pending.current.write_str(row.path);
         pending.length = 0;
         pending.visited = 0;
         pending.is_cut = false;
         pending.read.fill((Question::default(), Path::new()));
-        if pending.sender.trimmed() || pending.current.trimmed() || !names_object(row.file_path) {
+        if pending.sender.trimmed() || pending.current.trimmed() || !names_object(row.path) {
             return Ok(false);
         }
         self.send_row_step(pending, Step::Children)?;
@@ -195,26 +195,20 @@ impl ServiceMirror {
     ) -> Result<(), QueryRefusal> {
         pending.step = step;
         let bus = pending.sender.as_str();
-        let file_path = pending.current.as_str();
+        let path = pending.current.as_str();
         let query = match step {
             Step::Children => {
-                let node = ReferenceObject {
-                    sender: bus,
-                    file_path,
-                };
+                let node = ReferenceObject { sender: bus, path };
                 return self.send_individual(&mut pending.request, node, children_method());
             }
             Step::States => Query::States,
             Step::Role => {
-                let node = ReferenceObject {
-                    sender: bus,
-                    file_path,
-                };
+                let node = ReferenceObject { sender: bus, path };
                 return self.start_kept_individual(&mut pending.request, node, Query::Role);
             }
             Step::Name => Query::TokenName,
         };
-        self.start_individual(&mut pending.request, bus, file_path, query)
+        self.start_individual(&mut pending.request, bus, path, query)
     }
 
     // Read the reply that belongs to the step in flight.
@@ -298,7 +292,7 @@ mod test_suite {
         let text = answer("s", None, |body| body.write_string("29").unwrap());
         let message = MessageText::decode_message(&text).unwrap();
         assert!(after_role(&message).is_none() && after_states(&message).is_none());
-        let button = Role::ControlButton.input_value();
+        let button = Role::ControlButton.number();
         let button = answer("u", None, |body| body.write_u32(button).unwrap());
         let message = MessageText::decode_message(&button).unwrap();
         assert!(matches!(after_role(&message), Some(Outcome::NextNode)));

@@ -341,7 +341,7 @@ impl ServiceMirror {
     ) -> Result<(), QueryRefusal> {
         let source = ReferenceObject {
             sender: search.bus.as_str(),
-            file_path: node.path.as_str(),
+            path: node.path.as_str(),
         };
         let method: MethodIndividual<'_> = match search.step {
             Step::States => method_of(Query::States),

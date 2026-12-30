@@ -135,10 +135,10 @@ pub const fn repeats_focus(
             if current_item.2 {
                 // The new object is a window: it repeats if it is the window of the last
                 // announcement
-                pane.input_value() == current_item.0.input_value()
+                pane.number() == current_item.0.number()
             } else {
-                pane.input_value() == current_item.0.input_value()
-                    && accessible_object.input_value() == current_item.1.input_value()
+                pane.number() == current_item.0.number()
+                    && accessible_object.number() == current_item.1.number()
             }
         }
         None => false,
@@ -168,9 +168,7 @@ pub const fn forgets_announcement(
     handoff: bool,
 ) -> bool {
     match announcement {
-        Some(announcement) => {
-            !handoff && (was_disabled || announcement.input_value() != pane.input_value())
-        }
+        Some(announcement) => !handoff && (was_disabled || announcement.number() != pane.number()),
         None => false,
     }
 }

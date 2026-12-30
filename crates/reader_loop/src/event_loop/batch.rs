@@ -3,29 +3,27 @@
 
 mod continuation;
 mod deferred_window;
-pub(super) mod web_metadata;
 
 use crate::LoopError;
 use std::fmt::Write as _;
 use std::time::Instant;
 
 use crate::applications::BatchFocus;
-use crate::applications::Service;
-use accessible_mirror::option_flags;
-use application_layer::{
-    SpeechRefusal,
-    marks::{Stage, StageContinuation},
-    overload::omit_second_time,
-    pending_phrase::Pending,
-    queries::{CardQueries, ResultBatch, StateBatchFocus},
-};
-use domain::{AccessibleObject, State, object_current};
+use application_layer::known_objects::web_metadata::append as append_metadata;
 use messages::speak_focus::FocusParts;
 use messages::web::append_spelling_word;
 
 use super::ReaderLoop;
-use super::pane::PendingWindow;
 use super::reservations::measure;
+use application_layer::{
+    SpeechRefusal,
+    known_objects::text_field::current_object,
+    marks::{Stage, StageContinuation},
+    overload::omit_second_time,
+    pending_phrase::Pending,
+    queries::{CardQueries, ResultBatch, StateBatchFocus},
+    window_notice::ActivatedWindow,
+};
 use continuation::write_continuation_related;
 
 /// what the first part of a focus already said, so as not to repeat it in the second.
@@ -48,7 +46,7 @@ pub(super) struct PendingBatch {
     querying_relations: bool,
     only_error: bool,
     /// The new window of a control that was not in the mirror yet, with its title.
-    window: Option<PendingWindow>,
+    window: Option<ActivatedWindow>,
 }
 
 impl ReaderLoop {
@@ -69,7 +67,7 @@ impl ReaderLoop {
     pub(super) fn start_batch(&mut self, cause: u32, declared_value: Said, overload: bool) {
         self.doubt_early_attributes();
         let bus = self.bus;
-        let file_path = self.file_path;
+        let file_path = self.path;
         let Some(batch) = self.take_batch(bus.as_str(), file_path.as_str()) else {
             self.counters.batches_failed += 1;
             self.details.turns.batch_discarded();
@@ -160,7 +158,7 @@ impl ReaderLoop {
             self.announcement.relations.launch(
                 self.live.service(),
                 self.bus.as_str(),
-                self.file_path.as_str(),
+                self.path.as_str(),
                 pending.only_error,
             );
         }
@@ -223,7 +221,7 @@ impl ReaderLoop {
     fn has_control_to_continue(&self) -> bool {
         let service = self.live.service_ref();
         let bus = self.bus.as_str();
-        object_of_mirror(service, bus, self.file_path.as_str())
+        current_object(service.mirror(), bus, self.path.as_str())
             .is_some_and(|object| !super::overview::is_focus_placeholder(service, bus, &object))
     }
 
@@ -240,7 +238,7 @@ impl ReaderLoop {
         let (service, language) = (self.live.service_ref(), self.language);
         self.announcement.relations.leave_private(service, language);
         let bus = self.bus.as_str();
-        let mut accessible_object = object_of_mirror(service, bus, self.file_path.as_str())?;
+        let mut accessible_object = current_object(service.mirror(), bus, self.path.as_str())?;
         if pending.only_error {
             self.phrase.clear();
             let error = self
@@ -257,7 +255,7 @@ impl ReaderLoop {
             accessible_object,
             self.language,
         );
-        let metadata = web_metadata::append(
+        let metadata = append_metadata(
             &mut self.phrase,
             service.mirror(),
             accessible_object.id,
@@ -287,7 +285,7 @@ impl ReaderLoop {
         self.voice.assign_cause(pending.cause);
         if !pending.declared_value.annotated {
             // nothing sounded before: a late key finds its answer here
-            self.origin_state.open_answer(self.indicator.now_ns());
+            self.causes.open_answer(self.marker.now_ns());
         }
         match self.voice.keep_going(self.phrase.as_str()) {
             Ok(()) => self.note_continuation(pending, there_is_relation),
@@ -315,7 +313,7 @@ impl ReaderLoop {
         self.mark_second_said();
         self.awaited
             .await_continuation(pending.cause, self.voice.last_order());
-        self.indicator
+        self.marker
             .mark_number(StageContinuation::Enqueued.number(), pending.cause);
         let is_first = !pending.declared_value.annotated;
         if there_is_relation || is_first {
@@ -325,33 +323,9 @@ impl ReaderLoop {
             if !pending.only_error {
                 self.remember_deferred_focus();
             }
-            self.indicator.stamp(Stage::OrderTOSpeech, pending.cause);
+            self.marker.stamp(Stage::OrderTOSpeech, pending.cause);
             self.awaited.await_first(pending.cause);
             self.awaited.note_order(Instant::now());
         }
     }
-}
-
-/// the focused object as the mirror sees it. the size of the position group comes from the number
-/// of children the mirror knows of the parent.
-pub(super) fn object_of_mirror<'a>(
-    service: &'a Service,
-    bus: &str,
-    file_path: &str,
-) -> Option<AccessibleObject<'a>> {
-    let mirror = service.mirror();
-    let view = mirror
-        .id_of(bus, file_path)
-        .and_then(|id| mirror.accessible_object(id))?;
-    if !object_current(view.states)
-        || (view.states.includes(State::Transient) && view.obsolete(option_flags::OBSOLETE_STATES))
-    {
-        return None;
-    }
-    let mut accessible_object = view.as_domain();
-    accessible_object.size_of_group = view
-        .parent_node
-        .and_then(|id| mirror.accessible_object(id))
-        .and_then(|parent_node| parent_node.amount_children);
-    Some(accessible_object)
 }

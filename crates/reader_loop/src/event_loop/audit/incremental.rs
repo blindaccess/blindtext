@@ -194,10 +194,10 @@ impl ReviewFlat {
             return;
         };
         service.cancel_window_review(&mut self.request);
+        self.stale_item = request.has_late_changes();
         self.request = request;
         self.rows = rows;
         self.cursor = cursor;
-        self.stale_item = false;
     }
 }
 

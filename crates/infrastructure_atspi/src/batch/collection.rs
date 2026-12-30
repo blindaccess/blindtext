@@ -108,7 +108,7 @@ fn write_role_rule(writer: &mut Writer<'_>, roles: &[Role]) -> Result<(), ErrorC
 fn role_words(roles: &[Role]) -> Result<[u32; WORDS_ROLES], ErrorCable> {
     let mut words = [0_u32; WORDS_ROLES];
     for role in roles {
-        let index = role.input_value() as usize;
+        let index = role.number() as usize;
         let word = words
             .get_mut(index / 32)
             .ok_or(ErrorCable::OutsideOfRange {

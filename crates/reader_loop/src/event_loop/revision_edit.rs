@@ -5,6 +5,7 @@ mod copied;
 use crate::LoopError;
 use accessible_mirror::navigation_target::in_password;
 use application_layer::{
+    known_objects::text_field::{allows_echo, current_object},
     queries::EventBatch,
     text_edits::{EditKey, EditedPiece},
 };
@@ -15,9 +16,7 @@ use messages::revision_edit::{EditedText, write_edition};
 
 use super::{
     ReaderLoop,
-    batch::object_of_mirror,
     confirmed_echo::change_of,
-    reverberation::allows_echo,
     text_cursor::{MASK_CONTROL, event_in_focus},
 };
 
@@ -38,7 +37,7 @@ impl ReaderLoop {
         if !self.focus_allows_edition() || (!is_erasure && self.focused_terminal().is_some()) {
             return;
         }
-        if let Some(key_button) = self.origin_state.claim_key_of_edition() {
+        if let Some(key_button) = self.causes.claim_key_of_edition() {
             self.writing.edits.save_key(EditKey {
                 edition: revision_edit,
                 cause: key_button.cause,
@@ -52,7 +51,7 @@ impl ReaderLoop {
         let is_letter = key.character().is_some_and(|letter| !letter.is_control());
         if is_letter
             && key.current_status & MASK_CONTROL == 0
-            && let Some(key) = self.origin_state.last_key()
+            && let Some(key) = self.causes.last_key()
         {
             self.writing.edits.note_typing(key.arrival_ns);
         }
@@ -63,10 +62,10 @@ impl ReaderLoop {
         let mirror = self.live.service_ref().mirror();
         let focus = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let mut changes = self
-            .verification_batch
+            .events
             .told()
             .filter(|(event, _)| {
                 event.change_by_user().is_some() && event_in_focus(mirror, focus, event)
@@ -82,12 +81,12 @@ impl ReaderLoop {
                 .is_some_and(|accessible_label| accessible_label.is_qt())
         };
         let in_terminal = self.focused_terminal().is_some();
-        let writers = &mut self.spoken_text.inner;
+        let writers = &mut self.cursor_text.inner;
         for (event, hour) in changes {
             if in_terminal && !is_erased_by_key(&event) {
                 continue;
             }
-            let hour = self.indicator.nanos_of(hour);
+            let hour = self.marker.nanos_of(hour);
             if let Some(piece) = EditedPiece::read(&change_of(&event), hour, is_qt)
                 && let Some(author) = writers.author(mirror, focus, event.source)
             {
@@ -104,7 +103,7 @@ impl ReaderLoop {
             self.writing.edits.clear();
             return Ok(());
         }
-        let currently = self.indicator.now_ns();
+        let currently = self.marker.now_ns();
         // what came together goes one after the other
         let mut follows = false;
         while let Some((key, piece)) = self.writing.edits.take_next(currently) {
@@ -128,7 +127,7 @@ impl ReaderLoop {
 
     fn focus_allows_edition(&self) -> bool {
         let service = self.live.service_ref();
-        object_of_mirror(service, self.bus.as_str(), self.file_path.as_str()).is_some_and(
+        current_object(service.mirror(), self.bus.as_str(), self.path.as_str()).is_some_and(
             |object| {
                 (allows_echo(object) || object.role == Role::Terminal)
                     && !in_password(service.mirror(), object.id)

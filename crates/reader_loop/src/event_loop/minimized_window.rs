@@ -4,60 +4,28 @@ use crate::LoopError;
 use application_layer::queries::EventBatch;
 use std::fmt::Write as _;
 
-use domain::{
-    AccessibleEvent, ClassAnnouncement, Happening, ObjectId, State, TextFixed, WindowChange,
-    is_role_window, object_current, whole_words,
-};
+use domain::{ClassAnnouncement, TextFixed, object_current, whole_words};
 use messages::{speak_focus::CAPACITY_PHRASE_FOCUS, window_minimization_text};
 
 use super::ReaderLoop;
-
-#[derive(Default)]
-pub(super) struct MinimizedWindow {
-    previous: Option<ObjectId>,
-    pending: Option<(ObjectId, bool)>,
-}
-
-impl MinimizedWindow {
-    // Remembers the minimized window to recognize its restore.
-    fn note(&mut self, focused: Option<ObjectId>, window: ObjectId, minimized: bool) {
-        if minimized && focused == Some(window) && self.previous != Some(window) {
-            self.previous = Some(window);
-            self.pending = Some((window, true));
-        } else if !minimized && self.previous == Some(window) {
-            self.previous = None;
-            self.pending = Some((window, false));
-        }
-    }
-}
 
 impl ReaderLoop {
     // Saves the change before updating the batch's focus.
     pub(super) fn note_minimized_window(&mut self) {
         let focused = self.announcement.last_focus.place();
         let focused = focused.map(|focus| focus.window);
-        if focused.is_none() && self.minimized_window.previous.is_none() {
+        if self.minimized_window.is_idle(focused) {
             return;
         }
         let mirror = self.live.service_ref().mirror();
-        for (event, _) in self.verification_batch.told() {
-            let Some(minimized) = window_change(&event) else {
-                continue;
-            };
-            let source = event.source;
-            if let Some(window) = mirror.id_of(source.sender, source.file_path)
-                && mirror
-                    .accessible_object(window)
-                    .is_some_and(|view| is_role_window(view.role))
-            {
-                self.minimized_window.note(focused, window, minimized);
-            }
+        for (event, _) in self.events.told() {
+            self.minimized_window.observe(&event, mirror, focused);
         }
     }
 
     // Queues the window state after the new focus.
     pub(super) fn say_minimized_window(&mut self) -> Result<(), LoopError> {
-        let Some((window, minimized)) = self.minimized_window.pending.take() else {
+        let Some((window, minimized)) = self.minimized_window.take() else {
             return Ok(());
         };
         let mirror = self.live.service_ref().mirror();
@@ -87,19 +55,6 @@ fn window_phrase(title: &str, state: &str) -> TextFixed<CAPACITY_PHRASE_FOCUS> {
     }
     let _ = phrase.write_str(state);
     phrase
-}
-
-// Accepts both the window signal and the change of the iconified bit.
-fn window_change(event: &AccessibleEvent<'_>) -> Option<bool> {
-    match event.what {
-        Happening::Window(WindowChange::Minimized, _) => Some(true),
-        Happening::Window(WindowChange::Restored, _) => Some(false),
-        Happening::State {
-            state: State::Minimized,
-            is_on,
-        } => Some(is_on),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

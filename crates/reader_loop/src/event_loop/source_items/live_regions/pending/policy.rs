@@ -5,8 +5,8 @@ use crate::applications::Service;
 use accessible_mirror::live_attributes::LiveAttributes;
 use domain::{LivePoliteness, ObjectId};
 
-use super::super::source::{EMBEDDED, RegionChange};
 use super::{Outcome, Step, Target, read_object};
+use application_layer::live_regions::sources::{EMBEDDED, RegionChange};
 
 // Uses the event's text or looks for the object containing the atomic region.
 pub(super) fn interpret(

@@ -2,9 +2,18 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::session::SessionBus;
+use accessible_mirror::PATH_ROOT;
+use infrastructure_dbus::EndRequest;
 
-use super::ServiceMirror;
+use crate::generated::constants::{
+    INTERFACE_ORG_A11Y_ATSPI_APPLICATION,
+    METHOD_ORG_A11Y_ATSPI_APPLICATION_GET_APPLICATION_BUS_ADDRESS,
+};
+use crate::generated::responses::read_response_org_a11y_atspi_application_get_application_bus_address;
+use crate::session::{ErrorSession, OptionsSession, SessionBus};
+use crate::straight::decide_direct;
+
+use super::{ErrorAtspi, ReasonWithoutDirect, ServiceMirror, StateDirect};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -44,6 +53,67 @@ impl ServiceMirror {
         self.close_direct(bus);
         self.direct_routes.push(DirectConnection::new(bus, session));
         self.summary_statistics.direct_open += 1;
+    }
+
+    /// Asks the application for its own address and opens the direct connection if it differs from
+    /// the bus. Respects `ATSPI_DISABLE_P2P`.
+    pub(crate) fn detect_direct(&mut self, bus: &str) -> StateDirect {
+        if self.configuration.direct_disabled {
+            return StateDirect::Without(ReasonWithoutDirect::Disabled);
+        }
+        if self.has_direct(bus) {
+            return StateDirect::Open;
+        }
+        if self.omitted_item(bus) {
+            return StateDirect::WithoutResponse(ErrorAtspi::Omitted.to_string());
+        }
+        let direction_value = match self.ask_address(bus) {
+            Ok(direction_value) => direction_value,
+            Err(error) => return StateDirect::WithoutResponse(error.to_string()),
+        };
+        if let Err(reason_code) = decide_direct(false, &direction_value, &self.bus_address) {
+            return StateDirect::Without(reason_code);
+        }
+        match SessionBus::open_with(
+            &direction_value,
+            self.bus.timeout(),
+            OptionsSession::straight(),
+            |_| {},
+        ) {
+            Ok(mut session) => {
+                session.set_timeout(self.configuration.timeout_request);
+                self.keep_direct(bus, session);
+                StateDirect::Open
+            }
+            Err(error) => StateDirect::Failure(error.to_string()),
+        }
+    }
+
+    // Ask an application for the address of its own connection, and note whether it answers.
+    fn ask_address(&mut self, bus: &str) -> Result<String, ErrorSession> {
+        let address = self.bus.invoke(
+            bus,
+            PATH_ROOT.as_bytes(),
+            INTERFACE_ORG_A11Y_ATSPI_APPLICATION,
+            METHOD_ORG_A11Y_ATSPI_APPLICATION_GET_APPLICATION_BUS_ADDRESS,
+            b"",
+            |_| Ok(()),
+            |correspondence| {
+                let (direction_value,) =
+                    read_response_org_a11y_atspi_application_get_application_bus_address(
+                        &mut correspondence.message_body(),
+                    )?;
+                Ok(direction_value.to_owned())
+            },
+        );
+        match &address {
+            Ok(_) | Err(ErrorSession::ErrorRemote(_)) => self.give_life(bus),
+            Err(ErrorSession::WithoutResponse(EndRequest::Deadline)) => {
+                self.mark_without_response(bus);
+            }
+            Err(_) => {}
+        }
+        address
     }
 
     /// Identifies the specific session so it can be collected and cancelled later.

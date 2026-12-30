@@ -77,12 +77,12 @@ impl Watch {
         if !(self.focus && won_focus) {
             let mirror = service.mirror();
             let unknown = mirror.application_layer(object.sender).is_some()
-                && mirror.id_of(object.sender, object.file_path).is_none();
+                && mirror.id_of(object.sender, object.path).is_none();
             if *batches_of_unknowns == 0 || !unknown {
                 return Ok(());
             }
             *batches_of_unknowns -= 1;
         }
-        print_batch(output_result, service, (object.sender, object.file_path), 0).map(|_| ())
+        print_batch(output_result, service, (object.sender, object.path), 0).map(|_| ())
     }
 }

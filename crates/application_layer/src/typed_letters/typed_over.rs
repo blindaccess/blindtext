@@ -100,7 +100,7 @@ mod test_suite {
     fn place(hour: Instant) -> LetterPlace {
         let source = ReferenceObject {
             sender: ":1.7",
-            file_path: "/field",
+            path: "/field",
         };
         LetterPlace {
             source: ObjectAddress::from_reference(source).unwrap(),

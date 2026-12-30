@@ -24,7 +24,7 @@ impl ObjectId {
 
     /// underlying numeric value of the identifier.
     #[must_use]
-    pub const fn input_value(self) -> u32 {
+    pub const fn number(self) -> u32 {
         self.0.get()
     }
 }
@@ -124,7 +124,7 @@ mod test_suite {
     #[test]
     fn zero_identity_reservation_and_absence_use_four_bytes() {
         assert!(ObjectId::new(0).is_none());
-        assert_eq!(ObjectId::new(u32::MAX).unwrap().input_value(), u32::MAX);
+        assert_eq!(ObjectId::new(u32::MAX).unwrap().number(), u32::MAX);
         assert_eq!(std::mem::size_of::<Option<ObjectId>>(), 4);
         assert_eq!(Focus::default(), Focus(None));
     }

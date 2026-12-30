@@ -33,6 +33,7 @@ record_program="$HOME/.config/blindtext/program-files"
 . "$directory/plasma-session.sh" || exit 2
 . "$directory/package-platform.sh" || exit 2
 . "$directory/package-dependencies.sh" || exit 2
+. "$directory/sound-server.sh" || exit 2
 . "$directory/own-keyboard.sh" || exit 2
 . "$directory/session-autostart.sh" || exit 2
 . "$directory/thunar-view.sh" || exit 2
@@ -96,6 +97,12 @@ fi
 if [ ! -x "$binary" ]; then
   say "Falta el programa blindtext en esta carpeta."
   say "Volvé a descomprimir el paquete completo."
+  exit 1
+fi
+
+# Two sound servers fight for the card, so the one that the reader needs takes the place of the other.
+if ! offer_pipewire; then
+  say "No instalé blindtext."
   exit 1
 fi
 
@@ -348,6 +355,7 @@ previous_speaks() {
 
 # Leave the new version running, or say what failed.
 install_version() {
+  switch_sound_server || { say "No pude pasar el sonido a PipeWire. Reiniciá y corré ./instalar.sh."; return 1; }
   say "Copiando el programa."
   copy_program || { say "No pude copiar el programa."; return 1; }
   start_service || { say "blindtext no arrancó."; return 1; }

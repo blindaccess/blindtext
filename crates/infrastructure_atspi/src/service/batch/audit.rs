@@ -82,7 +82,7 @@ impl RequestReview {
         Self {
             accessible_object: AccessibleObject {
                 sender: accessible_object.sender.to_owned(),
-                file_path: accessible_object.file_path.to_owned(),
+                file_path: accessible_object.path.to_owned(),
             },
             step: Step::Container,
             upper_bound: Instant::now() + TIMEOUT,
@@ -163,7 +163,7 @@ impl RequestReview {
     }
 
     fn next_line(&mut self, view: Container, piece: FragmentReview) {
-        let end_point = piece.range_extent.end_point();
+        let end_point = piece.range_extent.end();
         let complete_item = !piece.spoken_text.trimmed();
         let strip_off = piece.strip_off;
         self.fragments.push(piece);
@@ -197,9 +197,8 @@ impl RequestReview {
 
     fn save_strip(&mut self, view: Container, strip_off: StripReview) {
         if let Some(mut piece) = self.pending.take() {
-            self.start_uncertain |= self.fragments.is_empty()
-                && piece.range_extent.startup_state() > 0
-                && strip_off.y > view.y;
+            self.start_uncertain |=
+                self.fragments.is_empty() && piece.range_extent.start() > 0 && strip_off.y > view.y;
             piece.strip_off = Some(strip_off);
             self.next_line(view, piece);
         }
@@ -326,7 +325,7 @@ impl ServiceMirror {
         if !request.search_query.active_state() {
             let accessible_object = ReferenceObject {
                 sender: &request.accessible_object.sender,
-                file_path: &request.accessible_object.file_path,
+                path: &request.accessible_object.file_path,
             };
             self.send_individual(&mut request.search_query, accessible_object, method)?;
         }

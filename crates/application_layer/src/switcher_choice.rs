@@ -2,7 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use domain::ObjectAddress;
+use accessible_mirror::Mirror;
+use domain::{AccessibleEvent, ObjectAddress, ReferenceObject, Role, State, is_gnome_shell};
+
+use crate::known_objects::shell::name_application;
 
 /// How long a choice waits to be asked. Its application may not be known yet, and the desktop has no room
 /// for another question while its switcher opens.
@@ -46,18 +49,51 @@ impl SwitcherChoice {
     }
 }
 
+/// Recognizes the unnamed button that GNOME Shell marks when switching application.
+#[must_use]
+pub fn switcher_choice<'a>(
+    event: &AccessibleEvent<'a>,
+    mirror: &Mirror,
+) -> Option<ReferenceObject<'a>> {
+    let source = event.source;
+    (is_choice(event) && is_switcher_button(source, mirror)).then_some(source)
+}
+
+/// Tells whether something was chosen, in any application.
+#[must_use]
+pub fn is_choice(event: &AccessibleEvent<'_>) -> bool {
+    event.turns(State::Picked, true)
+}
+
+/// Tells whether an object of the desktop may be a button of its switcher.
+#[must_use]
+pub fn is_switcher_button(source: ReferenceObject<'_>, mirror: &Mirror) -> bool {
+    if !is_gnome_shell(name_application(mirror, source.sender)) {
+        return false;
+    }
+    let known = mirror
+        .id_of(source.sender, source.path)
+        .and_then(|id| mirror.accessible_object(id))
+        .map(|view| view.as_domain());
+    match known {
+        Some(object) if object.role != Role::Unknown => {
+            object.role == Role::ControlButton
+                && object.object_name.is_none_or(|name| name.trim().is_empty())
+        }
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod test_suite {
-    use domain::ReferenceObject;
-
     use super::*;
 
     const DESKTOP: &str = ":1.1";
 
-    fn button(file_path: &str) -> Option<ObjectAddress> {
+    fn button(path: &str) -> Option<ObjectAddress> {
         ObjectAddress::from_reference(ReferenceObject {
             sender: DESKTOP,
-            file_path,
+            path,
         })
     }
 

@@ -2,6 +2,7 @@
 
 use crate::LoopError;
 use application_layer::{
+    known_objects::text_field::allows_reading,
     marks::Key,
     queries::{QuerySelectionText, SelectionQueries, StateSelectionText},
     session_bus::ClipboardAnswer,
@@ -12,7 +13,6 @@ use messages::revision_edit::{EditedText, write_edition};
 
 use super::super::{
     ReaderLoop,
-    reverberation::focus_allows_reading,
     text_cursor::MASK_CONTROL,
     value_copy::{CopyPending, Phase},
 };
@@ -30,7 +30,7 @@ impl ReaderLoop {
     fn prepare_copy(&mut self) -> Option<CopyPending> {
         self.coexistence.as_mut()?.session()?;
         let navigation_target = self.focus_for_copy()?;
-        let key_button = self.origin_state.claim_key_of_edition()?;
+        let key_button = self.causes.claim_key_of_edition()?;
         Some(CopyPending::new(navigation_target, key_button))
     }
 
@@ -64,7 +64,7 @@ impl ReaderLoop {
 
     fn copy_current(&mut self) -> Option<CopyPending> {
         let pending = self.value_copy.pending?;
-        let currently = self.indicator.now_ns();
+        let currently = self.marker.now_ns();
         let duration = currently.saturating_sub(pending.key_button.arrival_ns);
         if duration <= VALIDITY_NS && self.focus_for_copy() == Some(pending.navigation_target) {
             return Some(pending);
@@ -76,7 +76,7 @@ impl ReaderLoop {
     fn focus_for_copy(&self) -> Option<ObjectId> {
         let navigation_target = self.focus_current()?;
         let service = self.live.service_ref();
-        focus_allows_reading(service, self.bus.as_str(), self.file_path.as_str())
+        allows_reading(service.mirror(), self.bus.as_str(), self.path.as_str())
             .then_some(navigation_target)
     }
 
@@ -90,8 +90,8 @@ impl ReaderLoop {
     // Ask for something and go to the phase that waits for it. A question without room is asked again
     // in the next turn, while the copy is still recent.
     fn request_selection_copied(&mut self, search_query: QuerySelectionText, next: Phase) {
-        let (sender, file_path) = (self.bus.as_str(), self.file_path.as_str());
-        let accessible_object = ReferenceObject { sender, file_path };
+        let (sender, path) = (self.bus.as_str(), self.path.as_str());
+        let accessible_object = ReferenceObject { sender, path };
         let service = self.live.service();
         let request = &mut self.value_copy.selection;
         match service.start_selection_text(request, accessible_object, search_query) {

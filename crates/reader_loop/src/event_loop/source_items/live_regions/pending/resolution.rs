@@ -1,12 +1,14 @@
 //! Loads into the mirror the objects of a region that the provider did not publish in its cache.
 
 use crate::applications::Service;
-use application_layer::queries::{AttributeQueries, CardQueries, StateBatchFocus};
 use domain::{ObjectAddress, ObjectId};
 
-use super::super::source::{UnresolvedChange, is_stale};
 use super::PendingRegion;
 use crate::applications::BatchFocus;
+use application_layer::{
+    live_regions::{permissions::is_stale, sources::UnresolvedChange},
+    queries::{AttributeQueries, CardQueries, StateBatchFocus},
+};
 
 impl PendingRegion {
     // Tell whether the change waits to know the page of the focus.
@@ -92,11 +94,11 @@ pub(in super::super::super) fn restart_batch(
     let batch = slot.get_or_insert_with(BatchFocus::new);
     // No event may tell that an object is up to date again, so its states are asked too.
     let mirror = service.mirror();
-    let object = mirror.id_of(reference.sender, reference.file_path);
+    let object = mirror.id_of(reference.sender, reference.path);
     if let Some(object) = object.filter(|&object| is_stale(mirror, object)) {
         service.doubt_states(object);
     }
     service
-        .send_patient_focus(batch, reference.sender, reference.file_path)
+        .send_patient_focus(batch, reference.sender, reference.path)
         .is_ok()
 }

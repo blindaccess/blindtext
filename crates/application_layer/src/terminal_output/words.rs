@@ -10,7 +10,7 @@ use super::TerminalPhrase;
 pub(super) const CUT_NOTICE_ROOM: usize = 32;
 
 /// What the phrase lacks because a word is longer than all of it.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Missing {
     #[default]
     Nothing,

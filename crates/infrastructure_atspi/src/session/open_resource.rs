@@ -115,6 +115,7 @@ impl SessionBus {
             client,
             name_unique: String::new(),
             deadline,
+            limit: None,
             context: 0,
             batch_next: 0,
         };

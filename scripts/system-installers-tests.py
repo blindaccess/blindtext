@@ -84,10 +84,10 @@ exec {shutil.which(name)} "$@"
         path.write_text(text)
         path.chmod(mode)
 
-    def run_script(self, script, *arguments, status, **environment):
+    def run_script(self, script, *arguments, status, answers: str = "", **environment):
         result = subprocess.run(
             ["sh", str(script), *arguments], check=False, capture_output=True, text=True, timeout=30,
-            stdin=subprocess.DEVNULL,
+            input=answers,
             env={"HOME": str(self.home), "PATH": str(self.programs), **environment})
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         return result.stdout + result.stderr
@@ -808,6 +808,7 @@ class InstallerTests(ScriptTests):
         shutil.copy(DEBIAN / "recorded-files.sh", self.package)
         shutil.copy(DEBIAN / "voices.sh", self.package)
         shutil.copy(DEBIAN / "login-voice.sh", self.package)
+        shutil.copy(DEBIAN / "sound-server.sh", self.package)
         self.isolate_sessions(self.package / "orca-sesion.sh")
         self.write(self.package / "90-blindtext-input.rules", "rule")
         self.write(self.package / "package-platform.sh", '''package_release() { echo debian13; }
@@ -817,6 +818,7 @@ package_fits() { [ "$1" = "$2" ]; }
   distribution=Debian; package_manager=apt; requirements=; optional=
 }
 missing_packages() { :; }
+runtime_package_installed() { return 1; }
 """)
         self.write(self.package / "package-release.txt", "debian13")
         self.reader = self.home / ".local/bin/blindtext"
@@ -852,8 +854,46 @@ case "$1 $2 $3" in
   restart*) {restart} ;;
 esac""")
 
-    def install(self, status: int, display: str = "") -> str:
-        return self.run_script(self.package / "instalar.sh", status=status, DISPLAY=display)
+    def install(self, status: int, display: str = "", answers: str = "") -> str:
+        installer = self.package / "instalar.sh"
+        return self.run_script(installer, status=status, answers=answers, DISPLAY=display)
+
+    # A Debian where PulseAudio has the sound card. PLAN is what apt would do.
+    def use_pulseaudio(self, plan: str = "Remv pulseaudio [17]\nInst pipewire-audio") -> None:
+        for name in ("pulse-package", "pulse-process"):
+            self.write(self.home / name, "")
+        self.write(self.home / "plan", f"{plan}\n")
+        self.write(self.package / "package-dependencies.sh", """select_package_dependencies() {
+  distribution=Debian; package_manager=apt; requirements=pipewire; optional=
+}
+runtime_package_installed() { [ "$1" != pulseaudio ] || [ -e "$HOME/pulse-package" ]; }
+missing_packages() {
+  case "$*" in *pipewire-audio*) [ ! -e "$HOME/pulse-package" ] || printf ' pipewire-audio' ;; esac
+}
+install_runtime_packages() {
+  echo "install $*" >>"$HOME/orders"
+  [ ! -e "$HOME/offline" ] && rm "$HOME/pulse-package"
+}
+""")
+        self.program("apt-get", 'cat "$HOME/plan"')
+        self.program("pgrep", """case "$*" in
+  *pulseaudio) [ -e "$HOME/pulse-process" ] ;;
+  *) exit 1 ;;
+esac""")
+        self.program("pkill", 'echo "kill $4" >>"$HOME/orders"; rm "$HOME/pulse-process"')
+        self.program("wpctl", '[ ! -e "$HOME/mute" ]')
+        self.manager('echo reader >>"$HOME/orders"; start')
+        services = self.programs / "services"
+        (self.programs / "systemctl").rename(services)
+        self.program("systemctl", f"""case "$2 $3" in
+  "is-active pipewire-pulse.service") echo inactive ;;
+  "start "* | "stop "*) echo "$2 $3" >>"$HOME/orders" ;;
+  *) exec {services} "$@" ;;
+esac""")
+
+    def orders(self) -> list[str]:
+        path = self.home / "orders"
+        return path.read_text().splitlines() if path.exists() else []
 
     def assert_installed(self, version, process):
         self.assertEqual({path.read_text() for path in self.installed}, {version})
@@ -1166,7 +1206,8 @@ esac""")
             self.addCleanup(orca.wait)
             self.addCleanup(orca.kill)
             condition = "true" if was_reading else '[ "$(cat "$HOME/gnome")" = true ]'
-            self.program("pgrep", f"{condition} && echo {orca.pid} || exit 1")
+            orca_only = 'case "$*" in *pulseaudio) exit 1 ;; esac'
+            self.program("pgrep", f"{orca_only}\n{condition} && echo {orca.pid} || exit 1")
             self.write(self.home / "gnome", "false\n")
             # from a console nobody knows of which screen it is
             self.install(0)
@@ -1187,6 +1228,41 @@ esac""")
         self.assertNotIn("Sigue como estaba", self.install(0))
         [order] = (self.home / "sudo").read_text().splitlines()
         self.assertRegex(order, rf"install-login-reader.sh enable \S+ {os.getuid()}$")
+
+    # PulseAudio sounds until PipeWire is there, and the reader starts after them.
+    def test_pipewire_takes_the_sound_of_pulseaudio(self) -> None:
+        self.use_pulseaudio()
+        self.assertIn("en lugar de PulseAudio", self.install(0))
+        self.assertEqual(self.orders(), [
+            "install pipewire-audio", "start pipewire.service", "stop pulseaudio.socket",
+            "kill pulseaudio", "start pipewire-pulse.socket", "reader"])
+        self.assert_installed("new", 8)
+        (self.home / "orders").unlink()
+        self.assertNotIn("PulseAudio", self.install(0))
+        self.assertEqual(self.orders(), ["reader"])
+
+    # The user may keep PulseAudio, and nothing else goes with it. The account stays as it was.
+    def test_pulseaudio_stays_unless_the_change_is_clean(self) -> None:
+        self.use_pulseaudio()
+        self.assertIn("No instalé blindtext", self.install(1, answers="no\n"))
+        plan = "Remv pulseaudio-module-bluetooth [17]\nRemv some-desktop [4]\n"
+        self.write(self.home / "plan", plan)
+        self.assertIn("sacar también: some-desktop\n", self.install(1))
+        self.program("apt-get", "exit 100")
+        self.assertIn("sudo apt update", self.install(1))
+        self.assertEqual(self.orders(), [])
+        self.program("apt-get", 'echo "Remv pulseaudio [17]"')
+        self.write(self.home / "offline", "")
+        self.assertIn("No se pudieron instalar los paquetes", self.install(1))
+        self.assert_installed("old", 7)
+        self.assertTrue((self.home / "pulse-process").exists())
+
+    # A PipeWire without sound does not leave the account with the new reader.
+    def test_a_sound_that_does_not_come_installs_nothing(self) -> None:
+        self.use_pulseaudio()
+        self.write(self.home / "mute", "")
+        self.assertIn("No pude pasar el sonido a PipeWire", self.install(1))
+        self.assertEqual({path.read_text() for path in self.installed}, {"old"})
 
     # What was made in Debian 13 also works in Ubuntu and Mint, and never the other way round.
     def test_a_package_fits_the_systems_with_its_libraries(self):

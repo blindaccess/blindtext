@@ -2,11 +2,12 @@
 
 use crate::applications::RequestLabelAt;
 use crate::applications::Service;
-use application_layer::queries::{LabelQueries, Reply};
+use application_layer::{
+    known_objects::web_metadata::PLACE_OF_WORD,
+    queries::{LabelQueries, Reply},
+};
 use domain::{ObjectAddress, TextFixed};
 
-/// The place of the word among the controls of its window.
-pub(in super::super) const PLACE_OF_WORD: u32 = 1;
 const WORD_BYTES: usize = 256;
 
 pub(super) struct Typo {

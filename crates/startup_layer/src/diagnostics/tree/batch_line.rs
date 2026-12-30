@@ -32,7 +32,7 @@ pub(super) fn print_batch(
             let view = mirror
                 .id_of(bus, file_path)
                 .and_then(|id| mirror.accessible_object(id));
-            let role = view.map_or(-1, |view| i64::from(view.role.input_value()));
+            let role = view.map_or(-1, |view| i64::from(view.role.number()));
             let name = view.and_then(|view| view.object_name).unwrap_or("");
             fields.extend([
                 ("rol", role.into()),

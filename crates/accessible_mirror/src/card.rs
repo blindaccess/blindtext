@@ -62,14 +62,14 @@ fn parent_of(
     parent: ReferenceObject<'_>,
     shared: &mut Shared,
 ) -> (u32, u16) {
-    if parent.file_path == PATH_NULL {
+    if parent.path == PATH_NULL {
         return (0, 0);
     }
     if parent.sender != table.bus() {
         return (0, option_flags::PARENT_EXTERNAL);
     }
     // Without room for its parent, the object is still worth keeping.
-    let Ok((parent, _)) = table.get_or_create(parent.file_path, Some(slot_index), shared) else {
+    let Ok((parent, _)) = table.get_or_create(parent.path, Some(slot_index), shared) else {
         return (0, option_flags::OBSOLETE_PARENT);
     };
     (table.slot_index(parent).map_or(0, |slot| slot.id), 0)
@@ -88,7 +88,7 @@ impl Mirror {
         let (table, comp) = self
             .table_and_shared(application_layer)
             .ok_or(ErrorMirror::ApplicationUnknown)?;
-        let file_path = card.object.file_path;
+        let file_path = card.object.path;
         let (slot_index, _) = table.get_or_create(file_path, None, comp)?;
         let (parent_node, parent_flags) = parent_of(table, slot_index, card.parent, comp);
         let when = |applies: bool, flag: u16| if applies { flag } else { 0 };
@@ -121,10 +121,7 @@ impl Mirror {
     /// Stores the card of an object that the application has just added, which is newer than the answers
     /// that are on their way.
     pub fn add_new_card(&mut self, card: &ObjectCard<'_>) -> Effect {
-        let ReferenceObject {
-            sender: bus,
-            file_path: path,
-        } = card.object;
+        let ReferenceObject { sender: bus, path } = card.object;
         let place = self.known_place(bus, path);
         match self.add_card(card) {
             Ok(id) => {

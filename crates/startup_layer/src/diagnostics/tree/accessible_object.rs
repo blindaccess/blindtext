@@ -7,17 +7,15 @@ pub(super) fn fields_object<'a>(
     file_path: &'a str,
 ) -> Vec<(&'a str, Data)> {
     vec![
-        ("id", i64::from(view.id.input_value()).into()),
+        ("id", i64::from(view.id.number()).into()),
         ("bus", bus.into()),
         ("ruta", file_path.into()),
-        ("rol", i64::from(view.role.input_value()).into()),
+        ("rol", i64::from(view.role.number()).into()),
         ("nombre", view.object_name.unwrap_or("").into()),
         ("estados", format!("{:#x}", view.states.bits()).into()),
         (
             "padre",
-            view.parent_node
-                .map_or(0, |p| i64::from(p.input_value()))
-                .into(),
+            view.parent_node.map_or(0, |p| i64::from(p.number())).into(),
         ),
         ("hijos", view.amount_children.map_or(-1, i64::from).into()),
         ("indice", view.index_in_parent.map_or(-1, i64::from).into()),

@@ -26,7 +26,8 @@ use crate::diagnostics::text_line::Data;
 use application_layer::marks::{
     Stage, StageContinuation, StageCutoff, StageEcho, StageSpeech, StageText,
 };
-use reader_loop::event_loop::{Counters, SourceName};
+use application_layer::mirror_hits::SourceName;
+use reader_loop::event_loop::Counters;
 use reader_loop::journal::Log;
 
 /// prints everything from the close, in order: what was said, the marks and the counts. the marks

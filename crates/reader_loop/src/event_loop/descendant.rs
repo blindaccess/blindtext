@@ -5,15 +5,16 @@ use std::time::Instant;
 
 use crate::applications::Batch;
 use crate::applications::Service;
-use accessible_mirror::{
-    Mirror, PATH_NULL, ViewObject, navigation_target::HEIGHT_MAXIMUM, option_flags,
-};
-use application_layer::queries::{EventBatch, LabelApplication};
+use accessible_mirror::{Mirror, PATH_NULL, ViewObject, option_flags};
 use domain::{AccessibleEvent, Happening, ObjectId, ReferenceObject, Role, State, object_current};
 
 use super::ReaderLoop;
 use super::displaced_focus::focused_object;
-use super::source_items::app_switcher::switcher_choice;
+use application_layer::{
+    known_objects::ancestry::ancestor_check,
+    queries::{EventBatch, LabelApplication},
+    switcher_choice::switcher_choice,
+};
 
 #[derive(Default)]
 pub(super) struct DescendantActive {
@@ -48,8 +49,7 @@ impl DescendantActive {
                 }
                 if event.turns(State::Focused, false)
                     && self.origin_state.is_some()
-                    && self.origin_state
-                        == mirror.id_of(event.source.sender, event.source.file_path)
+                    && self.origin_state == mirror.id_of(event.source.sender, event.source.path)
                 {
                     self.origin_state = None;
                 }
@@ -69,7 +69,7 @@ impl DescendantActive {
         current_item: ReferenceObject<'_>,
     ) -> Option<ReferenceObject<'a>> {
         let destination = destination_of_event(input_event)?;
-        let origin_state = mirror.id_of(input_event.source.sender, input_event.source.file_path)?;
+        let origin_state = mirror.id_of(input_event.source.sender, input_event.source.path)?;
         if !self.allows(mirror, origin_state, current_item) {
             return None;
         }
@@ -101,7 +101,7 @@ impl DescendantActive {
             return true;
         }
         let Some(navigation_target) = mirror
-            .id_of(current_item.sender, current_item.file_path)
+            .id_of(current_item.sender, current_item.path)
             .and_then(|id| mirror.accessible_object(id))
         else {
             return false;
@@ -164,7 +164,7 @@ fn completion_focus(
             destination_of_event(&other),
             Some(DestinationDescendant::Object(target)) if target == event.source
         ) && mirror
-            .id_of(other.source.sender, other.source.file_path)
+            .id_of(other.source.sender, other.source.path)
             .is_none_or(|container| {
                 container != entry.id && !ancestor_check(mirror, container, entry.id)
             })
@@ -207,7 +207,7 @@ fn gtk_ancestor_claim(
     let source = event.source;
     if !event.turns(State::Focused, true)
         || current.sender != source.sender
-        || current.file_path == source.file_path
+        || current.path == source.path
         || !service
             .label_of(source.sender)
             .as_ref()
@@ -229,7 +229,7 @@ fn view_of<'a>(
     mirror: &'a Mirror,
     accessible_object: ReferenceObject<'_>,
 ) -> Option<ViewObject<'a>> {
-    mirror.accessible_object(mirror.id_of(accessible_object.sender, accessible_object.file_path)?)
+    mirror.accessible_object(mirror.id_of(accessible_object.sender, accessible_object.path)?)
 }
 
 fn paragraph_in_panel(
@@ -255,30 +255,13 @@ fn destination_of_event<'a>(event: &AccessibleEvent<'a>) -> Option<DestinationDe
         return None;
     };
     let is_own = target.sender == event.source.sender;
-    if target.file_path == PATH_NULL && (target.sender.is_empty() || is_own) {
+    if target.path == PATH_NULL && (target.sender.is_empty() || is_own) {
         return Some(DestinationDescendant::Blank);
     }
-    if !is_own || target.file_path == event.source.file_path {
+    if !is_own || target.path == event.source.path {
         return None;
     }
     Some(DestinationDescendant::Object(target))
-}
-
-pub(super) fn ancestor_check(mirror: &Mirror, ancestor: ObjectId, mut child: ObjectId) -> bool {
-    for _ in 0..HEIGHT_MAXIMUM {
-        let Some(parent_node) = mirror
-            .accessible_object(child)
-            .filter(|view| !view.obsolete(option_flags::OBSOLETE_PARENT))
-            .and_then(|view| view.parent_node)
-        else {
-            return false;
-        };
-        if parent_node == ancestor {
-            return true;
-        }
-        child = parent_node;
-    }
-    false
 }
 
 impl ReaderLoop {
@@ -292,7 +275,7 @@ impl ReaderLoop {
         }
         let mut changes = 0_u32;
         let mut delivered_value = None;
-        for (input_event, hour) in self.verification_batch.told() {
+        for (input_event, hour) in self.events.told() {
             self.announcement
                 .overview
                 .observe(&input_event, mirror, hour);
@@ -301,14 +284,9 @@ impl ReaderLoop {
             }
             let current_item = ReferenceObject {
                 sender: self.bus.as_str(),
-                file_path: self.file_path.as_str(),
+                path: self.path.as_str(),
             };
-            if leaves_focus(
-                service,
-                &self.verification_batch,
-                current_item,
-                &input_event,
-            ) {
+            if leaves_focus(service, &self.events, current_item, &input_event) {
                 continue;
             }
             let descendant = &mut self.announcement.descendant;
@@ -326,8 +304,8 @@ impl ReaderLoop {
             }
             self.bus.clear();
             let _ = self.bus.write_str(new_item.sender);
-            self.file_path.clear();
-            let _ = self.file_path.write_str(new_item.file_path);
+            self.path.clear();
+            let _ = self.path.write_str(new_item.path);
             changes = changes.saturating_add(1);
             delivered_value = Some(hour);
         }
@@ -337,14 +315,14 @@ impl ReaderLoop {
     // Leave a focus whose path does not fit, because its beginning would name another object, and
     // even let the keys of the real one be said. Its application is known if its name fits.
     fn forget_cropped_focus(&mut self) -> bool {
-        let is_cropped = self.bus.trimmed() || self.file_path.trimmed();
+        let is_cropped = self.bus.trimmed() || self.path.trimmed();
         if is_cropped {
             self.announcement.descendant.origin_state = None;
             self.announcement.displaced.clear();
             if self.bus.trimmed() {
                 self.bus.clear();
             }
-            self.file_path.clear();
+            self.path.clear();
         }
         is_cropped
     }

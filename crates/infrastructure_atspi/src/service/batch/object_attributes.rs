@@ -73,7 +73,7 @@ impl AttributeQueries for ServiceMirror {
         Ok(match response? {
             EndIndividual::InProgress => Reply::Pending,
             EndIndividual::Response(true) => {
-                let editor = self.mirror.edit(source.sender, source.file_path)?;
+                let editor = self.mirror.edit(source.sender, source.path)?;
                 editor
                     .of_question(request.0.question)
                     .attributes(&self.draft);

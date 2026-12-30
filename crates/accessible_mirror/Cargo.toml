@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# the objects that the tests of other crates use; off by default.
+test_objects = []
+
 [lints]
 workspace = true
 

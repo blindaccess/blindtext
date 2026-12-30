@@ -5,7 +5,6 @@ use std::fmt::Write as _;
 
 use crate::applications::RequestNameRelated;
 use accessible_mirror::{Mirror, option_flags};
-use application_layer::queries::{NameQueries, Reply};
 use domain::{
     ObjectAddress, ObjectId, PresentationData, ReferenceObject, Role, TextFixed, hides_cell_content,
 };
@@ -13,8 +12,11 @@ use messages::clipboard::text_shortened;
 use messages::screen_reader::object_navigation_unavailable;
 use messages::{text_data_for_role_in, write_reader_text};
 
-use super::super::safe_view;
 use super::{ReaderLoop, TableContext};
+use application_layer::{
+    known_objects::ancestry::safe_view,
+    queries::{NameQueries, Reply},
+};
 
 pub(super) const NAME_BYTES: usize = 256;
 
@@ -53,7 +55,7 @@ impl ReaderLoop {
         };
         let place = cell.as_reference();
         let mirror = self.live.service_ref().mirror();
-        mirror.id_of(place.sender, place.file_path)
+        mirror.id_of(place.sender, place.path)
     }
 
     // Use the remembered cell while the focus and the object navigator stay in place.
@@ -78,10 +80,7 @@ impl ReaderLoop {
         let bus = table.as_reference().sender;
         let mirror = self.live.service_ref().mirror();
         let known = has_content(mirror, bus, path);
-        let cell = ObjectAddress::from_reference(ReferenceObject {
-            sender: bus,
-            file_path: path,
-        });
+        let cell = ObjectAddress::from_reference(ReferenceObject { sender: bus, path });
         let Some(cell) = cell.filter(|_| !known || row.is_some()) else {
             self.commands.navigation.table.current = None;
             return self.load_navigation_token(bus.to_owned(), path.to_owned(), cause);
@@ -206,7 +205,7 @@ mod tests {
         for (name, is_enough) in [("", false), ("  ", false), ("A1", false), ("Total", true)] {
             let mut cell = mirror.edit(":1.7", "/cell").unwrap();
             cell.index_card(name, "", 0, Some((":1.7", "/table")));
-            cell.role(Role::SpreadsheetCell.input_value());
+            cell.role(Role::SpreadsheetCell.number());
             cell.states(states);
             cell.interfaces(Interfaces::default());
             assert_eq!(has_content(&mirror, ":1.7", "/cell"), is_enough, "{name:?}");

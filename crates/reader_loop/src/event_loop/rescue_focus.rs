@@ -9,16 +9,14 @@ use crate::applications::Service;
 use accessible_mirror::Mirror;
 use application_layer::{
     focus_confirmation::{ConfirmationTurn, FocusConfirmation, FocusMoment},
+    known_objects::shell::name_application,
     queries::{EventBatch, FocusConfirmationQueries, StateFocusRescued},
     waiting_speech::Scope,
 };
 use domain::{ObjectAddress, ReferenceObject, State, is_gnome_shell, object_current};
 use messages::command_notice::CommandNotice;
 
-use super::{
-    ReaderLoop, descendant::DescendantActive, focus_recheck::FocusRecheck,
-    overview::name_application,
-};
+use super::{ReaderLoop, descendant::DescendantActive, focus_recheck::FocusRecheck};
 
 /// What the start of the reader waits for one answer. A slow one comes later to the loop.
 const PATIENCE_AT_START: Duration = Duration::from_millis(250);
@@ -83,8 +81,8 @@ fn startup_focus(mirror: &Mirror) -> Option<ReferenceObject<'_>> {
         }
     }
     let (id, unique) = application_focus.or(desktop_focus)?;
-    let (sender, file_path) = mirror.reference(id).filter(|_| unique)?;
-    Some(ReferenceObject { sender, file_path })
+    let (sender, path) = mirror.reference(id).filter(|_| unique)?;
+    Some(ReferenceObject { sender, path })
 }
 
 impl ReaderLoop {
@@ -96,7 +94,7 @@ impl ReaderLoop {
             return;
         };
         let moment = FocusMoment {
-            delivered_ns: self.indicator.now_ns(),
+            delivered_ns: self.marker.now_ns(),
             time_bus: Instant::now(),
         };
         // the mirror that names the object is also the one that asks for it
@@ -109,12 +107,12 @@ impl ReaderLoop {
     }
 
     // Confirm a focus located by a search instead of an event.
-    pub(super) fn confirm_found_focus(&mut self, sender: &str, file_path: &str) {
+    pub(super) fn confirm_found_focus(&mut self, sender: &str, path: &str) {
         let moment = FocusMoment {
-            delivered_ns: self.indicator.now_ns(),
+            delivered_ns: self.marker.now_ns(),
             time_bus: Instant::now(),
         };
-        let object = ReferenceObject { sender, file_path };
+        let object = ReferenceObject { sender, path };
         let rescue = &mut self.announcement.rescue_focus;
         rescue.confirm(self.live.service(), object, moment);
     }
@@ -147,9 +145,9 @@ impl ReaderLoop {
         let service = self.live.service();
         let mirror = service.mirror();
         let sender = self.bus.as_str();
-        let file_path = self.file_path.as_str();
+        let path = self.path.as_str();
         let Some(view) = mirror
-            .id_of(sender, file_path)
+            .id_of(sender, path)
             .and_then(|id| mirror.accessible_object(id))
         else {
             return;
@@ -167,7 +165,7 @@ impl ReaderLoop {
             delivered_ns: delivered_value,
             time_bus: Instant::now(),
         };
-        let object = ReferenceObject { sender, file_path };
+        let object = ReferenceObject { sender, path };
         let rescue = &mut self.announcement.rescue_focus;
         rescue.confirm(service, object, moment);
     }
@@ -175,26 +173,24 @@ impl ReaderLoop {
     pub(super) fn handle_rescue_of_focus(&mut self, delivered_value: u64, change_of_focus: bool) {
         let previous = self.announcement.rescue_focus.confirmation.candidate();
         let there_was_handoff = previous.is_some_and(|(object, moment)| {
-            self.verification_batch
+            self.events
                 .handoff_focus_after(object.as_reference(), moment.time_bus)
         });
         if change_of_focus || there_was_handoff {
             self.discard_rescue_of_focus();
             self.discard_initial_focus();
         }
-        let Some((accessible_object, time_bus)) = self.verification_batch.rescued_focus() else {
+        let Some((accessible_object, time_bus)) = self.events.rescued_focus() else {
             if change_of_focus {
                 self.confirm_reply_focus(delivered_value);
             }
             self.note_lost_events();
             return;
         };
-        let was_taken = self
-            .verification_batch
-            .handoff_focus_after(accessible_object, time_bus);
+        let was_taken = self.events.handoff_focus_after(accessible_object, time_bus);
         // the focus before may have lost its events too, and it goes on if this one is not real
         self.note_lost_events();
-        let Some((accessible_object, _)) = self.verification_batch.rescued_focus() else {
+        let Some((accessible_object, _)) = self.events.rescued_focus() else {
             return;
         };
         if was_taken {
@@ -254,12 +250,12 @@ impl ReaderLoop {
         rescue.confirmation.finish();
         self.announcement.descendant = DescendantActive::default();
         self.bus.clear();
-        self.file_path.clear();
+        self.path.clear();
         let _ = self.bus.write_str(object.sender);
-        let _ = self.file_path.write_str(object.file_path);
+        let _ = self.path.write_str(object.path);
         // nothing is left to ask of the focus before
         self.discard_focus_recheck();
-        let filtered = self.indicator.now_ns();
+        let filtered = self.marker.now_ns();
         // The time since the event includes the answer of the application, which is not a delay.
         self.speak(moment.delivered_ns, filtered, None)
     }

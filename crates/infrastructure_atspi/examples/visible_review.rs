@@ -19,8 +19,8 @@ use infrastructure_atspi::service::{AtspiServiceConfig, RequestReview, ServiceMi
 #[cfg(target_os = "linux")]
 fn print_output(fragments: &[infrastructure_atspi::service::FragmentReview]) {
     for piece in fragments {
-        let startup_state = piece.range_extent.startup_state();
-        let end_point = piece.range_extent.end_point();
+        let startup_state = piece.range_extent.start();
+        let end_point = piece.range_extent.end();
         println!(
             "{startup_state}:{end_point}\t{:?}\t{:?}",
             piece.strip_off,
@@ -55,7 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let mut request = RequestReview::new(ReferenceObject {
         sender: &bus,
-        file_path: &file_path,
+        path: &file_path,
     });
     let current_status = loop {
         let current_status = service.advance_review(&mut request)?;

@@ -3,12 +3,14 @@ use crate::applications::Service;
 use accessible_mirror::{
     Mirror, ViewObject, interfaces::Interface, navigation_target::web_document, option_flags,
 };
-use application_layer::queries::{AskedReview, ReviewQueries};
 use domain::{ObjectId, ReferenceObject, Role, object_current};
 
-use super::super::reading_place::ReadingPlace;
-use super::super::reverberation::focus_allows_reading;
 use super::{ReaderLoop, ReviewFlat};
+use application_layer::{
+    known_objects::text_field::allows_reading,
+    queries::{AskedReview, ReviewQueries},
+    reading_place::ReadingPlace,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AuditOrigin {
@@ -37,17 +39,11 @@ impl AuditOrigin {
         accessible_object: ReferenceObject<'_>,
     ) -> Option<Self> {
         let mirror = service.mirror();
-        let view = mirror.accessible_object(
-            mirror.id_of(accessible_object.sender, accessible_object.file_path)?,
-        )?;
+        let view = mirror
+            .accessible_object(mirror.id_of(accessible_object.sender, accessible_object.path)?)?;
         match view.role {
             Role::Terminal => Self::terminal(&view),
-            _ if focus_allows_reading(
-                service,
-                accessible_object.sender,
-                accessible_object.file_path,
-            ) =>
-            {
+            _ if allows_reading(mirror, accessible_object.sender, accessible_object.path) => {
                 Some(Self::TextContent)
             }
             _ => Self::document(mirror, &view),

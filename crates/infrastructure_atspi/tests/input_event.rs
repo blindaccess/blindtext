@@ -40,7 +40,7 @@ fn reference_combines_sender_and_path_without_queries() {
     let input_event = decode_event(&MessageText::decode_message(&bytes).unwrap()).unwrap();
     assert_eq!(input_event.accessible_object.sender, SENDER);
     assert_eq!(
-        input_event.accessible_object.file_path,
+        input_event.accessible_object.path,
         "/org/a11y/atspi/accessible/17"
     );
     assert_eq!(

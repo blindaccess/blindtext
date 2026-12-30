@@ -1,7 +1,5 @@
 //! Load notice for the document that contains the user's focus.
 
-mod deferred;
-
 use crate::LoopError;
 use std::fmt::Write as _;
 use std::task::Poll;
@@ -23,34 +21,16 @@ use messages::web::write_page_summary;
 
 use super::ReaderLoop;
 use application_layer::{
+    page_load::{LoadChange, PageLoad},
     queries::{EventBatch, PageSummaryQueries},
     waiting_speech::{Occupancy, Scope},
 };
-use deferred::DeferredLoads;
 
-#[derive(Clone, Copy)]
-enum ChangeLoad {
-    CompleteState,
-    Restart,
-    CancelledItem,
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum StateLoad {
-    #[default]
-    Pending,
-    Summarizing,
-    Announced,
-    CancelledItem,
-}
-
+/// The load of the page of the user, and the question for its structure.
 #[derive(Default)]
-pub(super) struct MemoryLoad {
-    document_value: Option<ObjectId>,
-    current_status: StateLoad,
+pub(super) struct DocumentLoad {
+    page: PageLoad,
     summary: Option<Box<PendingPageSummary>>,
-    /// The recent ends of loads, until the focus is in one of their pages.
-    deferred: DeferredLoads,
 }
 
 // Tie a summary request to the load that started it.
@@ -62,73 +42,18 @@ struct PendingPageSummary {
     summary: Option<PageSummary>,
 }
 
-impl MemoryLoad {
-    // Keep the ends of the pages that do not have the focus.
-    fn defer_other_loads<'a>(
-        &mut self,
-        changes: impl Iterator<Item = (ReferenceObject<'a>, ChangeLoad)>,
-        focused: Option<(&str, &str)>,
-    ) {
-        let now = Instant::now();
-        self.deferred.expire(now);
-        for (origin, change) in changes {
-            let has_ended = matches!(change, ChangeLoad::CompleteState)
-                && focused != Some((origin.sender, origin.file_path));
-            self.deferred.note(origin, has_ended, now);
-        }
-    }
-
+impl DocumentLoad {
     // Keep the load notice while canceling the impending automatic reading.
     pub(super) fn cancel_load_reading(&mut self) {
         if let Some(summary) = self.summary.as_mut() {
             summary.say_all = false;
         }
     }
-
-    // Follow the page that was said while nobody knows where the focus is. Its end is deferred.
-    fn follow_without_focus(&mut self, changes: impl Iterator<Item = (ObjectId, ChangeLoad)>) {
-        for (id, change) in changes {
-            if self.document_value != Some(id) {
-                continue;
-            }
-            match change {
-                ChangeLoad::Restart => self.current_status = StateLoad::Pending,
-                ChangeLoad::CancelledItem => self.current_status = StateLoad::CancelledItem,
-                ChangeLoad::CompleteState => {}
-            }
-        }
-    }
-
-    fn decide(
-        &mut self,
-        changes: impl Iterator<Item = (ObjectId, ChangeLoad)>,
-        current_item: ObjectId,
-    ) -> bool {
-        if self.document_value != Some(current_item) {
-            self.document_value = Some(current_item);
-            self.current_status = StateLoad::Pending;
-        }
-        let mut pending = false;
-        for (_, change_event) in changes.filter(|(id, _)| *id == current_item) {
-            match change_event {
-                ChangeLoad::CompleteState => pending = self.current_status == StateLoad::Pending,
-                ChangeLoad::Restart => {
-                    self.current_status = StateLoad::Pending;
-                    pending = false;
-                }
-                ChangeLoad::CancelledItem => {
-                    self.current_status = StateLoad::CancelledItem;
-                    pending = false;
-                }
-            }
-        }
-        pending
-    }
 }
 
 impl ReaderLoop {
     pub(super) fn handle_loads_of_document(&mut self) -> Result<(), LoopError> {
-        let mut changes = changes_of_document(&self.verification_batch).peekable();
+        let mut changes = changes_of_document(&self.events).peekable();
         if changes.peek().is_none() {
             return Ok(());
         }
@@ -137,28 +62,24 @@ impl ReaderLoop {
         let current_item = self
             .focus_current()
             .and_then(|navigation_target| document_in_focus(mirror, navigation_target));
-        self.commands.loading.defer_other_loads(
-            changes_of_document(&self.verification_batch),
+        let page = &mut self.commands.loading.page;
+        page.defer_others(
+            changes_of_document(&self.events),
             current_item.and_then(|document| mirror.reference(document)),
+            Instant::now(),
         );
         let changes = changes.filter_map(|(origin_state, change_event)| {
             mirror
-                .id_of(origin_state.sender, origin_state.file_path)
+                .id_of(origin_state.sender, origin_state.path)
                 .map(|id| (id, change_event))
         });
-        let loading = &mut self.commands.loading;
-        let was_announced = loading.current_status == StateLoad::Announced;
-        let finished = if let Some(document) = current_item {
-            loading.decide(changes, document).then_some(document)
-        } else {
-            loading.follow_without_focus(changes);
-            None
-        };
-        if was_announced && self.commands.loading.current_status != StateLoad::Announced {
+        let was_announced = page.is_announced();
+        let has_ended = page.follow(changes, current_item);
+        if was_announced && !page.is_announced() {
             self.cancel_web_say_all();
             self.forget_held_page();
         }
-        match finished {
+        match current_item.filter(|_| has_ended) {
             Some(document) if self.commands.say_all.is_none() => {
                 self.start_load_announcement(document)
             }
@@ -178,7 +99,7 @@ impl ReaderLoop {
                 say_all: self.commands.say_all_on_page_load,
                 summary: None,
             }));
-            self.commands.loading.current_status = StateLoad::Summarizing;
+            self.commands.loading.page.start_summary();
             return Ok(());
         }
         self.announce_load(document, None)
@@ -219,9 +140,9 @@ impl ReaderLoop {
         };
         let say_all = pending.say_all;
         self.commands.loading.summary = None;
-        self.commands.loading.current_status = StateLoad::Pending;
+        self.commands.loading.page.end_summary();
         self.announce_load(document, Some(&summary))?;
-        if say_all && self.commands.loading.current_status == StateLoad::Announced {
+        if say_all && self.commands.loading.page.is_announced() {
             self.start_web_say_all(document);
         }
         Ok(())
@@ -232,8 +153,7 @@ impl ReaderLoop {
         let focus_document = self
             .focus_current()
             .and_then(|object| document_in_focus(self.live.service_ref().mirror(), object));
-        self.commands.loading.current_status == StateLoad::Summarizing
-            && self.commands.loading.document_value == Some(document)
+        self.commands.loading.page.is_summarizing(document)
             && focus_document == Some(document)
             && self.commands.say_all.is_none()
     }
@@ -252,11 +172,10 @@ impl ReaderLoop {
 
     // Handle a completion that arrived before the focused document was known.
     fn advance_deferred_load(&mut self) -> Result<(), LoopError> {
-        if self.commands.loading.deferred.is_empty() {
+        let now = Instant::now();
+        if !self.commands.loading.page.has_deferred(now) {
             return Ok(());
         }
-        let now = Instant::now();
-        self.commands.loading.deferred.expire(now);
         let mirror = self.live.service_ref().mirror();
         let Some(document) = self
             .focus_current()
@@ -264,14 +183,10 @@ impl ReaderLoop {
         else {
             return Ok(());
         };
-        let Some((sender, file_path)) = mirror.reference(document) else {
+        let Some(place) = mirror.reference(document) else {
             return Ok(());
         };
-        if self.commands.loading.deferred.take(sender, file_path, now)
-            && self.commands.loading.decide(
-                [(document, ChangeLoad::CompleteState)].into_iter(),
-                document,
-            )
+        if self.commands.loading.page.meet_page(document, place, now)
             && self.commands.say_all.is_none()
         {
             self.start_load_announcement(document)?;
@@ -286,9 +201,7 @@ impl ReaderLoop {
                 .service()
                 .cancel_page_summary(&mut pending.request);
         }
-        if self.commands.loading.current_status == StateLoad::Summarizing {
-            self.commands.loading.current_status = StateLoad::CancelledItem;
-        }
+        self.commands.loading.page.leave_summary();
     }
 
     // Announce the title and any structural summary as one utterance.
@@ -317,21 +230,22 @@ impl ReaderLoop {
             Scope::of_application(self.bus.as_str())
         };
         if self.speak_in(scope, phrase.as_str(), ClassAnnouncement::ContinuationFocus)? {
-            self.commands.loading.current_status = StateLoad::Announced;
+            self.commands.loading.page.note_announced();
         }
         Ok(())
     }
 }
 
+// Read what the pages of a batch tell of their loads.
 fn changes_of_document(
     verification_batch: &Batch,
-) -> impl Iterator<Item = (ReferenceObject<'_>, ChangeLoad)> {
+) -> impl Iterator<Item = (ReferenceObject<'_>, LoadChange)> {
     verification_batch.told().filter_map(|(event, _)| {
         let change = match event.what {
-            Happening::Document(DocumentChange::Loaded) => ChangeLoad::CompleteState,
-            Happening::Document(DocumentChange::Reloaded) => ChangeLoad::Restart,
-            Happening::Document(DocumentChange::Stopped) => ChangeLoad::CancelledItem,
-            _ if event.turns(State::Busy, true) => ChangeLoad::Restart,
+            Happening::Document(DocumentChange::Loaded) => LoadChange::Ended,
+            Happening::Document(DocumentChange::Reloaded) => LoadChange::Restarted,
+            Happening::Document(DocumentChange::Stopped) => LoadChange::Stopped,
+            _ if event.turns(State::Busy, true) => LoadChange::Restarted,
             _ => return None,
         };
         Some((event.source, change))
@@ -352,65 +266,4 @@ fn is_document(role: Role) -> bool {
             | Role::Presentation
             | Role::Mail
     )
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod test_suite {
-    use super::*;
-
-    #[test]
-    fn restart_enables_notice_and_cancel_discards_late_completion() {
-        let active_state = ObjectId::new(1).unwrap();
-        let unrelated = ObjectId::new(2).unwrap();
-        let mut memory = MemoryLoad::default();
-        assert!(!memory.decide(
-            [(unrelated, ChangeLoad::CompleteState)].into_iter(),
-            active_state
-        ));
-        assert!(memory.decide(
-            [(active_state, ChangeLoad::CompleteState)].into_iter(),
-            active_state
-        ));
-        memory.current_status = StateLoad::Announced;
-        assert!(!memory.decide(
-            [(active_state, ChangeLoad::CompleteState)].into_iter(),
-            active_state
-        ));
-        let batch = [
-            (active_state, ChangeLoad::Restart),
-            (active_state, ChangeLoad::CompleteState),
-            (active_state, ChangeLoad::CancelledItem),
-            (active_state, ChangeLoad::CompleteState),
-        ];
-        assert!(!memory.decide(batch.into_iter(), active_state));
-        assert!(!memory.decide(
-            [(active_state, ChangeLoad::CompleteState)].into_iter(),
-            active_state
-        ));
-        let batch = [
-            (active_state, ChangeLoad::Restart),
-            (active_state, ChangeLoad::CompleteState),
-        ];
-        assert!(memory.decide(batch.into_iter(), active_state));
-    }
-
-    // The page that was said loads again while the focus is nowhere, and ends before or after it
-    // comes back.
-    #[test]
-    fn a_page_that_loads_again_without_focus_is_said_again() {
-        let page = ObjectId::new(1).unwrap();
-        let other = ObjectId::new(2).unwrap();
-        let ends = || [(page, ChangeLoad::CompleteState)].into_iter();
-        let mut memory = MemoryLoad::default();
-        assert!(memory.decide(ends(), page));
-        memory.current_status = StateLoad::Announced;
-        memory.follow_without_focus([(other, ChangeLoad::Restart)].into_iter());
-        memory.follow_without_focus(ends());
-        assert!(!memory.decide(ends(), page));
-        memory.follow_without_focus([(page, ChangeLoad::Restart)].into_iter());
-        assert!(memory.decide(ends(), page));
-        memory.follow_without_focus([(page, ChangeLoad::CancelledItem)].into_iter());
-        assert!(!memory.decide(ends(), page));
-    }
 }

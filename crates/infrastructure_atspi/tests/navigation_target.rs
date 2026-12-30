@@ -168,13 +168,13 @@ fn document_lookup_crosses_deep_wrappers() {
     let mut mirror = mirror_empty();
     let paths: Vec<_> = (0..16).map(|index| format!("/section{index}")).collect();
     let mut document = EntryRecord::new("/document", armed::NULL);
-    document.role = Role::DocumentWeb.input_value();
+    document.role = Role::DocumentWeb.number();
     document.children = 1;
     let mut records = vec![document];
     let mut parent = "/document";
     for path in &paths {
         let mut record = EntryRecord::new(path, parent);
-        record.role = Role::Section.input_value();
+        record.role = Role::Section.number();
         record.children = 1;
         records.push(record);
         parent = path;

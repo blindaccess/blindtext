@@ -48,7 +48,7 @@ impl ReaderLoop {
         if calendar {
             self.commands.last_time = None;
         }
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let Some(instant) = local_instant(self.host) else {
             return self.say_command_notice(CommandNotice::Unavailable);
         };
@@ -64,7 +64,7 @@ impl ReaderLoop {
 
     /// the main battery charge, or that there is none.
     fn say_battery(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let Ok(battery) = self.host.battery() else {
             return self.say_command_notice(CommandNotice::Unavailable);
         };
@@ -75,7 +75,7 @@ impl ReaderLoop {
 
     /// The processor load and the memory in use.
     fn say_usage(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         let Ok(usage) = self.host.usage() else {
             return self.say_command_notice(CommandNotice::Unavailable);
         };

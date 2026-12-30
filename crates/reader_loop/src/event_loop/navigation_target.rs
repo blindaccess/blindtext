@@ -18,8 +18,10 @@ use super::spoken_text::FirstPart;
 use super::{MAXIMUM_ANCESTORS, WITHOUT_ANCESTOR};
 use application_layer::{
     SpeechRefusal,
+    cursor_moves::KeptKeys,
     marks::Stage,
     overload::is_overload,
+    reading_place::{FocusSite, ReadingPlace},
     spoken_focus::{FocusPlace, FocusReturn},
     waiting_speech::Scope,
 };
@@ -37,10 +39,9 @@ impl super::ReaderLoop {
     /// the marks of the event's arrival: received from the queue and filtered from the batch. the
     /// times were taken before the cause existed; here they are attached.
     fn mark_arrival(&mut self, cause: u32, delivered_value: u64, filtered: u64) {
-        self.indicator
+        self.marker
             .mark_in(Stage::EventReceived, cause, delivered_value);
-        self.indicator
-            .mark_in(Stage::EventFiltered, cause, filtered);
+        self.marker.mark_in(Stage::EventFiltered, cause, filtered);
     }
 
     /// the current focus: its window, its object, and whether the object is a window, without
@@ -50,7 +51,7 @@ impl super::ReaderLoop {
     /// it is the object itself.
     fn window_and_object(&mut self) -> Option<FocusAnnounced> {
         let mirror = self.live.service_ref().mirror();
-        let accessible_object = mirror.id_of(self.bus.as_str(), self.file_path.as_str())?;
+        let accessible_object = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
         let view = mirror.accessible_object(accessible_object)?;
         let mut string = [WITHOUT_ANCESTOR; MAXIMUM_ANCESTORS];
         let length = ancestors_in(mirror, accessible_object, &mut string);
@@ -81,7 +82,7 @@ impl super::ReaderLoop {
 
     pub(super) fn focus_current(&self) -> Option<ObjectId> {
         let mirror = self.live.service_ref().mirror();
-        let id = mirror.id_of(self.bus.as_str(), self.file_path.as_str())?;
+        let id = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
         let accessible_object = mirror.accessible_object(id)?;
         let descendant_active = self
             .announcement
@@ -196,17 +197,17 @@ impl super::ReaderLoop {
         let overload = observed_lag.is_some_and(is_overload);
         // the cause is that of the key that provoked the event, if there was one; otherwise a new
         // one
-        let cause = self.origin_state.of_source(delivered_value);
+        let cause = self.causes.of_source(delivered_value);
         self.note_wake(cause, observed_lag);
         self.awaited.restart(Instant::now());
         self.frame_state.disarm();
         self.mark_arrival(cause, delivered_value, filtered);
         // before the cut: from here on, a late key finds its answer open
-        self.origin_state.open_answer(self.indicator.now_ns());
+        self.causes.open_answer(self.marker.now_ns());
         self.replace_focus(cause)?;
         // after the cut: the callback that sees this cause already sees the new generation
         self.frame_state.assemble(cause);
-        self.indicator.stamp(Stage::Decision, cause);
+        self.marker.stamp(Stage::Decision, cause);
         Ok((cause, overload))
     }
 
@@ -214,12 +215,12 @@ impl super::ReaderLoop {
     /// key is behind it, so it goes after them.
     pub(super) fn follows_last_answer(&mut self, delivered_value: u64) -> bool {
         let answered_ns = self.announcement.answered_ns;
-        self.origin_state.follows(answered_ns, delivered_value)
+        self.causes.follows(answered_ns, delivered_value)
     }
 
     /// Adds the phrase after the name of the focus that brought it; `false` if it did not fit.
     pub(super) fn add_to_focus(&mut self) -> Result<bool, LoopError> {
-        self.origin_state.open_answer(self.indicator.now_ns());
+        self.causes.open_answer(self.marker.now_ns());
         // the first sound still belongs to the name
         let earlier = self.awaited.first();
         let added = !self.phrase.is_empty() && self.enqueue_change_focus()?;
@@ -304,7 +305,7 @@ impl super::ReaderLoop {
         let window = self.take_titled_window();
         let pane = couple.as_ref().map(|focus| focus.place.window);
         let kept_keys = self.leave_paragraph(pane);
-        let same_text = kept_keys.as_ref().is_some_and(|keys| keys.same_text);
+        let same_text = kept_keys.as_ref().is_some_and(KeptKeys::same_text);
         let (cause, overload) = self.open_announcement(delivered_value, filtered, received_bus)?;
         self.announcement.answered_ns = delivered_value;
         self.announcement.selection.meet_focus();
@@ -313,7 +314,7 @@ impl super::ReaderLoop {
             window: window.as_ref(),
             same_text,
         });
-        self.indicator.stamp(Stage::FocusResolved, cause);
+        self.marker.stamp(Stage::FocusResolved, cause);
         // Only the context was said when the object itself still waits for its content.
         let spoken = self.say_first_part(cause)?;
         let annotated = (spoken || same_text) && (said_name || said_role);
@@ -348,7 +349,7 @@ impl super::ReaderLoop {
         self.voice.assign_cause(cause);
         match self.voice.say(self.phrase.as_str()) {
             Ok(()) => {
-                self.indicator.stamp(Stage::OrderTOSpeech, cause);
+                self.marker.stamp(Stage::OrderTOSpeech, cause);
                 self.journal.note(cause, self.phrase.as_str());
                 self.awaited.await_first(cause);
                 Ok(true)
@@ -369,6 +370,17 @@ impl super::ReaderLoop {
     }
 }
 
+impl super::ReaderLoop {
+    // Where the focus is now, as far as it is known.
+    pub(super) fn site_of_focus(&self) -> FocusSite {
+        let Some(focus) = self.focus_current() else {
+            return FocusSite::default();
+        };
+        let mirror = self.live.service_ref().mirror();
+        FocusSite::new(self.bus.as_str(), ReadingPlace::of(mirror, focus))
+    }
+}
+
 /// the focus wins: cancels the previous prewarm, window notice and cursor text.
 impl super::ReaderLoop {
     pub(super) fn cancel_previous(&mut self) {
@@ -378,6 +390,6 @@ impl super::ReaderLoop {
         self.cancel_text_cursor();
         // A cell that comes late would be taken for one of the new focus.
         self.cancel_table_navigation();
-        self.spoken_text.change_focus();
+        self.cursor_text.change_focus();
     }
 }

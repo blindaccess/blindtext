@@ -52,7 +52,7 @@ impl ValueQueries for ServiceMirror {
         self.start_individual(
             &mut request.0,
             accessible_object.sender,
-            accessible_object.file_path,
+            accessible_object.path,
             Query::ValueCurrent,
         )
     }

@@ -82,7 +82,7 @@ fn full_ring_preserves_latest_focus_and_counts_replacements() {
     while let Some(input_event) = receiver.receive() {
         let correspondence = input_event.correspondence().unwrap();
         let focus = decode_event(&correspondence).unwrap();
-        arrived.push(focus.accessible_object.file_path.to_owned());
+        arrived.push(focus.accessible_object.path.to_owned());
     }
     // the last one is the focus now, whatever was lost before
     assert_eq!(arrived, ["/1", "/2", "/5"]);

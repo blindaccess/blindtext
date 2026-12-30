@@ -4,7 +4,7 @@ use super::*;
 
 const FIELD: ReferenceObject<'static> = ReferenceObject {
     sender: ":1.7",
-    file_path: "/field",
+    path: "/field",
 };
 
 fn key(edition: EditionConfirmed, cause: u32, arrival_ns: u64) -> EditKey {

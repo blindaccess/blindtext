@@ -17,4 +17,5 @@ concurrency = { path = "../concurrency" }
 thiserror.workspace = true
 
 [dev-dependencies]
+accessible_mirror = { path = "../accessible_mirror", features = ["test_objects"] }
 proptest.workspace = true

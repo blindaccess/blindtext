@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 
 use crate::applications::RequestAttributesCharacter;
 use application_layer::{
+    known_objects::text_field::allows_reading,
     queries::{AskedFormat, EventBatch, FormatQueries, Reply, SegmentFormat},
     voice_port::Tone,
     waiting_speech::Scope,
@@ -10,7 +11,7 @@ use application_layer::{
 use domain::{CharacterFormat, ClassAnnouncement, Happening, ObjectId, RangeText, ReferenceObject};
 use messages::character_attributes::{unavailable, write_character_format};
 
-use super::{ReaderLoop, reverberation::focus_allows_reading};
+use super::ReaderLoop;
 
 #[derive(Clone, Copy)]
 struct Query {
@@ -55,14 +56,14 @@ impl AttributesCharacter {
         self.range_extent
             .zip(usize::try_from(item_position).ok())
             .is_some_and(|(range_extent, item_position)| {
-                (range_extent.startup_state()..range_extent.end_point()).contains(&item_position)
+                (range_extent.start()..range_extent.end()).contains(&item_position)
             })
     }
 }
 
 impl ReaderLoop {
     pub(super) fn request_attributes_character(&mut self) -> Result<(), LoopError> {
-        let cause = self.origin_state.of_source(self.indicator.now_ns());
+        let cause = self.causes.of_source(self.marker.now_ns());
         self.ask_format(cause, false)
     }
 
@@ -73,7 +74,7 @@ impl ReaderLoop {
         };
         let accessible_object = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let attributes = &mut self.commands.character_attributes;
         if self
@@ -107,7 +108,7 @@ impl ReaderLoop {
         };
         let accessible_object = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let attributes = &mut self.commands.character_attributes;
         let startup_state = self.live.service().start_segment_attributes(
@@ -135,7 +136,7 @@ impl ReaderLoop {
         }
         let accessible_object = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
         let attributes = &mut self.commands.character_attributes;
         let outcome = self
@@ -233,9 +234,9 @@ impl ReaderLoop {
     pub(super) fn invalidate_format_of_the_batch(&mut self) -> Result<(), LoopError> {
         let focus = ReferenceObject {
             sender: self.bus.as_str(),
-            file_path: self.file_path.as_str(),
+            path: self.path.as_str(),
         };
-        let change_event = self.verification_batch.told().any(|(event, _)| {
+        let change_event = self.events.told().any(|(event, _)| {
             matches!(event.what, Happening::Text { .. } | Happening::TextFormat)
                 && event.source == focus
         });
@@ -255,10 +256,10 @@ impl ReaderLoop {
 
     fn focus_for_attributes_character(&self) -> Option<ObjectId> {
         let navigation_target = self.focus_current()?;
-        focus_allows_reading(
-            self.live.service_ref(),
+        allows_reading(
+            self.live.service_ref().mirror(),
             self.bus.as_str(),
-            self.file_path.as_str(),
+            self.path.as_str(),
         )
         .then_some(navigation_target)
     }

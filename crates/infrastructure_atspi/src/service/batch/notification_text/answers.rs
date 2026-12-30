@@ -26,7 +26,7 @@ pub(super) fn has_popup_target(message: &MessageText<'_>, sender: &str, path: &s
         let Some((kind, mut targets)) = group_relation(relation) else {
             return false;
         };
-        kind == Relation::PopupOf.input_value()
+        kind == Relation::PopupOf.number()
             && targets.any(|target| {
                 target
                     .ok()
