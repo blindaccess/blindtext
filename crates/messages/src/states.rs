@@ -100,6 +100,20 @@ pub const fn text_state_absent_for_role(current_status: State, role: Role) -> Op
     }
 }
 
+/// A progress bar in this state does not know how much is left, and has no mark.
+pub(crate) const fn unknown_progress(
+    language: SessionLanguage,
+    current_status: State,
+    role: Role,
+) -> Option<&'static str> {
+    match (current_status, role) {
+        (State::Indeterminate, Role::BarOfProgress) => {
+            Some(language.text("indeterminada", "indeterminate"))
+        }
+        _ => None,
+    }
+}
+
 /// adapts the variable adjectives to the gender of the role; unknown roles use the base form.
 #[must_use]
 pub const fn text_state_for_role(current_status: State, role: Role) -> Option<&'static str> {

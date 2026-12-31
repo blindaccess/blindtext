@@ -386,6 +386,34 @@ mod tests {
         assert_eq!(output, "Validez del texto, error ortográfico.");
     }
 
+    // The mistake goes on while one of its two marks stays, and ends once.
+    #[test]
+    fn a_mistake_that_goes_on_is_not_told_again() {
+        let mistake = |misspelled, validity_state| {
+            let mut format = CharacterFormat::default();
+            format.composition.misspelled = misspelled;
+            format.composition.validity_state = validity_state;
+            format
+        };
+        let spelling = Some(CharacterValidity::SpellingError);
+        let told = |current: &CharacterFormat, previous| {
+            let mut output = String::new();
+            let language = SessionLanguage::Spanish;
+            write_character_format(&mut output, current, Some(previous), language).unwrap();
+            output
+        };
+        let (mark, both, validity) = (
+            mistake(true, None),
+            mistake(true, spelling),
+            mistake(false, spelling),
+        );
+        for (current, previous) in [(&both, &mark), (&mark, &both), (&validity, &mark)] {
+            assert_eq!(told(current, previous), "");
+        }
+        let end = told(&CharacterFormat::default(), &both);
+        assert_eq!(end, "Validez del texto, no informado.");
+    }
+
     // Announce an applied effect on request and the explicit removal on navigation.
     #[test]
     fn presents_font_effect_and_shadow_in_both_languages() {

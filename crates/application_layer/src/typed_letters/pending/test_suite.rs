@@ -117,6 +117,32 @@ fn a_slow_rewrite_still_confirms_its_letter() {
     assert_eq!(said(&mut echo, now).map(|(letter, ..)| letter), Some('x'));
 }
 
+// The application counts an emoji as two places, or as one, and says no place of the cursor.
+#[test]
+fn a_field_with_an_emoji_confirms_its_new_letter() {
+    let now = Instant::now();
+    for (lengths, place) in [([3, 4], 3), ([2, 3], 2)] {
+        let mut echo = PendingLetters::default();
+        echo.save_key(TypedKey {
+            arrival_ns: Some(0),
+            ..typed('x', 1, now)
+        });
+        let changes = [
+            (ChangeText::Deletion, "a😀"),
+            (ChangeText::Insertion, "a😀x"),
+        ];
+        for ((kind, text), length) in changes.into_iter().zip(lengths) {
+            let change = WrittenChange {
+                length,
+                ..change("/field", kind, text)
+            };
+            echo.save_change(change, Author::Known, (now, 0));
+        }
+        let letter = said(&mut echo, now).map(|(letter, place, _)| (letter, place));
+        assert_eq!(letter, Some(('x', place)));
+    }
+}
+
 // A field that writes its whole text again confirms the letter that is new in it.
 #[test]
 fn a_field_written_again_confirms_its_new_letter() {

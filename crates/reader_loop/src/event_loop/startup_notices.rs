@@ -18,24 +18,25 @@ impl ReaderLoop {
     /// # Errors
     /// The voice does not work.
     pub fn announce_startup_notices(&mut self, launch: ReaderLaunch) -> Outcome {
-        if let Some(error) = self.live.session_failure.take() {
-            let notice = messages::screen_reader::session_bus_failed(self.language);
+        if let Some(error) = self.desk.live.session_failure.take() {
+            let notice = messages::screen_reader::session_bus_failed(self.desk.language);
             eprintln!("{notice} {error}");
         }
         if self.counters.input_failed != 0 && wants_shortcuts(launch) {
             self.queue_notice(Scope::Keyboard, self.missing_shortcuts())?;
         }
         if self.journal.recording() {
-            let notice = messages::diagnostics::recording_notice(self.language);
+            let notice = messages::diagnostics::recording_notice(self.desk.language);
             self.queue_notice(Scope::Reader, notice)?;
         }
         // Offer a browser restart only after enabling accessibility.
         if self
+            .desk
             .live
             .initial_activation
             .is_some_and(|activation| activation.was_written)
         {
-            look_for_browser(self.host);
+            look_for_browser(self.desk.host);
         }
         Ok(())
     }
@@ -51,7 +52,7 @@ impl ReaderLoop {
         if !BROWSER_OPEN.swap(false, Ordering::Relaxed) {
             return Ok(());
         }
-        let notice = messages::web::browser_restart(self.language);
+        let notice = messages::web::browser_restart(self.desk.language);
         self.queue_notice(Scope::Reader, notice)
     }
 
@@ -61,16 +62,16 @@ impl ReaderLoop {
         if !denied.is_some_and(Coexistence::take_audio_denied) {
             return Ok(());
         }
-        let notice = ReaderAnnouncement::AudioWithoutRealtime.text(self.language);
+        let notice = ReaderAnnouncement::AudioWithoutRealtime.text(self.desk.language);
         self.queue_notice(Scope::Reader, notice)
     }
 
     // Tell that Daniela left her device, because her voice becomes slower from then on.
     fn announce_device_left(&mut self) -> Outcome {
-        if !self.host.take_device_left() {
+        if !self.desk.host.take_device_left() {
             return Ok(());
         }
-        let notice = messages::screen_reader::daniela_device_failed(self.language);
+        let notice = messages::screen_reader::daniela_device_failed(self.desk.language);
         eprintln!("{notice}");
         self.queue_notice(Scope::Reader, notice)
     }

@@ -5,7 +5,7 @@ cada decisión dice qué se eligió, por qué, qué se descartó y qué se pierd
 ## d01: plataforma
 
 - se elige: linux de 64 bits con glibc. objetivo principal `x86_64-unknown-linux-gnu`. también `aarch64-unknown-linux-gnu`, porque la máquina virtual en la mac del usuario es arm de 64 bits.
-- BlindText fija Rust 1.100.1 desde el 2026-12-02 en `rust-toolchain.toml`. El generador de emojis usa rustfmt desde ese mismo directorio. El mínimo declarado del workspace y de Clippy es 1.100. [Notas de Rust 1.100.1](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/).
+- BlindText fija Rust 1.101.0 desde el 2026-12-31 en `rust-toolchain.toml`. El generador de emojis usa rustfmt desde ese mismo directorio. El mínimo declarado del workspace y de Clippy es 1.101. [Notas de Rust 1.101.0](https://github.com/rust-lang/rust/releases/tag/1.101.0).
 - base `x86-64-v3` para el binario. avx-512, vnni y amx los usa cada biblioteca con detección en tiempo de ejecución.
 - por qué glibc: los controladores de intel, amd y nvidia se cargan con `dlopen` y exigen glibc.
 - se descarta: 32 bits en cualquier forma, y musl.

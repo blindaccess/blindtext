@@ -5,7 +5,6 @@ mod cell_text;
 mod headers;
 mod row;
 
-use crate::LoopError;
 use std::fmt::Write as _;
 
 use crate::applications::RequestTableNavigation;
@@ -24,8 +23,8 @@ use messages::screen_reader::TableNavigationNotice;
 use self::cell_name::{CellNaming, RememberedCell};
 use self::headers::{FixedHeaders, FixedKind, HeaderVisit};
 use self::row::RowReading;
-use super::super::super::ReaderLoop;
-use super::REFERENCE_BYTES;
+use super::super::super::desk::{Answer, Desk};
+use super::{Navigator, REFERENCE_BYTES};
 
 #[derive(Default)]
 pub(in super::super) struct TableNavigation {
@@ -38,6 +37,17 @@ pub(in super::super) struct TableNavigation {
     fixed: Option<FixedHeaders>,
     whole_rows: bool,
     row_reading: Option<Box<RowReading>>,
+}
+
+impl TableNavigation {
+    // Tell whether a question about the table is on its way.
+    pub(super) const fn is_busy(&self) -> bool {
+        self.pending.is_some()
+            || self.headers.is_some()
+            || self.naming.is_some()
+            || self.cell_text.is_some()
+            || self.row_reading.is_some()
+    }
 }
 
 struct TableContext {
@@ -61,27 +71,29 @@ enum TableIntent {
     Fix(FixedKind),
 }
 
-impl ReaderLoop {
+impl Navigator {
     // The arrows keep their usual action while the mode is off.
     pub(in super::super) fn execute_table_navigation(
         &mut self,
+        desk: &mut Desk,
+        focus: Option<ObjectId>,
         command: ReaderCommand,
-    ) -> Option<Result<(), LoopError>> {
+    ) -> Option<Answer> {
         match command {
             ReaderCommand::ToggleTheNavigationOfTables => {
-                return Some(self.toggle_table_navigation());
+                return Some(self.toggle_table_navigation(desk, focus));
             }
-            ReaderCommand::ToggleReadCellORRow => return Some(self.toggle_row_reading()),
+            ReaderCommand::ToggleReadCellORRow => return Some(self.toggle_row_reading(desk)),
             _ => {}
         }
         if let Some(intent) = header_intent(command) {
-            return Some(self.visit_table(intent));
+            return Some(self.visit_table(desk, focus, intent));
         }
-        if !self.commands.navigation.table.active {
+        if !self.table.active {
             // The other arrows have another use while the mode is off. This one has none.
             return matches!(command, ReaderCommand::CellOfUp).then(|| {
-                let cause = self.causes.of_source(self.marker.now_ns());
-                self.say_table_notice(TableNavigationNotice::Disabled, cause)
+                let cause = desk.new_cause();
+                say_table_notice(desk, TableNavigationNotice::Disabled, cause)
             });
         }
         let direction = match command {
@@ -91,41 +103,46 @@ impl ReaderLoop {
             ReaderCommand::SayAllFromThePosition => TableStep::Down,
             _ => return None,
         };
-        Some(self.visit_table(TableIntent::Move(direction)))
+        Some(self.visit_table(desk, focus, TableIntent::Move(direction)))
     }
 
     // Tell whether the arrows with the reader key go through the cells of a table.
     pub(in crate::event_loop) const fn goes_through_table(&self) -> bool {
-        self.commands.navigation.table.active
+        self.table.active
     }
 
     // Activates the table arrows only if a candidate was found.
-    fn toggle_table_navigation(&mut self) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        if self.commands.navigation.table.active {
-            self.commands.navigation.table.active = false;
-            return self.say_table_notice(TableNavigationNotice::Disabled, cause);
+    fn toggle_table_navigation(&mut self, desk: &mut Desk, focus: Option<ObjectId>) -> Answer {
+        let cause = desk.new_cause();
+        if self.table.active {
+            self.table.active = false;
+            return say_table_notice(desk, TableNavigationNotice::Disabled, cause);
         }
-        if self.table_context().is_none() {
-            return self.say_table_notice(TableNavigationNotice::Outside, cause);
+        if self.table_context(desk, focus).is_none() {
+            return say_table_notice(desk, TableNavigationNotice::Outside, cause);
         }
-        self.commands.navigation.table.active = true;
-        self.say_table_notice(TableNavigationNotice::Enabled, cause)
+        self.table.active = true;
+        say_table_notice(desk, TableNavigationNotice::Enabled, cause)
     }
 
     // Starts from the current cell or, if the table is being reviewed, from its first cell.
-    fn visit_table(&mut self, intent: TableIntent) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        let Some(context) = self.table_context() else {
-            self.commands.navigation.table.active = false;
-            return self.say_table_notice(TableNavigationNotice::Outside, cause);
+    fn visit_table(
+        &mut self,
+        desk: &mut Desk,
+        focus: Option<ObjectId>,
+        intent: TableIntent,
+    ) -> Answer {
+        let cause = desk.new_cause();
+        let Some(context) = self.table_context(desk, focus) else {
+            self.table.active = false;
+            return say_table_notice(desk, TableNavigationNotice::Outside, cause);
         };
         if context.cell.is_none() && matches!(intent, TableIntent::Fix(_)) {
-            return self.say_table_notice(TableNavigationNotice::Boundary, cause);
+            return say_table_notice(desk, TableNavigationNotice::Boundary, cause);
         }
         if context.cell.is_none() && matches!(intent, TableIntent::Headers) {
-            self.start_header_visit(&context.table, TablePosition::FIRST, cause);
-            return Ok(());
+            self.start_header_visit(desk, &context.table, TablePosition::FIRST, cause);
+            return Answer::Nothing;
         }
         let (target, query) = match context.cell.as_ref() {
             Some(cell) => (cell.as_reference(), TableNavigationQuery::ReadCellPosition),
@@ -135,15 +152,15 @@ impl ReaderLoop {
             ),
         };
         let mut request = RequestTableNavigation::default();
-        if self
+        if desk
             .live
             .service()
             .start_table_navigation(&mut request, target, query)
             .is_err()
         {
-            return self.say_table_notice(TableNavigationNotice::Unavailable, cause);
+            return say_table_notice(desk, TableNavigationNotice::Unavailable, cause);
         }
-        self.commands.navigation.table.pending = Some(Box::new(TableVisit {
+        self.table.pending = Some(Box::new(TableVisit {
             request,
             table: context.table,
             intent,
@@ -151,52 +168,68 @@ impl ReaderLoop {
             row: None,
             cause,
         }));
-        Ok(())
+        Answer::Nothing
     }
 
     // Keeps the browser origin; uses the real focus if there is no point yet.
-    fn table_context(&self) -> Option<TableContext> {
-        if let Some(context) = self.remembered_table_context() {
+    fn table_context(&self, desk: &Desk, focus: Option<ObjectId>) -> Option<TableContext> {
+        if let Some(context) = self.remembered_table_context(focus) {
             return Some(context);
         }
-        let mirror = self.live.service_ref().mirror();
+        let mirror = desk.live.service_ref().mirror();
         let id = self
-            .commands
-            .navigation
             .cursor
             .filter(|id| {
                 mirror
                     .accessible_object(*id)
                     .is_some_and(|view| safe_view(&view))
             })
-            .or_else(|| mirror.id_of(self.bus.as_str(), self.path.as_str()))?;
+            .or_else(|| mirror.id_of(desk.bus.as_str(), desk.path.as_str()))?;
         table_ancestors(mirror, id)
     }
 
+    // Go on with the headers, the name, the text or the row that were asked. A new key leaves the question
+    // before, so only one of them can have an answer.
+    fn advance_parts(&mut self, desk: &mut Desk, focus: Option<ObjectId>) -> Answer {
+        let parts = [
+            self.advance_header_visit(desk),
+            self.advance_cell_naming(desk, focus),
+            self.advance_cell_text(desk),
+            self.advance_row_reading(desk),
+        ];
+        let mut answers = parts.into_iter().filter(|part| *part != Answer::Nothing);
+        answers.next().unwrap_or(Answer::Nothing)
+    }
+
     // Advances between the position query and the destination query asynchronously.
-    pub(in super::super) fn advance_table_navigation(&mut self) -> Result<(), LoopError> {
-        self.advance_header_visit()?;
-        self.advance_cell_naming()?;
-        self.advance_cell_text()?;
-        self.advance_row_reading()?;
-        let Some(mut visit) = self.commands.navigation.table.pending.take() else {
-            return Ok(());
+    pub(in super::super) fn advance_table_navigation(
+        &mut self,
+        desk: &mut Desk,
+        focus: Option<ObjectId>,
+    ) -> Answer {
+        let part = self.advance_parts(desk, focus);
+        if part != Answer::Nothing {
+            return part;
+        }
+        let Some(mut visit) = self.table.pending.take() else {
+            return Answer::Nothing;
         };
         let mut path = TextFixed::<REFERENCE_BYTES>::new();
-        let reply = self.live.service().advance_table_navigation(
+        let reply = desk.live.service().advance_table_navigation(
             &mut visit.request,
             visit.table.as_reference().sender,
             &mut path,
         );
         match reply {
             Ok(TableNavigationReply::Pending) => {
-                self.commands.navigation.table.pending = Some(visit);
+                self.table.pending = Some(visit);
             }
             Ok(TableNavigationReply::Position(cell)) => {
-                return self.use_table_position(visit, cell);
+                return self.use_table_position(desk, visit, cell);
             }
             Ok(TableNavigationReply::CellFound) => {
                 return self.present_table_cell(
+                    desk,
                     &visit.table,
                     path.as_str(),
                     visit.row,
@@ -204,42 +237,42 @@ impl ReaderLoop {
                 );
             }
             Ok(TableNavigationReply::Missing) => {
-                return self.say_table_notice(TableNavigationNotice::Boundary, visit.cause);
+                return say_table_notice(desk, TableNavigationNotice::Boundary, visit.cause);
             }
             Ok(TableNavigationReply::Unavailable) | Err(_) => {
                 // A cell that no longer answers must not hold the next key.
                 if visit.locating {
-                    self.commands.navigation.table.current = None;
+                    self.table.current = None;
                 }
-                return self.say_table_notice(TableNavigationNotice::Unavailable, visit.cause);
+                return say_table_notice(desk, TableNavigationNotice::Unavailable, visit.cause);
             }
         }
-        Ok(())
+        Answer::Nothing
     }
 
     // Requests headers or the neighboring cell of the confirmed position.
     fn use_table_position(
         &mut self,
+        desk: &mut Desk,
         visit: Box<TableVisit>,
         cell: domain::TableCellSpan,
-    ) -> Result<(), LoopError> {
+    ) -> Answer {
         match visit.intent {
             TableIntent::Headers => {
-                self.start_header_visit(&visit.table, cell.origin(), visit.cause);
-                Ok(())
+                self.start_header_visit(desk, &visit.table, cell.origin(), visit.cause);
+                Answer::Nothing
             }
             TableIntent::Fix(kind) => {
-                self.fix_headers(&visit.table, cell.origin(), kind, visit.cause)
+                self.fix_headers(desk, &visit.table, cell.origin(), kind, visit.cause)
             }
             TableIntent::Move(direction) => {
                 let Some(position) = cell.step(direction) else {
-                    return self.say_table_notice(TableNavigationNotice::Boundary, visit.cause);
+                    return say_table_notice(desk, TableNavigationNotice::Boundary, visit.cause);
                 };
                 let vertical = matches!(direction, TableStep::Up | TableStep::Down);
                 let mut visit = visit;
-                visit.row = (vertical && self.commands.navigation.table.whole_rows)
-                    .then(|| position.coordinates().0);
-                self.request_cell_at(visit, position)
+                visit.row = (vertical && self.table.whole_rows).then(|| position.coordinates().0);
+                self.request_cell_at(desk, visit, position)
             }
         }
     }
@@ -247,11 +280,12 @@ impl ReaderLoop {
     // Requests the adjacent cell without walking the table tree.
     fn request_cell_at(
         &mut self,
+        desk: &mut Desk,
         mut visit: Box<TableVisit>,
         position: TablePosition,
-    ) -> Result<(), LoopError> {
+    ) -> Answer {
         visit.locating = false;
-        if self
+        if desk
             .live
             .service()
             .start_table_navigation(
@@ -261,20 +295,20 @@ impl ReaderLoop {
             )
             .is_err()
         {
-            return self.say_table_notice(TableNavigationNotice::Unavailable, visit.cause);
+            return say_table_notice(desk, TableNavigationNotice::Unavailable, visit.cause);
         }
-        self.commands.navigation.table.pending = Some(visit);
-        Ok(())
+        self.table.pending = Some(visit);
+        Answer::Nothing
     }
 
     // Withdraws the previous request when another key makes the reply obsolete.
-    pub(in super::super::super) fn cancel_table_navigation(&mut self) {
-        self.cancel_header_visit();
-        self.cancel_cell_naming();
-        self.cancel_cell_text();
-        self.cancel_row_reading();
-        if let Some(mut visit) = self.commands.navigation.table.pending.take() {
-            self.live
+    pub(in super::super::super) fn cancel_table_navigation(&mut self, desk: &mut Desk) {
+        self.cancel_header_visit(desk);
+        self.cancel_cell_naming(desk);
+        self.cancel_cell_text(desk);
+        self.cancel_row_reading(desk);
+        if let Some(mut visit) = self.table.pending.take() {
+            desk.live
                 .service()
                 .cancel_table_navigation(&mut visit.request);
         }
@@ -282,25 +316,21 @@ impl ReaderLoop {
 
     // Forget the headers that the user fixed, because another application may have the same names later.
     pub(super) fn forget_fixed_headers(&mut self) {
-        self.commands.navigation.table.fixed = None;
+        self.table.fixed = None;
     }
 
     // Forget the last cell that was told. A shortcut acts on what was said last, and a cell that was read
     // from another place is not the one of the user when they come back.
     pub(in crate::event_loop) fn forget_table_cell(&mut self) {
-        self.commands.navigation.table.current = None;
+        self.table.current = None;
     }
+}
 
-    // Announces the status or limit of the mode in the session language.
-    fn say_table_notice(
-        &mut self,
-        notice: TableNavigationNotice,
-        cause: u32,
-    ) -> Result<(), LoopError> {
-        self.phrase.clear();
-        let _ = self.phrase.write_str(notice.text(self.language));
-        self.say_response_command(cause)
-    }
+// Announces the status or limit of the mode in the session language.
+fn say_table_notice(desk: &mut Desk, notice: TableNavigationNotice, cause: u32) -> Answer {
+    desk.phrase.clear();
+    let _ = desk.phrase.write_str(notice.text(desk.language));
+    Answer::Phrase(cause)
 }
 
 // Header shortcuts that work even with the table arrows off.

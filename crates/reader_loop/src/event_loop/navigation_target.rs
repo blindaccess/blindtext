@@ -10,12 +10,11 @@
 use crate::LoopError;
 use std::time::Instant;
 
-use accessible_mirror::navigation_target::{Privacy, ancestors_in, privacy_of};
+use accessible_mirror::navigation_target::{Privacy, nearest_window, privacy_of};
 use domain::{ObjectId, State, is_role_window, object_current};
 
 use super::batch::Said;
 use super::spoken_text::FirstPart;
-use super::{MAXIMUM_ANCESTORS, WITHOUT_ANCESTOR};
 use application_layer::{
     SpeechRefusal,
     cursor_moves::KeptKeys,
@@ -39,9 +38,12 @@ impl super::ReaderLoop {
     /// the marks of the event's arrival: received from the queue and filtered from the batch. the
     /// times were taken before the cause existed; here they are attached.
     fn mark_arrival(&mut self, cause: u32, delivered_value: u64, filtered: u64) {
-        self.marker
+        self.desk
+            .marker
             .mark_in(Stage::EventReceived, cause, delivered_value);
-        self.marker.mark_in(Stage::EventFiltered, cause, filtered);
+        self.desk
+            .marker
+            .mark_in(Stage::EventFiltered, cause, filtered);
     }
 
     /// the current focus: its window, its object, and whether the object is a window, without
@@ -50,28 +52,17 @@ impl super::ReaderLoop {
     /// the window is the nearest ancestor with a window role; if the object has no window above it,
     /// it is the object itself.
     fn window_and_object(&mut self) -> Option<FocusAnnounced> {
-        let mirror = self.live.service_ref().mirror();
-        let accessible_object = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
+        let mirror = self.desk.live.service_ref().mirror();
+        let accessible_object = mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str())?;
         let view = mirror.accessible_object(accessible_object)?;
-        let mut string = [WITHOUT_ANCESTOR; MAXIMUM_ANCESTORS];
-        let length = ancestors_in(mirror, accessible_object, &mut string);
-        let (pane, minimized) = string[..length]
-            .iter()
-            .rev()
-            .copied()
-            .find_map(|ancestor| {
-                let view = mirror.accessible_object(ancestor)?;
-                is_role_window(view.role)
-                    .then_some((ancestor, view.states.includes(State::Minimized)))
-            })
-            .unwrap_or((accessible_object, view.states.includes(State::Minimized)));
+        let window = nearest_window(mirror, accessible_object).unwrap_or(view);
         Some(FocusAnnounced {
             place: FocusPlace {
-                window: pane,
+                window: window.id,
                 object: accessible_object,
                 is_window: is_role_window(view.role),
             },
-            current_state: object_current(view.states) && !minimized,
+            current_state: object_current(view.states) && !window.states.includes(State::Minimized),
         })
     }
 
@@ -81,15 +72,16 @@ impl super::ReaderLoop {
     }
 
     pub(super) fn focus_current(&self) -> Option<ObjectId> {
-        let mirror = self.live.service_ref().mirror();
-        let id = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
+        let mirror = self.desk.live.service_ref().mirror();
+        let id = mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str())?;
         let accessible_object = mirror.accessible_object(id)?;
         let descendant_active = self
             .announcement
             .descendant
             .origin_state()
             .and_then(|origin_state| mirror.accessible_object(origin_state))
-            .is_some_and(|origin_state| object_current(origin_state.states));
+            .is_some_and(|origin_state| object_current(origin_state.states))
+            && !self.is_descendant_elsewhere();
         let window_disabled = self.window_of_focus_disabled();
         (object_current(accessible_object.states)
             && (accessible_object.states.includes(State::Focused) || descendant_active)
@@ -99,9 +91,17 @@ impl super::ReaderLoop {
 
     /// Tells whether the focus and what it is in are known to be public now.
     pub(super) fn is_focus_public(&self) -> bool {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         self.focus_current()
             .is_some_and(|focus| privacy_of(mirror, focus) == Privacy::Public)
+    }
+
+    /// Tells whether the focus, or something around it, is a password or may be one now.
+    pub(super) fn is_focus_private(&self) -> bool {
+        let mirror = self.desk.live.service_ref().mirror();
+        mirror
+            .id_of(self.desk.bus.as_str(), self.desk.path.as_str())
+            .is_some_and(|focus| privacy_of(mirror, focus) != Privacy::Public)
     }
 
     // Skip an obsolete object, or a focus that returns to the last announced one: the compositor
@@ -170,15 +170,12 @@ impl super::ReaderLoop {
         self.discard_batch();
         self.move_echo_to_new_focus();
         self.writing.edits.clear();
-        if self.retry.on_focus().is_some() {
+        if self.retry.take().is_some() {
             self.counters.pending_replaced += 1;
         }
         self.announcement
             .unsaid
-            .leave_if(|scope| matches!(scope, Scope::Window(_)));
-        self.announcement
-            .unsaid
-            .leave_if(|scope| scope == Scope::UnknownFocus);
+            .leave_if(|scope| matches!(scope, Scope::Window(_) | Scope::UnknownFocus));
         self.voice.cut_off()?;
         Ok(())
     }
@@ -197,17 +194,17 @@ impl super::ReaderLoop {
         let overload = observed_lag.is_some_and(is_overload);
         // the cause is that of the key that provoked the event, if there was one; otherwise a new
         // one
-        let cause = self.causes.of_source(delivered_value);
+        let cause = self.desk.causes.of_source(delivered_value);
         self.note_wake(cause, observed_lag);
         self.awaited.restart(Instant::now());
         self.frame_state.disarm();
         self.mark_arrival(cause, delivered_value, filtered);
         // before the cut: from here on, a late key finds its answer open
-        self.causes.open_answer(self.marker.now_ns());
+        self.desk.causes.open_answer(self.desk.marker.now_ns());
         self.replace_focus(cause)?;
         // after the cut: the callback that sees this cause already sees the new generation
         self.frame_state.assemble(cause);
-        self.marker.stamp(Stage::Decision, cause);
+        self.desk.marker.stamp(Stage::Decision, cause);
         Ok((cause, overload))
     }
 
@@ -215,15 +212,20 @@ impl super::ReaderLoop {
     /// key is behind it, so it goes after them.
     pub(super) fn follows_last_answer(&mut self, delivered_value: u64) -> bool {
         let answered_ns = self.announcement.answered_ns;
-        self.causes.follows(answered_ns, delivered_value)
+        self.desk.causes.follows(answered_ns, delivered_value)
     }
 
     /// Adds the phrase after the name of the focus that brought it; `false` if it did not fit.
     pub(super) fn add_to_focus(&mut self) -> Result<bool, LoopError> {
-        self.causes.open_answer(self.marker.now_ns());
+        // the name still waits for the voice, and this goes with it
+        if self.retry.pending().is_some() {
+            self.retry.add_change(self.desk.phrase.as_str());
+            return Ok(true);
+        }
+        self.desk.causes.open_answer(self.desk.marker.now_ns());
         // the first sound still belongs to the name
         let earlier = self.awaited.first();
-        let added = !self.phrase.is_empty() && self.enqueue_change_focus()?;
+        let added = !self.desk.phrase.is_empty() && self.enqueue_change_focus()?;
         self.awaited.keep_first(earlier);
         Ok(added)
     }
@@ -235,13 +237,14 @@ impl super::ReaderLoop {
         received_bus: Option<Instant>,
     ) -> Result<(), LoopError> {
         self.voice
-            .sleep(self.commands.sleeping_apps.contains(self.bus.as_str()));
+            .sleep(self.commands.sleeping_apps.contains(self.desk.bus.as_str()));
         if self.voice.is_asleep() {
             // nothing of the application before may sound when the user comes back to it
             self.leave_previous_speech();
             self.discard_batch();
             self.writing.edits.clear();
-            self.retry.on_focus();
+            self.retry.take();
+            self.announcement.last_focus.note_cut();
             self.voice.cut_off()?;
             return Ok(());
         }
@@ -258,18 +261,18 @@ impl super::ReaderLoop {
     pub(super) fn meet_unreadable_focus(&mut self) -> Result<bool, LoopError> {
         self.counters.cut_references += 1;
         self.voice
-            .sleep(self.commands.sleeping_apps.contains(self.bus.as_str()));
+            .sleep(self.commands.sleeping_apps.contains(self.desk.bus.as_str()));
         self.leave_previous_speech();
         self.discard_batch();
         self.writing.edits.clear();
-        self.retry.on_focus();
+        self.retry.take();
         // the user hears where they are again if the focus comes back to the object before
         self.announcement.last_focus.note_cut();
         self.voice.cut_off()?;
         if self.voice.is_asleep() {
             return Ok(false);
         }
-        let notice = CommandNotice::UnknownFocus.text(self.language);
+        let notice = CommandNotice::UnknownFocus.text(self.desk.language);
         self.queue_notice(Scope::UnknownFocus, notice)?;
         Ok(false)
     }
@@ -309,12 +312,12 @@ impl super::ReaderLoop {
         let (cause, overload) = self.open_announcement(delivered_value, filtered, received_bus)?;
         self.announcement.answered_ns = delivered_value;
         self.announcement.selection.meet_focus();
-        self.forget_table_cell();
+        self.commands.navigation.forget_table_cell();
         let (said_name, said_role) = self.write_first_part(FirstPart {
             window: window.as_ref(),
             same_text,
         });
-        self.marker.stamp(Stage::FocusResolved, cause);
+        self.desk.marker.stamp(Stage::FocusResolved, cause);
         // Only the context was said when the object itself still waits for its content.
         let spoken = self.say_first_part(cause)?;
         let annotated = (spoken || same_text) && (said_name || said_role);
@@ -342,15 +345,15 @@ impl super::ReaderLoop {
     /// sends the first part to the voice. if the engine has no room, the phrase stays pending to be
     /// retried. returns whether the journal already has the phrase.
     pub(super) fn say_first_part(&mut self, cause: u32) -> Result<bool, LoopError> {
-        if self.phrase.is_empty() {
+        if self.desk.phrase.is_empty() {
             self.counters.without_text += 1;
             return Ok(false);
         }
         self.voice.assign_cause(cause);
-        match self.voice.say(self.phrase.as_str()) {
+        match self.voice.say(self.desk.phrase.as_str()) {
             Ok(()) => {
-                self.marker.stamp(Stage::OrderTOSpeech, cause);
-                self.journal.note(cause, self.phrase.as_str());
+                self.desk.marker.stamp(Stage::OrderTOSpeech, cause);
+                self.journal.note(cause, self.desk.phrase.as_str());
                 self.awaited.await_first(cause);
                 Ok(true)
             }
@@ -358,7 +361,7 @@ impl super::ReaderLoop {
                 // the phrase is not lost: it stays pending and is retried when the queue frees up
                 self.counters.rejections_queue += 1;
                 self.retry
-                    .reject(self.phrase.as_str(), cause, (false, false));
+                    .reject(self.desk.phrase.as_str(), cause, (false, false));
                 Ok(false)
             }
             Err(SpeechRefusal::Unsayable) => {
@@ -376,8 +379,8 @@ impl super::ReaderLoop {
         let Some(focus) = self.focus_current() else {
             return FocusSite::default();
         };
-        let mirror = self.live.service_ref().mirror();
-        FocusSite::new(self.bus.as_str(), ReadingPlace::of(mirror, focus))
+        let mirror = self.desk.live.service_ref().mirror();
+        FocusSite::new(self.desk.bus.as_str(), ReadingPlace::of(mirror, focus))
     }
 }
 
@@ -389,7 +392,7 @@ impl super::ReaderLoop {
         self.cancel_window_per_focus();
         self.cancel_text_cursor();
         // A cell that comes late would be taken for one of the new focus.
-        self.cancel_table_navigation();
+        self.commands.leave_table(&mut self.desk);
         self.cursor_text.change_focus();
     }
 }

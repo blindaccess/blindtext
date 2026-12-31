@@ -213,12 +213,25 @@ impl<'a> ElementCache<'a> {
 /// Reads the `(so)` reference carried by the `RemoveAccessible` signal.
 ///
 /// # Errors
-/// The body is not a reference.
+/// The body is not a reference, or has something else.
 pub fn reference_from_signal<'a>(
     correspondence: &MessageText<'a>,
 ) -> Result<ReferenceObject<'a>, ErrorCache> {
+    if correspondence
+        .masthead()
+        .data_fields
+        .signature_body()
+        .bytes()
+        != b"(so)"
+    {
+        return Err(ErrorCache::SignatureUnknown);
+    }
     let mut input_values = correspondence.input_values();
-    reference(&mut input_values)
+    let removed = reference(&mut input_values)?;
+    if input_values.next().is_some() {
+        return Err(ErrorCache::FieldUnexpected);
+    }
+    Ok(removed)
 }
 
 /// The elements of a `GetItems` reply, read one at a time.

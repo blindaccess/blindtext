@@ -11,6 +11,7 @@ use domain::{AccessibleEvent, Happening, ObjectId, ReferenceObject, Role, State,
 use super::ReaderLoop;
 use super::displaced_focus::focused_object;
 use application_layer::{
+    chosen_item::is_in_another_window,
     known_objects::ancestry::ancestor_check,
     queries::{EventBatch, LabelApplication},
     switcher_choice::switcher_choice,
@@ -75,6 +76,15 @@ impl DescendantActive {
         }
         match destination {
             DestinationDescendant::Object(accessible_object) => {
+                // the container may tell it when it is already in another window
+                let container = input_event.source;
+                if is_in_another_window(
+                    mirror,
+                    (container.sender, container.path),
+                    (accessible_object.sender, accessible_object.path),
+                ) {
+                    return None;
+                }
                 self.origin_state = Some(origin_state);
                 Some(accessible_object)
             }
@@ -265,9 +275,19 @@ fn destination_of_event<'a>(event: &AccessibleEvent<'a>) -> Option<DestinationDe
 }
 
 impl ReaderLoop {
+    /// Tells whether the active descendant turned out to be in another window than its container.
+    pub(super) fn is_descendant_elsewhere(&self) -> bool {
+        let mirror = self.desk.live.service_ref().mirror();
+        let container = self.announcement.descendant.origin_state();
+        let focus = (self.desk.bus.as_str(), self.desk.path.as_str());
+        container
+            .and_then(|container| mirror.reference(container))
+            .is_some_and(|container| is_in_another_window(mirror, container, focus))
+    }
+
     /// Copies the last real or reading focus from the batch to the loop's buffers.
     pub(super) fn save_last_focus(&mut self) -> (u32, Option<Instant>, bool) {
-        let service = self.live.service_ref();
+        let service = self.desk.live.service_ref();
         let mirror = service.mirror();
         let mut allows_descendant = !self.window_of_focus_disabled();
         if !allows_descendant {
@@ -283,8 +303,8 @@ impl ReaderLoop {
                 self.announcement.last_focus.note_cut();
             }
             let current_item = ReferenceObject {
-                sender: self.bus.as_str(),
-                path: self.path.as_str(),
+                sender: self.desk.bus.as_str(),
+                path: self.desk.path.as_str(),
             };
             if leaves_focus(service, &self.events, current_item, &input_event) {
                 continue;
@@ -302,10 +322,10 @@ impl ReaderLoop {
                     focused_object(mirror, new_item),
                 );
             }
-            self.bus.clear();
-            let _ = self.bus.write_str(new_item.sender);
-            self.path.clear();
-            let _ = self.path.write_str(new_item.path);
+            self.desk.bus.clear();
+            let _ = self.desk.bus.write_str(new_item.sender);
+            self.desk.path.clear();
+            let _ = self.desk.path.write_str(new_item.path);
             changes = changes.saturating_add(1);
             delivered_value = Some(hour);
         }
@@ -315,14 +335,14 @@ impl ReaderLoop {
     // Leave a focus whose path does not fit, because its beginning would name another object, and
     // even let the keys of the real one be said. Its application is known if its name fits.
     fn forget_cropped_focus(&mut self) -> bool {
-        let is_cropped = self.bus.trimmed() || self.path.trimmed();
+        let is_cropped = self.desk.bus.trimmed() || self.desk.path.trimmed();
         if is_cropped {
             self.announcement.descendant.origin_state = None;
             self.announcement.displaced.clear();
-            if self.bus.trimmed() {
-                self.bus.clear();
+            if self.desk.bus.trimmed() {
+                self.desk.bus.clear();
             }
-            self.path.clear();
+            self.desk.path.clear();
         }
         is_cropped
     }

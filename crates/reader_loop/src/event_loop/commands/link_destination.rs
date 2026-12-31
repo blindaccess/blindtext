@@ -1,6 +1,5 @@
 //! Reads the destination of the focus link.
 
-use crate::LoopError;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -13,7 +12,7 @@ use messages::command_notice::CommandNotice;
 use messages::link_destination::{KnownLink, write_link_destination};
 use messages::speak_focus::MAXIMUM_BYTES_NAME;
 
-use super::super::ReaderLoop;
+use super::super::desk::{Answer, Desk};
 
 /// No real page is this deep; it only bounds the way up.
 const DEEPEST: usize = 64;
@@ -108,39 +107,31 @@ fn mark_of(mirror: &Mirror, link: ObjectId) -> u64 {
     hasher.finish()
 }
 
-impl ReaderLoop {
-    // The focus, and the link around it.
-    fn link_of_focus(&self) -> Option<(ObjectId, Around)> {
-        let mirror = self.live.service_ref().mirror();
-        let focus = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
-        Some((focus, link_around(mirror, focus)))
-    }
-
+impl LinkRequest {
     /// requests the destination of the focus link; outside a link it says so immediately (f20.007).
-    pub(super) fn say_link_destination(&mut self) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        self.commands.link.is_retry = false;
-        self.ask_link_destination(cause)
+    pub(super) fn ask(&mut self, desk: &mut Desk) -> Answer {
+        let cause = desk.new_cause();
+        self.is_retry = false;
+        self.ask_link_destination(desk, cause)
     }
 
-    fn ask_link_destination(&mut self, cause: u32) -> Result<(), LoopError> {
-        let (focus, link) = match self.link_of_focus() {
+    fn ask_link_destination(&mut self, desk: &mut Desk, cause: u32) -> Answer {
+        let (focus, link) = match link_of_focus(desk) {
             Some((focus, Around::Link(link))) => (focus, link),
             Some((_, Around::Unknown)) | None => {
-                return self.say_command_notice(CommandNotice::Unavailable);
+                return desk.notice(CommandNotice::Unavailable);
             }
             Some((_, Around::Nothing)) => {
-                self.phrase.clear();
+                desk.phrase.clear();
                 // the fixed buffer never returns an error
-                let _ = write_link_destination(&mut self.phrase, None, self.language);
-                return self.say_response_command(cause);
+                let _ = write_link_destination(&mut desk.phrase, None, desk.language);
+                return Answer::Phrase(cause);
             }
         };
-        let service = self.live.service();
+        let service = desk.live.service();
         let mirror = service.mirror();
-        let pending = &mut self.commands.link;
-        pending.object_name = name_of(mirror, link);
-        pending.name_mark = mark_of(mirror, link);
+        self.object_name = name_of(mirror, link);
+        self.name_mark = mark_of(mirror, link);
         // The beginning of a path that does not fit would be another object.
         let source = mirror.reference(link).and_then(|(sender, file_path)| {
             ObjectAddress::from_reference(ReferenceObject {
@@ -151,67 +142,73 @@ impl ReaderLoop {
         let started = source.is_some_and(|source| {
             let source = source.as_reference();
             service
-                .start_uri(&mut pending.request, source.sender, source.path)
+                .start_uri(&mut self.request, source.sender, source.path)
                 .is_ok()
         });
         if !started {
-            return self.say_command_notice(CommandNotice::Unavailable);
+            return desk.notice(CommandNotice::Unavailable);
         }
-        pending.asked = Some((focus, link));
-        pending.cause = Some(cause);
-        Ok(())
+        self.asked = Some((focus, link));
+        self.cause = Some(cause);
+        Answer::Nothing
     }
 
     /// collects the requested destination without blocking and says the link when it arrives.
-    pub(super) fn advance_link_destination(&mut self) -> Result<(), LoopError> {
-        let Some(cause) = self.commands.link.cause else {
-            return Ok(());
+    pub(super) fn advance(&mut self, desk: &mut Desk) -> Answer {
+        let Some(cause) = self.cause else {
+            return Answer::Nothing;
         };
-        let current = self.link_of_focus();
-        let asked = self.commands.link.asked;
+        let current = link_of_focus(desk);
+        let asked = self.asked;
         if asked.is_none_or(|(focus, link)| current != Some((focus, Around::Link(link)))) {
-            self.commands.link.cancel(self.live.service());
+            self.cancel(desk.live.service());
             // Another focus has its own announcement. The same one still waits for an answer.
             if asked.map(|(focus, _)| focus) == current.map(|(focus, _)| focus) {
-                return self.say_command_notice(CommandNotice::Unavailable);
+                return desk.notice(CommandNotice::Unavailable);
             }
-            return Ok(());
+            return Answer::Nothing;
         }
-        let pending = &mut self.commands.link;
-        let state = self
+        let state = desk
             .live
             .service()
-            .advance_uri(&mut pending.request, &mut pending.uri);
+            .advance_uri(&mut self.request, &mut self.uri);
         let uri = match state {
-            Ok(Reply::Pending) => return Ok(()),
-            Ok(Reply::Ready(())) => pending.uri.as_str(),
+            Ok(Reply::Pending) => return Answer::Nothing,
+            Ok(Reply::Ready(())) => self.uri.as_str(),
             // An answer that did not come is not a link without a destination.
             Ok(Reply::Unavailable) | Err(_) => {
-                pending.cause = None;
-                return self.say_command_notice(CommandNotice::Unavailable);
+                self.cause = None;
+                return desk.notice(CommandNotice::Unavailable);
             }
         };
         // The page may have put another link in the same object meanwhile.
-        let mark = asked.map(|(_, link)| mark_of(self.live.service_ref().mirror(), link));
-        if mark != Some(pending.name_mark) {
-            let is_retry = std::mem::replace(&mut pending.is_retry, true);
-            pending.cause = None;
+        let mark = asked.map(|(_, link)| mark_of(desk.live.service_ref().mirror(), link));
+        if mark != Some(self.name_mark) {
+            let is_retry = std::mem::replace(&mut self.is_retry, true);
+            self.cause = None;
             if is_retry {
-                return self.say_command_notice(CommandNotice::Unavailable);
+                return desk.notice(CommandNotice::Unavailable);
             }
-            return self.ask_link_destination(cause);
+            return self.ask_link_destination(desk, cause);
         }
-        self.phrase.clear();
+        desk.phrase.clear();
         let link = Some(KnownLink {
-            name: Some(pending.object_name.as_str()),
+            name: Some(self.object_name.as_str()),
             uri: Some(uri),
-            shortened: pending.uri.trimmed(),
+            shortened: self.uri.trimmed(),
         });
         // the fixed buffer never returns an error
-        let _ = write_link_destination(&mut self.phrase, link, self.language);
-        pending.cause = None;
-        self.say_response_command(cause)
+        let _ = write_link_destination(&mut desk.phrase, link, desk.language);
+        self.cause = None;
+        Answer::Phrase(cause)
     }
+}
+
+// The focus, and the link around it.
+fn link_of_focus(desk: &Desk) -> Option<(ObjectId, Around)> {
+    let mirror = desk.live.service_ref().mirror();
+    let focus = mirror.id_of(desk.bus.as_str(), desk.path.as_str())?;
+    Some((focus, link_around(mirror, focus)))
 }
 
 #[cfg(test)]

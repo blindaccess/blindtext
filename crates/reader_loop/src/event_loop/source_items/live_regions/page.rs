@@ -76,12 +76,12 @@ impl LiveRegions {
 impl ReaderLoop {
     // Tell where the focus is. A window that the user has left has no page.
     pub(in super::super) fn page_of_focus(&self) -> WebPlace {
-        if self.bus.is_empty() || self.window_of_focus_disabled() {
+        if self.desk.bus.is_empty() || self.window_of_focus_disabled() {
             return WebPlace::Outside;
         }
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         mirror
-            .id_of(self.bus.as_str(), self.path.as_str())
+            .id_of(self.desk.bus.as_str(), self.desk.path.as_str())
             .map_or(WebPlace::Unknown, |focus| web_place(mirror, focus))
     }
 
@@ -89,7 +89,11 @@ impl ReaderLoop {
     pub(super) fn follow_live_page(&mut self, now: Instant) -> bool {
         let place = self.page_of_focus();
         let regions = &mut self.announcement.live_regions;
-        regions.follow(self.live.service(), (place, self.bus.as_str()), now)
+        regions.follow(
+            self.desk.live.service(),
+            (place, self.desk.bus.as_str()),
+            now,
+        )
     }
 
     // Ask again for the way from the focus to its page, once for each time that it is lost.

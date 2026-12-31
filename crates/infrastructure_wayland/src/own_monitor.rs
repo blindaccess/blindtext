@@ -49,6 +49,8 @@ pub enum ErrorOwnMonitor {
     NameTaken,
     #[error("own_monitor.rule_refused")]
     RuleRefused,
+    #[error("own_monitor.reader_unknown")]
+    ReaderUnknown,
     #[error("own_monitor.bus_closed")]
     BusClosed,
     #[error("own_monitor.reader_too_slow")]

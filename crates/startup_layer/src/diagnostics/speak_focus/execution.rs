@@ -6,7 +6,9 @@
 
 use application_layer::voice_port::VoiceOutput;
 use domain::ReaderVoice;
-use messages::speak_focus::{TYPE_AFFINITY, TYPE_NOTICE_TIME_REAL, TYPE_READY, TYPE_WAKE_BUS};
+use messages::speak_focus::{
+    TYPE_AFFINITY, TYPE_NOTICE_TIME_REAL, TYPE_READY, TYPE_WAKE_BUS, TYPE_WITHOUT_KEYBOARD,
+};
 use messages::{
     language::SessionLanguage,
     screen_reader::{MissingVoice, ReaderAnnouncement},
@@ -30,10 +32,10 @@ struct HookDiagnostic<'a> {
 impl Hook for HookDiagnostic<'_> {
     fn begin_state(
         &mut self,
-        _speech: (&mut dyn VoiceOutput, SessionLanguage),
+        (voice_output, _): (&mut dyn VoiceOutput, SessionLanguage),
         scheduling: SchedulingApplied,
         policy: Option<PolicyCallback>,
-        _keyboard_foreign: Option<ReaderAnnouncement>,
+        keyboard_foreign: Option<ReaderAnnouncement>,
         notice_speech: Option<MissingVoice>,
     ) -> Outcome {
         if let Some(notice) = notice_speech {
@@ -52,6 +54,15 @@ impl Hook for HookDiagnostic<'_> {
             .text_line("motor_voz", &[("nombre", engine.into())])?;
         print_policy(&mut self.output_result, policy)?;
         print_wait(&mut self.output_result, scheduling, &self.options)?;
+        if let Some(holder) = keyboard_foreign {
+            let reason = reason_without_keyboard(holder);
+            self.output_result
+                .text_line(TYPE_WITHOUT_KEYBOARD, &[("motivo", reason.into())])?;
+        }
+        // Orca already speaks, and both would be heard at once
+        if matches!(keyboard_foreign, Some(ReaderAnnouncement::KeyboardOccupied)) {
+            voice_output.mute_audio();
+        }
         // the test scripts wait for this line before they start moving focus
         self.output_result.text_line(TYPE_READY, &[])?;
         Ok(())
@@ -109,6 +120,14 @@ pub fn execute(options: &SpeakFocusOptions) -> Outcome {
         messages::language::SessionLanguage::Spanish,
         &mut hook_callback,
     )
+}
+
+/// why the reader started without its keys.
+const fn reason_without_keyboard(holder: ReaderAnnouncement) -> &'static str {
+    match holder {
+        ReaderAnnouncement::KeyboardOccupied => "orca",
+        _ => "monitor_ocupado",
+    }
 }
 
 /// text or json, depending on `--json`.

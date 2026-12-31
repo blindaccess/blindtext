@@ -11,7 +11,7 @@ pub const HEIGHT_MAXIMUM: usize = 48;
 
 /// The most steps from an object to its page. Many pages nest more containers than the ones that are
 /// asked for a focus, and the limit only ends a chain that goes round.
-const PAGE_HEIGHT: usize = 512;
+pub(crate) const PAGE_HEIGHT: usize = 512;
 
 // Finds the nearest current web document to the object.
 #[must_use]
@@ -257,6 +257,20 @@ pub fn ancestors_in(mirror: &Mirror, id: ObjectId, destination: &mut [ObjectId])
     }
     destination[..written].reverse();
     written
+}
+
+/// The nearest object above this one that is a window, however deep the object is.
+#[must_use]
+pub fn nearest_window(mirror: &Mirror, id: ObjectId) -> Option<ViewObject<'_>> {
+    let mut current = mirror.accessible_object(id)?;
+    for _ in 0..HEIGHT_MAXIMUM {
+        let parent = current.parent_node.filter(|parent| *parent != current.id)?;
+        current = mirror.accessible_object(parent)?;
+        if is_role_window(current.role) {
+            return Some(current);
+        }
+    }
+    None
 }
 
 fn with_state_active(mirror: &Mirror, id: ObjectId) -> bool {

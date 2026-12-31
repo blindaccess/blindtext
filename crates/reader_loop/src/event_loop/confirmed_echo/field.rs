@@ -7,9 +7,9 @@ use crate::event_loop::ReaderLoop;
 impl ReaderLoop {
     // Tell what is known of the focus.
     pub(in super::super) fn field_of_echo(&self) -> Field {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let view = mirror
-            .id_of(self.bus.as_str(), self.path.as_str())
+            .id_of(self.desk.bus.as_str(), self.desk.path.as_str())
             .and_then(|id| mirror.accessible_object(id));
         Field::of_view(mirror, view.as_ref())
     }

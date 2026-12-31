@@ -21,7 +21,12 @@ pub(super) struct ChangesTable {
     request: RequestNameRelated,
     querying: Option<FieldTable>,
     response: TableText,
+    /// The answers about the header that did not come.
+    unanswered: u8,
 }
+
+/// How many times the name of a header is asked, because no other event brings it.
+const MOST_QUESTIONS: u8 = 3;
 
 impl ReaderLoop {
     fn table_in_focus(&self) -> Option<ObjectId> {
@@ -32,6 +37,7 @@ impl ReaderLoop {
             .origin_state()
             .unwrap_or(navigation_target);
         let view = self
+            .desk
             .live
             .service_ref()
             .mirror()
@@ -60,7 +66,7 @@ impl ReaderLoop {
         let Some(origin_state) = self.table_in_focus() else {
             return;
         };
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let changes_table = &mut self.announcement.table;
         if changes_table.changes.table() != Some(origin_state) {
             service.cancel_name_related(&mut changes_table.request);
@@ -75,13 +81,17 @@ impl ReaderLoop {
                 service.cancel_name_related(&mut changes_table.request);
                 changes_table.querying = None;
             }
+            changes_table.unanswered = 0;
             changes_table.changes.note(data_field, value, object.sender);
         }
     }
 
     pub(super) fn discard_changes_table(&mut self) {
         let table = &mut self.announcement.table;
-        self.live.service().cancel_name_related(&mut table.request);
+        self.desk
+            .live
+            .service()
+            .cancel_name_related(&mut table.request);
         table.querying = None;
         table.changes.leave();
     }
@@ -119,9 +129,14 @@ impl ReaderLoop {
             return Ok(true);
         }
         let mut shown = *spoken_text;
-        say_if_cut(&mut shown, name_cut(self.language));
-        self.phrase.clear();
-        write_change_table(&mut self.phrase, data_field, shown.as_str(), self.language)?;
+        say_if_cut(&mut shown, name_cut(self.desk.language));
+        self.desk.phrase.clear();
+        write_change_table(
+            &mut self.desk.phrase,
+            data_field,
+            shown.as_str(),
+            self.desk.language,
+        )?;
         self.enqueue_change_focus()
     }
 
@@ -135,14 +150,19 @@ impl ReaderLoop {
             TableContent::Header(file_path) => file_path,
             TableContent::Text(spoken_text) => return Some((data_field, spoken_text)),
         };
-        let service = self.live.service();
+        let service = self.desk.live.service();
         if table.querying.is_none() {
             table.response.clear();
-            if service
-                .start_name_related(&mut table.request, self.bus.as_str(), file_path.as_str())
-                .is_err()
-            {
-                table.changes.drop_field(data_field);
+            let sent = service.start_name_related(
+                &mut table.request,
+                self.desk.bus.as_str(),
+                file_path.as_str(),
+            );
+            if let Err(refusal) = sent {
+                // without room it is asked again in the next round
+                if !refusal.lacks_room() {
+                    table.changes.drop_field(data_field);
+                }
                 return None;
             }
             table.querying = Some(data_field);
@@ -152,12 +172,18 @@ impl ReaderLoop {
             Ok(Reply::Ready(())) => {
                 // the reference stays until the name is said: the header may be a password by then
                 table.querying = None;
+                table.unanswered = 0;
                 Some((data_field, table.response))
             }
-            Ok(Reply::Unavailable) | Err(_) => {
+            outcome => {
                 service.cancel_name_related(&mut table.request);
                 table.querying = None;
-                table.changes.drop_field(data_field);
+                let lacks_room = outcome.is_err_and(|refusal| refusal.lacks_room());
+                table.unanswered += u8::from(!lacks_room);
+                if table.unanswered >= MOST_QUESTIONS {
+                    table.unanswered = 0;
+                    table.changes.drop_field(data_field);
+                }
                 None
             }
         }

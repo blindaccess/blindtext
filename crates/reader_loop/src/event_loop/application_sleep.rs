@@ -74,22 +74,23 @@ impl ReaderLoop {
 
     // Speak the transition before suppressing output for this sender.
     pub(super) fn toggle_sleep(&mut self) -> Result<(), LoopError> {
-        if self.bus.as_str().is_empty() || self.bus.trimmed() {
+        if self.desk.bus.as_str().is_empty() || self.desk.bus.trimmed() {
             return self.say_command_notice(CommandNotice::NoFocus);
         }
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let is_open = |sender: &str| mirror.application_layer(sender).is_some();
-        let sleeping = match self.commands.sleeping_apps.toggle(&self.bus, is_open) {
+        let sleeping = match self.commands.sleeping_apps.toggle(&self.desk.bus, is_open) {
             Toggled::Asleep => true,
             Toggled::Awake => false,
             Toggled::Full => return self.say_command_notice(CommandNotice::TooManyAsleep),
         };
         self.voice.sleep(false);
-        let cause = self.causes.of_source(self.marker.now_ns());
-        self.phrase.clear();
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
+        self.desk.phrase.clear();
         let _ = self
+            .desk
             .phrase
-            .write_str(messages::sleep_mode(self.language, sleeping));
+            .write_str(messages::sleep_mode(self.desk.language, sleeping));
         self.say_response_command(cause)?;
         self.voice.sleep(sleeping);
         Ok(())

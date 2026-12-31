@@ -261,7 +261,11 @@ fn summarize_section(
     let mut stages: BTreeSet<u8> = names.keys().copied().collect();
     stages.extend(ends_of(section_body));
     let stages: Vec<u8> = stages.into_iter().collect();
-    let schema = SchemaStages::new(&stages)?;
+    let mut schema = SchemaStages::new(&stages)?;
+    if section_body == Section::Echo {
+        // the immediate echo does not wait for the insertion
+        schema = schema.with_optional(FIRST_STAGE_ECHO + 1);
+    }
     let summary = summarize(&marks, &schema, reading.losses);
     let (extras, types) = extras_and_types(reading, section_body);
     line_count.extend(report::line_count(
@@ -280,7 +284,7 @@ fn open_resource(file_item: Option<&Path>) -> io::Result<Box<dyn BufRead>> {
         Some(file_path) if file_path != Path::new("-") => {
             Ok(Box::new(BufReader::new(File::open(file_path)?)))
         }
-        _ => Ok(Box::new(BufReader::new(io::stdin()))),
+        _ => Ok(Box::new(io::stdin().lock())),
     }
 }
 

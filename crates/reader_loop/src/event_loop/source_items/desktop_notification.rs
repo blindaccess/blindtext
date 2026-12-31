@@ -5,10 +5,10 @@ use std::fmt::Write as _;
 
 use crate::applications::RequestNotification;
 use crate::applications::Service;
-use accessible_mirror::option_flags;
+use accessible_mirror::{Mirror, option_flags};
 use domain::{
-    AccessibleEvent, ClassAnnouncement, Happening, ObjectAddress, ReferenceObject, Role, State,
-    TextFixed, WindowChange, is_gnome_shell, say_if_cut,
+    AccessibleEvent, ClassAnnouncement, Happening, ObjectAddress, ObjectId, ReferenceObject, Role,
+    State, TextFixed, WindowChange, is_gnome_shell, say_if_cut,
 };
 use messages::language::SessionLanguage;
 use messages::screen_reader::sentence_cut;
@@ -16,6 +16,7 @@ use messages::speak_focus::CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS;
 
 use super::super::ReaderLoop;
 use application_layer::{
+    chosen_item::is_in_another_window,
     desktop_notices::{NotificationHistory, WaitingNotices},
     known_objects::shell::name_application,
     queries::{
@@ -40,9 +41,20 @@ struct NotificationSlot {
     text: TextFixed<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>,
     notice: AccessibleNotice,
     turn: u64,
+    /// The object that shows the notice.
+    source: Option<ObjectAddress>,
 }
 
 impl NotificationSlot {
+    // Tell whether an application shows it where the user is not now.
+    fn is_shown_elsewhere(&self, mirror: &Mirror, focus: (&str, &str)) -> bool {
+        let source = self.source.as_ref().map(ObjectAddress::as_reference);
+        !self.request.is_from(focus.0)
+            || source.is_some_and(|source| {
+                is_in_another_window(mirror, focus, (source.sender, source.path))
+            })
+    }
+
     // Tell whether the notice is of the desktop, and not of the application in front.
     const fn is_global(&self) -> bool {
         matches!(
@@ -74,6 +86,7 @@ impl Default for NotificationSlot {
             text: TextFixed::new(),
             notice: AccessibleNotice::default(),
             turn: 0,
+            source: None,
         }
     }
 }
@@ -82,9 +95,9 @@ impl ReaderLoop {
     /// Read new desktop notifications and notices in the focused app.
     pub(super) fn start_notifications(&mut self) {
         let notifications = &mut self.announcement.notifications;
-        let service = self.live.service();
+        let service = self.desk.live.service();
         for (event, _) in self.events.told() {
-            let Some(notice) = notice_kind(&event, service, self.bus.as_str()) else {
+            let Some(notice) = notice_kind(&event, service, self.desk.bus.as_str()) else {
                 continue;
             };
             let source = event.source;
@@ -110,7 +123,7 @@ impl ReaderLoop {
     fn request_waiting_notices(&mut self) {
         let Notifications { slots, waiting, .. } = &mut self.announcement.notifications;
         for slot in slots.iter_mut().filter(|slot| !slot.request.active_state()) {
-            let service = self.live.service();
+            let service = self.desk.live.service();
             let Some(next) = waiting.take(|bus| service.has_room_for_notices(bus)) else {
                 return;
             };
@@ -118,7 +131,8 @@ impl ReaderLoop {
             slot.text.clear();
             slot.notice = notice;
             slot.turn = next.turn;
-            let _ = self.live.service().start_notification(
+            slot.source = Some(source);
+            let _ = self.desk.live.service().start_notification(
                 &mut slot.request,
                 source.as_reference(),
                 notice,
@@ -133,7 +147,7 @@ impl ReaderLoop {
             if !slot.request.active_state() {
                 continue;
             }
-            let service = self.live.service();
+            let service = self.desk.live.service();
             match service.advance_notification(&mut slot.request, &mut slot.text) {
                 Ok(false) => continue,
                 Err(_) => service.cancel_notification(&mut slot.request),
@@ -141,14 +155,18 @@ impl ReaderLoop {
             }
             let turn = slot.turn;
             let is_cut = slot.request.is_cut();
-            slot.tell_missing_words(self.language, is_cut);
+            slot.tell_missing_words(self.desk.language, is_cut);
             let text = slot.text;
             let is_global = slot.is_global();
-            // What an application shows is not for the one where the user is now.
-            if text.is_empty() || !is_global && !slot.request.is_from(self.bus.as_str()) {
+            // What an application shows is not for another one, nor for another window of its own.
+            let mirror = self.desk.live.service_ref().mirror();
+            let focus = (self.desk.bus.as_str(), self.desk.path.as_str());
+            if text.is_empty() || !is_global && slot.is_shown_elsewhere(mirror, focus) {
                 continue;
             }
-            self.tell_notice(is_global.then_some(turn), &text)?;
+            let source = slot.source.as_ref().map(ObjectAddress::as_reference);
+            let shown = source.and_then(|source| mirror.id_of(source.sender, source.path));
+            self.tell_notice(is_global.then_some(turn), shown, &text)?;
         }
         self.request_waiting_notices();
         Ok(())
@@ -159,6 +177,7 @@ impl ReaderLoop {
     fn tell_notice(
         &mut self,
         global_turn: Option<u64>,
+        shown: Option<ObjectId>,
         text: &TextFixed<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>,
     ) -> Result<(), LoopError> {
         let (scope, class) = if let Some(turn) = global_turn {
@@ -166,7 +185,8 @@ impl ReaderLoop {
             history.remember(text, turn);
             (Scope::Anywhere, ClassAnnouncement::Notification)
         } else {
-            let scope = Scope::of_application(self.bus.as_str());
+            let application = Scope::of_application(self.desk.bus.as_str());
+            let scope = shown.map_or(application, Scope::Shown);
             (scope, ClassAnnouncement::AnnouncementPolite)
         };
         self.speak_in(scope, text.as_str(), class)?;
@@ -176,7 +196,7 @@ impl ReaderLoop {
     /// Discards requests from the previous connection.
     pub(super) fn discard_notifications(&mut self) {
         self.announcement.notifications.waiting.clear();
-        let service = self.live.service();
+        let service = self.desk.live.service();
         for slot in &mut self.announcement.notifications.slots {
             service.cancel_notification(&mut slot.request);
         }

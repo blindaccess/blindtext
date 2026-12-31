@@ -82,9 +82,9 @@ fn an_end_close_to_another_phrase_is_asked_again() {
     assert_eq!(bars.next_bar(after(20)), None);
 }
 
-// Bars are asked in the order of their changes, each one once, and before the ends that wait.
+// Bars are asked in the order of their changes, each one once, and an end takes its turn among them.
 #[test]
-fn a_changed_bar_is_asked_once_and_before_an_end() {
+fn a_changed_bar_is_asked_once_and_takes_turns_with_an_end() {
     let base = Instant::now();
     let mut bars = ProgressWatch::default();
     bars.put_off(object(9), value(base, (0, 9, 100.0)).percent);
@@ -92,7 +92,23 @@ fn a_changed_bar_is_asked_once_and_before_an_end() {
         bars.enqueue(object(id));
     }
     let asked: Vec<_> = std::iter::from_fn(|| bars.next_bar(base)).collect();
-    assert_eq!(asked, [2, 1, 9].map(object));
+    assert_eq!(asked, [2, 9, 1].map(object));
+}
+
+// Another bar changes before each question, and the one that ended is asked all the same.
+#[test]
+fn a_bar_that_never_stops_does_not_hold_an_end() {
+    let base = Instant::now();
+    let mut bars = ProgressWatch::default();
+    assert!(bars.admit(value(base, (0, 1, 30.0))));
+    assert!(!bars.admit(value(base, (1, 2, 100.0))));
+    let asked: Vec<_> = (1..5)
+        .filter_map(|second| {
+            bars.enqueue(object(1));
+            bars.next_bar(base + Duration::from_secs(second))
+        })
+        .collect();
+    assert_eq!(asked, [1, 2, 1, 1].map(object));
 }
 
 // The application has too many questions, so nothing is asked for a moment, and the bar is not lost.
@@ -132,4 +148,26 @@ fn nothing_is_left_of_the_bars_of_a_lost_connection() {
     bars.clear();
     assert_eq!(bars.next_bar(base + START), None);
     assert!(bars.admit(value(base, (1, 1, 31.0))));
+}
+
+// The end of a bar is asked again when its answer does not come, because the bar does not change any more.
+#[test]
+fn an_end_without_an_answer_is_asked_again() {
+    let base = Instant::now() + START;
+    let mut bars = ProgressWatch::default();
+    assert!(bars.admit(value(base, (0, 1, 10.0))));
+    // too close to the phrase before, so it waits
+    assert!(!bars.admit(value(base, (1, 2, 100.0))));
+    let mut now = base + Duration::from_secs(5);
+    for _ in 0..MOST_QUESTIONS {
+        assert_eq!(bars.next_bar(now), Some(object(2)));
+        bars.note_unanswered(object(2), now);
+        now += PAUSE_WITHOUT_ROOM;
+    }
+    assert_eq!(bars.next_bar(now), None);
+    // a bar that only changed has another change after it
+    bars.enqueue(object(3));
+    assert_eq!(bars.next_bar(now), Some(object(3)));
+    bars.note_unanswered(object(3), now);
+    assert_eq!(bars.next_bar(now + PAUSE_WITHOUT_ROOM), None);
 }

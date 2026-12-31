@@ -166,6 +166,31 @@ mod linux {
         }
     }
 
+    // The words that the control reads, whatever the names of the states are here.
+    const fn label_of(state: StateRecovery) -> &'static str {
+        match state {
+            StateRecovery::Waiting => "Esperando",
+            StateRecovery::Connecting => "Conectando",
+            StateRecovery::AvailableStatus => "Disponible",
+            StateRecovery::Terminal => "Terminal",
+        }
+    }
+
+    // The control of the test accepts these words and no others.
+    #[cfg(test)]
+    #[test]
+    fn the_control_knows_every_state() {
+        let control = include_str!("../../../scripts/pipewire-recovery-tests.py");
+        let states = [
+            StateRecovery::Waiting,
+            StateRecovery::Connecting,
+            StateRecovery::AvailableStatus,
+            StateRecovery::Terminal,
+        ];
+        let expected = format!("sondeo estado ({})", states.map(label_of).join("|"));
+        assert!(control.contains(&expected));
+    }
+
     fn drive_commands(
         output_result: &mut OutputRecoverable<Recipient>,
         voice: &mut SourceState,
@@ -189,8 +214,8 @@ mod linux {
                         .as_ref()
                         .map_or("ninguno".to_owned(), ToString::to_string);
                     println!(
-                        "sondeo estado {:?} error {} resets {} callbacks {}",
-                        update_revision.current_status,
+                        "sondeo estado {} error {} resets {} callbacks {}",
+                        label_of(update_revision.current_status),
                         error,
                         counters.restorations.load(Ordering::Acquire),
                         counters.callbacks.load(Ordering::Acquire)

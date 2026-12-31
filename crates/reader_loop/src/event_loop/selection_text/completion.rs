@@ -18,13 +18,19 @@ impl ReaderLoop {
     // The selection of a deleted text is gone, also when the new one comes in a later batch.
     pub(super) fn forget_replaced_selection(&mut self, focus: Option<ObjectId>) {
         if focus.is_some_and(|focus| self.text_of_focus_replaced(focus)) {
+            let pending = self.announcement.selection.questions.pending();
             self.announcement.selection.reset_range();
+            // the answer on its way may be about the text that is gone
+            if let Some(pending) = pending {
+                self.discard_selection_text();
+                self.request_selection_in_focus(pending.hour);
+            }
         }
     }
 
     // Say whether the batch deleted text of the focus, as a completion does before refilling it.
     fn text_of_focus_replaced(&self, navigation_target: ObjectId) -> bool {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         self.events.told().any(|(event, _)| {
             event.change_of_text() == Some(ChangeText::Deletion)
                 && mirror.id_of(event.source.sender, event.source.path) == Some(navigation_target)
@@ -81,9 +87,10 @@ impl ReaderLoop {
             }
             _ => (change_event.addition_items > 0
                 && self
+                    .desk
                     .live
                     .service_ref()
-                    .has_text_of_objects(self.bus.as_str(), self.path.as_str()))
+                    .has_text_of_objects(self.desk.bus.as_str(), self.desk.path.as_str()))
             .then_some(QuerySelectionText::Objects(whole)),
         }
     }

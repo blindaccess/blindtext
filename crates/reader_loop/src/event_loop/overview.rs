@@ -20,21 +20,23 @@ impl ReaderLoop {
         delivered_value: u64,
         opening: OverviewOpening,
     ) -> Result<(), LoopError> {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let Some(object_name) = mirror
             .accessible_object(opening.panel)
             .and_then(|view| view.as_domain().object_name)
         else {
             return Ok(());
         };
-        self.phrase.clear();
-        write_opening_view_general(&mut self.phrase, object_name, self.language)?;
-        let filtered = self.marker.now_ns();
+        self.desk.phrase.clear();
+        write_opening_view_general(&mut self.desk.phrase, object_name, self.desk.language)?;
+        let filtered = self.desk.marker.now_ns();
         let (cause, _) =
             self.open_announcement(delivered_value, filtered, Some(opening.received_message))?;
-        self.marker.stamp(Stage::FocusResolved, cause);
+        self.desk.marker.stamp(Stage::FocusResolved, cause);
         self.say_first_part(cause)?;
-        self.announcement.overview.note_announced(opening.panel);
+        self.announcement
+            .overview
+            .note_announced(opening.panel, cause);
         Ok(())
     }
 }

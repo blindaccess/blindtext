@@ -27,6 +27,8 @@ pub(super) struct Terminal {
     user: u32,
     /// The terminal of the desktop that this process serves.
     home: Cell<Option<u32>>,
+    /// The session where this process started. Only it may be a text console.
+    origin: Option<String>,
     answered: Cell<Option<(Name, bool, Instant)>>,
 }
 
@@ -37,6 +39,7 @@ impl Terminal {
             active: File::open(ACTIVE)?,
             user: fs::metadata("/proc/self")?.uid(),
             home: Cell::new(own_terminal()),
+            origin: env::var("XDG_SESSION_ID").ok(),
             answered: Cell::new(None),
         })
     }
@@ -67,7 +70,7 @@ impl Terminal {
     /// Asks whose terminal it is. Only logind can say that the desktop is now in another one.
     fn serves_now(&self, number: u32) -> bool {
         let home = self.home.get();
-        let login = session_is_ours(number, self.user, home);
+        let login = session_is_ours(number, self.user, home, self.origin.as_deref());
         if login == Some(true) {
             self.home.set(Some(number));
         }
@@ -92,23 +95,29 @@ fn owns(number: u32, user: u32) -> bool {
 }
 
 /// Asks logind, which also knows a desktop whose display server belongs to root.
-fn session_is_ours(number: u32, user: u32, home: Option<u32>) -> Option<bool> {
+fn session_is_ours(
+    number: u32,
+    user: u32,
+    home: Option<u32>,
+    origin: Option<&str>,
+) -> Option<bool> {
     let read = |id: &str| fs::read_to_string(format!("{SESSIONS}/{id}")).ok();
     let seat = fs::read_to_string(SEAT).ok()?;
-    let visible = Session::parse(&read(field(&seat, "ACTIVE")?)?)?;
+    let active = field(&seat, "ACTIVE")?;
+    let visible = Session::parse(&read(active)?)?;
     let is_visible = visible.user == user && visible.terminal == number;
     let is_served = match desktops_of(&seat, user, read) {
         Some(desktops) => serves(number, home, &desktops),
         // The desktop of this process may be the one that is missing, so it stays in its place.
         None => home == Some(number),
     };
-    Some(is_visible && is_served && !leaves_for_console(&visible, home))
+    Some(is_visible && is_served && !leaves_for_console(&visible, home, origin == Some(active)))
 }
 
 /// Whether the visible session is a text login that is not the one of this process. No desktop has
-/// moved there, and without a known home nobody has said that the reader was started in it.
-fn leaves_for_console(visible: &Session, home: Option<u32>) -> bool {
-    !visible.graphical && home != Some(visible.terminal)
+/// moved there, and a later login in the same terminal is another session.
+fn leaves_for_console(visible: &Session, home: Option<u32>, is_origin: bool) -> bool {
+    !(visible.graphical || is_origin && home == Some(visible.terminal))
 }
 
 /// The terminals of the desktops of a user, or nothing if one of the sessions cannot be read whole.
@@ -219,11 +228,13 @@ mod test_suite {
             terminal,
             graphical,
         };
-        assert!(leaves_for_console(&session(3, false), Some(2)));
-        assert!(!leaves_for_console(&session(2, false), Some(2)));
-        assert!(!leaves_for_console(&session(3, true), Some(2)));
-        assert!(leaves_for_console(&session(3, false), None));
-        assert!(!leaves_for_console(&session(3, true), None));
+        assert!(leaves_for_console(&session(3, false), Some(2), true));
+        assert!(!leaves_for_console(&session(2, false), Some(2), true));
+        // a login after the desktop has its terminal, and is another session
+        assert!(leaves_for_console(&session(2, false), Some(2), false));
+        assert!(!leaves_for_console(&session(3, true), Some(2), false));
+        assert!(leaves_for_console(&session(3, false), None, true));
+        assert!(!leaves_for_console(&session(3, true), None, false));
     }
 
     // The desktop of this process may be the one whose record cannot be read.

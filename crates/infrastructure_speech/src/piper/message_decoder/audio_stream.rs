@@ -98,6 +98,12 @@ impl<'order> StreamSegmentsPiper<'order> {
         self.pace.pace()
     }
 
+    /// Whether the device gave something else than noughts for this piece.
+    #[must_use]
+    pub const fn has_signal(&self) -> bool {
+        self.opening.has_signal()
+    }
+
     /// Decodes a chunk if the mark is still valid and adjusts the pace when publishing it.
     ///
     /// Checks the mark before inferring and just before invoking the receiver. The receiver gets

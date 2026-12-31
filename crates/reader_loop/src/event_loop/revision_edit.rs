@@ -37,7 +37,7 @@ impl ReaderLoop {
         if !self.focus_allows_edition() || (!is_erasure && self.focused_terminal().is_some()) {
             return;
         }
-        if let Some(key_button) = self.causes.claim_key_of_edition() {
+        if let Some(key_button) = self.desk.causes.claim_key_of_edition() {
             self.writing.edits.save_key(EditKey {
                 edition: revision_edit,
                 cause: key_button.cause,
@@ -51,7 +51,7 @@ impl ReaderLoop {
         let is_letter = key.character().is_some_and(|letter| !letter.is_control());
         if is_letter
             && key.current_status & MASK_CONTROL == 0
-            && let Some(key) = self.causes.last_key()
+            && let Some(key) = self.desk.causes.last_key()
         {
             self.writing.edits.note_typing(key.arrival_ns);
         }
@@ -59,10 +59,10 @@ impl ReaderLoop {
 
     // Check the focused role before copying any insertion or deletion text.
     pub(super) fn save_edition_of_the_batch(&mut self) {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let focus = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
         let mut changes = self
             .events
@@ -75,9 +75,10 @@ impl ReaderLoop {
             return;
         }
         let is_qt = || {
-            self.live
+            self.desk
+                .live
                 .service_ref()
-                .label_of(self.bus.as_str())
+                .label_of(self.desk.bus.as_str())
                 .is_some_and(|accessible_label| accessible_label.is_qt())
         };
         let in_terminal = self.focused_terminal().is_some();
@@ -86,7 +87,7 @@ impl ReaderLoop {
             if in_terminal && !is_erased_by_key(&event) {
                 continue;
             }
-            let hour = self.marker.nanos_of(hour);
+            let hour = self.desk.marker.nanos_of(hour);
             if let Some(piece) = EditedPiece::read(&change_of(&event), hour, is_qt)
                 && let Some(author) = writers.author(mirror, focus, event.source)
             {
@@ -103,7 +104,7 @@ impl ReaderLoop {
             self.writing.edits.clear();
             return Ok(());
         }
-        let currently = self.marker.now_ns();
+        let currently = self.desk.marker.now_ns();
         // what came together goes one after the other
         let mut follows = false;
         while let Some((key, piece)) = self.writing.edits.take_next(currently) {
@@ -112,27 +113,34 @@ impl ReaderLoop {
                 continue;
             }
             self.discard_selection_text();
-            self.phrase.clear();
+            self.desk.phrase.clear();
             let text = EditedText {
                 content: piece.words.as_str(),
                 shortened: piece.words.trimmed(),
             };
-            let language = self.language;
-            write_edition(&mut self.phrase, key.edition, text, language)?;
+            let language = self.desk.language;
+            write_edition(&mut self.desk.phrase, key.edition, text, language)?;
             self.say_or_keep_echo(key.cause, follows, Some(&piece.source))?;
             follows = true;
         }
         Ok(())
     }
 
+    // What was written in a window that is not in front any more has nobody to hear it.
     fn focus_allows_edition(&self) -> bool {
-        let service = self.live.service_ref();
-        current_object(service.mirror(), self.bus.as_str(), self.path.as_str()).is_some_and(
-            |object| {
-                (allows_echo(object) || object.role == Role::Terminal)
-                    && !in_password(service.mirror(), object.id)
-            },
+        if self.window_of_focus_disabled() {
+            return false;
+        }
+        let service = self.desk.live.service_ref();
+        current_object(
+            service.mirror(),
+            self.desk.bus.as_str(),
+            self.desk.path.as_str(),
         )
+        .is_some_and(|object| {
+            (allows_echo(object) || object.role == Role::Terminal)
+                && !in_password(service.mirror(), object.id)
+        })
     }
 }
 

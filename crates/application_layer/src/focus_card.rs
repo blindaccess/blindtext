@@ -22,7 +22,7 @@ pub struct CardChange {
     /// The marks of the mirror for each data.
     pub fields: u16,
     /// The application was already asked for the new data.
-    pub was_asked: bool,
+    pub questions: u8,
 }
 
 /// The name, the description, the role and the place that were said of the focus.
@@ -207,7 +207,7 @@ mod test_suite {
         let change = CardChange {
             object,
             fields,
-            was_asked: false,
+            questions: 0,
         };
         let mut phrase = String::new();
         card.write_news(change, mirror, &view, &mut phrase, SessionLanguage::English)

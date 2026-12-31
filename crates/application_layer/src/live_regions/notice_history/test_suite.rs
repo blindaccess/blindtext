@@ -188,6 +188,21 @@ fn a_status_is_not_repeated_for_the_same_key() {
     }
 }
 
+// Two orders find the same mistake, and each one is answered. A repeated status of one order is not.
+#[test]
+fn the_same_status_answers_each_key() {
+    let bar = ObjectId::new(1).unwrap();
+    let start = Instant::now();
+    let mut history = NoticeHistory::default();
+    for (key, after, is_new) in [(7, 0, true), (7, 100, false), (8, 200, true)] {
+        let told = Notice {
+            key: Some(key),
+            ..notice(bar, "Missing name.", start + Duration::from_millis(after))
+        };
+        assert_eq!(history.remember_status(told, apart), is_new);
+    }
+}
+
 // A message that became a password is not read again, and one with a password inside keeps its own words.
 #[test]
 fn what_is_secret_now_is_not_read_again() {

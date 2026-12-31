@@ -12,13 +12,14 @@ use thiserror::Error;
 use crate::{ErrorMonitorKeyboards, MonitorKeyboards, ReportDetectionKeyboards};
 
 mod attempt;
+mod capturing;
 mod following;
 mod held;
 mod output;
 mod recovery;
 mod terminal;
 
-use attempt::{Attempt, OwnInput, capture, witness_of};
+use attempt::{OwnInput, witness_of};
 use following::has_passing_problem;
 pub use held::KeyChange;
 use held::{HeldKeys, Meaning, is_press, last_changes};
@@ -165,41 +166,6 @@ impl KeyboardSet {
         self.capture_waiting(epoll, decide)
     }
 
-    /// Captures the keyboards that wait and are idle.
-    fn capture_waiting<E: From<ErrorKeyboardSet>>(
-        &mut self,
-        epoll: &WaitEpoll,
-        decide: &mut impl FnMut(KeyChange) -> Result<bool, E>,
-    ) -> Result<(), E> {
-        if !self.terminal.is_ours() {
-            return Ok(());
-        }
-        for index in std::mem::take(&mut self.waiting) {
-            match capture(index, self.output.sysname()) {
-                Attempt::Captured(input, first) => {
-                    epoll
-                        .add_to_end(&input, u64::from(index), false)
-                        .map_err(ErrorKeyboardSet::from)?;
-                    self.captured.push(Captured {
-                        index,
-                        input,
-                        held: HeldKeys::new(),
-                        owed: Vec::new(),
-                        is_unsure: false,
-                    });
-                    self.deliver_first(first, decide)?;
-                }
-                Attempt::GivenBack(first) => {
-                    self.waiting.push(index);
-                    self.pay_back(&first)?;
-                }
-                Attempt::InUse => self.waiting.push(index),
-                Attempt::Unsuitable => {}
-            }
-        }
-        Ok(())
-    }
-
     /// Reads whatever a token announced; `decide` says whether the application gets each key.
     ///
     /// # Errors
@@ -321,7 +287,11 @@ impl KeyboardSet {
             keyboard
                 .input
                 .close(witness_of(keyboard.index), &mut events);
-            for (change, is_known) in last_changes(keyboard.held, &events) {
+            for (meaning, is_known) in last_changes(keyboard.held, &events) {
+                let Meaning::Change(change) = meaning else {
+                    self.give(meaning)?;
+                    continue;
+                };
                 let is_held = |other: &Captured| other.held.has(change.code);
                 if !change.pressed && self.captured.iter().any(is_held) {
                     continue;

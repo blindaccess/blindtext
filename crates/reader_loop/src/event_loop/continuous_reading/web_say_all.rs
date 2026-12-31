@@ -3,6 +3,7 @@
 use crate::LoopError;
 use application_layer::{
     continuous_reading::{PageLines, write_part},
+    known_objects::privacy::may_be_secret,
     queries::{AskedReview, ReviewQueries, StateReview},
     voice_port::VoiceMark,
 };
@@ -120,10 +121,10 @@ impl ReaderLoop {
     pub(in super::super) fn start_web_say_all(&mut self, document: ObjectId) {
         self.cancel_web_say_all();
         let origin = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
-        let service = self.live.service_ref();
+        let service = self.desk.live.service_ref();
         if let Some(request) = service.request_document_review(origin) {
             self.commands.web_say_all = Some(WebSayAll {
                 document,
@@ -140,7 +141,7 @@ impl ReaderLoop {
         let Some(mut reading) = self.commands.web_say_all.take() else {
             return Ok(());
         };
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let document = self
             .focus_current()
             .and_then(|object| web_document(mirror, object));
@@ -150,7 +151,7 @@ impl ReaderLoop {
             return Ok(());
         }
         if let WebReadingStage::Preparing(mut request) = reading.stage {
-            let status = self.live.service().advance_window_review(&mut request);
+            let status = self.desk.live.service().advance_window_review(&mut request);
             reading.stage = if status == StateReview::InProgress {
                 WebReadingStage::Preparing(request)
             } else {
@@ -176,8 +177,12 @@ impl ReaderLoop {
         match &mut reading.rest {
             PageRest::Nothing | PageRest::Lost => {}
             PageRest::Wanted(first, limit) => {
-                if self.document_discovered(document) {
-                    let service = self.live.service_ref();
+                if self
+                    .commands
+                    .review
+                    .document_discovered(&self.desk, document)
+                {
+                    let service = self.desk.live.service_ref();
                     let request = service.request_expanded_document_review(first, None);
                     reading.rest = request.map_or(PageRest::Lost, |request| {
                         PageRest::Reading(Box::new(request))
@@ -187,7 +192,7 @@ impl ReaderLoop {
                 }
             }
             PageRest::Reading(request) => {
-                let status = self.live.service().advance_expanded_review(request);
+                let status = self.desk.live.service().advance_expanded_review(request);
                 if status != StateReview::InProgress {
                     let rows = ReviewRows::from_document_fragments(request.document_fragments());
                     let is_taken = reading.lines.replace_rows(rows);
@@ -235,13 +240,19 @@ impl ReaderLoop {
         if was_refused.is_some_and(|mark| !self.voice.voice_uncut(mark)) {
             return Ok(false);
         }
-        while let Some(text) = reading.lines.next_text() {
-            self.phrase.clear();
-            let part = write_part(&mut self.phrase, text, (self.language, false))?;
+        loop {
+            // a paragraph may have become a password since its line was prepared
+            let mirror = self.desk.live.service_ref().mirror();
+            let is_private = |object| may_be_secret(mirror, object);
+            let Some(text) = reading.lines.next_text(is_private) else {
+                break;
+            };
+            self.desk.phrase.clear();
+            let part = write_part(&mut self.desk.phrase, text, (self.desk.language, false))?;
             let length = part.len();
             reading.lines.note_part(length);
-            if !self.phrase.as_str().trim().is_empty() {
-                let cause = self.causes.of_source(self.marker.now_ns());
+            if !self.desk.phrase.as_str().trim().is_empty() {
+                let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
                 reading.waiting = None;
                 match self.enqueue_reading_line(cause)? {
                     TurnOfReading::Taken(order) => reading.waiting = Some(order),
@@ -282,7 +293,7 @@ impl ReaderLoop {
             ..
         }) = reading.stage
         {
-            self.live.service().cancel_window_review(&mut request);
+            self.desk.live.service().cancel_window_review(&mut request);
         }
     }
 }

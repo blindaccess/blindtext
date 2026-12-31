@@ -8,7 +8,8 @@ use accessible_mirror::Mirror;
 use application_layer::queries::{AskedReview, ReviewQueries, StateReview};
 use domain::{AccessibleEvent, NavigationDirection, ObjectId, ReviewCursor, ReviewRows, Role};
 
-use super::{AuditOrigin, ReaderLoop, ReviewFlat};
+use super::super::desk::Desk;
+use super::{AuditOrigin, Review, ReviewFlat};
 
 const ENCLOSING_LEVELS: usize = 4;
 const LINES_AHEAD: usize = 24;
@@ -236,25 +237,21 @@ fn expansion_cursor(
     restored.then_some(cursor)
 }
 
-impl ReaderLoop {
+impl Review {
     // Publish farther lines silently and retain the current review position.
-    pub(in super::super) fn advance_review_expansion(&mut self) {
-        if self.details.pending.is_some() {
-            return;
-        }
+    pub(in super::super) fn advance_review_expansion(&mut self, desk: &mut Desk) {
         let Some(document) = self
-            .commands
-            .audit
+            .view
             .as_ref()
             .filter(|audit| audit.origin_state == AuditOrigin::WebDocument)
             .and_then(|audit| audit.web_document)
         else {
             return;
         };
-        if !self.document_discovered(document) {
+        if !self.document_discovered(desk, document) {
             return;
         }
-        let Some(audit) = self.commands.audit.as_ref() else {
+        let Some(audit) = self.view.as_ref() else {
             return;
         };
         // A jump replaces every row, so changes in the old ones must not hold it back.
@@ -263,14 +260,14 @@ impl ReaderLoop {
             return;
         }
         let (object, idle) = (audit.reading_object(), !audit.expanding());
-        if self.request_missing_group(document, object) || idle {
+        if self.request_missing_group(desk, document, object) || idle {
             return;
         }
-        let children = self.readable_children(object);
-        let Some(audit) = self.commands.audit.as_mut() else {
+        let children = self.readable_children(desk, object);
+        let Some(audit) = self.view.as_mut() else {
             return;
         };
-        let service = self.live.service();
+        let service = desk.live.service();
         if let Some(request) = audit
             .expansion
             .advance(service, document, &audit.request, children)
@@ -280,8 +277,13 @@ impl ReaderLoop {
     }
 
     // Keep the current rows readable until the next group is ready.
-    fn request_missing_group(&mut self, document: ObjectId, object: ObjectId) -> bool {
-        let Some(audit) = self.commands.audit.as_ref() else {
+    fn request_missing_group(
+        &mut self,
+        desk: &mut Desk,
+        document: ObjectId,
+        object: ObjectId,
+    ) -> bool {
+        let Some(audit) = self.view.as_ref() else {
             return false;
         };
         let idle = !audit.expanding();
@@ -296,11 +298,11 @@ impl ReaderLoop {
                 Some(NavigationDirection::Previous),
             ),
         ];
-        let requested = sides
-            .into_iter()
-            .any(|(needed, side)| needed && self.extend_review_document(document, object, side));
-        if requested && let Some(audit) = self.commands.audit.as_mut() {
-            audit.expansion.cancel(self.live.service());
+        let requested = sides.into_iter().any(|(needed, side)| {
+            needed && self.extend_review_document(desk, document, object, side)
+        });
+        if requested && let Some(audit) = self.view.as_mut() {
+            audit.expansion.cancel(desk.live.service());
             audit.expansion = ReviewExpansion::Queued;
         }
         requested

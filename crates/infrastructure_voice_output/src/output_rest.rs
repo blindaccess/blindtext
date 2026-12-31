@@ -25,7 +25,8 @@ impl OutputRest {
         }
     }
 
-    // Say whether the output has to start or rest now. The power is asked for after the silence.
+    // Say whether the output has to start or rest now. The power is asked for after the silence, and again
+    // while it lasts, because the charger may be plugged in or out.
     pub(super) fn change(
         &mut self,
         sound: bool,
@@ -37,7 +38,7 @@ impl OutputRest {
             return std::mem::take(&mut self.resting).then_some(true);
         }
         let from = *self.silent_from.get_or_insert(now);
-        if self.resting || now.duration_since(from) < SILENCE {
+        if now.duration_since(from) < SILENCE {
             return None;
         }
         let awake = match self.policy {
@@ -45,8 +46,9 @@ impl OutputRest {
             policy => policy.maintain_awake(SourceEnergy::Unrecognized),
         };
         self.silent_from = Some(now);
+        let is_change = awake == self.resting;
         self.resting = !awake;
-        self.resting.then_some(false)
+        is_change.then_some(awake)
     }
 }
 
@@ -139,6 +141,19 @@ mod test_suite {
                 "{policy:?} {power:?}"
             );
         }
+    }
+
+    // The charger is plugged in while nothing sounds: the output wakes once, before the next sound.
+    #[test]
+    fn plugging_in_wakes_the_silent_output() {
+        let mut rest = OutputRest::new(PolicyOutputAwake::PluggedIn);
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let (battery, external) = (SourceEnergy::Battery, SourceEnergy::External);
+        assert_eq!(silence(&mut rest, start, 30, battery), [false]);
+        assert_eq!(silence(&mut rest, after(31), 30, external), [true]);
+        assert_eq!(rest.change(true, after(62), || Some(external)), None);
+        assert_eq!(silence(&mut rest, after(63), 30, battery), [false]);
     }
 
     // A sound wakes a resting output once, and starts the count of the silence again.

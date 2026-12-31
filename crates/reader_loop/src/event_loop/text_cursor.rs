@@ -107,7 +107,7 @@ impl TextCursor {
 impl ReaderLoop {
     /// records an application key with the time taken by the input thread.
     pub(super) fn note_navigation(&mut self, symbol: u32, current_status: u32) {
-        let Some(key_button) = self.causes.last_key() else {
+        let Some(key_button) = self.desk.causes.last_key() else {
             return;
         };
         let cursor = &mut self.cursor_text;
@@ -123,7 +123,7 @@ impl ReaderLoop {
 
     // Note that the application no longer repeats a key.
     pub(super) fn note_release(&mut self, symbol: u32) {
-        let time_ns = self.marker.now_ns();
+        let time_ns = self.desk.marker.now_ns();
         self.cursor_text.moves.release(symbol, time_ns);
     }
 
@@ -131,10 +131,10 @@ impl ReaderLoop {
     /// sent the event, if it was another one.
     fn take_cursor(&self) -> Option<(CursorMovement, Option<ObjectAddress>)> {
         let mut last_entry = None;
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let focus = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
         for (event, hour) in self.events.told() {
             let Happening::Caret(displacement @ 0..) = event.what else {
@@ -146,7 +146,7 @@ impl ReaderLoop {
             let object = event.source;
             let movement = CursorMovement {
                 hour,
-                arrival_ns: self.marker.nanos_of(hour),
+                arrival_ns: self.desk.marker.nanos_of(hour),
                 displacement,
                 is_system: event.is_system,
             };
@@ -179,14 +179,15 @@ impl ReaderLoop {
             return;
         }
         let delivered_value = movement.arrival_ns;
-        let cause = self.causes.of_source(delivered_value);
+        let cause = self.desk.causes.of_source(delivered_value);
         self.cursor_text.cause = cause;
-        self.marker.mark_number_in(
+        self.desk.marker.mark_number_in(
             StageText::KeyNavigation.number(),
             cause,
             navigation.arrival_ns,
         );
-        self.marker
+        self.desk
+            .marker
             .mark_number_in(StageText::CursorReceived.number(), cause, delivered_value);
         let outcome = self.start_place(source.as_reference(), movement.displacement, navigation);
         self.cursor_text.insistence.note(place, Instant::now());
@@ -197,6 +198,13 @@ impl ReaderLoop {
         } else {
             self.counters.texts_failed += 1;
             self.cursor_text.insistence.ask_later(Instant::now());
+        }
+    }
+
+    /// Leaves the question about a line whose window is not in front any more.
+    pub(super) fn leave_text_of_left_window(&mut self) {
+        if !self.cursor_text.say_everything && self.window_of_focus_disabled() {
+            self.cancel_text_cursor();
         }
     }
 
@@ -214,7 +222,7 @@ impl ReaderLoop {
             }
             return Ok(());
         }
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let current_status =
             service.advance_text(&mut self.cursor_text.request, &mut self.cursor_text.buffer);
         if !matches!(current_status, Ok(Reply::Pending))
@@ -292,7 +300,7 @@ impl ReaderLoop {
         self.cursor_text.insistence = Insistence::default();
         self.cursor_text.say_everything = false;
         self.cancel_text_card();
-        let service = self.live.service();
+        let service = self.desk.live.service();
         service.cancel_text(&mut self.cursor_text.request);
     }
 
@@ -335,7 +343,8 @@ impl ReaderLoop {
         granularity: TextGranularity,
         displacement: i32,
     ) -> Result<(), LoopError> {
-        self.marker
+        self.desk
+            .marker
             .mark_number(StageText::TextReceived.number(), cause);
         if !self.assemble_phrase_text(granularity, displacement) {
             return Ok(());
@@ -357,14 +366,15 @@ impl ReaderLoop {
         let mark = self.voice.mark_of_now();
         self.notice_text.assemble(cause);
         self.voice.assign_cause(cause);
-        match self.voice.say(self.phrase.as_str()) {
+        match self.voice.say(self.desk.phrase.as_str()) {
             Ok(()) => {
                 // A new phrase drops the tone that waited, so its own one comes after it.
                 let letter = self.cursor_text.buffer.as_str().chars().next();
                 self.arm_capital_tone(letter.filter(|_| granularity == TextGranularity::Character));
-                self.marker
+                self.desk
+                    .marker
                     .mark_number(StageText::OrderTOSpeech.number(), cause);
-                self.journal.note(cause, self.phrase.as_str());
+                self.journal.note(cause, self.desk.phrase.as_str());
                 self.awaited.note_order(Instant::now());
                 if granularity == TextGranularity::Line {
                     self.note_line_heard();

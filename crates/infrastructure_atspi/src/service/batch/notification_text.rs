@@ -16,11 +16,12 @@ use super::individual_query::{EndIndividual, RequestIndividual};
 use super::object_child::{children_method, copy_children, names_object};
 
 mod answers;
+mod root_role;
 mod steps;
 pub(super) use answers::append_name;
+use answers::has_popup_target;
 #[cfg(test)]
 use answers::keep_names;
-use answers::{can_read, has_popup_target};
 use steps::next_step;
 
 // GNOME Shell places the notice body under several layers of panels.
@@ -31,6 +32,15 @@ const MAXIMUM_DURATION: Duration = Duration::from_millis(500);
 const LONGEST_WITHOUT_NAME: Duration = Duration::from_secs(3);
 /// The whole time of a notice, also in a desktop that answers slowly to each question.
 const LONGEST_NOTICE: Duration = Duration::from_secs(12);
+
+// How long the next answer is waited for, which is less once there is something to say.
+const fn patience_after(is_without_text: bool) -> Duration {
+    if is_without_text {
+        LONGEST_WITHOUT_NAME
+    } else {
+        MAXIMUM_DURATION
+    }
+}
 
 type Path = TextFixed<CAPACITY_REFERENCE>;
 
@@ -66,6 +76,8 @@ pub struct RequestNotification {
     is_postponed: bool,
     /// Some parts were left without being asked.
     is_cut: bool,
+    /// Answers about the role of the notice itself that could not be read.
+    unread_roles: u8,
     notice: AccessibleNotice,
     deadline: Instant,
     limit: Instant,
@@ -91,6 +103,7 @@ impl RequestNotification {
             step: Step::Role,
             is_postponed: false,
             is_cut: false,
+            unread_roles: 0,
             notice: AccessibleNotice::DesktopNotification,
             deadline: Instant::now(),
             limit: Instant::now(),
@@ -181,6 +194,7 @@ impl NoticeQueries for ServiceMirror {
         pending.length = 0;
         pending.notice = notice;
         pending.is_cut = false;
+        pending.unread_roles = 0;
         pending.add_path(source.path, 0);
         if pending.sender.trimmed() || pending.length == 0 {
             return Err(QueryRefusal::Impossible);
@@ -226,6 +240,11 @@ impl ServiceMirror {
         Ok(pending.is_postponed && pending.has_run_out(Instant::now()))
     }
 
+    // A notice that did not answer all is cut short.
+    fn note_missing_answer(&self, pending: &mut RequestNotification) {
+        pending.is_cut |= pending.is_confirmed() || self.knows_as_notice(pending);
+    }
+
     // Take the answer of a step and send the next one. Tells whether the text is complete.
     fn follow_notification<const N: usize>(
         &mut self,
@@ -238,18 +257,14 @@ impl ServiceMirror {
         let valid = match reply {
             EndIndividual::InProgress => return Ok(pending.has_run_out(now)),
             EndIndividual::Response(valid) => valid,
+            EndIndividual::Unsuccessful if self.asks_role_again(pending, now)? => return Ok(false),
             EndIndividual::Unsuccessful => {
-                pending.is_cut |= pending.is_confirmed();
+                self.note_missing_answer(pending);
                 false
             }
         };
         // each answer gives time for the next one, and less once there is something to say
-        let patience = if text.is_empty() {
-            LONGEST_WITHOUT_NAME
-        } else {
-            MAXIMUM_DURATION
-        };
-        pending.deadline = pending.limit.min(now + patience);
+        pending.deadline = pending.limit.min(now + patience_after(text.is_empty()));
         if pending.has_run_out(now) {
             return Ok(true);
         }
@@ -303,12 +318,7 @@ impl ServiceMirror {
         step: Step,
     ) -> Result<EndIndividual<bool>, QueryRefusal> {
         match step {
-            Step::Role => {
-                let root = (pending.next == 0).then(|| pending.notice.role());
-                let role = self
-                    .advance_individual(&mut pending.request, |message| can_read(message, root))?;
-                Ok(role.readable())
-            }
+            Step::Role => self.collect_role(pending),
             Step::Relations => {
                 let sender = pending.sender.as_str();
                 let path = pending.paths[0].as_str();

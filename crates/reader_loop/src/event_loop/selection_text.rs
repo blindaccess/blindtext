@@ -8,6 +8,7 @@ use crate::applications::RequestSelectionText;
 use application_layer::{
     known_objects::text_field::allows_reading,
     marks::Stage,
+    pending_phrase::PendingPart,
     queries::{
         AskedSelection, EventBatch, QuerySelectionText, SelectionDocument, SelectionQueries,
         StateSelectionText,
@@ -121,7 +122,11 @@ impl ReaderLoop {
         }
         if let Some(hour) = in_focus {
             self.announcement.selection.questions.is_told = true;
-            self.request_selection_in_focus(hour);
+            // a refusal counts as an answer that did not come, so it is asked again
+            if !self.request_selection_in_focus(hour) && self.focus_for_selection().is_some() {
+                let questions = &mut self.announcement.selection.questions;
+                questions.fail(Pending::in_focus(hour), Instant::now());
+            }
         }
     }
 
@@ -130,7 +135,8 @@ impl ReaderLoop {
         self.events
             .told()
             .filter(|(event, _)| {
-                event.what == Happening::TextSelection && event.source.sender == self.bus.as_str()
+                event.what == Happening::TextSelection
+                    && event.source.sender == self.desk.bus.as_str()
             })
             .map(|(event, hour)| (event.source, hour))
     }
@@ -140,10 +146,11 @@ impl ReaderLoop {
         &self,
         navigation_target: ObjectId,
     ) -> (Option<(ObjectId, Instant)>, Option<Instant>) {
-        let service = self.live.service_ref();
+        let service = self.desk.live.service_ref();
         let mirror = service.mirror();
         // The objects of an editor or a page tell what they have selected.
-        let reads_objects = service.has_text_of_objects(self.bus.as_str(), self.path.as_str());
+        let reads_objects =
+            service.has_text_of_objects(self.desk.bus.as_str(), self.desk.path.as_str());
         let active_state = self
             .announcement
             .selection
@@ -196,9 +203,9 @@ impl ReaderLoop {
     pub(super) fn focus_for_selection(&self) -> Option<ObjectId> {
         let navigation_target = self.focus_current()?;
         allows_reading(
-            self.live.service_ref().mirror(),
-            self.bus.as_str(),
-            self.path.as_str(),
+            self.desk.live.service_ref().mirror(),
+            self.desk.bus.as_str(),
+            self.desk.path.as_str(),
         )
         .then_some(navigation_target)
     }
@@ -207,25 +214,25 @@ impl ReaderLoop {
     fn request_selection(&mut self, search_query: QuerySelectionText, pending: Pending) -> bool {
         let mut path_document = TextFixed::<CAPACITY_REFERENCE>::new();
         let path = if let Some(document_value) = pending.document_value {
-            let mirror = self.live.service_ref().mirror();
+            let mirror = self.desk.live.service_ref().mirror();
             let Some((bus, path)) = mirror.reference(document_value) else {
                 return false;
             };
-            if bus != self.bus.as_str() || path.len() > CAPACITY_REFERENCE {
+            if bus != self.desk.bus.as_str() || path.len() > CAPACITY_REFERENCE {
                 return false;
             }
             let _ = path_document.write_str(path);
             path_document.as_str()
         } else {
-            self.path.as_str()
+            self.desk.path.as_str()
         };
         let accessible_object = ReferenceObject {
-            sender: self.bus.as_str(),
+            sender: self.desk.bus.as_str(),
             path,
         };
         let selection = &mut self.announcement.selection;
         selection.memory.recall_unsaid();
-        let sent = self.live.service().start_selection_text(
+        let sent = self.desk.live.service().start_selection_text(
             &mut selection.request,
             accessible_object,
             search_query,
@@ -248,6 +255,7 @@ impl ReaderLoop {
         }
         let selection = &mut self.announcement.selection;
         let current_status = self
+            .desk
             .live
             .service()
             .advance_selection_text(&mut selection.request, &mut selection.spoken_text)
@@ -278,7 +286,7 @@ impl ReaderLoop {
 
     fn selection_continues_current(&self, pending: Pending) -> bool {
         if let Some(document_value) = pending.document_value {
-            let mirror = self.live.service_ref().mirror();
+            let mirror = self.desk.live.service_ref().mirror();
             return self.focus_current().is_some_and(|navigation_target| {
                 self.announcement.selection.memory.object() == Some(navigation_target)
                     && allows_document(mirror, navigation_target, document_value)
@@ -316,47 +324,51 @@ impl ReaderLoop {
     // A field selects its text as it takes the focus: that goes after its name.
     fn say_selection(&mut self, hour: Instant, notice: SelectionNotice) -> Result<(), LoopError> {
         self.announcement.selection.questions.is_told = false;
-        let delivered_value = self.marker.nanos_of(hour);
+        let delivered_value = self.desk.marker.nanos_of(hour);
         if self.follows_last_answer(delivered_value) {
             self.write_selection(notice)?;
             // a name that waits for the voice takes the selection with it
-            if !self.retry.add_guarded(self.phrase.as_str())
+            if !self.retry.add_guarded(self.desk.phrase.as_str())
                 && !self.add_to_focus()?
                 && let Some(focus) = self.focus_current()
             {
                 // the name went, and this had no room; it waits while the field is not a password
-                self.keep_unsaid_notice(Scope::Echo(focus), self.phrase.clone().as_str());
+                self.keep_unsaid_notice(Scope::Echo(focus), self.desk.phrase.clone().as_str());
             }
             return Ok(());
         }
-        let filtered = self.marker.now_ns();
+        let filtered = self.desk.marker.now_ns();
         let (cause, _) = self.open_announcement(delivered_value, filtered, Some(hour))?;
         self.write_selection(notice)?;
-        self.marker.stamp(Stage::FocusResolved, cause);
+        self.desk.marker.stamp(Stage::FocusResolved, cause);
         self.say_first_part(cause)?;
-        self.retry.guard();
+        self.retry.mark(PendingPart::Content);
         Ok(())
     }
 
     // Describe the change in the phrase buffer.
     fn write_selection(&mut self, notice: SelectionNotice) -> Result<(), std::fmt::Error> {
-        self.phrase.clear();
-        let language = self.language;
+        self.desk.phrase.clear();
+        let language = self.desk.language;
         match notice {
             SelectionNotice::Change(change_event) => write_selection_change(
-                &mut self.phrase,
+                &mut self.desk.phrase,
                 change_event,
                 self.announcement.selection.spoken_text.as_str(),
                 language,
             )?,
             SelectionNotice::Fragments(quantity) => {
-                write_fragments(&mut self.phrase, quantity, language)?;
+                write_fragments(&mut self.desk.phrase, quantity, language)?;
             }
             SelectionNotice::InDocument(quantity) => {
-                write_selection_document(&mut self.phrase, quantity, language)?;
+                write_selection_document(&mut self.desk.phrase, quantity, language)?;
             }
             SelectionNotice::Unread => {
-                write_selection_current(&mut self.phrase, CurrentSelection::Unavailable, language)?;
+                write_selection_current(
+                    &mut self.desk.phrase,
+                    CurrentSelection::Unavailable,
+                    language,
+                )?;
             }
         }
         Ok(())
@@ -364,7 +376,8 @@ impl ReaderLoop {
 
     pub(super) fn discard_selection_text(&mut self) {
         let selection = &mut self.announcement.selection;
-        self.live
+        self.desk
+            .live
             .service()
             .cancel_selection_text(&mut selection.request);
         selection.request.forget();

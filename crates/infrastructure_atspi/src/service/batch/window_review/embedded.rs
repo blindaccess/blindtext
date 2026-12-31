@@ -35,6 +35,8 @@ pub(super) struct EmbeddedTarget {
     pub(super) point: ReviewPoint,
     pub(super) object: ObjectId,
     pub(super) name: Box<str>,
+    /// The name did not fit, and it is not whole.
+    pub(super) is_cut: bool,
     pub(super) own_line: bool,
 }
 
@@ -200,11 +202,10 @@ impl DocumentLinks {
             return true;
         }
         if is_old {
-            self.unfinished |= name.trimmed();
-            target.name = whole_name(name.as_str(), name.trimmed()).into();
-        } else {
-            self.unfinished |= may_be_cut(&target.name);
+            target.is_cut = name.trimmed();
+            target.name = whole_name(name.as_str(), target.is_cut).into();
         }
+        self.unfinished |= target.is_cut;
         self.add_target(target);
         true
     }
@@ -318,11 +319,13 @@ fn public_child(
         return Err(LeftOut::Excluded);
     }
     let name = view.as_domain().object_name.unwrap_or_default();
+    let is_cut = may_be_cut(name);
     Ok(EmbeddedTarget {
         marker,
         point,
         object,
-        name: whole_name(name, may_be_cut(name)).into(),
+        name: whole_name(name, is_cut).into(),
+        is_cut,
         own_line: matches!(
             view.role,
             Role::SpreadsheetCell
@@ -445,6 +448,21 @@ mod tests {
                 assert!(links.forget_target(image));
             }
             assert!(links.targets.is_empty());
+        }
+    }
+
+    // The mirror kept the beginning of a name, whose last word is left out. The image still tells that it
+    // is not whole, and one whose name is only that word does not.
+    #[test]
+    fn an_image_with_a_long_name_is_not_whole() {
+        for (rest, is_cut) in [("x".repeat(4100), true), (String::new(), false)] {
+            let (mut mirror, source) = paragraph();
+            let mut image = mirror.edit(":1.1", "/image").unwrap();
+            let name = format!("Total {rest}");
+            image.index_card(&name, "", 0, Some((":1.1", "/text")));
+            let links = DocumentLinks::new(&mirror, &[source], false);
+            let target = public_child(&mirror, links.pending[0], "/image").unwrap();
+            assert_eq!((target.name.trim_end(), target.is_cut), ("Total", is_cut));
         }
     }
 

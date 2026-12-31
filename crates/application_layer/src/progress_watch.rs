@@ -14,6 +14,8 @@ const PHRASE_GAP: Duration = Duration::from_secs(2);
 /// The wait for a question that does not fit among those in flight.
 const PAUSE_WITHOUT_ROOM: Duration = Duration::from_millis(50);
 const RECENT_BARS: usize = 16;
+/// How many times the end of a bar is asked.
+const MOST_QUESTIONS: u8 = 3;
 
 /// A value of a bar, and when it came.
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +34,10 @@ pub struct ProgressWatch {
     recent: [Option<ProgressValue>; RECENT_BARS],
     /// The bars that ended too close to another phrase, to be asked again one by one.
     ended: VecDeque<ObjectId>,
+    /// The last question was about a change, so an end that waits goes now.
+    is_turn_of_end: bool,
+    /// The end that is being asked, and how many times its answer did not come.
+    asked_end: Option<(ObjectId, u8)>,
 }
 
 impl Default for ProgressWatch {
@@ -42,6 +48,8 @@ impl Default for ProgressWatch {
             ask_at: None,
             recent: [None; RECENT_BARS],
             ended: VecDeque::with_capacity(RECENT_BARS),
+            is_turn_of_end: false,
+            asked_end: None,
         }
     }
 }
@@ -60,19 +68,36 @@ impl ProgressWatch {
         self.ask_at = Some(now + PAUSE_WITHOUT_ROOM);
     }
 
-    /// Takes the next bar to ask, or the one whose end is still to be told.
+    /// Takes the next bar to ask, or the one whose end is still to be told. They take turns, because a
+    /// bar that never stops changing would hold the end of the others.
     pub fn next_bar(&mut self, now: Instant) -> Option<ObjectId> {
         if self.ask_at.is_some_and(|when| now < when) {
             return None;
         }
         self.ask_at = None;
-        if !self.queued.is_empty() {
-            return Some(self.queued.remove(0));
+        let can_end = !self.is_close(now) && !self.ended.is_empty();
+        if self.queued.is_empty() || can_end && self.is_turn_of_end {
+            self.is_turn_of_end = false;
+            let end = can_end.then(|| self.ended.pop_front()).flatten();
+            let before = self.asked_end.take().filter(|(bar, _)| Some(*bar) == end);
+            self.asked_end = before.or(end.map(|bar| (bar, 0)));
+            return end;
         }
-        if self.is_close(now) {
-            return None;
+        self.is_turn_of_end = true;
+        Some(self.queued.remove(0))
+    }
+
+    /// The answer about a bar did not come. Its end is asked again some times, because the bar does not
+    /// change any more.
+    pub fn note_unanswered(&mut self, object: ObjectId, now: Instant) {
+        let Some((_, times)) = self.asked_end.as_mut().filter(|(bar, _)| *bar == object) else {
+            return;
+        };
+        *times += 1;
+        if *times < MOST_QUESTIONS {
+            self.ended.push_front(object);
+            self.ask_at = Some(now + PAUSE_WITHOUT_ROOM);
         }
-        self.ended.pop_front()
     }
 
     /// Decides if a value is said, and remembers it if so.
@@ -104,6 +129,7 @@ impl ProgressWatch {
         self.queued.clear();
         self.recent.fill(None);
         self.ended.clear();
+        self.asked_end = None;
     }
 
     // Keep the bar if this is its end, to tell it later.

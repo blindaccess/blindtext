@@ -208,6 +208,10 @@ fn move_ahead(
         }
     });
     match current_status {
+        // the other pieces of the phrase would hide that this one was left out
+        Ok(StateStreamPiper::Completed) if !audio_stream.has_signal() => {
+            Err(ErrorPiperEngine::WithoutPcm)
+        }
         Ok(StateStreamPiper::Completed) => Ok(false),
         Ok(StateStreamPiper::Emitted(_)) => Ok(true),
         Ok(_) => Err(error.unwrap_or(ErrorPiperEngine::Clause)),

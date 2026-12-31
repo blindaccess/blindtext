@@ -58,7 +58,7 @@ impl ReaderLoop {
             return Ok(());
         }
         self.announcement.confirmed_attributes.forget();
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let current_item = self
             .focus_current()
             .and_then(|navigation_target| document_in_focus(mirror, navigation_target));
@@ -92,7 +92,7 @@ impl ReaderLoop {
         self.discard_page_summary();
         self.cancel_web_say_all();
         self.forget_held_page();
-        if let Some(request) = self.live.service().request_page_summary(document) {
+        if let Some(request) = self.desk.live.service().request_page_summary(document) {
             self.commands.loading.summary = Some(Box::new(PendingPageSummary {
                 document,
                 request,
@@ -125,6 +125,7 @@ impl ReaderLoop {
         };
         if pending.summary.is_none()
             && let Poll::Ready(summary) = self
+                .desk
                 .live
                 .service()
                 .advance_page_summary(&mut pending.request)
@@ -152,7 +153,7 @@ impl ReaderLoop {
     fn summary_is_current(&self, document: ObjectId) -> bool {
         let focus_document = self
             .focus_current()
-            .and_then(|object| document_in_focus(self.live.service_ref().mirror(), object));
+            .and_then(|object| document_in_focus(self.desk.live.service_ref().mirror(), object));
         self.commands.loading.page.is_summarizing(document)
             && focus_document == Some(document)
             && self.commands.say_all.is_none()
@@ -160,7 +161,7 @@ impl ReaderLoop {
 
     // Count the page again: the loss of events also took the roles of its objects.
     fn renew_page_summary(&mut self, document: ObjectId) {
-        let service = self.live.service();
+        let service = self.desk.live.service();
         if let Some(pending) = self.commands.loading.summary.as_mut()
             && let Some(request) = service.request_page_summary(document)
         {
@@ -176,7 +177,7 @@ impl ReaderLoop {
         if !self.commands.loading.page.has_deferred(now) {
             return Ok(());
         }
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let Some(document) = self
             .focus_current()
             .and_then(|object| document_in_focus(mirror, object))
@@ -197,7 +198,8 @@ impl ReaderLoop {
     // Cancel outstanding discovery without changing the load's terminal state.
     pub(super) fn discard_page_summary(&mut self) {
         if let Some(mut pending) = self.commands.loading.summary.take() {
-            self.live
+            self.desk
+                .live
                 .service()
                 .cancel_page_summary(&mut pending.request);
         }
@@ -210,16 +212,16 @@ impl ReaderLoop {
         document_value: ObjectId,
         summary: Option<&PageSummary>,
     ) -> Result<(), LoopError> {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let window_title = mirror
             .accessible_object(document_value)
             .and_then(|view| view.as_domain().object_name);
         let mut title = TextFixed::<CAPACITY_PHRASE_FOCUS>::new();
-        write_summary_load(&mut title, window_title, self.language)?;
+        write_summary_load(&mut title, window_title, self.desk.language)?;
         let mut phrase = TextFixed::<{ CAPACITY_PHRASE_FOCUS * 2 }>::new();
         phrase.write_str(title.as_str())?;
         if let Some(summary) = summary {
-            write_page_summary(&mut phrase, self.language, summary)?;
+            write_page_summary(&mut phrase, self.desk.language, summary)?;
         }
         // With a full queue it waits for its turn, as any other notice, and the reading goes on. It is
         // only said in its own page.
@@ -227,7 +229,7 @@ impl ReaderLoop {
         let scope = if is_page {
             Scope::Page(document_value)
         } else {
-            Scope::of_application(self.bus.as_str())
+            Scope::Document(document_value)
         };
         if self.speak_in(scope, phrase.as_str(), ClassAnnouncement::ContinuationFocus)? {
             self.commands.loading.page.note_announced();

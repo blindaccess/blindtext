@@ -39,7 +39,7 @@ impl ReaderLoop {
         self.cursor_text.indentation = preferences.indentation;
         self.cursor_text.programming_profile = preferences.programming_profile;
         self.cursor_text.capitals = preferences.capitals;
-        self.commands.web_navigation.notice = preferences.web_mode;
+        self.commands.review.web.notice = preferences.web_mode;
         self.commands.character_attributes.announce_changes = preferences.announces_format;
         self.commands.voice = VoiceChoice::starting(preferences.voice);
         self.commands.say_all_on_page_load = preferences.say_all_on_page_load;

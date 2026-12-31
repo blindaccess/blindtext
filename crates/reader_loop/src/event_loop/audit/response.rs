@@ -6,14 +6,16 @@ use messages::screen_reader::ReviewNotice;
 
 use super::ReviewAction;
 
-#[derive(Clone, Copy)]
-pub(super) enum AuditResponse {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in super::super) enum AuditResponse {
     Activate(u32),
     Prime(u32),
     ReadOut(u32, ReviewAction),
     FollowFocus(u32),
     FollowFragment(u32),
     FocusReviewed(u32),
+    /// The focus and the caret went to the review while the view changed.
+    FocusMoved(u32),
     Search(u32, ReviewSearch),
 }
 
@@ -26,6 +28,7 @@ impl AuditResponse {
             | Self::FollowFocus(cause)
             | Self::FollowFragment(cause)
             | Self::FocusReviewed(cause)
+            | Self::FocusMoved(cause)
             | Self::Search(cause, _) => cause,
         }
     }
@@ -40,6 +43,7 @@ impl AuditResponse {
                 | Self::FollowFocus(_)
                 | Self::FollowFragment(_)
                 | Self::FocusReviewed(_)
+                | Self::FocusMoved(_)
                 | Self::Search(..),
                 _,
             ) => None,

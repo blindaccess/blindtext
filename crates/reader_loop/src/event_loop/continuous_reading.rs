@@ -75,7 +75,7 @@ impl ReaderLoop {
         self.programming_text()
             && self.commands.say_all.as_ref().is_some_and(|say| {
                 let source = say.course.object().as_reference();
-                source.sender == self.bus.as_str() && source.path == self.path.as_str()
+                source.sender == self.desk.bus.as_str() && source.path == self.desk.path.as_str()
             })
     }
 
@@ -94,10 +94,10 @@ impl ReaderLoop {
     // Queue one line and record the order used by both reading paths.
     pub(super) fn enqueue_reading_line(&mut self, cause: u32) -> Result<TurnOfReading, LoopError> {
         self.voice.assign_cause(cause);
-        match self.voice.continue_reading(self.phrase.as_str()) {
+        match self.voice.continue_reading(self.desk.phrase.as_str()) {
             Ok(turn) => {
                 if matches!(turn, TurnOfReading::Taken(_)) {
-                    self.journal.note(cause, self.phrase.as_str());
+                    self.journal.note(cause, self.desk.phrase.as_str());
                     self.awaited.note_order(Instant::now());
                 }
                 Ok(turn)
@@ -137,7 +137,7 @@ impl ReaderLoop {
 
     // A single current line already exhausts the object even if the provider has not answered EOF.
     fn has_read_the_line(&self) -> bool {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let say = self.commands.say_all.as_ref();
         say.filter(|say| say.course.text.is_after_a_line())
             .map(|say| say.course.object().as_reference())
@@ -155,7 +155,7 @@ impl ReaderLoop {
         let Some(say) = self.commands.say_all.as_ref() else {
             return;
         };
-        let outcome = self.live.service().start_stream(
+        let outcome = self.desk.live.service().start_stream(
             &mut self.commands.query_stream,
             say.course.object().as_reference(),
             DirectionStream::Forward,
@@ -177,7 +177,7 @@ impl ReaderLoop {
         }
         let mut bus = TextFixed::<CAPACITY_REFERENCE>::new();
         let mut path = TextFixed::<CAPACITY_REFERENCE>::new();
-        let current_status = self.live.service().advance_stream(
+        let current_status = self.desk.live.service().advance_stream(
             &mut self.commands.query_stream,
             &mut bus,
             &mut path,
@@ -200,7 +200,7 @@ impl ReaderLoop {
     fn request_from(&mut self) {
         let candidate = self.commands.say_all.as_ref().and_then(|say| {
             object_next(
-                self.live.service_ref().mirror(),
+                self.desk.live.service_ref().mirror(),
                 say.course.object().as_reference(),
             )
         });
@@ -208,7 +208,7 @@ impl ReaderLoop {
             self.end_say_all();
             return;
         };
-        let outcome = self.live.service().start_stream(
+        let outcome = self.desk.live.service().start_stream(
             &mut self.commands.query_stream,
             candidate.as_reference(),
             DirectionStream::Back,
@@ -225,7 +225,7 @@ impl ReaderLoop {
             self.cut_say_all();
             return;
         };
-        let current_status = self.live.service().confirm_stream_from(
+        let current_status = self.desk.live.service().confirm_stream_from(
             &mut self.commands.query_stream,
             say.course.object().as_reference(),
         );
@@ -242,7 +242,7 @@ impl ReaderLoop {
     fn read_reverse_current(&mut self) {
         let current_state = self.commands.say_all.as_ref().and_then(|say| {
             object_next(
-                self.live.service_ref().mirror(),
+                self.desk.live.service_ref().mirror(),
                 say.course.object().as_reference(),
             )
         });
@@ -258,7 +258,7 @@ impl ReaderLoop {
     // Load a missing role before following a provider relation.
     fn read_destination(&mut self, destination: &ObjectAddress) {
         let reference = destination.as_reference();
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         if mirror
             .id_of(reference.sender, reference.path)
             .and_then(|id| mirror.accessible_object(id))
@@ -267,7 +267,7 @@ impl ReaderLoop {
             self.read_resolved_destination(destination);
             return;
         }
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let Ok(batch) = service.start_batch_focus(reference.sender, reference.path) else {
             self.break_say_all();
             return;
@@ -283,7 +283,12 @@ impl ReaderLoop {
         let Some(mut lookup) = self.commands.stream_lookup.take() else {
             return;
         };
-        match self.live.service().advance_batch_focus(&mut lookup.batch) {
+        match self
+            .desk
+            .live
+            .service()
+            .advance_batch_focus(&mut lookup.batch)
+        {
             Ok(StateBatchFocus::InProgress) => self.commands.stream_lookup = Some(lookup),
             Ok(StateBatchFocus::Completed(_)) => {
                 self.read_resolved_destination(&lookup.destination);
@@ -295,8 +300,10 @@ impl ReaderLoop {
     // Continue only after checking the destination type.
     fn read_resolved_destination(&mut self, destination: &ObjectAddress) {
         self.commands.stream_pending = false;
-        let destination_type =
-            classify_destination(self.live.service_ref().mirror(), destination.as_reference());
+        let destination_type = classify_destination(
+            self.desk.live.service_ref().mirror(),
+            destination.as_reference(),
+        );
         let Some(say) = self.commands.say_all.as_mut() else {
             return;
         };
@@ -330,11 +337,15 @@ impl ReaderLoop {
         self.commands.say_all = None;
         self.commands.candidate_reverse = None;
         if let Some(mut lookup) = self.commands.stream_lookup.take() {
-            self.live.service().cancel_batch_focus(&mut lookup.batch);
+            self.desk
+                .live
+                .service()
+                .cancel_batch_focus(&mut lookup.batch);
         }
         if self.commands.stream_pending {
             self.commands.stream_pending = false;
-            self.live
+            self.desk
+                .live
                 .service()
                 .cancel_stream(&mut self.commands.query_stream);
         }

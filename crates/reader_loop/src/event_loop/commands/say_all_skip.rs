@@ -46,7 +46,7 @@ impl ReaderLoop {
 
     // The page and the window of the text that is being read.
     fn place_of_reading(&self, say: &SayAll) -> ReadingPlace {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let source = say.course.object().as_reference();
         let object = mirror.id_of(source.sender, source.path);
         object.map_or_else(ReadingPlace::default, |object| {
@@ -56,9 +56,9 @@ impl ReaderLoop {
 
     // Tell whether the focus is still in the application, the page and the window of a reading.
     fn stays_with(&self, paused: &PausedSayAll) -> bool {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let source = paused.say.course.object().as_reference();
-        source.sender == self.bus.as_str()
+        source.sender == self.desk.bus.as_str()
             && !self
                 .focus_current()
                 .is_some_and(|focus| paused.place.differs(ReadingPlace::of_text(mirror, focus)))
@@ -96,8 +96,8 @@ impl ReaderLoop {
         let was = std::mem::replace(&mut self.commands.first_part, FirstPart::NotAwaited);
         if was == FirstPart::Broken {
             // it waits for the end of what is being said
-            let notice = CommandNotice::BrokenReading.text(self.language);
-            let scope = Scope::of_application(self.bus.as_str());
+            let notice = CommandNotice::BrokenReading.text(self.desk.language);
+            let scope = Scope::of_application(self.desk.bus.as_str());
             self.speak_in(scope, notice, ClassAnnouncement::AnnouncementPolite)?;
             return Ok(());
         }

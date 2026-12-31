@@ -7,7 +7,7 @@ use messages::write_reader_text;
 
 use super::super::text_cursor::write_letter;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(in super::super) struct ReviewAction {
     pub(super) unit: ReviewUnit,
     pub(super) direction: Option<NavigationDirection>,

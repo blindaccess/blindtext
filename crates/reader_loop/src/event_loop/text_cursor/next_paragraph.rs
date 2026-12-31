@@ -27,8 +27,8 @@ fn is_paragraph(view: &ViewObject<'_>) -> bool {
 impl ReaderLoop {
     // Tell whether the focus is a paragraph, or nothing if the mirror does not know it yet.
     fn focus_is_paragraph(&self) -> Option<bool> {
-        let mirror = self.live.service_ref().mirror();
-        let id = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
+        let mirror = self.desk.live.service_ref().mirror();
+        let id = mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str())?;
         mirror.accessible_object(id).map(|view| is_paragraph(&view))
     }
 
@@ -38,7 +38,7 @@ impl ReaderLoop {
         window: Option<ObjectId>,
     ) -> Option<KeptKeys> {
         let is_paragraph = self.focus_is_paragraph();
-        let now_ns = self.marker.now_ns();
+        let now_ns = self.desk.marker.now_ns();
         let cursor = &mut self.cursor_text;
         cursor
             .arrival
@@ -48,7 +48,7 @@ impl ReaderLoop {
     // The focus is in the paragraph, whose first place will be read. Without keys it is not one.
     pub(in super::super) fn enter_paragraph(&mut self, keys: Option<KeptKeys>) {
         if let Some(keys) = keys {
-            let is_silent = self.phrase.is_empty();
+            let is_silent = self.desk.phrase.is_empty();
             let cursor = &mut self.cursor_text;
             cursor
                 .arrival
@@ -60,7 +60,7 @@ impl ReaderLoop {
     fn meet_paragraph(&mut self) -> bool {
         let is_paragraph = self.focus_is_paragraph() == Some(true);
         let window = self.pane_of_focus().filter(|_| is_paragraph);
-        let now_ns = self.marker.now_ns();
+        let now_ns = self.desk.marker.now_ns();
         let cursor = &mut self.cursor_text;
         cursor.arrival.meet(
             &mut cursor.moves,
@@ -97,7 +97,7 @@ impl ReaderLoop {
         let hour = Instant::now();
         CursorMovement {
             hour,
-            arrival_ns: self.marker.nanos_of(hour),
+            arrival_ns: self.desk.marker.nanos_of(hour),
             displacement: AT_CARET,
             is_system: false,
         }
@@ -137,7 +137,7 @@ impl ReaderLoop {
         navigation: Navigation,
     ) -> Result<(), QueryRefusal> {
         let request = &mut self.cursor_text.request;
-        let (service, granularity) = (self.live.service(), navigation.granularity);
+        let (service, granularity) = (self.desk.live.service(), navigation.granularity);
         if displacement == AT_CARET {
             return service.start_text_at_caret(request, source, granularity);
         }
@@ -164,7 +164,12 @@ impl ReaderLoop {
             self.counters.rejections_queue += 1;
             self.keep_refused_answer(cause, Some((granularity, displacement)), mark);
             self.keep_after_context();
-        } else if granularity == TextGranularity::Line {
+            return Ok(());
+        }
+        // its context was said before, so the tone goes after the letter as in any other place
+        let letter = self.cursor_text.buffer.as_str().chars().next();
+        self.arm_capital_tone(letter.filter(|_| granularity == TextGranularity::Character));
+        if granularity == TextGranularity::Line {
             self.note_line_heard();
         }
         Ok(())

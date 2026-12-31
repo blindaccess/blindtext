@@ -1056,7 +1056,7 @@ fn a_key_knows_whether_its_table_had_been_confirmed() {
             }
             assert!(Instant::now() < limit, "the key did not come");
         };
-        assert_eq!(monitor.follows_the_table(key), answers_first);
+        assert_eq!(key.after >= monitor.last_confirmation(), answers_first);
         monitor.shut().unwrap();
     }
 }

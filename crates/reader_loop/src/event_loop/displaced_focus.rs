@@ -46,14 +46,14 @@ impl ReaderLoop {
         if self.announcement.displaced.is_empty() {
             return Ok(());
         }
-        let service = self.live.service_ref();
-        let (mirror, bus) = (service.mirror(), self.bus.as_str());
+        let service = self.desk.live.service_ref();
+        let (mirror, bus) = (service.mirror(), self.desk.bus.as_str());
         let is_panel = |id| {
             mirror
                 .accessible_object(id)
                 .is_some_and(|view| is_focus_placeholder(service, bus, &view.as_domain()))
         };
-        let panel = mirror.id_of(bus, self.path.as_str());
+        let panel = mirror.id_of(bus, self.desk.path.as_str());
         let Some(id) = panel.filter(|id| mirror.accessible_object(*id).is_some()) else {
             // The application has not answered yet.
             return Ok(());
@@ -82,9 +82,9 @@ impl ReaderLoop {
             self.announcement.displaced.clear();
             return Ok(());
         }
-        self.path.clear();
-        let _ = self.path.write_str(control.as_reference().path);
-        let now = self.marker.now_ns();
+        self.desk.path.clear();
+        let _ = self.desk.path.write_str(control.as_reference().path);
+        let now = self.desk.marker.now_ns();
         self.speak(now, now, None)
     }
 }

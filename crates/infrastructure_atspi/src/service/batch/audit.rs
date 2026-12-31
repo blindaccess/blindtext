@@ -220,7 +220,12 @@ impl ServiceMirror {
                 break;
             }
             let step = request.step;
-            if let Err(error) = self.advance_step_review(request) {
+            let advance = self.advance_step_review(request);
+            // the same step goes on once there is room for its question
+            if advance.as_ref().is_err_and(QueryRefusal::lacks_room) {
+                break;
+            }
+            if let Err(error) = advance {
                 self.cancel_review(request);
                 return Err(error);
             }

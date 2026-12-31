@@ -1,7 +1,9 @@
 mod action;
+mod commands;
 mod focus;
 mod incremental;
 mod origin_state;
+mod publication;
 mod render;
 mod response;
 mod search;
@@ -9,11 +11,8 @@ mod structural;
 mod web_navigation;
 mod web_positions;
 
-use crate::LoopError;
-use std::fmt::Write as _;
-
 use crate::applications::RequestWindowReview;
-use crate::applications::Service;
+use crate::applications::{Batch, Service};
 use accessible_mirror::navigation_target::web_document;
 use domain::{
     ObjectId, ReaderCommand, ReferenceObject, ReviewCursor, ReviewRows, ReviewSearch, ReviewUnit,
@@ -25,18 +24,29 @@ use self::focus::FocusExchange;
 use self::incremental::ReviewExpansion;
 use self::origin_state::AuditOrigin;
 pub(super) use self::render::RestOfUnit;
-use self::response::AuditResponse;
+pub(super) use self::response::AuditResponse;
 pub(super) use self::structural::StructuralNavigation;
 pub(super) use self::web_navigation::WebNavigation;
 pub(super) use self::web_positions::WebPositions;
 use self::web_positions::{SavedWebPosition, WebReviewIdentity};
 use super::ReaderLoop;
+use super::desk::{Answer, Desk};
 use application_layer::{
     queries::{AskedReview, EventBatch, ReviewFocusQueries, ReviewQueries, StateReview},
     reading_place::ReadingPlace,
     review_changes::ReviewChanges,
     web_context::WebContext,
 };
+
+/// The review of the window or page of the focus, the elements of the page and the place where each one was
+/// left.
+#[derive(Default)]
+pub(super) struct Review {
+    pub(super) view: Option<ReviewFlat>,
+    pub(super) structure: StructuralNavigation,
+    pub(super) positions: WebPositions,
+    pub(super) web: WebNavigation,
+}
 
 pub(super) struct ReviewFlat {
     request: RequestWindowReview,
@@ -73,8 +83,9 @@ impl ReviewFlat {
         true
     }
 
-    // Regroups the fragments and recovers the provider's point that was under the cursor.
-    fn update_rows(&mut self, saved: Option<SavedWebPosition>) {
+    // Regroups the fragments and recovers the provider's point that was under the cursor. Tells whether the
+    // cursor is still in its place.
+    fn update_rows(&mut self, saved: Option<SavedWebPosition>) -> bool {
         self.returning = saved;
         let previous = self.cursor.source_position(&self.rows);
         let line = self.cursor.bookmark(&self.rows);
@@ -106,6 +117,7 @@ impl ReviewFlat {
         if !restored && line.is_none() {
             self.cursor.locate_object(&self.rows, self.request.anchor());
         }
+        restored
     }
 
     // Tell whether an answer or an exchange with the focus is still on its way.
@@ -119,82 +131,80 @@ impl ReviewFlat {
     }
 }
 
-impl ReaderLoop {
-    // Sends the review orders to the active view and its actions.
-    pub(super) fn execute_review_command(
+impl Review {
+    // Answers an order about the elements of the page or about the open view.
+    fn execute(
         &mut self,
+        desk: &mut Desk,
+        focus: Option<ObjectId>,
         command: ReaderCommand,
-    ) -> Option<Result<(), LoopError>> {
-        use application_layer::session_bus::ClipboardEdit::{Append, Copy};
+    ) -> Option<Answer> {
         use domain::ReaderCommand::{
-            AppendItReviewedToTheClipboard, CarryTheFocusTOTheReview, CarryTheReviewToTheFocus,
-            CopyItReviewed, ReadLineCurrent, SearchReviewClipboard, SearchReviewNext,
+            CarryTheFocusTOTheReview, CarryTheReviewToTheFocus, ReadLineCurrent, SearchReviewNext,
             SearchReviewPrevious, ToggleTheReviewFlat,
         };
         // the line where the user is, without having to open the review first
-        let command = if command == ReadLineCurrent && self.commands.audit.is_none() {
+        let command = if command == ReadLineCurrent && self.view.is_none() {
             CarryTheReviewToTheFocus
         } else {
             command
         };
-        self.execute_structural_command(command).or_else(|| {
-            let result = match command {
-                ToggleTheReviewFlat => self.toggle_audit(),
-                CarryTheReviewToTheFocus => self.align_review_with_focus(),
-                CarryTheFocusTOTheReview => self.focus_reviewed_text(),
-                CopyItReviewed => self.copy_reviewed_text(Copy),
-                AppendItReviewedToTheClipboard => self.copy_reviewed_text(Append),
-                SearchReviewClipboard => self.start_review_search(),
-                SearchReviewNext => self.search_review(ReviewSearch::Next),
-                SearchReviewPrevious => self.search_review(ReviewSearch::Previous),
-                _ => self.read_review(ReviewAction::from_command(command)?),
-            };
-            Some(result)
+        if let Some(answer) = self.execute_structural_command(desk, focus, command) {
+            return Some(answer);
+        }
+        Some(match command {
+            ToggleTheReviewFlat => self.toggle_audit(desk, focus),
+            CarryTheReviewToTheFocus => self.align_review_with_focus(desk, focus),
+            CarryTheFocusTOTheReview => self.focus_reviewed_text(desk),
+            SearchReviewNext => self.search_review(desk, ReviewSearch::Next),
+            SearchReviewPrevious => self.search_review(desk, ReviewSearch::Previous),
+            _ => self.read_review(desk, ReviewAction::from_command(command)?),
         })
     }
 
-    pub(super) fn toggle_audit(&mut self) -> Result<(), LoopError> {
-        self.close_departed_review();
-        let cause = self.audit_cause();
-        if self.commands.audit.is_some() {
-            self.discard_audit();
-            return self.say_review_notice(ReviewNotice::Inactive, cause);
+    pub(super) fn toggle_audit(&mut self, desk: &mut Desk, focus: Option<ObjectId>) -> Answer {
+        self.close_departed_review(desk, focus);
+        let cause = desk.new_cause();
+        if self.view.is_some() {
+            self.discard_audit(desk);
+            return desk.say(ReviewNotice::Inactive.text(desk.language), cause);
         }
-        self.open_audit(AuditResponse::Activate(cause))
+        self.open_audit(desk, AuditResponse::Activate(cause))
     }
 
     // Opens the window of the focused object and discards the queries of the previous view.
-    fn open_audit(&mut self, response: AuditResponse) -> Result<(), LoopError> {
-        self.open_audit_in_scope(response, None)
+    fn open_audit(&mut self, desk: &mut Desk, response: AuditResponse) -> Answer {
+        self.open_audit_in_scope(desk, response, None)
     }
 
     // Prepares the requested view on the focus that is still current.
     fn open_audit_in_scope(
         &mut self,
+        desk: &mut Desk,
         response: AuditResponse,
         scope: Option<AuditOrigin>,
-    ) -> Result<(), LoopError> {
-        self.discard_audit();
+    ) -> Answer {
+        self.discard_audit(desk);
         let accessible_object = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: desk.bus.as_str(),
+            path: desk.path.as_str(),
         };
         let Some(origin_state) =
-            scope.or_else(|| AuditOrigin::from_focus(self.live.service_ref(), accessible_object))
+            scope.or_else(|| AuditOrigin::from_focus(desk.live.service_ref(), accessible_object))
         else {
-            return self.announce_missing_review(response);
+            return announce_missing_review(desk, response);
         };
-        let service = self.live.service_ref();
+        let service = desk.live.service_ref();
         let Some(request) = origin_state.request(service, accessible_object) else {
-            return self.announce_missing_review(response);
+            return announce_missing_review(desk, response);
         };
         let web_document = web_document(service.mirror(), request.anchor());
         let place = ReadingPlace::of(service.mirror(), request.anchor());
         let web_identity = web_document
             .filter(|_| origin_state == AuditOrigin::WebDocument)
-            .and_then(|document| WebReviewIdentity::start(self.live.service(), document));
+            .and_then(|document| WebReviewIdentity::start(desk.live.service(), document));
         let expansion = ReviewExpansion::for_request(&request);
-        self.commands.audit = Some(ReviewFlat {
+        self.view = Some(ReviewFlat {
             request,
             origin_state,
             rows: ReviewRows::default(),
@@ -214,35 +224,35 @@ impl ReaderLoop {
             returning: None,
             rest_of_unit: None,
         });
-        Ok(())
+        Answer::Nothing
     }
 
     // Cancels the text and focus queries of the discarded review.
-    pub(super) fn discard_audit(&mut self) {
-        self.commands.web_navigation.close();
-        self.discard_structure();
-        let Some(mut audit) = self.commands.audit.take() else {
+    pub(super) fn discard_audit(&mut self, desk: &mut Desk) {
+        self.web.close();
+        self.discard_structure(desk);
+        let Some(mut audit) = self.view.take() else {
             return;
         };
-        self.save_web_position(&audit);
+        self.save_web_position(desk, &audit);
         if let Some(identity) = audit.web_identity.as_mut() {
-            identity.cancel(self.live.service());
+            identity.cancel(desk.live.service());
         }
-        self.live.service().cancel_window_review(&mut audit.request);
-        audit.expansion.cancel(self.live.service());
+        desk.live.service().cancel_window_review(&mut audit.request);
+        audit.expansion.cancel(desk.live.service());
         if let Some(mut exchange) = audit.focus_exchange.take() {
-            self.live
+            desk.live
                 .service()
                 .cancel_review_focus(&mut exchange.request);
         }
     }
 
     // Marks the spans that changed while the review was open.
-    pub(super) fn handle_audit_changes(&mut self) {
-        let Some(audit) = self.commands.audit.as_mut() else {
+    pub(super) fn note_changes(&mut self, desk: &Desk, events: &Batch) {
+        let Some(audit) = self.view.as_mut() else {
             return;
         };
-        let service = self.live.service_ref();
+        let service = desk.live.service_ref();
         let mirror = service.mirror();
         let sender = audit.request.origin().sender;
         let is_chromium = service
@@ -251,7 +261,7 @@ impl ReaderLoop {
             .is_some_and(|toolkit| toolkit.eq_ignore_ascii_case("chromium"));
         // The mirror already holds the final state of this batch.
         let mut changes = ReviewChanges::default();
-        for (event, time) in self.events.told() {
+        for (event, time) in events.told() {
             if is_chromium && !changes.accepts(&event, time) {
                 continue;
             }
@@ -261,128 +271,73 @@ impl ReaderLoop {
     }
 
     // Waits for the pending objects and presents the action on the ready rows.
-    pub(super) fn advance_review(&mut self) -> Result<(), LoopError> {
-        self.advance_focus_exchange()?;
-        self.advance_rest_of_unit()?;
-        let Some(audit) = self.commands.audit.as_mut() else {
-            return Ok(());
+    pub(super) fn advance(&mut self, desk: &mut Desk, focus: Option<ObjectId>) -> Answer {
+        let Some(audit) = self.view.as_mut() else {
+            return Answer::Nothing;
         };
         let identity_pending = audit
             .web_identity
             .as_mut()
-            .is_some_and(|identity| identity.advance(self.live.service()));
+            .is_some_and(|identity| identity.advance(desk.live.service()));
         let Some(response) = audit.response else {
-            return Ok(());
+            return Answer::Nothing;
         };
         if std::mem::take(&mut audit.stale_item) {
-            if !audit.origin_is_current(self.live.service_ref()) {
-                self.discard_audit();
-                return self.announce_missing_review(response);
+            if !audit.origin_is_current(desk.live.service_ref()) {
+                self.discard_audit(desk);
+                return announce_missing_review(desk, response);
             }
-            self.live
+            desk.live
                 .service()
                 .refresh_window_review(&mut audit.request);
         }
-        let current_status = self
+        let current_status = desk
             .live
             .service()
             .advance_window_review(&mut audit.request);
         if current_status == StateReview::InProgress
-            || (identity_pending && self.commands.web_positions.has_saved_pages())
+            || (identity_pending && self.positions.has_saved_pages())
         {
-            return Ok(());
+            return Answer::Nothing;
         }
-        if audit.retry_full_review(self.live.service_ref(), current_status) {
-            return Ok(());
+        if audit.retry_full_review(desk.live.service_ref(), current_status) {
+            return Answer::Nothing;
         }
-        audit.response = None;
-        audit.update_rows(self.commands.web_positions.restore_for(
-            audit,
-            response,
-            self.live.service_ref().mirror(),
-        ));
-        if audit.rows.get(0).is_none() {
-            return self.give_up_review(response);
-        }
-        audit.expand_partial(current_status);
-        self.finish_review(response, current_status)
-    }
-
-    // Leave a view without a line. A page that is still loading is asked again.
-    fn give_up_review(&mut self, response: AuditResponse) -> Result<(), LoopError> {
-        self.discard_audit();
-        if matches!(response, AuditResponse::Prime(_)) {
-            self.commands.web_navigation.schedule_retry();
-        }
-        self.announce_missing_review(response)
-    }
-
-    // The link with the focus queries the position when the view is ready.
-    fn finish_review(
-        &mut self,
-        response: AuditResponse,
-        status: StateReview,
-    ) -> Result<(), LoopError> {
-        match response {
-            AuditResponse::Prime(_) | AuditResponse::FollowFragment(_) => Ok(()),
-            AuditResponse::FollowFocus(cause) => self.review_focused_caret(cause),
-            AuditResponse::FocusReviewed(cause) => self.focus_reviewed_position(cause),
-            AuditResponse::Search(cause, movement) => self.find_in_review(movement, cause),
-            _ => {
-                let notice = response.notice(status);
-                let language = self.language;
-                self.say_review(response, notice.map(|notice| notice.text(language)))
-            }
-        }
+        self.publish_review(desk, focus, response, current_status)
     }
 
     // Schedules the action if the reviewed object needs a new query.
-    pub(super) fn read_review(&mut self, action: ReviewAction) -> Result<(), LoopError> {
-        let cause = self.audit_cause();
-        let Some(audit) = self.commands.audit.as_ref() else {
-            return self.say_review_notice(ReviewNotice::Inactive, cause);
+    pub(super) fn read_review(&mut self, desk: &mut Desk, action: ReviewAction) -> Answer {
+        let cause = desk.new_cause();
+        let Some(audit) = self.view.as_ref() else {
+            return desk.say(ReviewNotice::Inactive.text(desk.language), cause);
         };
         if audit.busy() || audit.awaits_target() {
-            return self.say_review_notice(ReviewNotice::InProgress, cause);
+            return desk.say(ReviewNotice::InProgress.text(desk.language), cause);
         }
         if self.take_misplaced() {
-            return self.say_review_notice(ReviewNotice::PlaceWithoutText, cause);
+            return desk.say(ReviewNotice::PlaceWithoutText.text(desk.language), cause);
         }
-        self.release_structural_position();
-        let Some(audit) = self.commands.audit.as_mut() else {
-            return Ok(());
+        self.release_structural_position(desk);
+        let Some(audit) = self.view.as_mut() else {
+            return Answer::Nothing;
         };
         audit.returning = None;
         let response = AuditResponse::ReadOut(cause, action);
         // An application may end without a last event about its text.
-        if audit.stale_item || !audit.origin_is_current(self.live.service_ref()) {
+        if audit.stale_item || !audit.origin_is_current(desk.live.service_ref()) {
             audit.stale_item = true;
             audit.response = Some(response);
-            return Ok(());
+            return Answer::Nothing;
         }
-        self.say_review(response, None)
+        Answer::Review(response, None)
     }
+}
 
-    fn audit_cause(&mut self) -> u32 {
-        self.causes.of_source(self.marker.now_ns())
+// Reports the failure if the review was opened by keyboard.
+fn announce_missing_review(desk: &mut Desk, response: AuditResponse) -> Answer {
+    if let Some(cause) = response.missing_text() {
+        return desk.say(ReviewNotice::WithoutText.text(desk.language), cause);
     }
-
-    // Say what the review is doing in the language of the session.
-    fn say_review_notice(&mut self, notice: ReviewNotice, cause: u32) -> Result<(), LoopError> {
-        self.announce_audit_state(notice.text(self.language), cause)
-    }
-
-    fn announce_audit_state(&mut self, notice: &str, cause: u32) -> Result<(), LoopError> {
-        self.phrase.clear();
-        let _ = self.phrase.write_str(notice);
-        self.say_response_command(cause)
-    }
-
-    // Reports the failure if the review was opened by keyboard.
-    fn announce_missing_review(&mut self, response: AuditResponse) -> Result<(), LoopError> {
-        if let Some(cause) = response.missing_text() {
-            self.say_review_notice(ReviewNotice::WithoutText, cause)?;
-        }
-        Ok(())
-    }
+    Answer::Nothing
 }

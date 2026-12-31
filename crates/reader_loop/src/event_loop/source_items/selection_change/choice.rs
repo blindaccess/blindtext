@@ -126,6 +126,13 @@ impl Choice {
         error.lacks_room().then_some(self)
     }
 
+    // Go back to the owner once there is room.
+    pub(super) fn ask_owner_later(mut self) -> Self {
+        self.step = ChoiceStep::Owner;
+        self.ask_at = Some(Instant::now() + PAUSE_WITHOUT_ROOM);
+        self
+    }
+
     // Ask the owner again a bit later, some times.
     pub(super) fn start_again(mut self) -> Option<Self> {
         self.step = ChoiceStep::Owner;

@@ -14,6 +14,8 @@ const CAPACITY: usize = 8;
 const TEXT_BYTES: usize = 256;
 /// How long a key waits for what it changes, as the echo does.
 pub const VALIDITY_NS: u64 = VALIDITY.as_secs() * 1_000_000_000;
+/// How long a change that two kinds of keys may have made waits for the change of the other one.
+const DOUBT_NS: u64 = 60_000_000;
 /// The end of a paragraph in Qt, which it also adds where there is none.
 const PARAGRAPH_END: char = '\u{2029}';
 
@@ -92,6 +94,14 @@ fn sure_words(text: &str, is_insertion: bool, is_qt: impl FnOnce() -> bool) -> &
     if is_ambiguous && is_qt() { "" } else { text }
 }
 
+/// Which key made a change.
+enum Match {
+    Key(usize),
+    /// Two kinds of keys may have made it, and the change of the other one may still come.
+    Doubt,
+    Nobody,
+}
+
 /// The keys that wait for their change, and the changes that wait for their key.
 pub struct TextEdits {
     keys: VecDeque<WaitingKey>,
@@ -154,12 +164,12 @@ impl TextEdits {
             .retain(|waiting| now.saturating_sub(waiting.key.arrival_ns) <= VALIDITY_NS);
         self.pieces
             .retain(|(_, piece)| now.saturating_sub(piece.hour) <= VALIDITY_NS);
-        let (piece, key) = self
-            .pieces
-            .iter()
-            .enumerate()
-            .filter(|(_, (author, _))| *author == Author::Known)
-            .find_map(|(index, (_, piece))| Some((index, self.key_of(piece)?)))?;
+        let known = (0..self.pieces.len()).filter(|&index| self.pieces[index].0 == Author::Known);
+        let mut matches = known.map(|index| (index, self.key_of(index, now)));
+        let (piece, Match::Key(key)) = matches.find(|(_, key)| !matches!(key, Match::Nobody))?
+        else {
+            return None;
+        };
         drop(self.pieces.drain(..piece));
         drop(self.keys.drain(..key));
         Some((self.keys.pop_front()?.key, self.pieces.pop_front()?.1))
@@ -171,13 +181,46 @@ impl TextEdits {
         self.pieces.clear();
     }
 
-    // The last kind of edition explains a change, and its first key is the one that waits for it.
-    fn key_of(&self, piece: &EditedPiece) -> Option<usize> {
-        let mut fitting = self.keys.iter().filter(|&&waiting| piece.confirms(waiting));
-        let kind = fitting.next_back()?.key.edition;
-        self.keys
-            .iter()
-            .position(|&waiting| waiting.key.edition == kind && piece.confirms(waiting))
+    /// When a change that is in doubt has to be said anyway.
+    #[must_use]
+    pub fn doubt_ends(&self, now: u64) -> Option<u64> {
+        let mut known =
+            (0..self.pieces.len()).filter(|&index| self.pieces[index].0 == Author::Known);
+        known
+            .find(|&index| matches!(self.key_of(index, now), Match::Doubt))
+            .map(|index| self.pieces[index].1.hour + DOUBT_NS)
+    }
+
+    // The keys and the changes come in the same order. With fewer changes than keys some key changed
+    // nothing, as a cut without a selection: the last kind of edition explains the change, and its first
+    // key is the one that waits for it.
+    fn key_of(&self, index: usize, now: u64) -> Match {
+        let piece = &self.pieces[index].1;
+        let fits = |&(_, &waiting): &(usize, &WaitingKey)| piece.confirms(waiting);
+        let mut fitting = self.keys.iter().enumerate().filter(fits);
+        let Some((first, first_key)) = fitting.next() else {
+            return Match::Nobody;
+        };
+        let last_key = fitting
+            .clone()
+            .next_back()
+            .map_or(first_key, |(_, last)| last);
+        let kind = last_key.key.edition;
+        if first_key.key.edition == kind {
+            return Match::Key(first);
+        }
+        let keys = fitting.clone().count() + 1;
+        let same_way =
+            |(_, other): &&(Author, EditedPiece)| other.is_insertion == piece.is_insertion;
+        if self.pieces.iter().skip(index).filter(same_way).count() >= keys {
+            return Match::Key(first);
+        }
+        if now.saturating_sub(piece.hour) < DOUBT_NS {
+            return Match::Doubt;
+        }
+        fitting
+            .find(|(_, waiting)| waiting.key.edition == kind)
+            .map_or(Match::Nobody, |(place, _)| Match::Key(place))
     }
 }
 

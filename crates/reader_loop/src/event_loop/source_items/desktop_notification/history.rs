@@ -23,43 +23,47 @@ impl ReaderLoop {
             ReaderCommand::ReadTheNotificationNext => HistoryMove::Next,
             _ => return Ok(()),
         };
-        let cause = self.causes.of_source(self.marker.now_ns());
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
         let history = &mut self.announcement.notifications.history;
         let mention_position = history.stays_open(movement);
-        self.phrase.clear();
-        let language = self.language;
+        self.desk.phrase.clear();
+        let language = self.desk.language;
         let _ = match history.read(movement) {
             Ok(entry) => {
                 if mention_position {
                     let _ = write_history_position(
-                        &mut self.phrase,
+                        &mut self.desk.phrase,
                         entry.position,
                         entry.total,
                         language,
                     );
                 }
-                self.phrase.write_str(entry.text)
+                self.desk.phrase.write_str(entry.text)
             }
-            Err(boundary) => write_history_boundary(&mut self.phrase, boundary, language),
+            Err(boundary) => write_history_boundary(&mut self.desk.phrase, boundary, language),
         };
         self.say_response_command(cause)
     }
 
     /// Opens or closes the spoken list and announces the initial notice.
     pub(in crate::event_loop) fn toggle_notification_list(&mut self) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
         let history = &mut self.announcement.notifications.history;
-        let language = self.language;
-        self.phrase.clear();
+        let language = self.desk.language;
+        self.desk.phrase.clear();
         match history.toggle_list() {
             Ok(entry) => {
-                let _ = write_list_opened(&mut self.phrase, entry.total, language);
-                let _ =
-                    write_history_position(&mut self.phrase, entry.position, entry.total, language);
-                let _ = self.phrase.write_str(entry.text);
+                let _ = write_list_opened(&mut self.desk.phrase, entry.total, language);
+                let _ = write_history_position(
+                    &mut self.desk.phrase,
+                    entry.position,
+                    entry.total,
+                    language,
+                );
+                let _ = self.desk.phrase.write_str(entry.text);
             }
             Err(boundary) => {
-                let _ = write_history_boundary(&mut self.phrase, boundary, language);
+                let _ = write_history_boundary(&mut self.desk.phrase, boundary, language);
             }
         }
         self.say_response_command(cause)

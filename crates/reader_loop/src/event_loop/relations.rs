@@ -102,10 +102,15 @@ impl RelationsSpoken {
         let row_cell = (!only_error)
             .then(|| row_cell(service, bus, &view))
             .flatten();
+        let object = view.id;
         let plan = self.plan_relations(mirror, view, reference, only_error);
         if let Some(mut plan) = plan {
             plan.row_cell = row_cell;
             self.launch_plan(service, reference, &plan);
+        } else if let Some(place) = &row_cell {
+            // the row does not need the relations, which may never come
+            self.origin_state = Some(object);
+            self.row_name.launch_cell(service, place);
         }
         if let Some(window) = window {
             self.typo.launch(service, &window);
@@ -211,6 +216,25 @@ impl RelationsSpoken {
         self.typo.leave_private(service);
     }
 
+    // The same, and tell whether something had to be left.
+    pub(super) fn loses_private(&mut self, service: &Service, language: SessionLanguage) -> bool {
+        let before = self.text_lengths();
+        self.leave_private(service, language);
+        self.text_lengths() != before
+    }
+
+    // How long is each text that came from another object.
+    fn text_lengths(&self) -> [usize; 5] {
+        [
+            self.object_name.spoken_text(),
+            self.row_name.text(),
+            self.details.spoken_text(),
+            self.error.spoken_text(),
+            self.typo.word(),
+        ]
+        .map(|text| text.map_or(0, str::len))
+    }
+
     // The word of a spelling window, if it had to be asked for.
     pub(super) fn typo(&self) -> Option<&str> {
         self.typo.word()
@@ -221,6 +245,12 @@ impl RelationsSpoken {
         let label = || self.object_name.spoken_text();
         let name = self.row_name.text().or_else(label);
         name.filter(|_| self.origin_state == Some(accessible_object))
+    }
+
+    // The text of the row of this object, which goes before any label.
+    pub(super) fn row_of(&self, accessible_object: ObjectId) -> Option<&str> {
+        let row = self.row_name.text();
+        row.filter(|_| self.origin_state == Some(accessible_object))
     }
 
     /// Tells whether the label before this object is known to be of another one.

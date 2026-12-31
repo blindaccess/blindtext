@@ -66,8 +66,8 @@ impl<O: Copy + Eq> ReadingCourse<O> {
         if has_failed {
             return Heard::NeverSaid;
         }
-        let is_part = self.text.asked_a_part();
-        self.sounded.note(*self.object(), start, is_part);
+        let end = self.text.end_of_part();
+        self.sounded.note(*self.object(), start, end);
         Heard::Sounded
     }
 
@@ -83,6 +83,7 @@ impl<O: Copy + Eq> ReadingCourse<O> {
         };
         if *self.object() != object {
             self.traversal = TraversalStream::new(object);
+            self.text.enter_sentence(self.sounded.end());
         }
         self.text.return_to(start, is_piece);
     }
@@ -139,6 +140,25 @@ mod test_suite {
         assert_eq!(course.note_end(EndOfWait::Finished, 4), Heard::Sounded);
         course.go_back();
         assert_eq!(course.text.ask(Sentence), TextQuestion::Between(0..12));
+    }
+
+    // The paragraph before ended in a long sentence, and only its last part is asked again.
+    #[test]
+    fn a_reading_goes_back_to_the_last_part_of_a_paragraph() {
+        let mut course = ReadingCourse::starting(1, Some(0), Sentence);
+        read(&mut course, (0, 6_000), Some(4_000));
+        assert_eq!(course.note_end(EndOfWait::Finished, 0), Heard::Sounded);
+        read(&mut course, (4_000, 6_000), None);
+        assert_eq!(course.note_end(EndOfWait::Finished, 4_000), Heard::Sounded);
+        assert!(course.enter(2));
+        read(&mut course, (0, 12), None);
+        assert_eq!(course.note_end(EndOfWait::Finished, 0), Heard::Sounded);
+        course.go_back();
+        let last_part = TextQuestion::Between(4_000..6_000);
+        assert_eq!(
+            (*course.object(), course.text.ask(Sentence)),
+            (1, last_part)
+        );
     }
 
     // A part that was in the queue when a key came is asked again, with the same end.

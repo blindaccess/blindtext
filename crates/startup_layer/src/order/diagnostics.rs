@@ -293,11 +293,16 @@ pub struct AccessibilitySettingsOptions {
     pub json: bool,
 }
 
+// Read the seconds of a diagnostic, up to a day: the clock could not tell a much longer time.
+fn seconds_of_watch() -> clap::builder::RangedU64ValueParser<u64> {
+    clap::builder::RangedU64ValueParser::new().range(..=86_400)
+}
+
 #[derive(Clone, Copy, Debug, Args)]
 pub struct FocusOptions {
     #[arg(long, help = messages::diagnostics::HELP_FOCUS_JSON)]
     pub json: bool,
-    #[arg(long = "seconds", alias = "segundos", value_name = "N", default_value_t = 2, help = messages::diagnostics::HELP_FOCUS_SECONDS)]
+    #[arg(long = "seconds", alias = "segundos", value_name = "N", default_value_t = 2, value_parser = seconds_of_watch(), help = messages::diagnostics::HELP_FOCUS_SECONDS)]
     pub seconds: u64,
 }
 
@@ -313,7 +318,8 @@ pub struct TreeOptions {
         long = "seconds",
         alias = "segundos",
         value_name = "N",
-        default_value_t = 5
+        default_value_t = 5,
+        value_parser = seconds_of_watch()
     )]
     pub seconds: u64,
     /// objects dumped per application; zero dumps only the summaries.
@@ -352,7 +358,8 @@ pub struct TreeOptions {
         long = "focus-delay",
         alias = "demora-foco",
         value_name = "N",
-        default_value_t = 0
+        default_value_t = 0,
+        value_parser = seconds_of_watch()
     )]
     pub delay_focus: u64,
     /// measures N round trips to an application with a direct connection, over the direct one and

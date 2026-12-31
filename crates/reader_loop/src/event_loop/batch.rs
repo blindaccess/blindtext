@@ -21,6 +21,7 @@ use application_layer::{
     marks::{Stage, StageContinuation},
     overload::omit_second_time,
     pending_phrase::Pending,
+    pending_phrase::PendingPart,
     queries::{CardQueries, ResultBatch, StateBatchFocus},
     window_notice::ActivatedWindow,
 };
@@ -52,7 +53,7 @@ pub(super) struct PendingBatch {
 impl ReaderLoop {
     /// Takes a free batch with its storage, or a new one if the service cannot restart it.
     pub(super) fn take_batch(&mut self, bus: &str, file_path: &str) -> Option<BatchFocus> {
-        let service = self.live.service();
+        let service = self.desk.live.service();
         if let Some(mut batch) = self.details.free.take()
             && service
                 .restart_batch_focus(&mut batch, bus, file_path)
@@ -66,8 +67,8 @@ impl ReaderLoop {
     /// Asks for the focus batch of an object without waiting: the first part has already gone out.
     pub(super) fn start_batch(&mut self, cause: u32, declared_value: Said, overload: bool) {
         self.doubt_early_attributes();
-        let bus = self.bus;
-        let file_path = self.path;
+        let bus = self.desk.bus;
+        let file_path = self.desk.path;
         let Some(batch) = self.take_batch(bus.as_str(), file_path.as_str()) else {
             self.counters.batches_failed += 1;
             self.details.turns.batch_discarded();
@@ -116,18 +117,31 @@ impl ReaderLoop {
             return Ok(());
         };
         if pending.querying_relations {
-            if self.announcement.relations.move_ahead(self.live.service()) {
+            if self
+                .announcement
+                .relations
+                .move_ahead(self.desk.live.service())
+            {
                 return self.finish_batch(pending);
             }
             self.details.pending = Some(pending);
             return Ok(());
         }
-        match self.live.service().advance_batch_focus(&mut pending.batch) {
+        match self
+            .desk
+            .live
+            .service()
+            .advance_batch_focus(&mut pending.batch)
+        {
             Ok(StateBatchFocus::InProgress) => self.details.pending = Some(pending),
             Ok(StateBatchFocus::Completed(outcome)) => {
                 let round_trips = u32::try_from(outcome.round_trips).unwrap_or(u32::MAX);
                 self.counters.round_trips = self.counters.round_trips.saturating_add(round_trips);
-                let accessible_label = self.live.service_ref().label_of(self.bus.as_str());
+                let accessible_label = self
+                    .desk
+                    .live
+                    .service_ref()
+                    .label_of(self.desk.bus.as_str());
                 self.counters.hits.count_items(accessible_label, &outcome);
                 if !pending.only_error && self.lacks_the_focus(&outcome) {
                     self.note_unanswered_focus(pending.declared_value.annotated);
@@ -156,9 +170,9 @@ impl ReaderLoop {
         self.announcement.relations.clean_up();
         if !omit_second_time(pending.overload, pending.declared_value.annotated) {
             self.announcement.relations.launch(
-                self.live.service(),
-                self.bus.as_str(),
-                self.path.as_str(),
+                self.desk.live.service(),
+                self.desk.bus.as_str(),
+                self.desk.path.as_str(),
                 pending.only_error,
             );
         }
@@ -211,7 +225,7 @@ impl ReaderLoop {
     // The first part still waits for room in the voice, so the second one goes behind it.
     fn wait_behind_first(&mut self, is_same_focus: bool, pending: &PendingBatch) {
         if is_same_focus && self.assemble_continuation(pending).is_some() {
-            self.retry.add_continuation(self.phrase.as_str());
+            self.retry.add_continuation(self.desk.phrase.as_str());
         } else {
             self.counters.seconds_discarded += 1;
         }
@@ -219,15 +233,18 @@ impl ReaderLoop {
 
     // Tell whether the focus is known by now and is not an interim panel.
     fn has_control_to_continue(&self) -> bool {
-        let service = self.live.service_ref();
-        let bus = self.bus.as_str();
-        current_object(service.mirror(), bus, self.path.as_str())
+        if self.is_descendant_elsewhere() {
+            return false;
+        }
+        let service = self.desk.live.service_ref();
+        let bus = self.desk.bus.as_str();
+        current_object(service.mirror(), bus, self.desk.path.as_str())
             .is_some_and(|object| !super::overview::is_focus_placeholder(service, bus, &object))
     }
 
     /// Assembles the continuation. Returns if a relation gave text, or `None` if it is empty.
     fn assemble_continuation(&mut self, pending: &PendingBatch) -> Option<bool> {
-        self.phrase.clear();
+        self.desk.phrase.clear();
         // An interim panel says nothing, and leaves its window for the control that comes after it.
         if !self.has_control_to_continue() {
             return None;
@@ -235,35 +252,35 @@ impl ReaderLoop {
         if !pending.only_error && !pending.declared_value.annotated {
             self.write_deferred_window(pending.window.as_ref());
         }
-        let (service, language) = (self.live.service_ref(), self.language);
+        let (service, language) = (self.desk.live.service_ref(), self.desk.language);
         self.announcement.relations.leave_private(service, language);
-        let bus = self.bus.as_str();
-        let mut accessible_object = current_object(service.mirror(), bus, self.path.as_str())?;
+        let bus = self.desk.bus.as_str();
+        let mut accessible_object = current_object(service.mirror(), bus, self.desk.path.as_str())?;
         if pending.only_error {
-            self.phrase.clear();
+            self.desk.phrase.clear();
             let error = self
                 .announcement
                 .relations
                 .finish_work(&mut accessible_object)?;
-            let _ = self.phrase.write_str(error);
+            let _ = self.desk.phrase.write_str(error);
             return Some(true);
         }
         let continuation = write_continuation_related(
             &self.announcement.relations,
-            &mut self.phrase,
+            &mut self.desk.phrase,
             pending,
             accessible_object,
-            self.language,
+            self.desk.language,
         );
         let metadata = append_metadata(
-            &mut self.phrase,
+            &mut self.desk.phrase,
             service.mirror(),
             accessible_object.id,
-            self.language,
+            self.desk.language,
         );
         let word = self.announcement.relations.typo().filter(|_| !metadata);
         if let Some(word) = word {
-            append_spelling_word(&mut self.phrase, self.language, word);
+            append_spelling_word(&mut self.desk.phrase, self.desk.language, word);
         }
         if metadata || word.is_some() {
             Some(true)
@@ -285,19 +302,20 @@ impl ReaderLoop {
         self.voice.assign_cause(pending.cause);
         if !pending.declared_value.annotated {
             // nothing sounded before: a late key finds its answer here
-            self.causes.open_answer(self.marker.now_ns());
+            self.desk.causes.open_answer(self.desk.marker.now_ns());
         }
-        match self.voice.keep_going(self.phrase.as_str()) {
+        match self.voice.keep_going(self.desk.phrase.as_str()) {
             Ok(()) => self.note_continuation(pending, there_is_relation),
             Err(SpeechRefusal::NoRoom) => {
                 // the second part is not lost: it stays pending and is retried.
                 self.counters.rejections_queue += 1;
-                let phrase = self.phrase.as_str();
+                let phrase = self.desk.phrase.as_str();
                 self.retry.reject(
                     phrase,
                     pending.cause,
                     (true, pending.declared_value.annotated),
                 );
+                self.retry.mark(PendingPart::Related);
             }
             Err(SpeechRefusal::Unsayable) => {
                 self.counters.declined_items += 1;
@@ -313,17 +331,18 @@ impl ReaderLoop {
         self.mark_second_said();
         self.awaited
             .await_continuation(pending.cause, self.voice.last_order());
-        self.marker
+        self.desk
+            .marker
             .mark_number(StageContinuation::Enqueued.number(), pending.cause);
         let is_first = !pending.declared_value.annotated;
         if there_is_relation || is_first {
-            self.journal.note(pending.cause, self.phrase.as_str());
+            self.journal.note(pending.cause, self.desk.phrase.as_str());
         }
         if is_first {
             if !pending.only_error {
                 self.remember_deferred_focus();
             }
-            self.marker.stamp(Stage::OrderTOSpeech, pending.cause);
+            self.desk.marker.stamp(Stage::OrderTOSpeech, pending.cause);
             self.awaited.await_first(pending.cause);
             self.awaited.note_order(Instant::now());
         }

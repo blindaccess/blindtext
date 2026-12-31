@@ -32,7 +32,7 @@ impl ReaderLoop {
             let advance = self.voice.move_ahead()?;
             self.note_first_pcm(advance);
             if self.voice.take_lost_setting() {
-                let notice = messages::voices::setting_lost(self.language);
+                let notice = messages::voices::setting_lost(self.desk.language);
                 self.queue_notice(Scope::Reader, notice)?;
             }
             self.advance_say_all(advance.order)?;
@@ -65,7 +65,7 @@ impl ReaderLoop {
         let status = status?;
         session.check_service(status.connected)?;
         if status.bluetooth {
-            let notice = messages::screen_reader::bluetooth_audio_notice(self.language);
+            let notice = messages::screen_reader::bluetooth_audio_notice(self.desk.language);
             self.queue_notice(Scope::Reader, notice)?;
         }
         self.announce_audio_priority()?;
@@ -92,9 +92,9 @@ impl ReaderLoop {
             Some(SessionOrder::Quit) => Ok(Some(SessionEnd::Stop)),
             Some(SessionOrder::ReloadPreferences) => Ok(Some(SessionEnd::Reload)),
             Some(SessionOrder::Present(message)) => {
-                let cause = self.causes.of_source(self.marker.now_ns());
-                self.phrase.clear();
-                let _ = self.phrase.write_str(message.as_str());
+                let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
+                self.desk.phrase.clear();
+                let _ = self.desk.phrase.write_str(message.as_str());
                 self.say_response_command(cause)?;
                 Ok(None)
             }

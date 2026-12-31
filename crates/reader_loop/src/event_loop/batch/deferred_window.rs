@@ -27,8 +27,8 @@ impl ReaderLoop {
 
     // Say the window of a control that arrived before its window was known.
     pub(super) fn write_deferred_window(&mut self, window: Option<&ActivatedWindow>) {
-        let mirror = self.live.service_ref().mirror();
-        let Some(id) = mirror.id_of(self.bus.as_str(), self.path.as_str()) else {
+        let mirror = self.desk.live.service_ref().mirror();
+        let Some(id) = mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str()) else {
             return;
         };
         let chain = AncestorChain::read(|ids| ancestors_in(mirror, id, ids));
@@ -42,9 +42,9 @@ impl ReaderLoop {
                 ) && view.object_name.is_some_and(|name| !name.is_empty())
             })
         }) else {
-            let language = self.language;
+            let language = self.desk.language;
             if let Some(said) =
-                write_window_title(&mut self.phrase, window, ancestors, mirror, language)
+                write_window_title(&mut self.desk.phrase, window, ancestors, mirror, language)
             {
                 self.announcement.titled = Some(said);
             }
@@ -55,10 +55,10 @@ impl ReaderLoop {
         if known.as_slice().contains(&pane) {
             return;
         }
-        let bus = self.bus.as_str();
+        let bus = self.desk.bus.as_str();
         let overview = panel_in(mirror, ancestors, bus);
         write_ancestors(
-            &mut self.phrase,
+            &mut self.desk.phrase,
             &[pane],
             mirror,
             AncestorPresentation {
@@ -66,7 +66,7 @@ impl ReaderLoop {
                 announced_overview: self.announcement.overview.announced(),
                 include_child_count: false,
             },
-            self.language,
+            self.desk.language,
         );
         let last_focus = &mut self.announcement.last_focus;
         last_focus.ancestors.know(chain.up_to(position + 1));

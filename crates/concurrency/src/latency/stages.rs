@@ -62,6 +62,8 @@ impl std::error::Error for ErrorSchema {}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SchemaStages {
     stages: Vec<u8>,
+    /// a stage that only some of the paths go through.
+    optional: Option<u8>,
 }
 
 impl SchemaStages {
@@ -78,7 +80,15 @@ impl SchemaStages {
         }
         Ok(Self {
             stages: stages.to_vec(),
+            optional: None,
         })
+    }
+
+    /// a cause without this stage is complete too: it gives its duration from end to end.
+    #[must_use]
+    pub const fn with_optional(mut self, stage: u8) -> Self {
+        self.optional = Some(stage);
+        self
     }
 
     /// stages of the schema, in increasing order.
@@ -90,7 +100,7 @@ impl SchemaStages {
 
 /// groups by cause and computes durations between consecutive stages and end-to-end.
 ///
-/// a cause is complete only if it has all the stages of the schema, and none before the previous
+/// a cause is complete only if it has all the stages of the schema that are not optional, and none before the previous
 /// one: a clock that goes backwards measures nothing. Marks of stages outside the schema are
 /// ignored (they do not make a cause incomplete). A stage repeated in a cause is taken by its first
 /// time. `losses` is what the ring reported and is copied into the summary.
@@ -101,13 +111,17 @@ pub fn summarize(marks: &[Mark], schema: &SchemaStages, losses: u64) -> SummaryS
     let mut total: Vec<u64> = Vec::new();
     let mut unfinished_items = 0;
     for hours in group_per_cause(marks, stages).values() {
-        let ordered: Option<Vec<u64>> = stages.iter().map(|e| hours.get(e).copied()).collect();
-        let Some(ordered) = ordered.filter(|hours| hours.is_sorted()) else {
+        let has_it = |stage: &u8| hours.contains_key(stage) || schema.optional == Some(*stage);
+        let present = stages.iter().filter_map(|stage| hours.get(stage).copied());
+        let ordered: Vec<u64> = present.collect();
+        if !stages.iter().all(has_it) || !ordered.is_sorted() {
             unfinished_items += 1;
             continue;
-        };
-        for (sequence_set, couple) in series.iter_mut().zip(ordered.windows(2)) {
-            sequence_set.push(couple[1].saturating_sub(couple[0]));
+        }
+        for (sequence_set, couple) in series.iter_mut().zip(stages.windows(2)) {
+            if let (Some(from), Some(until)) = (hours.get(&couple[0]), hours.get(&couple[1])) {
+                sequence_set.push(until.saturating_sub(*from));
+            }
         }
         if let (Some(first_entry), Some(last_item)) = (ordered.first(), ordered.last()) {
             total.push(last_item.saturating_sub(*first_entry));
@@ -203,6 +217,27 @@ mod test_suite {
         assert_eq!(r.spans[1].percentiles.greatest, 250);
         let total = r.tip_to_tip.expect("hay causas completas");
         assert_eq!((total.p50, total.greatest), (100, 300));
+    }
+
+    // The immediate echo does not wait for the application and the confirmed one does. Both reach the sound.
+    #[test]
+    fn a_path_without_an_optional_stage_is_complete() {
+        let marks = [
+            mark(1, 1, 100),
+            mark(3, 1, 150),
+            mark(1, 2, 200),
+            mark(2, 2, 230),
+            mark(3, 2, 300),
+        ];
+        let schema = schema(&[1, 2, 3]).with_optional(2);
+        let r = summarize(&marks, &schema, 0);
+        assert_eq!((r.complete_items, r.unfinished_items), (2, 0));
+        let total = r.tip_to_tip.expect("hay causas completas");
+        assert_eq!((total.p50, total.greatest), (50, 100));
+        assert_eq!(r.spans.len(), 2);
+        // without its end it is still not measured
+        let r = summarize(&marks[2..4], &schema, 0);
+        assert_eq!((r.complete_items, r.unfinished_items), (0, 1));
     }
 
     #[test]

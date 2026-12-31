@@ -5,7 +5,7 @@ use ffi_linux::{DeviceInput, EventInputRaw};
 use super::attempt::FirstKeys;
 use super::held::{KeyChange, Meaning, changes_to_pay};
 use super::output::Output;
-use super::{ErrorKeyboardSet, KeyboardSet, deliver};
+use super::{Captured, ErrorKeyboardSet, KeyboardSet, deliver};
 
 impl KeyboardSet {
     /// Gives what came to the last keyboard while it was being taken. A key that the applications saw
@@ -70,10 +70,26 @@ impl KeyboardSet {
     /// Gives the applications what came while a keyboard was tried and could not be kept. The reader
     /// does not have it, so it hears of nothing.
     pub(super) fn pay_back(&mut self, first: &FirstKeys) -> Result<(), ErrorKeyboardSet> {
-        for (code, pressed) in changes_to_pay(&first.owed, &first.events) {
-            self.output.send(code, pressed)?;
+        for meaning in changes_to_pay(&first.owed, &first.events) {
+            self.give(meaning)?;
         }
         Ok(())
+    }
+
+    /// Gives the applications a key or a turn that the reader does not hear of. A key stays down while a
+    /// keyboard holds it.
+    pub(super) fn give(&mut self, meaning: Meaning) -> Result<(), ErrorKeyboardSet> {
+        match meaning {
+            Meaning::Change(change) => {
+                let is_held = |keyboard: &Captured| keyboard.held.has(change.code);
+                if self.captured.iter().any(is_held) {
+                    return Ok(());
+                }
+                self.output.send(change.code, change.pressed)
+            }
+            Meaning::Turn { wheel, amount } => self.output.turn(wheel, amount),
+            Meaning::Lost | Meaning::Nothing => Ok(()),
+        }
     }
 
     /// Goes on after a loss: releases the keys that went up in it, and then follows the events that

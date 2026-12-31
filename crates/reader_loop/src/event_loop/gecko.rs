@@ -51,16 +51,16 @@ impl ReaderLoop {
     // While a page loads Firefox answers without the ones of ARIA, and says nothing when it has
     // them.
     pub(super) fn doubt_early_attributes(&mut self) {
-        let service = self.live.service_ref();
+        let service = self.desk.live.service_ref();
         let mirror = service.mirror();
-        let Some(object) = mirror.id_of(self.bus.as_str(), self.path.as_str()) else {
+        let Some(object) = mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str()) else {
             return;
         };
-        if is_gecko(service, self.bus.as_str())
+        if is_gecko(service, self.desk.bus.as_str())
             && web_document(mirror, object).is_some()
             && self.announcement.confirmed_attributes.note(object)
         {
-            self.live.service().doubt_attributes(object);
+            self.desk.live.service().doubt_attributes(object);
         }
     }
 }

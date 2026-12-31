@@ -19,6 +19,9 @@ pub(super) enum EndIndividual<T> {
     Unsuccessful,
 }
 
+/// How long an order of the user waits for a place among the questions in flight.
+pub(super) const PATIENCE_FOR_ROOM: Duration = Duration::from_secs(1);
+
 impl<T> EndIndividual<Option<T>> {
     // An answer that cannot be read is worth the same as none.
     pub(super) fn readable(self) -> EndIndividual<T> {

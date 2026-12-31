@@ -203,7 +203,13 @@ fn find_daniela(config: &ReaderConfig) -> ModelsDaniela {
         .and_then(|voice| voice.source.as_ref().ok());
     voice
         .and_then(|source| models_installed(config, source))
+        .filter(|(models, _)| speaks_her_phonemes(models))
         .map_or(models, |(models, _)| models)
+}
+
+// Whether the card of a copy asks for the phonemes that Daniela is given. Somebody may have replaced it.
+fn speaks_her_phonemes(models: &ModelsDaniela) -> bool {
+    matches!(&models.json, CardVoice::Contents(card) if shares_phonemes(card))
 }
 
 // A file that somebody left alone, or a card that cannot be read, does not hide another copy of the

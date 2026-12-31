@@ -54,6 +54,8 @@ pub struct HeldSpeech<P> {
     since: Instant,
     /// What had the focus when the user asked to go on.
     focus: Option<ObjectId>,
+    /// The focus was already private, so it is not what makes the phrases secret.
+    was_private: bool,
 }
 
 /// What is left to say after the first phrase, and how long it was silenced.
@@ -83,7 +85,12 @@ fn phrases_of(unheard: Unheard, is_reading: bool) -> Vec<Box<str>> {
 impl<P> HeldSpeech<P> {
     /// Keeps what was silenced, if there was something.
     #[must_use]
-    pub fn hold(unheard: Unheard, reading: HeldReading<P>, now: Instant) -> Option<Self> {
+    pub fn hold(
+        unheard: Unheard,
+        reading: HeldReading<P>,
+        now: Instant,
+        was_private: bool,
+    ) -> Option<Self> {
         let phrases = phrases_of(unheard, !reading.is_none());
         (!phrases.is_empty() || !reading.is_none()).then_some(Self {
             phrases,
@@ -91,6 +98,7 @@ impl<P> HeldSpeech<P> {
             step: Step::Silenced,
             since: now,
             focus: None,
+            was_private,
         })
     }
 
@@ -109,6 +117,12 @@ impl<P> HeldSpeech<P> {
         let goes_on = matches!(self.step, Step::PressedAgain) && !pressed;
         self.step = self.step.after(pressed);
         goes_on
+    }
+
+    /// Tells whether the phrases may be secret now, because the focus became private after them.
+    #[must_use]
+    pub const fn is_secret(&self, is_private: bool) -> bool {
+        is_private && !self.was_private
     }
 
     /// Tells whether a page was being read.
@@ -139,10 +153,15 @@ impl<P> HeldSpeech<P> {
     /// What goes after the first phrase. It belongs to the control where the user asked to go on.
     #[must_use]
     pub fn into_rest(self, now: Instant) -> RestOfSpeech<P> {
+        let scope = if self.was_private {
+            Scope::Object
+        } else {
+            Scope::Echo
+        };
         RestOfSpeech {
             phrases: self.phrases,
             reading: self.reading,
-            scope: self.focus.map_or(Scope::Anywhere, Scope::Object),
+            scope: self.focus.map_or(Scope::Anywhere, scope),
             pause: now.duration_since(self.since),
         }
     }
@@ -193,7 +212,7 @@ mod test_suite {
             queued: vec!["Correo nuevo".into()],
             lines: Vec::new(),
         };
-        HeldSpeech::hold(unheard, reading, Instant::now()).unwrap()
+        HeldSpeech::hold(unheard, reading, Instant::now(), false).unwrap()
     }
 
     // The first phrase comes alone, and the rest belongs to the control where the user goes on.
@@ -206,11 +225,36 @@ mod test_suite {
         assert!(speech.is_following());
         let rest = speech.into_rest(Instant::now());
         assert_eq!(rest.phrases.join("|"), "Correo nuevo");
-        assert_eq!(rest.scope, Scope::Object(focus.unwrap()));
+        assert_eq!(rest.scope, Scope::Echo(focus.unwrap()));
         assert!(matches!(rest.reading, HeldReading::Page(9)));
         assert!(
-            HeldSpeech::hold(Unheard::default(), HeldReading::<u8>::None, Instant::now()).is_none()
+            HeldSpeech::hold(
+                Unheard::default(),
+                HeldReading::<u8>::None,
+                Instant::now(),
+                false
+            )
+            .is_none()
         );
+    }
+
+    // What was silenced in a public field is not said once it is a password. In one that already was,
+    // the reader had only said what can be heard.
+    #[test]
+    fn a_focus_that_becomes_private_keeps_its_phrases_secret() {
+        for (was_private, is_private, is_secret) in [
+            (false, true, true),
+            (false, false, false),
+            (true, true, false),
+        ] {
+            let unheard = Unheard {
+                current: "secreto".into(),
+                ..Unheard::default()
+            };
+            let reading = HeldReading::<u8>::None;
+            let held = HeldSpeech::hold(unheard, reading, Instant::now(), was_private).unwrap();
+            assert_eq!(held.is_secret(is_private), is_secret);
+        }
     }
 
     // A notice silenced during the pause leaves the reading, and another reading takes its place.

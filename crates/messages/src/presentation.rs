@@ -2,7 +2,7 @@
 
 use crate::language::{SessionLanguage, of_value};
 use crate::roles::role_text;
-use crate::states::{absent_state_text, state_text};
+use crate::states::{absent_state_text, state_text, unknown_progress};
 use crate::{text_state_absent_for_role, text_state_for_role};
 use std::fmt;
 
@@ -69,7 +69,9 @@ pub fn text_data_for_role(
 ) -> Option<PresentationText<'_>> {
     match data_record {
         PresentationData::State(current_status) => {
-            text_state_for_role(current_status, role).map(PresentationText::Literal)
+            unknown_progress(SessionLanguage::Spanish, current_status, role)
+                .or_else(|| text_state_for_role(current_status, role))
+                .map(PresentationText::Literal)
         }
         PresentationData::StateAbsent(current_status) => {
             text_state_absent_for_role(current_status, role).map(PresentationText::Literal)
@@ -87,7 +89,12 @@ pub fn text_data_for_role_in(
 ) -> Option<PresentationText<'_>> {
     match language {
         SessionLanguage::Spanish => text_data_for_role(data, role),
-        SessionLanguage::English => data_text(language, data),
+        SessionLanguage::English => match data {
+            PresentationData::State(status) => unknown_progress(language, status, role)
+                .map(PresentationText::Literal)
+                .or_else(|| data_text(language, data)),
+            _ => data_text(language, data),
+        },
     }
 }
 
@@ -153,6 +160,37 @@ impl<'a> MessageCatalog<'a> {
 #[allow(clippy::unwrap_used)]
 mod test_suite {
     use super::*;
+
+    // The same state is a half mark in a box, and progress of unknown length in a bar.
+    #[test]
+    fn an_indeterminate_bar_is_not_partly_checked() {
+        let half = PresentationData::State(State::Indeterminate);
+        for (language, role, expected) in [
+            (
+                SessionLanguage::Spanish,
+                Role::BarOfProgress,
+                "indeterminada",
+            ),
+            (
+                SessionLanguage::English,
+                Role::BarOfProgress,
+                "indeterminate",
+            ),
+            (
+                SessionLanguage::Spanish,
+                Role::CheckboxOfVerification,
+                "parcialmente marcada",
+            ),
+            (
+                SessionLanguage::English,
+                Role::CheckboxOfVerification,
+                "partially checked",
+            ),
+        ] {
+            let text = text_data_for_role_in(language, half, role).unwrap();
+            assert_eq!(text.to_string(), expected);
+        }
+    }
 
     #[test]
     fn writes_validated_position_and_omits_internal_states() {

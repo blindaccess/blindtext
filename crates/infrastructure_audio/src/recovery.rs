@@ -9,6 +9,7 @@ use ffi_pipewire::{
     StreamOutput, TimeOutput,
 };
 
+mod progress;
 mod retries;
 
 pub use retries::{allows_retry, needs_direct_output};
@@ -300,14 +301,6 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         Ok(())
     }
 
-    // What sounded ends the episode, also between two polls, and the next loss has its own budget.
-    fn observe_progress(&mut self, provided: u64, currently: Instant) {
-        if provided > 0 {
-            self.failures_without_progress = 0;
-            self.pane = Pane::new(currently, self.policy).ok();
-        }
-    }
-
     // All closings, timeouts and remote failures share the same budget.
     fn handle_loss(
         &mut self,
@@ -345,7 +338,7 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
             Ok(outcome) => outcome,
             Err(error) => return self.complete(error),
         };
-        self.observe_progress(provided, currently);
+        self.observe_progress(StateOutput::ClosedItem, provided, currently);
         if let Some(cause) = cause_final
             && !cause.recoverable()
         {
@@ -378,7 +371,7 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         provided: u64,
         currently: Instant,
     ) -> Option<UpdateRecovery> {
-        self.observe_progress(provided, currently);
+        self.observe_progress(current_status, provided, currently);
         match current_status {
             StateOutput::Error => Some(self.handle_loss(
                 Some(cause.unwrap_or(FailureOutput::Protocol)),
@@ -431,12 +424,14 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         {
             return self.complete(error);
         }
+        // The count goes first: a stream that has given something is already past its connection, and
+        // the other way round it could start between both looks.
+        let provided = self.audio_stream.as_ref().map_or(0, StreamOutput::provided);
         if let Some(current_status) = self.audio_stream.as_ref().map(StreamOutput::current_status) {
             let cause = self
                 .audio_stream
                 .as_ref()
                 .and_then(StreamOutput::cause_failure);
-            let provided = self.audio_stream.as_ref().map_or(0, StreamOutput::provided);
             if let Some(outcome) = self.handle_state(current_status, cause, provided, currently) {
                 return outcome;
             }
@@ -766,6 +761,32 @@ mod test_suite {
         drop(output_result.close_and_recover().unwrap());
     }
 
+    // The stream gave its first block between the two looks of a poll. Its attempt goes on, and no other
+    // one starts while it is open.
+    #[test]
+    fn a_first_block_during_the_connection_starts_no_other_attempt() {
+        let library = LibraryPipewire::load_data().unwrap();
+        let config = ConfigurationOutput::new(48_000, 128, 4096).unwrap();
+        let (processor, _count) = create_owner();
+        let mut output_result =
+            OutputRecoverable::new(library, config, policy(), processor, count_loss);
+        let start = Instant::now();
+        output_result.open_window(start).unwrap();
+        let pane = output_result.pane.as_mut().unwrap();
+        pane.start_attempt(start, policy()).unwrap();
+        output_result.current_status = StateRecovery::Connecting;
+        let later = start + Duration::from_millis(1);
+        let update = output_result.handle_state(StateOutput::Connecting, None, 1, later);
+        assert!(update.is_none());
+        let step = output_result.pane.as_ref().unwrap().step(later, policy());
+        assert!(matches!(step, Ok(Step::Wait)));
+        let update = output_result.handle_state(StateOutput::Playing, None, 1, later);
+        assert_eq!(
+            update.unwrap().current_status,
+            StateRecovery::AvailableStatus
+        );
+    }
+
     #[test]
     fn pausing_without_delivery_does_not_advance_attempts_or_renew_deadline() {
         let library = LibraryPipewire::load_data().unwrap();
@@ -961,9 +982,9 @@ mod test_suite {
         let mut output_result =
             OutputRecoverable::new(library, config, policy(), processor, without_action);
         output_result.failures_without_progress = 2;
-        output_result.observe_progress(0, Instant::now());
+        output_result.observe_progress(StateOutput::Playing, 0, Instant::now());
         assert_eq!(output_result.failures_without_progress, 2);
-        output_result.observe_progress(1, Instant::now());
+        output_result.observe_progress(StateOutput::Playing, 1, Instant::now());
         assert_eq!(output_result.failures_without_progress, 0);
         drop(output_result.close_and_recover().unwrap());
     }

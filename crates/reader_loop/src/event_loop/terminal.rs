@@ -3,7 +3,7 @@
 use crate::LoopError;
 use std::time::Instant;
 
-use accessible_mirror::Mirror;
+use accessible_mirror::{Mirror, navigation_target::in_password};
 use application_layer::{
     SpeechRefusal,
     keyboard_port::ReceivedKey,
@@ -24,7 +24,8 @@ impl ReaderLoop {
 
     /// Remembers which key may appear as echo when the reader's echo is off.
     pub(super) fn record_terminal_key(&mut self, input: &ReceivedKey) {
-        let (Some(focus), Some(key)) = (self.focused_terminal(), self.causes.last_key()) else {
+        let (Some(focus), Some(key)) = (self.focused_terminal(), self.desk.causes.last_key())
+        else {
             return;
         };
         let character = input.key.character().filter(|character| {
@@ -35,7 +36,7 @@ impl ReaderLoop {
 
     /// Discards the voice accumulated by Control and the older fragments of the same batch.
     pub(super) fn cut_terminal_output(&mut self) {
-        let moment = self.causes.last_key().map(|key| key.arrival_ns);
+        let moment = self.desk.causes.last_key().map(|key| key.arrival_ns);
         self.announcement.terminal.cut(moment);
     }
 
@@ -56,8 +57,8 @@ impl ReaderLoop {
     /// Groups the insertions of the focused terminal, and says the spaces that were typed.
     pub(super) fn receive_terminal_output(&mut self) -> Result<(), LoopError> {
         let source = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
         let written = self.events.told().filter_map(|(event, hour)| {
             let is_insertion = event.change_of_text() == Some(ChangeText::Insertion);
@@ -67,7 +68,7 @@ impl ReaderLoop {
             Some(WrittenOutput {
                 text,
                 hour,
-                timestamp: self.marker.nanos_of(hour),
+                timestamp: self.desk.marker.nanos_of(hour),
             })
         });
         let spaces =
@@ -80,8 +81,10 @@ impl ReaderLoop {
     // A space has no word that tells it, so each one is said for its key.
     fn say_typed_spaces(&mut self, causes: TypedSpaces) -> Result<(), LoopError> {
         for cause in causes.into_iter().flatten() {
-            self.causes.claim(cause);
+            self.desk.causes.claim(cause);
+            self.writing.confirmed.forget_refusal();
             self.say_echo(' ', cause)?;
+            self.keep_refused_echo(None);
         }
         Ok(())
     }
@@ -99,14 +102,14 @@ impl ReaderLoop {
         let phrase = self
             .announcement
             .terminal
-            .take(focus, line, self.language)?;
+            .take(focus, line, self.desk.language)?;
         phrase.map_or(Ok(()), |phrase| self.say_output_terminal(phrase.as_str()))
     }
 
     /// The terminal that has the focus.
     pub(super) fn focused_terminal(&self) -> Option<ObjectId> {
-        let mirror = self.live.service_ref().mirror();
-        let id = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
+        let mirror = self.desk.live.service_ref().mirror();
+        let id = mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str())?;
         is_terminal(mirror, id)
             .then(|| self.focus_current())
             .flatten()
@@ -114,7 +117,7 @@ impl ReaderLoop {
 
     // Say a burst after what is being said.
     fn say_output_terminal(&mut self, phrase: &str) -> Result<(), LoopError> {
-        let cause = self.causes.new_cause();
+        let cause = self.desk.causes.new_cause();
         self.voice.assign_cause(cause);
         match self
             .voice
@@ -139,12 +142,17 @@ fn is_terminal(mirror: &Mirror, object: ObjectId) -> bool {
     mirror
         .accessible_object(object)
         .is_some_and(|view| view.as_domain().role == Role::Terminal)
+        && !in_password(mirror, object)
 }
 
 #[cfg(test)]
 mod test_suite {
     use super::*;
-    use accessible_mirror::test_objects::{declare_old, mirror_with};
+    use accessible_mirror::{
+        interfaces::Interfaces,
+        test_objects::{declare_old, mirror_with},
+    };
+    use domain::StateSet;
 
     // Nothing that it writes is said once the application tells that it has another role.
     #[test]
@@ -154,5 +162,20 @@ mod test_suite {
         assert!(is_terminal(&mirror, object));
         declare_old(&mut mirror, ":1.7", "/terminal", "accessible-role");
         assert!(!is_terminal(&mirror, object));
+    }
+
+    // What holds the terminal turns out to be a password.
+    #[test]
+    fn a_terminal_inside_a_password_is_not_read() {
+        for (role, is_read) in [(Role::Panel, true), (Role::FieldOfPassword, false)] {
+            let mut mirror = mirror_with(":1.7", "/holder", "", role);
+            let mut terminal = mirror.edit(":1.7", "/terminal").unwrap();
+            terminal.index_card("", "", 0, Some((":1.7", "/holder")));
+            terminal.role(Role::Terminal.number());
+            terminal.states(StateSet::default());
+            terminal.interfaces(Interfaces::default());
+            let object = mirror.id_of(":1.7", "/terminal").unwrap();
+            assert_eq!(is_terminal(&mirror, object), is_read);
+        }
     }
 }

@@ -30,7 +30,7 @@ impl ReaderLoop {
     fn prepare_copy(&mut self) -> Option<CopyPending> {
         self.coexistence.as_mut()?.session()?;
         let navigation_target = self.focus_for_copy()?;
-        let key_button = self.causes.claim_key_of_edition()?;
+        let key_button = self.desk.causes.claim_key_of_edition()?;
         Some(CopyPending::new(navigation_target, key_button))
     }
 
@@ -38,7 +38,7 @@ impl ReaderLoop {
         if self.value_copy.pending.take().is_none() {
             return;
         }
-        let service = self.live.service();
+        let service = self.desk.live.service();
         service.cancel_selection_text(&mut self.value_copy.selection);
         self.value_copy.selected.clear();
         self.cancel_clipboard_copied();
@@ -64,7 +64,7 @@ impl ReaderLoop {
 
     fn copy_current(&mut self) -> Option<CopyPending> {
         let pending = self.value_copy.pending?;
-        let currently = self.marker.now_ns();
+        let currently = self.desk.marker.now_ns();
         let duration = currently.saturating_sub(pending.key_button.arrival_ns);
         if duration <= VALIDITY_NS && self.focus_for_copy() == Some(pending.navigation_target) {
             return Some(pending);
@@ -75,9 +75,13 @@ impl ReaderLoop {
 
     fn focus_for_copy(&self) -> Option<ObjectId> {
         let navigation_target = self.focus_current()?;
-        let service = self.live.service_ref();
-        allows_reading(service.mirror(), self.bus.as_str(), self.path.as_str())
-            .then_some(navigation_target)
+        let service = self.desk.live.service_ref();
+        allows_reading(
+            service.mirror(),
+            self.desk.bus.as_str(),
+            self.desk.path.as_str(),
+        )
+        .then_some(navigation_target)
     }
 
     fn wait_change_of_copy(&mut self, pending: CopyPending) {
@@ -90,9 +94,9 @@ impl ReaderLoop {
     // Ask for something and go to the phase that waits for it. A question without room is asked again
     // in the next turn, while the copy is still recent.
     fn request_selection_copied(&mut self, search_query: QuerySelectionText, next: Phase) {
-        let (sender, path) = (self.bus.as_str(), self.path.as_str());
+        let (sender, path) = (self.desk.bus.as_str(), self.desk.path.as_str());
         let accessible_object = ReferenceObject { sender, path };
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let request = &mut self.value_copy.selection;
         match service.start_selection_text(request, accessible_object, search_query) {
             Ok(()) => self.value_copy.advance_to(next),
@@ -131,7 +135,8 @@ impl ReaderLoop {
     }
 
     fn collect_selection_copied(&mut self) -> Option<StateSelectionText> {
-        self.live
+        self.desk
+            .live
             .service()
             .advance_selection_text(
                 &mut self.value_copy.selection,
@@ -154,14 +159,14 @@ impl ReaderLoop {
             self.cancel_copy();
             return Ok(());
         };
-        self.phrase.clear();
+        self.desk.phrase.clear();
         let text = EditedText {
             content: spoken_text,
             shortened: false,
         };
-        let language = self.language;
+        let language = self.desk.language;
         write_edition(
-            &mut self.phrase,
+            &mut self.desk.phrase,
             EditionConfirmed::Duplicate,
             text,
             language,

@@ -156,8 +156,8 @@ impl MountedInput {
                 ..Self::default()
             },
             FirstOpening::Taken => Self::left_to(ReaderAnnouncement::KeyboardTaken),
-            FirstOpening::WithoutSession => Self::default(),
-            FirstOpening::Failed => Self {
+            // without a session bus nobody gives the keys, and the user has to know it
+            FirstOpening::WithoutSession | FirstOpening::Failed => Self {
                 has_failed: true,
                 ..Self::default()
             },

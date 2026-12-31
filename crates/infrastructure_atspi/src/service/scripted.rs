@@ -7,8 +7,10 @@ use std::thread;
 use std::time::Duration;
 
 use accessible_mirror::LimitsMirror;
+use application_layer::queries::ChosenChildQueries;
+use domain::ReferenceObject;
 
-use super::{AtspiServiceConfig, ServiceMirror};
+use super::{AtspiServiceConfig, RequestSelectedChild, ServiceMirror};
 use crate::session::{OptionsSession, SessionBus};
 use crate::tests_common::fake_peer::{Call, accept, read_call};
 use crate::tests_common::private_bus::BusPrivate;
@@ -48,4 +50,30 @@ pub(super) fn reader_with(
     let peer = format!("unix:path={}", path.display());
     service.keep_direct(APPLICATION, open(&peer, OptionsSession::straight()));
     (bus, service)
+}
+
+/// Asks questions that nobody answers until no other fits. The test must not answer `GetSelectedChild`.
+pub(super) fn fill_connection(service: &mut ServiceMirror) -> Vec<RequestSelectedChild> {
+    let owner = ReferenceObject {
+        sender: APPLICATION,
+        path: "/silent",
+    };
+    let mut others = Vec::new();
+    loop {
+        let mut request = RequestSelectedChild::new();
+        match service.start_selected_child(&mut request, owner, 0) {
+            Ok(()) => others.push(request),
+            Err(refusal) => {
+                assert!(refusal.lacks_room(), "{refusal}");
+                return others;
+            }
+        }
+    }
+}
+
+/// Leaves those questions, which gives their room back.
+pub(super) fn empty_connection(service: &mut ServiceMirror, others: Vec<RequestSelectedChild>) {
+    for mut request in others {
+        service.cancel_selected_child(&mut request);
+    }
 }

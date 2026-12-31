@@ -81,3 +81,34 @@ fn native_menu_requires_the_current_frame() {
     assert!(!is_native_menu(&mirror, page, focus));
     assert!(!is_native_menu(&mirror, other, focus));
 }
+
+// A cell that is already in another window does not take the focus, although its table still has it.
+#[test]
+fn a_cell_of_another_window_does_not_take_the_focus() {
+    let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
+    mirror.register_application(BUS).unwrap();
+    let none = StateSet::default();
+    let mut focused = none;
+    focused.insert_item(State::Focused);
+    for (path, parent, role, states) in [
+        ("/application", NULL, Role::ApplicationInstance, none),
+        ("/a", "/application", Role::Pane, none),
+        ("/b", "/application", Role::Pane, none),
+        ("/table", "/a", Role::Grid, focused),
+        ("/near", "/table", Role::SpreadsheetCell, none),
+        ("/far", "/b", Role::SpreadsheetCell, none),
+    ] {
+        accessible_object(&mut mirror, path, parent, role, states);
+    }
+    let object = |path| ReferenceObject { sender: BUS, path };
+    for (cell, expected) in [("/near", Some(object("/near"))), ("/far", None)] {
+        let event = AccessibleEvent {
+            source: object("/table"),
+            what: Happening::ActiveDescendant(Some(object(cell))),
+            is_system: false,
+        };
+        let chosen =
+            DescendantActive::default().choose_descendant(&event, &mirror, object("/table"));
+        assert_eq!(chosen, expected);
+    }
+}

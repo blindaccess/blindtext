@@ -24,11 +24,11 @@ impl ReaderLoop {
     pub(super) fn say_announcements(&mut self) -> Result<(), LoopError> {
         let mut found = [None; ANNOUNCEMENTS_PER_BATCH];
         let mut lost = 0;
-        let language = self.language;
-        let mirror = self.live.service_ref().mirror();
+        let language = self.desk.language;
+        let mirror = self.desk.live.service_ref().mirror();
         let focus = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
         let announcements = self
             .events
@@ -64,8 +64,8 @@ impl ReaderLoop {
     fn hold_unknown_announcements(&mut self) {
         let mut unknown = [None; ANNOUNCEMENTS_PER_BATCH];
         let mut lost = 0;
-        let language = self.language;
-        let mirror = self.live.service_ref().mirror();
+        let language = self.desk.language;
+        let mirror = self.desk.live.service_ref().mirror();
         let events = self
             .events
             .told()
@@ -79,7 +79,7 @@ impl ReaderLoop {
         }
         for announcement in unknown.into_iter().flatten() {
             let held = &mut self.announcement.unknown_sources;
-            lost += u32::from(!held.hold(self.live.service(), announcement));
+            lost += u32::from(!held.hold(self.desk.live.service(), announcement));
         }
         self.counters.rejections_queue += lost;
     }
@@ -89,7 +89,7 @@ impl ReaderLoop {
         while let Some(((source, phrase), class_kind)) = self
             .announcement
             .unknown_sources
-            .next_ready(self.live.service())
+            .next_ready(self.desk.live.service())
         {
             self.speak_told(&source, phrase.as_str(), class_kind)?;
         }
@@ -99,6 +99,6 @@ impl ReaderLoop {
     /// Forget the held announcements of the previous connection.
     pub(super) fn discard_unknown_announcements(&mut self) {
         let held = &mut self.announcement.unknown_sources;
-        held.discard(self.live.service());
+        held.discard(self.desk.live.service());
     }
 }

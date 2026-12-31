@@ -17,9 +17,9 @@ use crate::piper::{ConfigurationPiper, MAX_BYTES_JSON};
 
 /// Folders inside the one of the voices where something is still looked for.
 const DEPTH: usize = 2;
-/// More files than any folder of voices has, so that another folder does not hold the reader.
+/// More files than any of the folders of voices has, so that another folder does not hold the reader.
 const MOST_ENTRIES: usize = 4096;
-/// The most speakers of one file that are given as different voices.
+/// The most speakers of one file that come up one by one. The others are chosen by their names.
 const MOST_SPEAKERS: usize = 8;
 /// The folder where the package of Daniela leaves her two graphs.
 const SPLIT_FOLDER: &str = "transmision";
@@ -37,6 +37,8 @@ pub fn look_for_voices(folders: &[PathBuf], system: Option<&Path>) -> VoiceShelf
     }
     let mut damaged = Vec::new();
     for folder in folders {
+        // a folder full of other files does not hide the voices of the next one
+        found.entries = 0;
         damaged.extend(archive::unpack_new(folder));
         found.walk(folder, DEPTH);
     }
@@ -158,6 +160,7 @@ impl Found {
                 } else {
                     Err(Lack::Language(language.to_owned()))
                 },
+                is_listed: true,
             });
         }
         for (base, files) in &self.piper {
@@ -197,25 +200,27 @@ fn piper_candidates(base: &Path, files: &FilesPiper, candidates: &mut Vec<Candid
     } else {
         short
     };
-    let mut add = |speaker: &str, source| {
+    let mut add = |speaker: &str, source, is_listed| {
         candidates.push(Candidate {
             name: format!("{name}{speaker}"),
             full_name: format!("{full_name}{speaker}"),
             file: file.to_string(),
             source,
+            is_listed,
         });
     };
     match piper_source(base, &file, files) {
-        Ok((source, speakers)) if speakers.is_empty() => add("", Ok(source)),
+        Ok((source, speakers)) if speakers.is_empty() => add("", Ok(source), true),
         Ok((source, speakers)) => {
-            for (number, speaker) in (0..).zip(speakers.iter().take(MOST_SPEAKERS)) {
+            for (number, (place, speaker)) in (0..).zip(speakers.iter().enumerate()) {
                 add(
                     &format!(" {speaker}"),
                     Ok(source.with_speaker(number, speaker)),
+                    place < MOST_SPEAKERS,
                 );
             }
         }
-        Err(lack) => add("", Err(lack)),
+        Err(lack) => add("", Err(lack), true),
     }
 }
 

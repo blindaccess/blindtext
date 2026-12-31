@@ -21,6 +21,7 @@ use application_layer::{
     SpeechRefusal,
     known_objects::shell::{is_frame, name_of_focus, panel_in},
     marks::Stage,
+    pending_phrase::PendingPart,
     spoken_focus::AncestorChain,
     window_notice::ActivatedWindow,
 };
@@ -34,12 +35,27 @@ pub(super) struct FirstPart<'a> {
 }
 
 impl ReaderLoop {
+    // Leave what may be a secret by now: the value or the selection of the focus, and its label.
+    fn leave_private_retry(&mut self) {
+        if self.retry.has(PendingPart::Content) && !self.is_focus_public() {
+            self.retry.drop_part(PendingPart::Content);
+        }
+        let (service, language) = (self.desk.live.service_ref(), self.desk.language);
+        if self.retry.has(PendingPart::Related)
+            && self.announcement.relations.loses_private(service, language)
+        {
+            self.retry.drop_part(PendingPart::Related);
+        }
+    }
+
     /// retries the text the engine rejected. the voice worker wakes the loop when it processes an
     /// order; this pass takes advantage to request room again, with no short wait and no polling.
     pub(super) fn retry_text(&mut self) -> Result<(), LoopError> {
-        // the value or the selection that waits may be the one of a password by now
-        if self.retry.is_guarded() && !self.is_focus_public() {
-            self.retry.drop_guarded();
+        self.leave_private_retry();
+        let overview = &self.announcement.overview;
+        let waiting = self.retry.pending();
+        if waiting.is_some_and(|phrase| overview.is_over(phrase.cause())) {
+            self.retry.take();
         }
         let Some(pending) = self.retry.pending() else {
             return Ok(());
@@ -52,13 +68,15 @@ impl ReaderLoop {
         };
         match outcome {
             Ok(()) => {
-                self.retry.approve();
+                self.retry.take();
                 self.counters.retries_ok += 1;
                 if pending.second_item() {
                     self.counters.seconds_said += 1;
                 }
                 if !pending.annotated() {
-                    self.marker.stamp(Stage::OrderTOSpeech, pending.cause());
+                    self.desk
+                        .marker
+                        .stamp(Stage::OrderTOSpeech, pending.cause());
                     self.journal.note(pending.cause(), self.retry.phrase());
                     self.awaited.await_first(pending.cause());
                 }
@@ -67,7 +85,7 @@ impl ReaderLoop {
             // remains pending; the rejection is not counted again
             Err(SpeechRefusal::NoRoom) => {}
             Err(SpeechRefusal::Unsayable) => {
-                self.retry.approve();
+                self.retry.take();
                 self.counters.declined_items += 1;
             }
             Err(error) => return Err(error.into()),
@@ -84,12 +102,12 @@ impl ReaderLoop {
     ///
     /// A paragraph of the same text is told by its text, so then only its ancestors are written.
     pub(super) fn write_first_part(&mut self, focus: FirstPart<'_>) -> (bool, bool) {
-        self.phrase.clear();
-        let mirror = self.live.service_ref().mirror();
+        self.desk.phrase.clear();
+        let mirror = self.desk.live.service_ref().mirror();
         let Some(accessible_object) = focus_to_announce(
-            self.live.service_ref(),
-            self.bus.as_str(),
-            self.path.as_str(),
+            self.desk.live.service_ref(),
+            self.desk.bus.as_str(),
+            self.desk.path.as_str(),
         ) else {
             return (false, false);
         };
@@ -104,20 +122,20 @@ impl ReaderLoop {
             self.announcement.titled = None;
         }
         let ids = chain.as_slice();
-        let panel = panel_in(mirror, ids, self.bus.as_str());
+        let panel = panel_in(mirror, ids, self.desk.bus.as_str());
         let presentation = AncestorPresentation::of(panel, self.announcement.overview.announced());
-        let language = self.language;
+        let language = self.desk.language;
         let is_window = is_role_window(accessible_object.role);
         if !is_window
             && let Some(said) =
-                write_window_title(&mut self.phrase, focus.window, ids, mirror, language)
+                write_window_title(&mut self.desk.phrase, focus.window, ids, mirror, language)
         {
             self.announcement.titled = Some(said);
         }
         let ancestors = &mut self.announcement.last_focus.ancestors;
         let new_entries = ancestors.new_in(&chain);
         write_ancestors(
-            &mut self.phrase,
+            &mut self.desk.phrase,
             new_entries,
             mirror,
             presentation,
@@ -125,10 +143,10 @@ impl ReaderLoop {
         );
         ancestors.enter(chain, is_window);
         let name = name_of_focus(panel, &accessible_object, language);
-        let service = self.live.service_ref();
-        let by_row = tells_its_row(service, self.bus.as_str(), &accessible_object);
+        let service = self.desk.live.service_ref();
+        let by_row = tells_its_row(service, self.desk.bus.as_str(), &accessible_object);
         let object = (&accessible_object, focus.same_text, by_row);
-        write_name_and_role(&mut self.phrase, name, object, language)
+        write_name_and_role(&mut self.desk.phrase, name, object, language)
     }
 }
 

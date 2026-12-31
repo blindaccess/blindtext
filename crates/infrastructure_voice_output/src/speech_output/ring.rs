@@ -56,6 +56,7 @@ impl SpeechOutput {
                 self.last_started = self.last_started.max(id);
                 self.failed = Some(id);
                 self.memory.drop_failed(id);
+                self.unrepeated.drop_failed(id);
                 self.causes.drop_failed(id);
                 return Ok(Progress {
                     advanced: true,
@@ -92,6 +93,7 @@ impl SpeechOutput {
             advance.order = self.start_pending.take().map(EventOrderSpeech::Start);
             if let Some(EventOrderSpeech::Start(id)) = advance.order {
                 self.last_started = id;
+                self.unrepeated.reach(id);
                 self.memory.start(id, Instant::now());
                 self.failed = None;
             }
@@ -130,6 +132,7 @@ impl SpeechOutput {
         let silent = id > self.last_started && self.engine.without_activity();
         silent.then(|| {
             self.last_started = id;
+            self.unrepeated.reach(id);
             EventOrderSpeech::Silence(id)
         })
     }

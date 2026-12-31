@@ -3,6 +3,8 @@
 use application_layer::queries::{
     ActionQueries, AskedActions, AvailableAction, ObjectActions, QueryRefusal, Reply,
 };
+use std::time::Instant;
+
 use domain::ReferenceObject;
 use infrastructure_dbus::{Amount, MessageText};
 
@@ -13,12 +15,16 @@ use crate::generated::constants::{
 };
 use crate::service::ServiceMirror;
 
-use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual, only_value};
+use super::individual_query::{
+    EndIndividual, MethodIndividual, PATIENCE_FOR_ROOM, RequestIndividual, only_value,
+};
 
 /// Tracks the list and any missing name being resolved.
 pub struct RequestActions {
     request: RequestIndividual,
     fallback_index: Option<usize>,
+    /// The name of this entry had no room to be asked, and is asked again until then.
+    unsent: Option<(usize, Instant)>,
 }
 
 impl Default for RequestActions {
@@ -34,6 +40,7 @@ impl RequestActions {
         Self {
             request: RequestIndividual::new(),
             fallback_index: None,
+            unsent: None,
         }
     }
 }
@@ -53,6 +60,7 @@ impl ActionQueries for ServiceMirror {
         source: ReferenceObject<'_>,
     ) -> Result<(), QueryRefusal> {
         request.fallback_index = None;
+        request.unsent = None;
         self.start_individual(
             &mut request.request,
             source.sender,
@@ -67,7 +75,9 @@ impl ActionQueries for ServiceMirror {
         source: ReferenceObject<'_>,
         destination: &mut ObjectActions,
     ) -> Result<Reply, QueryRefusal> {
-        let next = if let Some(index) = request.fallback_index {
+        let next = if let Some((index, _)) = request.unsent {
+            index
+        } else if let Some(index) = request.fallback_index {
             let reply = self.advance_individual(&mut request.request, |message| {
                 read_action_name(message).map(|name| destination.name(index, Some(name)))
             })?;
@@ -118,6 +128,7 @@ impl ActionQueries for ServiceMirror {
     fn cancel_actions(&mut self, request: &mut RequestActions) {
         self.cancel_individual(&mut request.request);
         request.fallback_index = None;
+        request.unsent = None;
     }
 }
 
@@ -141,8 +152,16 @@ impl ServiceMirror {
                     call_arguments: ArgumentsBatch::Integer(destination.entries()[index].index()),
                 },
             );
+            let waited = request.unsent.take().filter(|(unsent, _)| *unsent == index);
             if result.is_ok() {
                 request.fallback_index = Some(index);
+                return Reply::Pending;
+            }
+            // the application was not asked, so it has not refused to say it
+            let now = Instant::now();
+            let until = waited.map_or(now + PATIENCE_FOR_ROOM, |(_, until)| until);
+            if result.is_err_and(|refusal| refusal.lacks_room()) && now < until {
+                request.unsent = Some((index, until));
                 return Reply::Pending;
             }
             destination.name(index, None);
@@ -252,6 +271,55 @@ mod tests {
         }
         body.close_list(mark).unwrap();
         message.complete().unwrap().to_vec()
+    }
+
+    // The question about a name does not fit among the ones in flight. It is asked once there is room.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_without_room_is_asked_again() {
+        use crate::service::scripted::{
+            APPLICATION, TIMEOUT, empty_connection, fill_connection, reader_with,
+        };
+        use crate::tests_common::fake_peer::answer;
+
+        let (_bus, mut service) = reader_with(|call, stream| {
+            if call.member == "GetName" {
+                answer(stream, call.serial, Some("s"), |body| {
+                    body.write_string("Abrir").unwrap();
+                });
+            }
+        });
+        let source = ReferenceObject {
+            sender: APPLICATION,
+            path: "/button",
+        };
+        let bytes = response(&[""]);
+        let mut list = ObjectActions::default();
+        assert!(copy_actions(
+            &MessageText::decode_message(&bytes).unwrap(),
+            &mut list
+        ));
+        let mut request = RequestActions::new();
+        let others = fill_connection(&mut service);
+        let reply = service.resolve_action_names(&mut request, source, &mut list, 0);
+        assert!(reply == Reply::Pending && request.unsent.is_some());
+        let again = service.advance_actions(&mut request, source, &mut list);
+        assert_eq!(again.unwrap(), Reply::Pending);
+        empty_connection(&mut service, others);
+        let limit = Instant::now() + TIMEOUT;
+        while service
+            .advance_actions(&mut request, source, &mut list)
+            .unwrap()
+            == Reply::Pending
+        {
+            assert!(Instant::now() < limit, "the name does not come");
+        }
+        let entries = list.entries().iter();
+        let names: Vec<_> = entries
+            .map(|action| (action.index(), action.name()))
+            .collect();
+        assert_eq!(names, [(0, "Abrir")]);
+        assert!(list.tells_all());
     }
 
     // Resolve a fallback without shifting the remaining action indices.

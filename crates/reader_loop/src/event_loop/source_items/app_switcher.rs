@@ -40,7 +40,7 @@ enum SwitcherStep {
 impl ReaderLoop {
     /// Keeps the last button that the switcher marked in the batch.
     pub(super) fn start_app_switcher(&mut self) {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let switcher = &mut self.announcement.switcher;
         let mut is_new = false;
         for (event, _) in self.events.told() {
@@ -60,14 +60,14 @@ impl ReaderLoop {
                 .unsaid
                 .leave_if(|scope| scope == Scope::Switcher);
             if let Some(mut previous) = self.announcement.switcher.step.take() {
-                cancel_step(self.live.service(), &mut previous);
+                cancel_step(self.desk.live.service(), &mut previous);
             }
         }
     }
 
     // Ask the label of the last choice, or leave it for the next pass if it cannot be asked now.
     fn ask_choice(&mut self) {
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let switcher = &mut self.announcement.switcher;
         let Some(button) = switcher.choice.wanted(Instant::now()) else {
             return;
@@ -100,7 +100,7 @@ impl ReaderLoop {
         let Some(mut step) = self.announcement.switcher.step.take() else {
             return Ok(());
         };
-        let service = self.live.service();
+        let service = self.desk.live.service();
         match step.as_mut() {
             SwitcherStep::Label {
                 request,
@@ -117,17 +117,8 @@ impl ReaderLoop {
                 }
             },
             SwitcherStep::Name(request) => {
-                self.announcement.switcher.choice.clear();
-                let mut name = TextFixed::<NAME_BYTES>::new();
-                match service.advance_name_related(request, &mut name) {
-                    Ok(Reply::Pending) => {}
-                    Ok(Reply::Ready(())) if !name.as_str().trim().is_empty() => {
-                        let class = ClassAnnouncement::Focus;
-                        return self
-                            .speak_in(Scope::Switcher, name.as_str(), class)
-                            .map(|_| ());
-                    }
-                    _ => return Ok(()),
+                if self.has_name_ended(request)? {
+                    return Ok(());
                 }
             }
         }
@@ -135,13 +126,34 @@ impl ReaderLoop {
         Ok(())
     }
 
+    // Say the name of the choice if it came. Tells whether nothing more is awaited of this question.
+    fn has_name_ended(&mut self, request: &mut RequestNameRelated) -> Result<bool, LoopError> {
+        let mut name = TextFixed::<NAME_BYTES>::new();
+        match self
+            .desk
+            .live
+            .service()
+            .advance_name_related(request, &mut name)
+        {
+            Ok(Reply::Pending) => return Ok(false),
+            // the role came, and there was no room to ask for the name: the choice stays
+            Err(refusal) if refusal.lacks_room() => return Ok(true),
+            Ok(Reply::Ready(())) if !name.as_str().trim().is_empty() => {
+                self.speak_in(Scope::Switcher, name.as_str(), ClassAnnouncement::Focus)?;
+            }
+            _ => {}
+        }
+        self.announcement.switcher.choice.clear();
+        Ok(true)
+    }
+
     /// Forget a name that did not arrive before the focus of the chosen window.
     pub(in super::super) fn leave_app_switcher(&mut self) {
-        let mirror = self.live.service_ref().mirror();
-        let name = name_application(mirror, self.bus.as_str());
+        let mirror = self.desk.live.service_ref().mirror();
+        let name = name_application(mirror, self.desk.bus.as_str());
         // the desktop may take the focus before anybody knows its name
         let choice = &self.announcement.switcher.choice;
-        let is_from_here = name.is_none() && choice.is_from(self.bus.as_str());
+        let is_from_here = name.is_none() && choice.is_from(self.desk.bus.as_str());
         if !is_gnome_shell(name) && !is_from_here {
             self.discard_app_switcher();
         }
@@ -154,7 +166,7 @@ impl ReaderLoop {
             .unsaid
             .leave_if(|scope| scope == Scope::Switcher);
         if let Some(mut step) = self.announcement.switcher.step.take() {
-            cancel_step(self.live.service(), &mut step);
+            cancel_step(self.desk.live.service(), &mut step);
         }
     }
 }

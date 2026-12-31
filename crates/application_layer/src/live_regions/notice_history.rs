@@ -79,6 +79,26 @@ impl NoticeHistory {
     /// Rejects what the same source or an object around it has just said. `holds` tells if its first
     /// object contains the second one.
     pub fn remember(&mut self, notice: Notice, holds: impl Fn(ObjectId, ObjectId) -> bool) -> bool {
+        self.keep_new(notice, |_| true, holds)
+    }
+
+    /// The same for the status of an editor. Another key that finds the same mistake has its own answer.
+    pub fn remember_status(
+        &mut self,
+        notice: Notice,
+        holds: impl Fn(ObjectId, ObjectId) -> bool,
+    ) -> bool {
+        let key = notice.key;
+        self.keep_new(notice, |previous| previous.key == key, holds)
+    }
+
+    // Note what nobody has just said, among the notices that count.
+    fn keep_new(
+        &mut self,
+        notice: Notice,
+        counts: impl Fn(&Notice) -> bool,
+        holds: impl Fn(ObjectId, ObjectId) -> bool,
+    ) -> bool {
         let text = notice.text.as_str().trim();
         let is_told = |previous: &Notice| {
             let said = previous.text.as_str().trim();
@@ -87,7 +107,10 @@ impl NoticeHistory {
             let is_same = previous.object == notice.object || holds(notice.object, previous.object);
             is_around && said.contains(text) || is_same && said == text
         };
-        if self.recent(notice.when).any(is_told) {
+        let is_repeated = self
+            .recent(notice.when)
+            .any(|previous| counts(previous) && is_told(previous));
+        if is_repeated {
             return false;
         }
         self.notices.rotate_right(1);

@@ -4,7 +4,7 @@ use application_layer::queries::{AskedRowLabels, QueryRefusal, RowLabelQueries};
 use std::fmt::Write as _;
 
 use accessible_mirror::Question;
-use domain::{ReferenceObject, Role, State, TextFixed};
+use domain::{ReferenceObject, Role, State, TextFixed, object_current};
 use infrastructure_dbus::MessageText;
 
 use crate::batch::Query;
@@ -255,9 +255,11 @@ impl ServiceMirror {
     }
 }
 
-// Skip the parts of the row that the application hides. An answer that cannot be read says nothing.
+// Skip the parts of the row that the application hides. An answer that cannot be read says nothing, nor
+// one of a part that the application itself says is out of date.
 fn after_states(message: &MessageText<'_>) -> Option<Outcome> {
-    Some(if set_from_response(message)?.includes(State::Visible) {
+    let states = set_from_response(message).filter(|states| object_current(*states))?;
+    Some(if states.includes(State::Visible) {
         Outcome::Continue(Step::Role)
     } else {
         Outcome::NextNode
@@ -277,6 +279,8 @@ fn after_role(message: &MessageText<'_>) -> Option<Outcome> {
 
 #[cfg(test)]
 mod test_suite {
+    use infrastructure_dbus::TypeUnique;
+
     use super::super::individual_query::test_suite::answer;
     use super::*;
 
@@ -296,6 +300,30 @@ mod test_suite {
         let button = answer("u", None, |body| body.write_u32(button).unwrap());
         let message = MessageText::decode_message(&button).unwrap();
         assert!(matches!(after_role(&message), Some(Outcome::NextNode)));
+    }
+
+    // A label that is out of date does not name the row, and the row tells that something is missing.
+    #[test]
+    fn a_label_out_of_date_is_not_read() {
+        let states = |states: &[State]| {
+            let bits = states
+                .iter()
+                .fold(0_u64, |all, state| all | 1 << *state as u8);
+            answer("au", None, |body| {
+                let list = body.open_list(TypeUnique::new(b"u").unwrap()).unwrap();
+                for half in [bits & 0xFFFF_FFFF, bits >> 32] {
+                    body.write_u32(u32::try_from(half).unwrap()).unwrap();
+                }
+                body.close_list(list).unwrap();
+            })
+        };
+        let after = |bytes: &[u8]| after_states(&MessageText::decode_message(bytes).unwrap());
+        let shown = after(&states(&[State::Visible]));
+        assert!(matches!(shown, Some(Outcome::Continue(Step::Role))));
+        for old in [State::Stale, State::Obsolete] {
+            assert!(after(&states(&[State::Visible, old])).is_none());
+        }
+        assert!(matches!(after(&states(&[])), Some(Outcome::NextNode)));
     }
 
     // Nested labels are read before the following sibling.

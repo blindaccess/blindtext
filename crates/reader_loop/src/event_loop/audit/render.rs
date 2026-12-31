@@ -64,33 +64,34 @@ impl ReviewFlat {
 
 impl ReaderLoop {
     // Moves the cursor when appropriate and reads the visible unit.
-    pub(super) fn say_review(
+    pub(in super::super) fn say_review(
         &mut self,
         response: AuditResponse,
         notice: Option<&str>,
     ) -> Result<(), LoopError> {
-        let Some(audit) = self.commands.audit.as_mut() else {
+        let Some(audit) = self.commands.review.view.as_mut() else {
             return Ok(());
         };
         let Some(action) = response.action() else {
             return Ok(());
         };
-        let language = self.language;
+        let language = self.desk.language;
         if action
             .direction
             .is_some_and(|direction| !audit.cursor.step(&audit.rows, action.unit, direction))
         {
             let notice = audit.edge_notice(language);
-            return self.announce_audit_state(notice, response.cause());
+            let answer = self.desk.say(notice, response.cause());
+            return self.give(answer);
         }
         if audit.cursor.read(&audit.rows, action.unit).is_none() {
             return Ok(());
         }
         audit.rows.rest(&mut audit.cursor, action.unit);
         audit.last_unit = action.unit;
-        self.phrase.clear();
+        self.desk.phrase.clear();
         if let Some(notice) = notice {
-            let _ = write!(self.phrase, "{notice} ");
+            let _ = write!(self.desk.phrase, "{notice} ");
         }
         self.write_web_transition()?;
         let (letter, left_out) = self.write_reviewed_unit(action.unit)?;
@@ -108,17 +109,17 @@ impl ReaderLoop {
 
     // Say what the cursor of a page entered or left.
     fn write_web_transition(&mut self) -> Result<(), LoopError> {
-        let Some(audit) = self.commands.audit.as_mut() else {
+        let Some(audit) = self.commands.review.view.as_mut() else {
             return Ok(());
         };
         if let Some(origin) = audit.web_origin(&audit.cursor) {
-            let language = self.language;
-            let mirror = self.live.service_ref().mirror();
+            let language = self.desk.language;
+            let mirror = self.desk.live.service_ref().mirror();
             let mut context = TextFixed::<CAPACITY_CONTEXT>::new();
             audit
                 .web_context
                 .write_transition(&mut context, mirror, origin, language)?;
-            write_context(&mut self.phrase, context, language)?;
+            write_context(&mut self.desk.phrase, context, language)?;
         }
         Ok(())
     }
@@ -128,26 +129,27 @@ impl ReaderLoop {
         &mut self,
         unit: ReviewUnit,
     ) -> Result<(Option<char>, Box<str>), LoopError> {
-        let language = self.language;
-        let audit = self.commands.audit.as_ref();
+        let language = self.desk.language;
+        let audit = self.commands.review.view.as_ref();
         let text = audit.and_then(|audit| audit.cursor.read(&audit.rows, unit));
         let text = text.unwrap_or_default();
         let line = audit.and_then(|audit| audit.cursor.read(&audit.rows, ReviewUnit::Line));
         if text.is_empty() && line.is_some_and(|line| !line.trim().is_empty()) {
             // the cursor waits after the last letter, and the line is not blank
-            self.phrase
+            self.desk
+                .phrase
                 .write_str(messages::screen_reader::review_line_end(language))?;
             return Ok((None, Box::default()));
         }
-        let before = self.phrase;
+        let before = self.desk.phrase;
         let capitals = self.cursor_text.capitals;
-        action::write_unit(&mut self.phrase, text, (unit, capitals), language);
+        action::write_unit(&mut self.desk.phrase, text, (unit, capitals), language);
         // The numbers of a long line may grow until it does not fit.
         let mut left_out = Box::default();
-        if self.phrase.trimmed() {
-            self.phrase = before;
+        if self.desk.phrase.trimmed() {
+            self.desk.phrase = before;
             let line = text.trim();
-            let said = write_part(&mut self.phrase, line, (language, false))?.len();
+            let said = write_part(&mut self.desk.phrase, line, (language, false))?.len();
             left_out = line[said..].into();
         }
         Ok((action::single_character(text, unit), left_out))
@@ -168,15 +170,15 @@ impl ReaderLoop {
     // Queue the end of the unit that did not fit in the phrases before. What the voice has no room
     // for is offered again later.
     fn say_rest_of_unit(&mut self, mut rest: RestOfUnit) -> Result<(), LoopError> {
-        let style = (self.language, false);
+        let style = (self.desk.language, false);
         while !rest.text.is_empty() {
-            self.phrase.clear();
-            let part = write_part(&mut self.phrase, &rest.text, style)?.len();
+            self.desk.phrase.clear();
+            let part = write_part(&mut self.desk.phrase, &rest.text, style)?.len();
             match self.enqueue_reading_line(rest.cause)? {
                 TurnOfReading::Taken(_) if part > 0 => rest.text = rest.text[part..].into(),
                 TurnOfReading::Refused(mark) => {
                     rest.refused = Some(mark);
-                    if let Some(audit) = self.commands.audit.as_mut() {
+                    if let Some(audit) = self.commands.review.view.as_mut() {
                         audit.rest_of_unit = Some(rest);
                     }
                     return Ok(());
@@ -189,7 +191,7 @@ impl ReaderLoop {
 
     // Go on with the end of the reviewed unit while nothing cuts the voice.
     pub(super) fn advance_rest_of_unit(&mut self) -> Result<(), LoopError> {
-        let audit = self.commands.audit.as_mut();
+        let audit = self.commands.review.view.as_mut();
         let Some(mut rest) = audit.and_then(|audit| audit.rest_of_unit.take()) else {
             return Ok(());
         };
@@ -202,9 +204,11 @@ impl ReaderLoop {
 
     // Prepare the line that the same key would read next, while this one sounds.
     fn anticipate_review_line(&mut self, action: ReviewAction) {
-        let (Some(audit), ReviewUnit::Line, Some(direction)) =
-            (self.commands.audit.as_ref(), action.unit, action.direction)
-        else {
+        let (Some(audit), ReviewUnit::Line, Some(direction)) = (
+            self.commands.review.view.as_ref(),
+            action.unit,
+            action.direction,
+        ) else {
             return;
         };
         let mut cursor = audit.cursor.clone();
@@ -214,10 +218,10 @@ impl ReaderLoop {
         let Some(text) = cursor.read(&audit.rows, action.unit) else {
             return;
         };
-        let language = self.language;
+        let language = self.desk.language;
         let mut phrase = TextFixed::<CAPACITY_PHRASE_FOCUS_WITH_ANCESTORS>::new();
         if let Some(origin) = audit.web_origin(&cursor) {
-            let mirror = self.live.service_ref().mirror();
+            let mirror = self.desk.live.service_ref().mirror();
             if audit
                 .web_context
                 .write_change(&mut phrase, mirror, origin, language)

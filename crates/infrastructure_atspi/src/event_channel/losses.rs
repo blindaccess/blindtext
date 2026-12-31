@@ -90,7 +90,9 @@ impl LossEvents {
 
 struct Notice {
     sequence_chain: u64,
-    emitter: NameEmitter,
+    /// Missing if the desktop told of an application by a name that cannot be kept. Then who said it
+    /// decides how much was lost.
+    emitter: Option<NameEmitter>,
     teller: Option<NameEmitter>,
 }
 
@@ -134,7 +136,8 @@ impl NotificationsEmitter {
             return false;
         }
         let teller = teller_of(notice.as_ref(), correspondence);
-        if let Some(emitter) = NameEmitter::of_notice(notice, correspondence) {
+        let emitter = NameEmitter::of_notice(notice, correspondence);
+        if emitter.is_some() || teller.is_some() {
             if self.dispatched.iter().any(|notice| {
                 notice.sequence_chain > delivered
                     && notice.emitter == emitter
@@ -218,7 +221,7 @@ impl NotificationsReceiver {
             let notice = self.pending.take()?;
             self.deliver(notice.sequence_chain);
             return Some(LossEvents {
-                emitter: Some(notice.emitter),
+                emitter: notice.emitter,
                 teller: notice.teller,
                 is_refuted: Cell::new(false),
                 registry_restarted: false,

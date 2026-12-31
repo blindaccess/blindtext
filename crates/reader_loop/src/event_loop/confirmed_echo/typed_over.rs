@@ -83,10 +83,10 @@ impl ConfirmedEcho {
 impl ReaderLoop {
     // Note where a letter may be when the batch took text or selection away from the focus.
     pub(in super::super) fn note_typed_over(&mut self) {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let focus = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
         let selected = mirror
             .id_of(focus.sender, focus.path)
@@ -131,7 +131,7 @@ impl ReaderLoop {
         let Some(place) = over.places.take_pending() else {
             return;
         };
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let source = place.source.as_reference();
         let Ok(range) = RangeText::new(place.offset, place.offset + 1, place.offset + 1) else {
             return;
@@ -150,6 +150,7 @@ impl ReaderLoop {
             return Ok(());
         };
         let reply = self
+            .desk
             .live
             .service()
             .advance_selection_text(&mut over.request, &mut over.letter);
@@ -159,7 +160,7 @@ impl ReaderLoop {
         over.places.close();
         // The field may have become another one since the question, even a password.
         let source = place.source.as_reference();
-        if !allows_provider_text(self.live.service_ref().mirror(), source) {
+        if !allows_provider_text(self.desk.live.service_ref().mirror(), source) {
             self.cancel_letter_typed_over();
             return Ok(());
         }
@@ -188,7 +189,10 @@ impl ReaderLoop {
         let over = &mut self.writing.confirmed.over;
         over.places.note(None);
         if over.places.close() {
-            self.live.service().cancel_selection_text(&mut over.request);
+            self.desk
+                .live
+                .service()
+                .cancel_selection_text(&mut over.request);
         }
     }
 }

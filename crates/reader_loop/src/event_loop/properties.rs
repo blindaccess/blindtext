@@ -15,6 +15,9 @@ use domain::ReferenceObject;
 
 use super::ReaderLoop;
 
+/// How many times the data of a change are asked, because no other signal brings them.
+const MOST_QUESTIONS: u8 = 3;
+
 /// What was said of the focus, and the change that waits for its data or for the voice.
 pub(super) struct CardChanges {
     said: SaidCard,
@@ -38,9 +41,9 @@ impl CardChanges {
 
 impl ReaderLoop {
     pub(super) fn remember_token_of_focus(&mut self) {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let view = mirror
-            .id_of(self.bus.as_str(), self.path.as_str())
+            .id_of(self.desk.bus.as_str(), self.desk.path.as_str())
             .and_then(|id| mirror.accessible_object(id));
         let index_card = &mut self.announcement.index_card;
         if !index_card.said.is_of(view.as_ref().map(|view| view.id)) {
@@ -53,8 +56,8 @@ impl ReaderLoop {
 
     pub(super) fn handle_changes_token(&mut self) {
         let focus = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
         let data_fields = self
             .events
@@ -78,14 +81,14 @@ impl ReaderLoop {
         self.announcement.index_card.pending = Some(CardChange {
             object: accessible_object,
             fields: preceding | data_fields,
-            was_asked: false,
+            questions: 0,
         });
     }
 
     pub(super) fn discard_changes_token(&mut self) {
         self.announcement.index_card.pending = None;
         if let Some(mut batch) = self.announcement.index_card.refresh_cycle.take() {
-            self.live.service().cancel_batch_focus(&mut batch);
+            self.desk.live.service().cancel_batch_focus(&mut batch);
             if self.details.free.is_none() {
                 self.details.free = Some(batch);
             }
@@ -115,24 +118,31 @@ impl ReaderLoop {
         Ok(())
     }
 
+    // Ask for what the signal left old, and again if the answer did not bring it. Tells whether it is known,
+    // or will not be.
     fn refresh_of_token_ready(&mut self, change_event: &mut CardChange) -> bool {
-        if !change_event.was_asked {
-            change_event.was_asked = true;
-            let mirror = self.live.service_ref().mirror();
-            if mirror
-                .accessible_object(change_event.object)
-                .is_some_and(|view| needs_answer(mirror, &view, change_event.fields))
-            {
-                let bus = self.bus;
-                let file_path = self.path;
-                self.announcement.index_card.refresh_cycle =
-                    self.take_batch(bus.as_str(), file_path.as_str());
-            }
+        if !self.card_question_ended() {
+            return false;
         }
+        let mirror = self.desk.live.service_ref().mirror();
+        let is_old = mirror
+            .accessible_object(change_event.object)
+            .is_some_and(|view| needs_answer(mirror, &view, change_event.fields));
+        if !is_old || change_event.questions >= MOST_QUESTIONS {
+            return true;
+        }
+        change_event.questions += 1;
+        let (bus, path) = (self.desk.bus, self.desk.path);
+        self.announcement.index_card.refresh_cycle = self.take_batch(bus.as_str(), path.as_str());
+        false
+    }
+
+    // Collect the answer about the focus. Tells whether no question is on its way.
+    fn card_question_ended(&mut self) -> bool {
         let Some(mut batch) = self.announcement.index_card.refresh_cycle.take() else {
             return true;
         };
-        let service = self.live.service();
+        let service = self.desk.live.service();
         if matches!(
             service.advance_batch_focus(&mut batch),
             Ok(StateBatchFocus::InProgress)
@@ -148,20 +158,27 @@ impl ReaderLoop {
     }
 
     fn say_changes_token(&mut self, change_event: CardChange) -> Result<bool, LoopError> {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let Some(view) = mirror.accessible_object(change_event.object) else {
             return Ok(true);
         };
-        self.phrase.clear();
+        self.desk.phrase.clear();
         let said = &mut self.announcement.index_card.said;
         if !said.is_of(Some(view.id)) {
             *said = SaidCard::default();
         }
-        said.write_news(change_event, mirror, &view, &mut self.phrase, self.language)?;
-        if !self.phrase.is_empty() && !self.enqueue_change_focus()? {
+        said.write_news(
+            change_event,
+            mirror,
+            &view,
+            &mut self.desk.phrase,
+            self.desk.language,
+        )?;
+        if !self.desk.phrase.is_empty() && !self.enqueue_change_focus()? {
             return Ok(false);
         }
         if let Some(view) = self
+            .desk
             .live
             .service_ref()
             .mirror()
@@ -176,12 +193,12 @@ impl ReaderLoop {
     }
 
     pub(super) fn enqueue_change_focus(&mut self) -> Result<bool, LoopError> {
-        let cause = self.causes.new_cause();
+        let cause = self.desk.causes.new_cause();
         self.voice.assign_cause(cause);
-        match self.voice.keep_going(self.phrase.as_str()) {
+        match self.voice.keep_going(self.desk.phrase.as_str()) {
             Ok(()) => {
-                self.journal.note(cause, self.phrase.as_str());
-                self.marker.stamp(Stage::OrderTOSpeech, cause);
+                self.journal.note(cause, self.desk.phrase.as_str());
+                self.desk.marker.stamp(Stage::OrderTOSpeech, cause);
                 self.awaited.await_first(cause);
                 self.awaited.note_order(Instant::now());
             }

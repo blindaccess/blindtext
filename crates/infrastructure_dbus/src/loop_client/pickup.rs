@@ -2,6 +2,7 @@
 
 use concurrency::Reading;
 
+use crate::ErrorLoop;
 use crate::loop_channels::ResultLoop;
 use crate::request_table::IdentifierRequest;
 
@@ -35,6 +36,7 @@ impl ClientLoop {
         mut accepts: impl FnMut(u64) -> bool,
         mut execute_processing: impl FnMut(&RequestFinished<'_>),
     ) -> Pickup {
+        self.cancel_owed();
         let mut completed_jobs = 0_usize;
         for _ in 0..self.deferred.len() {
             if let Some(outcome) = self.deferred.pop_front() {
@@ -82,7 +84,11 @@ impl ClientLoop {
             self.release_resource(outcome.serial, outcome.buffer_data);
             return;
         }
-        let _ = self.cancel(identifier);
+        if matches!(self.cancel(identifier), Err(ErrorLoop::CommandsFull))
+            && let Some(slot_index) = self.slots.get_mut(item_index)
+        {
+            slot_index.owed_cancel = Some(identifier);
+        }
     }
 
     fn dispatch(

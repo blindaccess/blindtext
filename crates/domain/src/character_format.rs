@@ -214,8 +214,15 @@ impl CharacterFormat {
     /// says whether the span carries the spelling-error mark, by attribute or by validity.
     #[must_use]
     pub fn is_misspelled(&self) -> bool {
-        self.composition.misspelled
-            || self.composition.validity_state == Some(CharacterValidity::SpellingError)
+        self.composition.is_misspelled()
+    }
+}
+
+impl CharacterLayout {
+    /// The same, for the part of the format that has the mark.
+    #[must_use]
+    pub fn is_misspelled(&self) -> bool {
+        self.misspelled || self.validity_state == Some(CharacterValidity::SpellingError)
     }
 }
 

@@ -19,6 +19,8 @@ pub struct OverviewOpening {
 pub struct ShellOverview {
     announced: Option<ObjectId>,
     opening: Option<OverviewOpening>,
+    /// The cause of the phrase of the last opening, which may wait for the voice.
+    phrase: Option<u32>,
 }
 
 impl ShellOverview {
@@ -77,9 +79,16 @@ impl ShellOverview {
         self.announced
     }
 
-    /// The opening of a panel was said.
-    pub const fn note_announced(&mut self, panel: ObjectId) {
+    /// The opening of a panel was said, or its phrase waits for the voice.
+    pub const fn note_announced(&mut self, panel: ObjectId, cause: u32) {
         self.announced = Some(panel);
+        self.phrase = Some(cause);
+    }
+
+    /// Tells whether a phrase that waits tells the opening of an overview that has closed.
+    #[must_use]
+    pub fn is_over(&self, cause: u32) -> bool {
+        self.announced.is_none() && self.phrase == Some(cause)
     }
 }
 
@@ -97,11 +106,13 @@ mod test_suite {
             view.take_opening().map(|opening| opening.panel),
             Some(panel)
         );
-        view.note_announced(panel);
+        view.note_announced(panel, 7);
+        assert!(!view.is_over(7));
         view.update_visibility(panel, true, currently);
         assert!(view.take_opening().is_none());
         view.update_visibility(panel, false, currently);
         assert_eq!(view.announced(), None);
+        assert!(view.is_over(7) && !view.is_over(8));
         view.update_visibility(panel, true, currently);
         assert!(view.take_opening().is_some());
         view.update_visibility(panel, true, currently);

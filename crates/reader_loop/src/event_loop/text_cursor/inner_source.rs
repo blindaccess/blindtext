@@ -114,8 +114,8 @@ impl ReaderLoop {
     // The object whose text the cursor is in.
     pub(in super::super) fn text_source(&self) -> ReferenceObject<'_> {
         let focus = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
         let inner = &self.cursor_text.inner;
         inner
@@ -143,9 +143,9 @@ impl ReaderLoop {
 
     // Tell whether an object is known to be the focus, or a text inside it, that can be said.
     pub(in super::super) fn is_text_of_focus(&self, object: ReferenceObject<'_>) -> bool {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         mirror
-            .id_of(self.bus.as_str(), self.path.as_str())
+            .id_of(self.desk.bus.as_str(), self.desk.path.as_str())
             .zip(known_object(mirror, object))
             .is_some_and(|(focus, source)| focus == source || ancestor_check(mirror, focus, source))
             && allows_provider_text(mirror, object)
@@ -179,7 +179,7 @@ impl ReaderLoop {
     fn card_ready(&mut self, object: &ObjectAddress) -> bool {
         let is_proven = self.is_text_of_focus(object.as_reference());
         let inner = &mut self.cursor_text.inner;
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let mut asked = inner.asked.take();
         if let Some(other) = asked.filter(|other| other != object) {
             // One question at a time: the one about another object ends first.
@@ -220,7 +220,7 @@ impl ReaderLoop {
     pub(super) fn cancel_text_card(&mut self) {
         let inner = &mut self.cursor_text.inner;
         if inner.asked.take().is_some() {
-            self.live.service().cancel_batch_focus(&mut inner.card);
+            self.desk.live.service().cancel_batch_focus(&mut inner.card);
         }
     }
 }

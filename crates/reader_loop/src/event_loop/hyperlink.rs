@@ -10,7 +10,7 @@ use application_layer::{
     chosen_link::{ChosenLink, LinkPlace, LinkTurn, contains_focus, marked_link},
     queries::{AskedLink, EventBatch, LinkQueries, Reply},
 };
-use domain::{Happening, ObjectAddress, ReferenceObject, TextFixed};
+use domain::{Happening, ObjectAddress, ObjectProperty, ReferenceObject, TextFixed};
 use messages::screen_reader::write_link_selected;
 
 use super::ReaderLoop;
@@ -56,17 +56,19 @@ impl ReaderLoop {
             .told()
             .filter(|(event, hour)| {
                 matches!(event.what, Happening::Link(_))
-                    && event.source.sender == self.bus.as_str()
+                    && event.source.sender == self.desk.bus.as_str()
                     && focus_from.is_none_or(|from| *hour >= from)
             })
             .peekable();
         if events.peek().is_none() {
+            drop(events);
+            self.renew_link_name();
             return;
         }
         let Some(focus) = self.focus_current() else {
             return;
         };
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let Some(selection) = events
             .filter_map(|(event, _)| marked_link(mirror, focus, &event))
             .last()
@@ -79,9 +81,28 @@ impl ReaderLoop {
         self.ask_link(selection);
     }
 
+    // Ask again for the link that waits for the voice if its name has changed.
+    fn renew_link_name(&mut self) {
+        let hyperlink = &self.announcement.hyperlink;
+        let Some(selection) = hyperlink.chosen.place() else {
+            return;
+        };
+        let anchor = ReferenceObject {
+            sender: self.desk.bus.as_str(),
+            path: hyperlink.request.path_anchor(),
+        };
+        let is_renamed = self.events.told().any(|(event, _)| {
+            event.property() == Some(ObjectProperty::Name) && event.source == anchor
+        });
+        if is_renamed {
+            self.announcement.hyperlink.chosen.note_event();
+            self.ask_link(selection);
+        }
+    }
+
     // Ask what link is in this place now, or later if there is no room.
     fn ask_link(&mut self, selection: LinkPlace) {
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let hypertext = service.mirror().reference(selection.hypertext);
         let hypertext = hypertext.and_then(|(sender, path)| {
             ObjectAddress::from_reference(ReferenceObject { sender, path })
@@ -113,7 +134,7 @@ impl ReaderLoop {
         let Some(selection) = self.announcement.hyperlink.chosen.place() else {
             return Ok(());
         };
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         if self.focus_current() != Some(selection.focus)
             || !contains_focus(mirror, selection.hypertext, selection.focus)
         {
@@ -142,7 +163,7 @@ impl ReaderLoop {
     // Tell whether nothing private would be said. A link that never answered has no name to say.
     fn can_say_link(&self) -> bool {
         let link = &self.announcement.hyperlink;
-        link.object_name.is_empty() || self.live.service_ref().is_link_public(&link.request)
+        link.object_name.is_empty() || self.desk.live.service_ref().is_link_public(&link.request)
     }
 
     fn enqueue_link(&mut self, selection: LinkPlace) -> Result<(), LoopError> {
@@ -152,7 +173,7 @@ impl ReaderLoop {
         let hyperlink = &self.announcement.hyperlink;
         let mark = hyperlink.mark();
         let is_said = hyperlink.chosen.was_said(selection, mark);
-        if is_said || hyperlink.request.path_anchor() == self.path.as_str() {
+        if is_said || hyperlink.request.path_anchor() == self.desk.path.as_str() {
             self.announcement.hyperlink.chosen.finish(None);
             return Ok(());
         }
@@ -161,14 +182,14 @@ impl ReaderLoop {
             self.announcement.hyperlink.chosen.finish(None);
             return Ok(());
         }
-        self.phrase.clear();
+        self.desk.phrase.clear();
         write_link_selected(
-            &mut self.phrase,
+            &mut self.desk.phrase,
             (
                 hyperlink.object_name.as_str(),
                 hyperlink.object_name.trimmed(),
             ),
-            self.language,
+            self.desk.language,
         )?;
         if self.enqueue_change_focus()? {
             let said = Some((selection, mark));
@@ -180,7 +201,7 @@ impl ReaderLoop {
     // Read the name of the link, if it came.
     fn collect_link(&mut self, selection: LinkPlace) {
         let hyperlink = &mut self.announcement.hyperlink;
-        let service = self.live.service();
+        let service = self.desk.live.service();
         match service.advance_link(&mut hyperlink.request, &mut hyperlink.object_name) {
             Ok(Reply::Ready(())) => hyperlink.chosen.note_answer(selection),
             Ok(Reply::Pending) => {}
@@ -197,7 +218,7 @@ impl ReaderLoop {
 
     pub(super) fn discard_link(&mut self) {
         let hyperlink = &mut self.announcement.hyperlink;
-        self.live.service().cancel_link(&mut hyperlink.request);
+        self.desk.live.service().cancel_link(&mut hyperlink.request);
         hyperlink.chosen = ChosenLink::default();
     }
 }

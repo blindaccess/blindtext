@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 
 use accessible_mirror::{
     Mirror,
-    navigation_target::HEIGHT_MAXIMUM,
-    page_order::{is_inside, page_order_in},
+    page_order::{NO_STEPS, is_inside, page_order_in},
 };
 use domain::{ObjectId, ReferenceObject, Role, object_current};
 
@@ -156,7 +155,7 @@ fn reuse_document_sources(previous: &RequestWindowReview, request: &mut RequestW
 
 // Keep the nearest reviewable objects on each side of the cursor.
 fn nearby_sources(mirror: &Mirror, request: &RequestWindowReview) -> Vec<WindowReviewSource> {
-    let mut root_steps = [(0, 0); HEIGHT_MAXIMUM];
+    let mut root_steps = NO_STEPS;
     let Some(anchor_order) = page_order_in(mirror, request.anchor, request.root, &mut root_steps)
     else {
         return Vec::new();
@@ -166,7 +165,7 @@ fn nearby_sources(mirror: &Mirror, request: &RequestWindowReview) -> Vec<WindowR
     };
     let mut before = NearSources::new();
     let mut after = NearSources::new();
-    let mut steps = [(0, 0); HEIGHT_MAXIMUM];
+    let mut steps = NO_STEPS;
     for view in mirror
         .objects_of(application)
         .filter(|view| reviewable_document_text(view, false))

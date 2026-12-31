@@ -19,7 +19,7 @@ mod linux {
     use ffi_linux::AllocatorCounter;
     use ffi_pipewire::{ConfigurationOutput, LibraryPipewire, ProcessAudio, StreamOutput};
     use infrastructure_audio::{
-        ControlAudio, ErrorStreamAudio, MarkAudio, ProcessorAudio, ProducerAudio,
+        ControlAudio, ErrorStreamAudio, MarkAudio, ProcessorAudio, ProducerAudio, SummaryAudio,
         create_stream_audio,
     };
 
@@ -36,6 +36,9 @@ mod linux {
         destroyed: AtomicU64,
         destructor_other_thread: AtomicBool,
         measurement: ResultMeasurement,
+        /// What the discard of the old audio and the first delivery of the new one reserved.
+        reservations_of_cut: AtomicUsize,
+        measured_blocks: AtomicUsize,
     }
 
     // Only the fixture pauses consumption between phases; the callback never waits for the control.
@@ -58,8 +61,26 @@ mod linux {
     }
 
     impl ReceiverMeasured {
+        // Process a block and count what it reserves, whichever callback does it: the interval of the
+        // first callbacks may be over by then. The first cycle reserves on purpose, to prove the count.
+        fn measured(&mut self, output_result: &mut [f32]) -> SummaryAudio {
+            let positive = self.cycle == 1;
+            let (summary, reservations) = ffi_linux::count_reservations(|| {
+                if positive {
+                    std::hint::black_box(vec![0_u8; 4096]);
+                }
+                self.processor.execute_processing(output_result)
+            });
+            let count = &self.counters.reservations_of_cut;
+            count.fetch_add(reservations, Ordering::Release);
+            self.counters
+                .measured_blocks
+                .fetch_add(1, Ordering::Release);
+            summary
+        }
+
         fn process_cutoff(&mut self, output_result: &mut [f32]) -> bool {
-            let Some(protocol) = &self.protocol_cutoff else {
+            let Some(protocol) = self.protocol_cutoff.clone() else {
                 return false;
             };
             let phase = protocol.phase.load(Ordering::Acquire);
@@ -89,7 +110,7 @@ mod linux {
                     if output_result.is_empty() {
                         output_result.fill(0.0);
                     } else {
-                        let summary = self.processor.execute_processing(output_result);
+                        let summary = self.measured(output_result);
                         if summary.copied_items != 0
                             || summary.dropped_items != 175
                             || output_result
@@ -110,7 +131,7 @@ mod linux {
                         output_result.fill(0.0);
                         protocol.phase.store(5, Ordering::Release);
                     } else {
-                        let summary = self.processor.execute_processing(&mut output_result[..192]);
+                        let summary = self.measured(&mut output_result[..192]);
                         if summary.copied_items != 192
                             || summary.dropped_items != 0
                             || output_result[..192].iter().any(|demonstration| {
@@ -337,6 +358,15 @@ mod linux {
         if protocol_cutoff.is_some() { 1 } else { 1024 }
     }
 
+    // The first cycle reserves on purpose in both blocks of the cut, and the second one in none.
+    fn check_measured_cut(counters: &Counters, cycle: u8, no_zero: u64) {
+        assert_eq!(counters.measured_blocks.load(Ordering::Acquire), 2);
+        let of_cut = counters.reservations_of_cut.load(Ordering::Acquire);
+        assert_eq!(of_cut > 0, cycle == 1, "{of_cut}");
+        assert_eq!(no_zero, 209);
+        println!("corte nativo comprobado ciclo {cycle} descartadas 175 nuevas 192");
+    }
+
     fn check_cycle(
         library: LibraryPipewire,
         cycle: u8,
@@ -422,8 +452,7 @@ mod linux {
             assert_eq!(reservations, 0);
         }
         if test_cutoff {
-            assert_eq!(no_zero, 209);
-            println!("corte nativo comprobado ciclo {cycle} descartadas 175 nuevas 192");
+            check_measured_cut(&counters, cycle, no_zero);
         }
         println!("canal comprobado ciclo {cycle} no_cero {no_zero} maximo {greatest}");
         println!("reservas ciclo {cycle} rust {reservations} callbacks_completos 2");
@@ -459,6 +488,45 @@ mod linux {
             ProcessAudio::execute_processing(&mut receiver, &mut output);
             assert_eq!(output[..64], *samples);
             !counters.unacceptable.load(Ordering::Relaxed)
+        }
+
+        // The control cuts late, after the callbacks that are always measured. What the discard and the
+        // first delivery reserve is counted all the same.
+        #[test]
+        fn a_late_cut_is_measured_too() {
+            for cycle in [1, 2] {
+                let (control, mut producer, processor) = create_stream_audio::<64>(32).unwrap();
+                let mark = control.current_item().unwrap();
+                producer.prepare_generation(&mark).unwrap();
+                producer.author(&[0.0625; 64]).unwrap();
+                let counters = Arc::new(Counters::default());
+                let protocol = Arc::new(ProtocolCutoff::default());
+                let mut receiver = ReceiverMeasured {
+                    processor,
+                    counters: Arc::clone(&counters),
+                    protocol_cutoff: Some(Arc::clone(&protocol)),
+                    thread_control: thread::current().id(),
+                    measurement: MeasurementCallback::default(),
+                    cycle,
+                };
+                let mut output = [0.0; 256];
+                let mut process = || ProcessAudio::execute_processing(&mut receiver, &mut output);
+                for _ in 0..5 {
+                    process();
+                }
+                producer.author(&[0.0625; 128]).unwrap();
+                let new = control.cut_off().unwrap();
+                protocol.phase.store(2, Ordering::Release);
+                process();
+                producer.prepare_generation(&new).unwrap();
+                producer.author(&[0.03125; 192]).unwrap();
+                protocol.phase.store(4, Ordering::Release);
+                process();
+                assert!(!protocol.error.load(Ordering::Acquire));
+                assert_eq!(counters.measured_blocks.load(Ordering::Acquire), 2);
+                let of_cut = counters.reservations_of_cut.load(Ordering::Acquire);
+                assert_eq!(of_cut, if cycle == 1 { 2 } else { 0 });
+            }
         }
 
         #[test]

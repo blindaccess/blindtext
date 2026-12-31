@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use domain::{NavigationDirection, ReviewCursor, ReviewRows, ReviewUnit};
+use domain::{NavigationDirection, ObjectId, ReviewCursor, ReviewRows, ReviewUnit};
 
 use super::EndOfWait;
 
@@ -39,7 +39,8 @@ impl PageLines {
     }
 
     /// Gives what is left of the line, or the next one. What did not sound is given again.
-    pub fn next_text(&mut self) -> Option<&str> {
+    /// A line that has something private by now is given blank.
+    pub fn next_text(&mut self, is_private: impl Fn(ObjectId) -> bool) -> Option<&str> {
         let line = self.cursor.read(&self.rows, ReviewUnit::Line);
         let is_said = line.is_none_or(|line| self.part.end >= line.len());
         if std::mem::take(&mut self.repeat) {
@@ -55,6 +56,10 @@ impl PageLines {
         }
         self.part.start = self.part.end;
         let line = self.cursor.read(&self.rows, ReviewUnit::Line)?;
+        if self.cursor.line_sources(&self.rows).any(is_private) {
+            self.part = line.len()..line.len();
+            return Some("");
+        }
         line.get(self.part.start..)
     }
 
@@ -66,10 +71,15 @@ impl PageLines {
     /// Notes what became of the last phrase. Tells whether the voice has failed twice with it, and then the
     /// reading goes on without it.
     pub fn note_end(&mut self, end: EndOfWait) -> bool {
+        // a notice that takes its place says nothing about the voice, so the failure still counts
+        if end == EndOfWait::LeftOut {
+            self.repeat = true;
+            return false;
+        }
         let has_failed = end == EndOfWait::Failed;
         let is_second = self.said_again && has_failed;
         self.said_again = has_failed && !is_second;
-        self.repeat = end == EndOfWait::LeftOut || self.said_again;
+        self.repeat = self.said_again;
         is_second
     }
 
@@ -105,7 +115,7 @@ impl PageLines {
 
 #[cfg(test)]
 mod test_suite {
-    use domain::{ObjectId, ReviewFragment, ReviewPoint};
+    use domain::{ReviewFragment, ReviewPoint};
 
     use super::*;
 
@@ -126,7 +136,7 @@ mod test_suite {
 
     // Give the next text and note how much of it went into the phrase.
     fn say(page: &mut PageLines, length: usize) -> Option<String> {
-        let text = page.next_text().map(str::to_owned)?;
+        let text = page.next_text(|_| false).map(str::to_owned)?;
         page.note_part(length.min(text.len()));
         Some(text)
     }
@@ -149,6 +159,21 @@ mod test_suite {
         assert_eq!(say(&mut page, 99), None);
     }
 
+    // A notice between both failures does not give the phrase a third time.
+    #[test]
+    fn a_notice_does_not_hide_a_failure() {
+        let mut page = page(&["uno", "dos"]);
+        for (end, tells) in [
+            (EndOfWait::Failed, false),
+            (EndOfWait::LeftOut, false),
+            (EndOfWait::Failed, true),
+        ] {
+            assert_eq!(say(&mut page, 99).as_deref(), Some("uno"));
+            assert_eq!(page.note_end(end), tells);
+        }
+        assert_eq!(say(&mut page, 99).as_deref(), Some("dos"));
+    }
+
     // A line that does not fit goes on from where its last phrase ended.
     #[test]
     fn a_long_line_is_read_to_its_end() {
@@ -162,6 +187,20 @@ mod test_suite {
         assert_eq!(say(&mut page, 99).as_deref(), Some(""));
         assert_eq!(say(&mut page, 99).as_deref(), Some("fin"));
         assert_eq!(say(&mut page, 99), None);
+    }
+
+    // A paragraph that became a password is left out, and the reading goes on after it.
+    #[test]
+    fn a_line_that_became_private_is_not_given() {
+        let mut page = page(&["uno", "clave", "tres"]);
+        let secret = ObjectId::new(2);
+        let mut said = Vec::new();
+        while let Some(text) = page.next_text(|object| Some(object) == secret) {
+            said.push(text.to_owned());
+            let length = text.len();
+            page.note_part(length);
+        }
+        assert_eq!(said, ["uno", "", "tres"]);
     }
 
     // The rest of the page comes while a line is being said by parts.

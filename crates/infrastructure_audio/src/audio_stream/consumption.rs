@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use concurrency::{Consumer, MarkGeneration, Reading};
 
+use super::padding::{Padding, classify_padding};
 use super::policy::{encode_policy, read_policy_effective};
 use super::{
     ControlAudio, ErrorStreamAudio, PolicyCallback, ProcessingBlock, Scheduling, SummaryAudio,
@@ -230,6 +231,8 @@ impl<const N: usize> ProcessorAudio<N> {
         // between callbacks to know whether the graph lost a cycle.
         let begun = Instant::now();
         self.generation_changed = false;
+        // looked at before the ring: a phrase that is noted later had nothing here to be missed
+        let was_pending = self.is_phrase_pending();
         output_result.fill(0.0);
         let mut summary = SummaryAudio::default();
         let mut cursor = 0;
@@ -261,20 +264,29 @@ impl<const N: usize> ProcessorAudio<N> {
         let there_was_silence = cursor < output_result.len();
         if there_was_silence {
             self.fade.register_silence();
-            let padding = u64::try_from(output_result.len() - cursor).unwrap_or(u64::MAX);
-            self.control
-                .0
-                .samples_of_padding
-                .fetch_add(padding, Ordering::Relaxed);
+            self.note_padding(output_result.len() - cursor);
         }
         summary.generation_changed = self.generation_changed;
         self.note_callback(
             begun,
             output_result.len(),
-            there_was_silence,
+            there_was_silence && was_pending,
             summary.disconnected,
         );
         summary
+    }
+
+    /// Counts the samples of silence that complete a callback.
+    fn note_padding(&self, samples: usize) {
+        let padding = u64::try_from(samples).unwrap_or(u64::MAX);
+        let count = &self.control.0.samples_of_padding;
+        count.fetch_add(padding, Ordering::Relaxed);
+    }
+
+    /// Whether the phrase of now still has something to write.
+    fn is_phrase_pending(&self) -> bool {
+        let current_item = self.control.generation_current();
+        current_item.is_some_and(|mark| self.control.0.phrase_pending.has(mark))
     }
 
     /// notes the callback in the defect counters. it only reads and writes relaxed atomics and
@@ -295,8 +307,7 @@ impl<const N: usize> ProcessorAudio<N> {
             .late_items
             .fetch_add(u64::from(is_late), Ordering::Relaxed);
         self.previous = Some((begun, pictures));
-        let current_item = self.control.generation_current();
-        let pending = current_item.is_some_and(|mark| self.control.0.phrase_pending.has(mark));
+        let pending = self.is_phrase_pending();
         if classify_padding(there_was_silence, pending, disconnected) == Padding::Subrun {
             self.control.0.subruns.fetch_add(1, Ordering::Relaxed);
         }
@@ -319,30 +330,6 @@ impl<const N: usize> ProcessorAudio<N> {
             .0
             .policy
             .store(encode_policy(policy), Ordering::Relaxed);
-    }
-}
-
-/// what the silence with which a callback completed its output was.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Padding {
-    /// there was a current unfinished phrase: a gap was heard, and it is a defect.
-    Subrun,
-    /// there was nothing to say, the phrase had already ended, or the producer closed.
-    ExpectedValue,
-}
-
-/// classifies a callback's silence fill. silence is an underrun only if the writer still had
-/// samples to deliver from the current phrase; the natural end, the silence before synthesis, that
-/// of a stream with nothing to say, and that of the producer's closing are expected.
-const fn classify_padding(
-    there_was_silence: bool,
-    phrase_pending: bool,
-    disconnected: bool,
-) -> Padding {
-    if there_was_silence && phrase_pending && !disconnected {
-        Padding::Subrun
-    } else {
-        Padding::ExpectedValue
     }
 }
 
@@ -400,9 +387,26 @@ impl<const N: usize> ffi_pipewire::ProcessAudio for ProcessorAudio<N> {
 mod test_suite {
     use super::*;
 
+    // The first block of a phrase comes when the callback has already found nothing. That is no cut, and
+    // the next gap of the same phrase is one.
     #[test]
-    fn silence_with_current_phrase_counts_as_subrun() {
-        assert_eq!(classify_padding(true, true, false), Padding::Subrun);
+    fn the_silence_before_a_phrase_is_not_a_subrun() {
+        use application_layer::AudioOutput as _;
+
+        let (control, mut producer, mut processor) =
+            super::super::create_stream_audio::<2>(4).unwrap();
+        let mark = control.current_item().unwrap();
+        producer.prepare_generation(&mark).unwrap();
+        let (was_pending, there_was_silence) = (processor.is_phrase_pending(), true);
+        assert_eq!(producer.author(&[1., 1.]), Ok(2));
+        let is_gap = there_was_silence && was_pending;
+        processor.note_callback(Instant::now(), 2, is_gap, false);
+        assert_eq!(control.cuts_audio().subruns, 0);
+        let mut output_result = [9.; 2];
+        processor.process_and_notify(&mut output_result);
+        assert_eq!(control.cuts_audio().subruns, 0);
+        processor.process_and_notify(&mut output_result);
+        assert_eq!(control.cuts_audio().subruns, 1);
     }
 
     // A writer that is held between its block and its note is overtaken by a cut of the keyboard.
@@ -425,21 +429,6 @@ mod test_suite {
         assert_eq!(producer.author(&[1., 1.]), Ok(2));
         processor.process_and_notify(&mut output_result);
         assert_eq!(control.cuts_audio().subruns, 1);
-    }
-
-    #[test]
-    fn silence_is_expected_for_finished_or_empty_phrases() {
-        assert_eq!(classify_padding(true, false, false), Padding::ExpectedValue);
-    }
-
-    #[test]
-    fn producer_shutdown_is_not_a_subrun() {
-        assert_eq!(classify_padding(true, true, true), Padding::ExpectedValue);
-    }
-
-    #[test]
-    fn callback_that_fills_output_has_no_padding() {
-        assert_eq!(classify_padding(false, true, false), Padding::ExpectedValue);
     }
 
     // Each block lasts what it asked for, not what the next one asks.

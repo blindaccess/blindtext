@@ -59,13 +59,7 @@ impl OwnInput {
 
     /// Adds what the keyboard still has. It is captured, so nobody else received those keys.
     pub(super) fn read_the_rest(&mut self, events: &mut Vec<EventInputRaw>) {
-        let mut batch = [EventInputRaw::default(); MAX_EVENTS_INPUT];
-        for _ in 0..LAST_READS {
-            match self.read_from(&mut batch) {
-                Ok(length) if length > 0 => events.extend_from_slice(&batch[..length]),
-                _ => return,
-            }
-        }
+        read_while(|batch| self.read_from(batch), events);
     }
 
     /// Lets the keyboard go and adds what only this process received until then. The witness has
@@ -78,9 +72,7 @@ impl OwnInput {
         let mut last = Vec::new();
         self.read_the_rest(&mut last);
         if is_free {
-            let mut batch = [EventInputRaw::default(); MAX_EVENTS_INPUT];
-            let length = witness.read_from(&mut batch).unwrap_or(0);
-            drop_shared(&mut last, batch[..length].first().copied());
+            drop_shared(&mut last, first_of(|batch| witness.read_from(batch)));
         }
         events.append(&mut last);
     }
@@ -91,6 +83,37 @@ pub(super) fn witness_of(index: u32) -> Option<DeviceInput> {
     let witness = DeviceInput::open_resource(index).ok()?;
     witness.set_clock_monotonic().ok()?;
     Some(witness)
+}
+
+/// Reads everything that waits in a keyboard. A signal in the middle does not end it.
+fn read_while(
+    mut read: impl FnMut(&mut [EventInputRaw]) -> Result<usize, ErrorReadingInput>,
+    events: &mut Vec<EventInputRaw>,
+) {
+    let mut batch = [EventInputRaw::default(); MAX_EVENTS_INPUT];
+    for _ in 0..LAST_READS {
+        match read(&mut batch) {
+            Ok(length) if length > 0 => events.extend_from_slice(&batch[..length]),
+            Err(ErrorReadingInput::Platform(Errno::INTR)) => {}
+            _ => return,
+        }
+    }
+}
+
+/// The first event that a witness has, if it has one. A keyboard that cannot tell counts as one that has
+/// none: a key that is given twice is better than one that nobody gets.
+fn first_of(
+    mut read: impl FnMut(&mut [EventInputRaw]) -> Result<usize, ErrorReadingInput>,
+) -> Option<EventInputRaw> {
+    let mut batch = [EventInputRaw::default(); MAX_EVENTS_INPUT];
+    for _ in 0..LAST_READS {
+        match read(&mut batch) {
+            Ok(length) => return batch[..length].first().copied(),
+            Err(ErrorReadingInput::Platform(Errno::INTR)) => {}
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 /// Leaves out the events from the first one that the applications received.
@@ -281,6 +304,27 @@ mod tests {
         }
         assert_eq!(shared(&lost), None);
         assert_eq!(shared(&lost[..1]), None);
+    }
+
+    // A signal interrupts each of the two last readings, and neither a key is lost nor one is given twice.
+    #[test]
+    fn a_signal_does_not_end_the_last_readings() {
+        let (own, shared) = ([key(10, 30, 1)], [key(20, 31, 1)]);
+        let answers = |batches: Vec<Option<[EventInputRaw; 1]>>| {
+            let mut batches = batches.into_iter();
+            move |destination: &mut [EventInputRaw]| {
+                let batch = batches.next().ok_or(Errno::AGAIN);
+                let batch = batch.and_then(|batch| batch.ok_or(Errno::INTR));
+                destination[..1].copy_from_slice(&batch.map_err(ErrorReadingInput::Platform)?);
+                Ok(1)
+            }
+        };
+        let mut events = Vec::new();
+        read_while(answers(vec![Some(own), None, Some(shared)]), &mut events);
+        assert_eq!(events, [own, shared].concat());
+        drop_shared(&mut events, first_of(answers(vec![None, Some(shared)])));
+        assert_eq!(events, own);
+        assert_eq!(first_of(answers(vec![None])), None);
     }
 
     // Control went up only for this process, and Shift goes up after the keyboard was let go.

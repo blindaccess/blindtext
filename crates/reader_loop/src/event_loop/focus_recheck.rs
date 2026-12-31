@@ -37,7 +37,7 @@ impl FocusRecheck {
 impl ReaderLoop {
     // Schedule the query when the lost events may include those of the focus.
     pub(super) fn note_lost_events(&mut self) {
-        if !self.bus.trimmed() && self.events.lost_events_of(self.bus.as_str()) {
+        if !self.desk.bus.trimmed() && self.events.lost_events_of(self.desk.bus.as_str()) {
             self.cancel_focus_question();
             let recheck = &mut self.announcement.rescue_focus.recheck;
             recheck.questions.note_loss(Instant::now());
@@ -54,7 +54,7 @@ impl ReaderLoop {
             && self
                 .focused_view()
                 .is_some_and(|view| view.obsolete(option_flags::OBSOLETE_ATTRIBUTES));
-        let last_key = self.causes.last_key().map(|key| key.cause);
+        let last_key = self.desk.causes.last_key().map(|key| key.cause);
         let questions = &mut self.announcement.rescue_focus.recheck.questions;
         if lacks_attributes {
             questions.note_missing_attributes(last_key);
@@ -74,8 +74,8 @@ impl ReaderLoop {
 
     // The object that has the focus, if the mirror knows it.
     fn focused_view(&self) -> Option<ViewObject<'_>> {
-        let mirror = self.live.service_ref().mirror();
-        mirror.accessible_object(mirror.id_of(self.bus.as_str(), self.path.as_str())?)
+        let mirror = self.desk.live.service_ref().mirror();
+        mirror.accessible_object(mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str())?)
     }
 
     // Complete the focus in the mirror and announce it if it is still unspoken.
@@ -87,13 +87,17 @@ impl ReaderLoop {
         if !recheck.questions.is_unannounced() {
             return self.say_late_attributes();
         }
-        let service = self.live.service_ref();
-        let object = current_object(service.mirror(), self.bus.as_str(), self.path.as_str());
+        let service = self.desk.live.service_ref();
+        let object = current_object(
+            service.mirror(),
+            self.desk.bus.as_str(),
+            self.desk.path.as_str(),
+        );
         if object.is_none() || self.focus_is_unknown() {
             return self.explain_unknown_focus();
         }
         self.announcement.rescue_focus.recheck.questions.note_told();
-        let time = self.marker.now_ns();
+        let time = self.desk.marker.now_ns();
         self.speak(time, time, None)
     }
 
@@ -102,14 +106,14 @@ impl ReaderLoop {
         let view = self.focused_view();
         let object = view.filter(|view| !view.obsolete(option_flags::OBSOLETE_ATTRIBUTES));
         let object = object.map(|view| view.id);
-        let last_key = self.causes.last_key().map(|key| key.cause);
+        let last_key = self.desk.causes.last_key().map(|key| key.cause);
         let questions = &mut self.announcement.rescue_focus.recheck.questions;
         let Some(object) = object.filter(|_| questions.take_late_attributes(last_key)) else {
             return Ok(());
         };
         let mut text = NoticeText::new();
-        let mirror = self.live.service_ref().mirror();
-        append_metadata(&mut text, mirror, object, self.language);
+        let mirror = self.desk.live.service_ref().mirror();
+        append_metadata(&mut text, mirror, object, self.desk.language);
         if text.is_empty() {
             return Ok(());
         }
@@ -125,22 +129,22 @@ impl ReaderLoop {
             return Ok(());
         }
         self.announcement.rescue_focus.recheck.questions.note_told();
-        let mirror = self.live.service_ref().mirror();
-        if mirror.application_layer(self.bus.as_str()).is_none() {
+        let mirror = self.desk.live.service_ref().mirror();
+        if mirror.application_layer(self.desk.bus.as_str()).is_none() {
             return Ok(());
         }
-        let notice = CommandNotice::UnknownFocus.text(self.language);
-        self.queue_notice(Scope::of_application(self.bus.as_str()), notice)
+        let notice = CommandNotice::UnknownFocus.text(self.desk.language);
+        self.queue_notice(Scope::UnknownFocus, notice)
     }
 
     // Move the query forward and tell whether one has just ended.
     fn query_focus_again(&mut self) -> bool {
         let recheck = &mut self.announcement.rescue_focus.recheck;
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let reply = match recheck.questions.turn(Instant::now()) {
             QuestionTurn::Nothing => return false,
             QuestionTurn::Send => {
-                let (bus, path) = (self.bus.as_str(), self.path.as_str());
+                let (bus, path) = (self.desk.bus.as_str(), self.desk.path.as_str());
                 service.send_patient_focus(&mut recheck.request, bus, path)
             }
             QuestionTurn::Collect => service.advance_batch_focus(&mut recheck.request),
@@ -181,7 +185,10 @@ impl ReaderLoop {
     fn cancel_focus_question(&mut self) {
         let recheck = &mut self.announcement.rescue_focus.recheck;
         if recheck.questions.turn(Instant::now()) == QuestionTurn::Collect {
-            self.live.service().cancel_batch_focus(&mut recheck.request);
+            self.desk
+                .live
+                .service()
+                .cancel_batch_focus(&mut recheck.request);
         }
     }
 }

@@ -1,6 +1,5 @@
 //! Retrieves text from cells whose accessible name is only a coordinate.
 
-use crate::LoopError;
 use crate::applications::BatchFocus;
 use crate::applications::RequestObjectChild;
 use crate::applications::RequestText;
@@ -13,8 +12,8 @@ use domain::{
 };
 
 use super::super::REFERENCE_BYTES;
-use super::ReaderLoop;
-use super::cell_name::NAME_BYTES;
+use super::cell_name::{NAME_BYTES, say_cell_name};
+use super::{Answer, Desk, Navigator};
 
 enum LookupStage {
     Child(RequestObjectChild),
@@ -30,10 +29,11 @@ pub(super) struct CellTextLookup {
     cause: u32,
 }
 
-impl ReaderLoop {
+impl Navigator {
     // Follows only the first child when the cell's name adds no content.
     pub(super) fn start_cell_text(
         &mut self,
+        desk: &mut Desk,
         cell: &ObjectAddress,
         fallback: &TextFixed<NAME_BYTES>,
         cause: u32,
@@ -42,7 +42,7 @@ impl ReaderLoop {
             return false;
         }
         let mut request = RequestObjectChild::default();
-        if self
+        if desk
             .live
             .service()
             .start_object_child(&mut request, cell.as_reference(), 0)
@@ -50,7 +50,7 @@ impl ReaderLoop {
         {
             return false;
         }
-        self.commands.navigation.table.cell_text = Some(Box::new(CellTextLookup {
+        self.table.cell_text = Some(Box::new(CellTextLookup {
             stage: LookupStage::Child(request),
             cell: *cell,
             child_path: TextFixed::new(),
@@ -61,111 +61,65 @@ impl ReaderLoop {
     }
 
     // Returns the content, or keeps the coordinate if the provider does not expose it.
-    pub(super) fn advance_cell_text(&mut self) -> Result<(), LoopError> {
-        let Some(mut lookup) = self.commands.navigation.table.cell_text.take() else {
-            return Ok(());
+    pub(super) fn advance_cell_text(&mut self, desk: &mut Desk) -> Answer {
+        let Some(mut lookup) = self.table.cell_text.take() else {
+            return Answer::Nothing;
         };
         if matches!(lookup.stage, LookupStage::Text(..)) {
-            return self.finish_cell_text(lookup);
+            return self.finish_cell_text(desk, lookup);
         }
-        if !self.resolve_cell_child(&mut lookup) {
-            return self.say_cell_itself(&lookup);
+        if !resolve_cell_child(desk, &mut lookup) {
+            return self.say_cell_itself(desk, &lookup);
         }
-        self.commands.navigation.table.cell_text = Some(lookup);
-        Ok(())
-    }
-
-    // Resolve the first child without requesting its contents.
-    fn resolve_cell_child(&mut self, lookup: &mut CellTextLookup) -> bool {
-        let bus = lookup.cell.as_reference().sender;
-        let service = self.live.service();
-        match &mut lookup.stage {
-            LookupStage::Child(request) => {
-                match service.advance_object_child(request, bus, &mut lookup.child_path) {
-                    Ok(Search::Pending) => return true,
-                    Ok(Search::Found) => {}
-                    _ => return false,
-                }
-                let path = lookup.child_path.as_str();
-                // the question about the paragraph also brings the card of the cell around it
-                let is_known = service.mirror().id_of(bus, path).is_some();
-                if !is_known || !is_public(service.mirror(), &lookup.cell) {
-                    let Ok(batch) = service.start_batch_focus(bus, path) else {
-                        return false;
-                    };
-                    lookup.stage = LookupStage::Metadata(Box::new(batch));
-                    return true;
-                }
-            }
-            LookupStage::Metadata(batch) => match service.advance_batch_focus(batch) {
-                Ok(StateBatchFocus::InProgress) => return true,
-                Ok(StateBatchFocus::Completed(_)) => {}
-                Err(_) => return false,
-            },
-            LookupStage::Text(..) => return false,
-        }
-        self.request_cell_line(lookup)
-    }
-
-    // Read only a verified paragraph from a coordinate-only cell.
-    fn request_cell_line(&mut self, lookup: &mut CellTextLookup) -> bool {
-        let service = self.live.service();
-        let Some(child) = lookup.paragraph(service.mirror()) else {
-            return false;
-        };
-        let mut text = Box::new(RequestText::default());
-        let bus = lookup.cell.as_reference().sender;
-        let path = lookup.child_path.as_str();
-        if service
-            .start_text(&mut text, bus, path, 0, TextGranularity::Line)
-            .is_err()
-        {
-            return false;
-        }
-        lookup.stage = LookupStage::Text(child, text);
-        true
+        self.table.cell_text = Some(lookup);
+        Answer::Nothing
     }
 
     // Discard a reply if the child identity or role changed.
-    fn finish_cell_text(&mut self, mut lookup: Box<CellTextLookup>) -> Result<(), LoopError> {
-        let service = self.live.service();
+    fn finish_cell_text(&mut self, desk: &mut Desk, mut lookup: Box<CellTextLookup>) -> Answer {
+        let service = desk.live.service();
         let current = lookup.paragraph(service.mirror());
         let LookupStage::Text(child, request) = &mut lookup.stage else {
-            return Ok(());
+            return Answer::Nothing;
         };
         if current != Some(*child) {
             service.cancel_text(request);
-            return self.say_cell_itself(&lookup);
+            return self.say_cell_itself(desk, &lookup);
         }
         let mut text = TextFixed::<NAME_BYTES>::new();
         match service.advance_text(request, &mut text) {
             Ok(Reply::Pending) => {
-                self.commands.navigation.table.cell_text = Some(lookup);
-                Ok(())
+                self.table.cell_text = Some(lookup);
+                Answer::Nothing
             }
             Ok(Reply::Ready(())) if !text.as_str().trim().is_empty() => {
-                self.say_cell_name(Some(&text), lookup.cause)
+                say_cell_name(desk, Some(&text), lookup.cause)
             }
-            _ => self.say_cell_itself(&lookup),
+            _ => self.say_cell_itself(desk, &lookup),
         }
     }
 
     // Without a paragraph, says the place of the cell, or all that the mirror has of one without a name.
-    fn say_cell_itself(&mut self, lookup: &CellTextLookup) -> Result<(), LoopError> {
+    fn say_cell_itself(&mut self, desk: &mut Desk, lookup: &CellTextLookup) -> Answer {
         let cell = lookup.cell.as_reference();
         if !lookup.fallback.as_str().trim().is_empty()
-            || !is_public(self.live.service_ref().mirror(), &lookup.cell)
+            || !is_public(desk.live.service_ref().mirror(), &lookup.cell)
         {
-            return self.say_cell_name(Some(&lookup.fallback), lookup.cause);
+            return say_cell_name(desk, Some(&lookup.fallback), lookup.cause);
         }
-        self.commands.navigation.table.current = None;
-        self.load_navigation_token(cell.sender.to_owned(), cell.path.to_owned(), lookup.cause)
+        self.table.current = None;
+        self.load_navigation_token(
+            desk,
+            cell.sender.to_owned(),
+            cell.path.to_owned(),
+            lookup.cause,
+        )
     }
 
     // Withdraws the child or text request if the user browses again.
-    pub(super) fn cancel_cell_text(&mut self) {
-        if let Some(mut lookup) = self.commands.navigation.table.cell_text.take() {
-            let service = self.live.service();
+    pub(super) fn cancel_cell_text(&mut self, desk: &mut Desk) {
+        if let Some(mut lookup) = self.table.cell_text.take() {
+            let service = desk.live.service();
             match &mut lookup.stage {
                 LookupStage::Child(request) => service.cancel_object_child(request),
                 LookupStage::Metadata(batch) => service.cancel_batch_focus(batch),
@@ -173,6 +127,57 @@ impl ReaderLoop {
             }
         }
     }
+}
+
+// Resolve the first child without requesting its contents.
+fn resolve_cell_child(desk: &mut Desk, lookup: &mut CellTextLookup) -> bool {
+    let bus = lookup.cell.as_reference().sender;
+    let service = desk.live.service();
+    match &mut lookup.stage {
+        LookupStage::Child(request) => {
+            match service.advance_object_child(request, bus, &mut lookup.child_path) {
+                Ok(Search::Pending) => return true,
+                Ok(Search::Found) => {}
+                _ => return false,
+            }
+            let path = lookup.child_path.as_str();
+            // the question about the paragraph also brings the card of the cell around it
+            let is_known = service.mirror().id_of(bus, path).is_some();
+            if !is_known || !is_public(service.mirror(), &lookup.cell) {
+                let Ok(batch) = service.start_batch_focus(bus, path) else {
+                    return false;
+                };
+                lookup.stage = LookupStage::Metadata(Box::new(batch));
+                return true;
+            }
+        }
+        LookupStage::Metadata(batch) => match service.advance_batch_focus(batch) {
+            Ok(StateBatchFocus::InProgress) => return true,
+            Ok(StateBatchFocus::Completed(_)) => {}
+            Err(_) => return false,
+        },
+        LookupStage::Text(..) => return false,
+    }
+    request_cell_line(desk, lookup)
+}
+
+// Read only a verified paragraph from a coordinate-only cell.
+fn request_cell_line(desk: &mut Desk, lookup: &mut CellTextLookup) -> bool {
+    let service = desk.live.service();
+    let Some(child) = lookup.paragraph(service.mirror()) else {
+        return false;
+    };
+    let mut text = Box::new(RequestText::default());
+    let bus = lookup.cell.as_reference().sender;
+    let path = lookup.child_path.as_str();
+    if service
+        .start_text(&mut text, bus, path, 0, TextGranularity::Line)
+        .is_err()
+    {
+        return false;
+    }
+    lookup.stage = LookupStage::Text(child, text);
+    true
 }
 
 // Tell whether a cell may be read: its role is known and it is not a secret one.

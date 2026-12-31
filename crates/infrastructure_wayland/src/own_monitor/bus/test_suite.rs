@@ -1,6 +1,7 @@
 //! Checks who may call the interface and what each call changes.
 #![allow(clippy::unwrap_used)]
 
+use super::answers::{OWNER_SERIAL, RULE_SERIAL};
 use super::*;
 
 const OWNER: &str = ":1.7";
@@ -161,12 +162,10 @@ fn the_reader_reads_the_key_that_the_service_writes() {
 // Without the notices about its reader the service must not say that it is ready.
 #[test]
 fn a_refused_rule_ends_the_opening() {
-    let refused = |serial| {
+    let refused = |serial, error| {
         let fields = DataFields {
             serial_response: Some(serial),
-            name_error: Some(StringValue::of_text(
-                "org.freedesktop.DBus.Error.LimitsExceeded",
-            )),
+            name_error: Some(StringValue::of_text(error)),
             ..DataFields::default()
         };
         let mut buffer = [0; 512];
@@ -175,15 +174,21 @@ fn a_refused_rule_ends_the_opening() {
         let writer = WriterMessage::new(&mut buffer, OrderBytes::Small, (kind, flags), 9, &fields);
         writer.unwrap().complete().unwrap().to_vec()
     };
-    let read = |serial| {
-        let bytes = refused(serial);
+    let read = |serial, error| {
+        let bytes = refused(serial, error);
         let message = MessageText::decode_message(&bytes).unwrap();
         read_answer(&message, &mut None, &mut false)
     };
+    let limits = "org.freedesktop.DBus.Error.LimitsExceeded";
     assert!(matches!(
-        read(RULE_SERIAL),
+        read(RULE_SERIAL, limits),
         Err(ErrorOwnMonitor::RuleRefused)
     ));
     // nobody has the name of the reader yet, which is not a failure
-    assert!(read(OWNER_SERIAL).is_ok());
+    assert!(read(OWNER_SERIAL, "org.freedesktop.DBus.Error.NameHasNoOwner").is_ok());
+    // but an answer that says nothing would leave the reader without keys
+    assert!(matches!(
+        read(OWNER_SERIAL, limits),
+        Err(ErrorOwnMonitor::ReaderUnknown)
+    ));
 }

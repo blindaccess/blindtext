@@ -1,6 +1,5 @@
 //! Reads the focus's text selection: how many there are, the range of the first, and its text.
 
-use crate::LoopError;
 use std::time::{Duration, Instant};
 
 use crate::applications::RequestSelectionText;
@@ -10,11 +9,14 @@ use application_layer::queries::{
     AskedSelection, QueryRefusal, QuerySelectionText, SelectionDifference, SelectionQueries,
     StateSelectionText,
 };
-use domain::{ReferenceObject, TextFixed, whole_words};
+use domain::{ObjectId, ReferenceObject, TextFixed, whole_words};
 use messages::language::SessionLanguage;
 use messages::selection_text::{CurrentSelection, write_selection_current};
 
-use super::super::{CAPACITY_TEXT, ReaderLoop};
+use super::super::{
+    CAPACITY_TEXT,
+    desk::{Answer, Desk},
+};
 
 /// the selected text requested from the bus, in three steps, and the cause of the request.
 pub(in super::super) struct SelectionRequest {
@@ -22,7 +24,7 @@ pub(in super::super) struct SelectionRequest {
     text: TextFixed<1024>,
     /// Characters of the range that the focus gave.
     quantity: usize,
-    focus: Option<domain::ObjectId>,
+    focus: Option<ObjectId>,
     cause: Option<u32>,
     /// The step that did not fit among the questions in flight.
     waiting: Option<QuerySelectionText>,
@@ -40,6 +42,11 @@ impl SelectionRequest {
             refusal.is_some_and(QueryRefusal::lacks_room) && self.since.elapsed() < LONGEST_WAIT;
         self.waiting = waits.then_some(step);
         refusal.is_none() || waits
+    }
+
+    // Tell whether the user waits for its answer.
+    pub(super) const fn is_asked(&self) -> bool {
+        self.cause.is_some()
     }
 
     pub(in super::super) fn new() -> Self {
@@ -68,106 +75,121 @@ impl SelectionRequest {
     }
 }
 
-impl ReaderLoop {
+impl SelectionRequest {
     /// requests how many selections the focus text has (f20.006).
-    pub(super) fn say_selection_current(&mut self) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        let Some(focus) = self.focus_for_selection() else {
-            let selection = if self.is_focus_without_text() {
+    pub(super) fn ask(
+        &mut self,
+        desk: &mut Desk,
+        focus: Option<ObjectId>,
+        readable: Option<ObjectId>,
+    ) -> Answer {
+        let cause = desk.new_cause();
+        let Some(focus) = readable else {
+            let selection = if is_focus_without_text(desk, focus) {
                 CurrentSelection::Nothing
             } else {
                 CurrentSelection::Unavailable
             };
-            return self.say_selection_without_text(cause, selection);
+            return say_selection_without_text(desk, cause, selection);
         };
-        self.commands.selection.since = Instant::now();
-        if !self.ask_selection(QuerySelectionText::Quantity) {
-            return self.say_selection_without_text(cause, CurrentSelection::Unavailable);
+        self.since = Instant::now();
+        if !self.ask_selection(desk, QuerySelectionText::Quantity) {
+            return say_selection_without_text(desk, cause, CurrentSelection::Unavailable);
         }
-        self.commands.selection.focus = Some(focus);
-        self.commands.selection.cause = Some(cause);
-        Ok(())
-    }
-
-    // Tell whether the focus is surely something without text to select, such as a button.
-    fn is_focus_without_text(&self) -> bool {
-        let mirror = self.live.service_ref().mirror();
-        self.focus_current()
-            .and_then(|id| mirror.accessible_object(id))
-            .is_some_and(|view| is_without_text(&view))
+        self.focus = Some(focus);
+        self.cause = Some(cause);
+        Answer::Nothing
     }
 
     /// sends one step of the request to the focused object, now or when there is room; `false` if it
     /// cannot be sent.
-    fn ask_selection(&mut self, search_query: QuerySelectionText) -> bool {
+    fn ask_selection(&mut self, desk: &mut Desk, search_query: QuerySelectionText) -> bool {
         let accessible_object = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: desk.bus.as_str(),
+            path: desk.path.as_str(),
         };
-        let selection = &mut self.commands.selection;
-        let sent = self.live.service().start_selection_text(
-            &mut selection.request,
+        let sent = desk.live.service().start_selection_text(
+            &mut self.request,
             accessible_object,
             search_query,
         );
-        selection.follow(search_query, sent.as_ref().err())
+        self.follow(search_query, sent.as_ref().err())
     }
 
     /// collects each step without blocking and says the selection when it finishes.
-    pub(super) fn advance_selection_current(&mut self) -> Result<(), LoopError> {
-        let Some(cause) = self.commands.selection.cause else {
-            return Ok(());
+    pub(super) fn advance(
+        &mut self,
+        desk: &mut Desk,
+        focus: Option<ObjectId>,
+        readable: Option<ObjectId>,
+    ) -> Answer {
+        let Some(cause) = self.cause else {
+            return Answer::Nothing;
         };
         // Drop replies after focus changes.
-        if self.focus_for_selection() != self.commands.selection.focus {
-            self.commands.selection.cancel(self.live.service());
-            return Ok(());
+        if readable != self.focus {
+            let is_same = focus == self.focus;
+            self.cancel(desk.live.service());
+            // the user is still there, but the text cannot be read any more
+            return if is_same {
+                say_selection_without_text(desk, cause, CurrentSelection::Unavailable)
+            } else {
+                Answer::Nothing
+            };
         }
-        if let Some(search_query) = self.commands.selection.waiting {
-            return self.go_on_with_selection(cause, search_query);
+        if let Some(search_query) = self.waiting {
+            return self.go_on_with_selection(desk, cause, search_query);
         }
-        let pending = &mut self.commands.selection;
-        let state = self
+        let state = desk
             .live
             .service()
-            .advance_selection_text(&mut pending.request, &mut pending.text);
+            .advance_selection_text(&mut self.request, &mut self.text);
         let step = match state {
-            Ok(StateSelectionText::InProgress) => return Ok(()),
-            Ok(state) => pending.next_step(&state),
+            Ok(StateSelectionText::InProgress) => return Answer::Nothing,
+            Ok(state) => self.next_step(&state),
             Err(_) => Step::Say(CurrentSelection::Unavailable),
         };
         let search_query = match step {
             Step::Ask(search_query) => search_query,
             Step::Say(selection) => {
-                write_what_fits(&mut self.phrase, selection, self.language);
-                self.commands.selection.cause = None;
-                return self.say_response_command(cause);
+                write_what_fits(&mut desk.phrase, selection, desk.language);
+                self.cause = None;
+                return Answer::Phrase(cause);
             }
         };
-        self.go_on_with_selection(cause, search_query)
+        self.go_on_with_selection(desk, cause, search_query)
     }
 
     // Ask for the next step, or say that the selection cannot be known.
     fn go_on_with_selection(
         &mut self,
+        desk: &mut Desk,
         cause: u32,
         search_query: QuerySelectionText,
-    ) -> Result<(), LoopError> {
-        if self.ask_selection(search_query) {
-            return Ok(());
+    ) -> Answer {
+        if self.ask_selection(desk, search_query) {
+            return Answer::Nothing;
         }
-        self.commands.selection.cause = None;
-        self.say_selection_without_text(cause, CurrentSelection::Unavailable)
+        self.cause = None;
+        say_selection_without_text(desk, cause, CurrentSelection::Unavailable)
     }
+}
 
-    fn say_selection_without_text(
-        &mut self,
-        cause: u32,
-        selection: CurrentSelection<'_>,
-    ) -> Result<(), LoopError> {
-        write_what_fits(&mut self.phrase, selection, self.language);
-        self.say_response_command(cause)
-    }
+// Tell whether the focus is surely something without text to select, such as a button.
+fn is_focus_without_text(desk: &Desk, focus: Option<ObjectId>) -> bool {
+    let mirror = desk.live.service_ref().mirror();
+    focus
+        .and_then(|id| mirror.accessible_object(id))
+        .is_some_and(|view| is_without_text(&view))
+}
+
+fn say_selection_without_text(
+    desk: &mut Desk,
+    cause: u32,
+    selection: CurrentSelection<'_>,
+) -> Answer {
+    write_what_fits(&mut desk.phrase, selection, desk.language);
+    Answer::Phrase(cause)
 }
 
 // Write the selection. Numbers grow as words, so what does not fit is shortened, and says so.

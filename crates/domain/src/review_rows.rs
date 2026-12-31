@@ -59,6 +59,14 @@ impl ReviewRow {
     }
 }
 
+impl ReviewCursor {
+    /// The objects that gave the text of the line under the cursor.
+    pub fn line_sources(&self, rows: &ReviewRows) -> impl Iterator<Item = ObjectId> {
+        let spans = rows.0.get(self.row).map(|row| row.source.iter());
+        spans.into_iter().flatten().map(|span| span.point.object)
+    }
+}
+
 impl ReviewRows {
     /// Orders by height the spans that have geometry, and keeps the order of the others.
     #[must_use]

@@ -1,50 +1,39 @@
 //! Walks the accessible tree without moving the application's focus.
 
 mod activation;
+mod moves;
 mod table;
 
 use self::activation::ObjectActivation;
+use self::moves::DestinationQuery;
+pub(super) use self::moves::ObjectMove;
 use self::table::TableNavigation;
-use crate::LoopError;
-use accessible_mirror::{Mirror, ViewObject, option_flags, sibling_next, sibling_previous};
+use accessible_mirror::{ViewObject, option_flags};
 
 use std::fmt::Write as _;
 
 use crate::applications::BatchFocus;
 use crate::applications::RequestObjectChild;
 use application_layer::{
-    known_objects::ancestry::{first_child, safe_view, sibling_anchor, simplify, unwrapped_parent},
+    known_objects::ancestry::{safe_view, sibling_anchor, simplify},
     queries::{CardQueries, ChildQueries, Search, StateBatchFocus},
 };
-use domain::{ObjectId, PresentationData, ReaderCommand, ReferenceObject, TextFixed};
+use domain::{ObjectAddress, ObjectId, PresentationData, ReferenceObject, TextFixed};
 use messages::screen_reader::object_navigation_unavailable;
 use messages::{text_data_for_role_in, write_reader_text};
 
-use super::super::ReaderLoop;
+use super::super::desk::{Answer, Desk};
 
 const REFERENCE_BYTES: usize = 256;
 
 #[derive(Default)]
-pub(super) struct NavigationState {
+pub(in super::super) struct Navigator {
     cursor: Option<ObjectId>,
     move_request: Option<PendingObjectMove>,
+    /// The focus that the move on its way started from, if it did not start from the navigator.
+    move_from: Option<ObjectAddress>,
     activation: Option<Box<ObjectActivation>>,
     table: TableNavigation,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum ObjectMove {
-    Current,
-    Parent,
-    FirstChild,
-    Previous,
-    Next,
-}
-
-#[derive(Clone, Copy)]
-enum DestinationQuery {
-    Known(ObjectId),
-    Indexed { parent: ObjectId, index: i32 },
 }
 
 pub(super) enum PendingObjectMove {
@@ -67,123 +56,106 @@ pub(super) enum PendingObjectMove {
     },
 }
 
-impl ObjectMove {
-    // Selects the tree relation that corresponds to each shortcut.
-    pub(super) fn from_command(command: ReaderCommand) -> Option<Self> {
-        Some(match command {
-            ReaderCommand::ReadTheObjectCurrent => Self::Current,
-            ReaderCommand::RaiseToTheParent => Self::Parent,
-            ReaderCommand::LowerToTheFirstChild => Self::FirstChild,
-            ReaderCommand::SiblingPrevious => Self::Previous,
-            ReaderCommand::SiblingNext => Self::Next,
-            _ => return None,
-        })
+impl Navigator {
+    // Tell whether something that the user asked is on its way.
+    pub(super) const fn is_busy(&self) -> bool {
+        self.move_request.is_some() || self.activation.is_some() || self.table.is_busy()
     }
 
-    // Returns the destination if its relation and position are still current.
-    fn destination(self, mirror: &Mirror, current: ViewObject<'_>) -> Option<ObjectId> {
-        match self {
-            Self::Current => Some(current.id),
-            Self::Parent => unwrapped_parent(mirror, current),
-            Self::FirstChild => first_child(mirror, current),
-            Self::Previous => sibling_previous(mirror, sibling_anchor(mirror, current).id),
-            Self::Next => sibling_next(mirror, sibling_anchor(mirror, current).id),
-        }
+    // Go on with what the user asked. A new key leaves what was asked before, so only one has an answer.
+    pub(super) fn advance(&mut self, desk: &mut Desk, focus: Option<ObjectId>) -> Answer {
+        self.leave_old_move(desk);
+        let parts = [
+            self.advance_object_navigation(desk),
+            self.advance_object_activation(desk, focus),
+            self.advance_table_navigation(desk, focus),
+        ];
+        let mut answers = parts.into_iter().filter(|part| *part != Answer::Nothing);
+        answers.next().unwrap_or(Answer::Nothing)
     }
 
-    // Determines which data is missing without requesting whole child lists.
-    fn query(self, mirror: &Mirror, current: ViewObject<'_>) -> Option<DestinationQuery> {
-        let object = current.as_domain();
-        match self {
-            Self::Current => None,
-            Self::Parent => unwrapped_parent(mirror, current).map(DestinationQuery::Known),
-            Self::FirstChild => indexed_query(mirror, object.id, 0),
-            Self::Previous | Self::Next => {
-                let object = sibling_anchor(mirror, current).as_domain();
-                let parent = object.parent_node?;
-                let original = i32::try_from(object.index_in_parent?).ok()?;
-                let difference = if matches!(self, Self::Previous) {
-                    -1
-                } else {
-                    1
-                };
-                indexed_query(mirror, parent, original.checked_add(difference)?)
-            }
-        }
+    // A new key leaves the answers that are on their way. An activation already sent goes on.
+    pub(in super::super) fn note_key(&mut self, desk: &mut Desk) {
+        self.cancel_object_move(desk);
+        self.cancel_table_navigation(desk);
+        self.cancel_activation_lookup(desk);
     }
-}
 
-// Limits the request to a possible index of the parent.
-fn indexed_query(mirror: &Mirror, parent: ObjectId, index: i32) -> Option<DestinationQuery> {
-    let unsigned_index = u32::try_from(index).ok()?;
-    let view = mirror.accessible_object(parent)?;
-    let children = view
-        .amount_children
-        .filter(|_| !view.obsolete(option_flags::OBSOLETE_CHILDREN));
-    if !mirror.can_query_children(parent) || children.is_some_and(|count| unsigned_index >= count) {
-        return None;
-    }
-    Some(DestinationQuery::Indexed { parent, index })
-}
-
-impl ReaderLoop {
     // Discards identifiers that belonged to the previous connection.
-    pub(in super::super) fn discard_object_navigation(&mut self) {
-        self.cancel_object_move();
-        self.discard_object_activation();
-        self.cancel_table_navigation();
+    pub(in super::super) fn discard_object_navigation(&mut self, desk: &mut Desk) {
+        self.cancel_object_move(desk);
+        self.discard_object_activation(desk);
+        self.cancel_table_navigation(desk);
         self.forget_table_cell();
         self.forget_fixed_headers();
-        self.commands.navigation.cursor = None;
+        self.cursor = None;
     }
 
     // Move at once, or after learning the place of an object whose siblings have changed.
-    pub(super) fn navigate_object(&mut self, direction: ObjectMove) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        let mirror = self.live.service_ref().mirror();
+    pub(super) fn navigate_object(&mut self, desk: &mut Desk, direction: ObjectMove) -> Answer {
+        let cause = desk.new_cause();
+        let focus = desk.focus_address();
+        self.move_from = focus.filter(|_| self.starts_at_focus(desk, direction));
+        let mirror = desk.live.service_ref().mirror();
         let misplaced = self
-            .navigated_object(direction)
+            .navigated_object(desk, direction)
             .filter(|_| matches!(direction, ObjectMove::Previous | ObjectMove::Next))
             .map(|view| sibling_anchor(mirror, view))
             .filter(|view| view.obsolete(option_flags::OBSOLETE_INDEX))
             .and_then(|view| mirror.reference(view.id))
             .map(|(bus, path)| (bus.to_owned(), path.to_owned()));
         if let Some((bus, path)) = misplaced
-            && let Ok(batch) = self.live.service().start_batch_focus(&bus, &path)
+            && let Ok(batch) = desk.live.service().start_batch_focus(&bus, &path)
         {
-            self.commands.navigation.move_request = Some(PendingObjectMove::Order {
+            self.move_request = Some(PendingObjectMove::Order {
                 batch: Box::new(batch),
                 direction,
                 cause,
             });
-            return Ok(());
+            return Answer::Nothing;
         }
-        self.move_object(direction, cause)
+        self.move_object(desk, direction, cause)
+    }
+
+    // The object where the navigator is, while it can be read.
+    fn object_of_navigator<'d>(&self, desk: &'d Desk) -> Option<ViewObject<'d>> {
+        let mirror = desk.live.service_ref().mirror();
+        let object = mirror.accessible_object(self.cursor?);
+        object.filter(safe_view)
+    }
+
+    // Tell whether a move starts at the focus, and not where the navigator was.
+    fn starts_at_focus(&self, desk: &Desk, direction: ObjectMove) -> bool {
+        matches!(direction, ObjectMove::Current) || self.object_of_navigator(desk).is_none()
     }
 
     // The object where the next move starts.
-    fn navigated_object(&self, direction: ObjectMove) -> Option<ViewObject<'_>> {
-        let mirror = self.live.service_ref().mirror();
-        let focused = || {
-            let id = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
-            mirror.accessible_object(id).filter(safe_view)
-        };
-        if matches!(direction, ObjectMove::Current) {
-            focused()
-        } else {
-            self.commands
-                .navigation
-                .cursor
-                .and_then(|id| mirror.accessible_object(id))
-                .filter(safe_view)
-                .or_else(focused)
+    fn navigated_object<'d>(
+        &self,
+        desk: &'d Desk,
+        direction: ObjectMove,
+    ) -> Option<ViewObject<'d>> {
+        if !self.starts_at_focus(desk, direction) {
+            return self.object_of_navigator(desk);
+        }
+        let mirror = desk.live.service_ref().mirror();
+        let id = mirror.id_of(desk.bus.as_str(), desk.path.as_str())?;
+        mirror.accessible_object(id).filter(safe_view)
+    }
+
+    // Leave the move on its way if the user is not any more in the focus where it started.
+    pub(super) fn leave_old_move(&mut self, desk: &mut Desk) {
+        let from = self.move_from;
+        if from.is_some() && desk.focus_address() != from {
+            self.cancel_object_move(desk);
+            self.move_from = None;
         }
     }
 
     // Queries the bus only when the destination is not in the mirror.
-    fn move_object(&mut self, direction: ObjectMove, cause: u32) -> Result<(), LoopError> {
-        let mirror = self.live.service_ref().mirror();
-        let current = self.navigated_object(direction);
+    fn move_object(&mut self, desk: &mut Desk, direction: ObjectMove, cause: u32) -> Answer {
+        let mirror = desk.live.service_ref().mirror();
+        let current = self.navigated_object(desk, direction);
         if let Some(destination) = current
             .and_then(|view| direction.destination(mirror, view))
             .filter(|id| {
@@ -192,23 +164,24 @@ impl ReaderLoop {
                     .is_some_and(|view| safe_view(&view))
             })
         {
-            return self.present_object(Some(destination), cause);
+            return self.present_object(desk, Some(destination), cause);
         }
         let query = current.and_then(|view| direction.query(mirror, view));
         if let Some(query) = query {
-            return self.start_navigation_query(query, cause);
+            return self.start_navigation_query(desk, query, cause);
         }
-        self.present_object(None, cause)
+        self.present_object(desk, None, cause)
     }
 
     // Starts the query for the entry or for a single index.
     fn start_navigation_query(
         &mut self,
+        desk: &mut Desk,
         query: DestinationQuery,
         cause: u32,
-    ) -> Result<(), LoopError> {
+    ) -> Answer {
         let reference = |id| {
-            self.live
+            desk.live
                 .service_ref()
                 .mirror()
                 .reference(id)
@@ -217,7 +190,7 @@ impl ReaderLoop {
         match query {
             DestinationQuery::Known(id) => {
                 if let Some((bus, path)) = reference(id) {
-                    return self.load_navigation_token(bus, path, cause);
+                    return self.load_navigation_token(desk, bus, path, cause);
                 }
             }
             DestinationQuery::Indexed { parent, index } => {
@@ -227,57 +200,58 @@ impl ReaderLoop {
                         sender: &bus,
                         path: &path,
                     };
-                    if self
+                    if desk
                         .live
                         .service()
                         .start_object_child(&mut request, target, index)
                         .is_ok()
                     {
-                        self.commands.navigation.move_request = Some(PendingObjectMove::Child {
+                        self.move_request = Some(PendingObjectMove::Child {
                             request,
                             bus,
                             cause,
                         });
-                        return Ok(());
+                        return Answer::Nothing;
                     }
                 }
             }
         }
-        self.present_object(None, cause)
+        self.present_object(desk, None, cause)
     }
 
     // Gets the name and role only if the destination still lacks an entry.
     fn load_navigation_token(
         &mut self,
+        desk: &mut Desk,
         bus: String,
         path: String,
         cause: u32,
-    ) -> Result<(), LoopError> {
-        let mirror = self.live.service_ref().mirror();
+    ) -> Answer {
+        let mirror = desk.live.service_ref().mirror();
         let known = mirror.id_of(&bus, &path).filter(|id| {
             mirror
                 .accessible_object(*id)
                 .is_some_and(|view| safe_view(&view))
         });
         if known.is_some() {
-            return self.present_object(known, cause);
+            return self.present_object(desk, known, cause);
         }
-        if let Ok(batch) = self.live.service().start_batch_focus(&bus, &path) {
-            self.commands.navigation.move_request = Some(PendingObjectMove::Token {
+        if let Ok(batch) = desk.live.service().start_batch_focus(&bus, &path) {
+            self.move_request = Some(PendingObjectMove::Token {
                 batch: Box::new(batch),
                 bus,
                 path,
                 cause,
             });
-            return Ok(());
+            return Answer::Nothing;
         }
-        self.present_object(None, cause)
+        self.present_object(desk, None, cause)
     }
 
     // Advances the current request without delaying keyboard capture.
-    pub(super) fn advance_object_navigation(&mut self) -> Result<(), LoopError> {
-        let Some(mut pending) = self.commands.navigation.move_request.take() else {
-            return Ok(());
+    pub(super) fn advance_object_navigation(&mut self, desk: &mut Desk) -> Answer {
+        let Some(mut pending) = self.move_request.take() else {
+            return Answer::Nothing;
         };
         match &mut pending {
             PendingObjectMove::Child {
@@ -286,14 +260,14 @@ impl ReaderLoop {
                 cause,
             } => {
                 let mut path = TextFixed::<REFERENCE_BYTES>::new();
-                let service = self.live.service();
+                let service = desk.live.service();
                 match service.advance_object_child(request, bus, &mut path) {
                     Ok(Search::Found) => {
                         let (bus, path) = (std::mem::take(bus), path.as_str().to_owned());
-                        return self.load_navigation_token(bus, path, *cause);
+                        return self.load_navigation_token(desk, bus, path, *cause);
                     }
                     Ok(Search::Pending) => {}
-                    _ => return self.present_object(None, *cause),
+                    _ => return self.present_object(desk, None, *cause),
                 }
             }
             PendingObjectMove::Token {
@@ -301,72 +275,72 @@ impl ReaderLoop {
                 bus,
                 path,
                 cause,
-            } => match self.live.service().advance_batch_focus(batch) {
+            } => match desk.live.service().advance_batch_focus(batch) {
                 Ok(StateBatchFocus::Completed(_)) => {
-                    let item = self.live.service_ref().mirror().id_of(bus, path);
-                    return self.present_object(item, *cause);
+                    let item = desk.live.service_ref().mirror().id_of(bus, path);
+                    return self.present_object(desk, item, *cause);
                 }
                 Ok(StateBatchFocus::InProgress) => {}
-                Err(_) => return self.present_object(None, *cause),
+                Err(_) => return self.present_object(desk, None, *cause),
             },
             PendingObjectMove::Order {
                 batch,
                 direction,
                 cause,
             } => {
-                let state = self.live.service().advance_batch_focus(batch);
+                let state = desk.live.service().advance_batch_focus(batch);
                 if !matches!(state, Ok(StateBatchFocus::InProgress)) {
-                    return self.move_object(*direction, *cause);
+                    return self.move_object(desk, *direction, *cause);
                 }
             }
         }
-        self.commands.navigation.move_request = Some(pending);
-        Ok(())
+        self.move_request = Some(pending);
+        Answer::Nothing
     }
 
     // Discards the reply that a new shortcut would make obsolete.
-    pub(in super::super) fn cancel_object_move(&mut self) {
-        match self.commands.navigation.move_request.take() {
+    pub(in super::super) fn cancel_object_move(&mut self, desk: &mut Desk) {
+        match self.move_request.take() {
             Some(PendingObjectMove::Child { mut request, .. }) => {
-                self.live.service().cancel_object_child(&mut request);
+                desk.live.service().cancel_object_child(&mut request);
             }
             Some(
                 PendingObjectMove::Token { mut batch, .. }
                 | PendingObjectMove::Order { mut batch, .. },
             ) => {
-                self.live.service().cancel_batch_focus(&mut batch);
+                desk.live.service().cancel_batch_focus(&mut batch);
             }
             None => {}
         }
     }
 
     // Updates the review point only when there is a valid destination.
-    fn present_object(&mut self, id: Option<ObjectId>, cause: u32) -> Result<(), LoopError> {
-        let mirror = self.live.service_ref().mirror();
+    fn present_object(&mut self, desk: &mut Desk, id: Option<ObjectId>, cause: u32) -> Answer {
+        let mirror = desk.live.service_ref().mirror();
         let destination = id
             .and_then(|id| mirror.accessible_object(id))
             .filter(safe_view)
             .map(|view| simplify(mirror, view));
-        let language = self.language;
-        self.phrase.clear();
+        let language = desk.language;
+        desk.phrase.clear();
         if let Some(destination) = destination {
-            self.commands.navigation.cursor = Some(destination.id);
+            self.cursor = Some(destination.id);
             let object = destination.as_domain();
             if let Some(name) = object.object_name.filter(|name| !name.trim().is_empty()) {
-                let _ = write_reader_text(&mut self.phrase, name, language);
-                let _ = self.phrase.write_str(", ");
+                let _ = write_reader_text(&mut desk.phrase, name, language);
+                let _ = desk.phrase.write_str(", ");
             }
             if let Some(role) =
                 text_data_for_role_in(language, PresentationData::Role(object.role), object.role)
             {
-                let _ = write!(self.phrase, "{role}");
+                let _ = write!(desk.phrase, "{role}");
             }
             self.forget_table_cell();
         } else {
-            let _ = self
+            let _ = desk
                 .phrase
                 .write_str(object_navigation_unavailable(language));
         }
-        self.say_response_command(cause)
+        Answer::Phrase(cause)
     }
 }

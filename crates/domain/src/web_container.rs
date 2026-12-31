@@ -16,21 +16,18 @@ pub enum Landmark {
 }
 
 impl Landmark {
-    // Recognizes the first landmark token declared by the provider.
-    fn from_xml_roles(value: &str) -> Self {
-        value
-            .split_ascii_whitespace()
-            .find_map(|token| match token {
-                "banner" => Some(Self::Banner),
-                "complementary" => Some(Self::Complementary),
-                "contentinfo" => Some(Self::ContentInfo),
-                "main" => Some(Self::Main),
-                "navigation" => Some(Self::Navigation),
-                "region" => Some(Self::Region),
-                "search" => Some(Self::Search),
-                _ => None,
-            })
-            .unwrap_or(Self::Generic)
+    // Recognizes one token declared by the provider.
+    fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "banner" => Some(Self::Banner),
+            "complementary" => Some(Self::Complementary),
+            "contentinfo" => Some(Self::ContentInfo),
+            "main" => Some(Self::Main),
+            "navigation" => Some(Self::Navigation),
+            "region" => Some(Self::Region),
+            "search" => Some(Self::Search),
+            _ => None,
+        }
     }
 }
 
@@ -62,20 +59,37 @@ impl WebContainer {
             Role::InputForm => Self::Form,
             Role::DocumentWeb => Self::Frame,
             Role::PointOfReference | Role::Section | Role::Panel => {
-                let xml_roles = xml_roles.unwrap_or_default();
-                if xml_roles
-                    .split_ascii_whitespace()
-                    .any(|role| role == "form")
-                {
-                    return Some(Self::Form);
-                }
-                let landmark = Landmark::from_xml_roles(xml_roles);
-                if landmark == Landmark::Generic && role != Role::PointOfReference {
-                    return None;
-                }
-                Self::Landmark(landmark)
+                // the first role that is known is the one that counts, as in the browser
+                let mut tokens = xml_roles.unwrap_or_default().split_ascii_whitespace();
+                let first = tokens.find_map(|token| match token {
+                    "form" => Some(Self::Form),
+                    _ => Landmark::from_token(token).map(Self::Landmark),
+                });
+                let is_landmark = role == Role::PointOfReference;
+                return first.or(is_landmark.then_some(Self::Landmark(Landmark::Generic)));
             }
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod test_suite {
+    use super::*;
+
+    // The first known role counts, a form among them, and a panel without one is no container.
+    #[test]
+    fn the_first_known_role_counts() {
+        let of = |roles| WebContainer::from_role(Role::Panel, Some(roles));
+        let navigation = Some(WebContainer::Landmark(Landmark::Navigation));
+        assert_eq!(of("navigation form"), navigation);
+        assert_eq!(of("form navigation"), Some(WebContainer::Form));
+        assert_eq!(of("other navigation"), navigation);
+        assert_eq!(of("other"), None);
+        let generic = Some(WebContainer::Landmark(Landmark::Generic));
+        assert_eq!(
+            WebContainer::from_role(Role::PointOfReference, None),
+            generic
+        );
     }
 }

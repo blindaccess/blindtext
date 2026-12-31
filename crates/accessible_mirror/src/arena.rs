@@ -89,12 +89,6 @@ impl Arena {
         self.bytes.len()
     }
 
-    /// Garbage bytes that compaction would recover.
-    #[must_use]
-    pub(crate) const fn garbage(&self) -> usize {
-        self.garbage
-    }
-
     /// Limit of the arena in bytes.
     #[must_use]
     pub(crate) const fn limit(&self) -> usize {
@@ -234,7 +228,7 @@ mod test_suite {
         let spoken_text = arena.add_to_end(b"abcdef").unwrap();
         let new_item = arena.rewrite(spoken_text, b"xyz").unwrap();
         assert_eq!(arena.spoken_text(new_item), Some("xyz"));
-        assert_eq!((arena.in_use(), arena.garbage()), (6, 3));
+        assert_eq!((arena.in_use(), arena.garbage), (6, 3));
         assert!(arena.rewrite(new_item, b"mas largo").is_none());
     }
 

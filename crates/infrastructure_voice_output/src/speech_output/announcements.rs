@@ -15,19 +15,22 @@ impl SpeechOutput {
         if self.silence.active() {
             return Ok(());
         }
-        let waits_for_others = self.last_unrepeated > self.last_started;
+        let waits_for_others = self.unrepeated.is_waiting();
         let precedence = precedence_of(class_kind, waits_for_others);
         if class_kind == ClassAnnouncement::SayAll {
             engine_reader::begin_reading(&mut self.engine, phrase)?;
         } else {
             self.engine.launch(phrase, precedence)?;
             match precedence {
-                Priority::Interrupt => self.memory.forget(),
+                Priority::Interrupt => {
+                    self.memory.forget();
+                    self.unrepeated.forget();
+                }
                 Priority::Replace => self.memory.forget_queued(),
                 Priority::Enqueue | Priority::Removal => {}
             }
             if precedence == Priority::Enqueue {
-                self.last_unrepeated = self.engine.last_order();
+                self.unrepeated.add(self.engine.last_order());
             } else {
                 // What it cuts will not sound, so nobody takes the first sound of this one for its own.
                 self.causes.keep_first_sound(self.causes.next);

@@ -8,6 +8,7 @@
 //! allocations on the voice path. If the buffer fills up, dumping stops and this is noted.
 
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ pub(super) struct Dump {
 impl Dump {
     /// Prepares the dump if `BLINDTEXT_VOLCAR_VOZ` has a path; otherwise, it dumps nothing.
     pub(super) fn from_environment() -> Option<Self> {
-        let destination = PathBuf::from(env::var_os("BLINDTEXT_VOLCAR_VOZ")?);
+        let destination = destination_of(env::var_os("BLINDTEXT_VOLCAR_VOZ")?)?;
         let mut samples = Vec::new();
         samples.try_reserve_exact(CAPACITY).ok()?;
         Some(Self {
@@ -122,6 +123,12 @@ impl Dump {
     }
 }
 
+// The place of the dump. Without a name of its own, both files would be hidden ones of that folder.
+fn destination_of(value: OsString) -> Option<PathBuf> {
+    let has_name = !value.is_empty() && !value.as_encoded_bytes().ends_with(b"/");
+    has_name.then(|| PathBuf::from(value))
+}
+
 // Add a suffix to the whole name, whatever dots it already has.
 fn suffixed(destination: &Path, suffix: &str) -> PathBuf {
     let mut name = destination.as_os_str().to_owned();
@@ -188,6 +195,16 @@ mod tests {
         for path in others {
             assert_eq!(fs::read(path).unwrap(), b"kept");
         }
+    }
+
+    // An empty variable asks for nothing, and neither does a folder.
+    #[test]
+    fn a_dump_needs_the_name_of_a_file() {
+        for value in ["", "/", "/tmp/"] {
+            assert_eq!(destination_of(value.into()), None);
+        }
+        let place = destination_of("/tmp/voice".into());
+        assert_eq!(place, Some(PathBuf::from("/tmp/voice")));
     }
 
     // Another name of a document keeps its contents, and nobody else can read the new ones.

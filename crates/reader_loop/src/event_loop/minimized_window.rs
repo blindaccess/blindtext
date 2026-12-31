@@ -17,7 +17,7 @@ impl ReaderLoop {
         if self.minimized_window.is_idle(focused) {
             return;
         }
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         for (event, _) in self.events.told() {
             self.minimized_window.observe(&event, mirror, focused);
         }
@@ -28,14 +28,14 @@ impl ReaderLoop {
         let Some((window, minimized)) = self.minimized_window.take() else {
             return Ok(());
         };
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let Some(view) = mirror
             .accessible_object(window)
             .filter(|view| object_current(view.states))
         else {
             return Ok(());
         };
-        let state = window_minimization_text(minimized, self.language);
+        let state = window_minimization_text(minimized, self.desk.language);
         let phrase = window_phrase(view.as_domain().object_name.unwrap_or_default(), state);
         self.speak_announcement(phrase.as_str(), ClassAnnouncement::AnnouncementPolite)
     }

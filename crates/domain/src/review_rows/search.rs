@@ -2,7 +2,7 @@
 
 use super::{ReviewCursor, ReviewRows};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ReviewSearch {
     FromCurrent,
     Next,

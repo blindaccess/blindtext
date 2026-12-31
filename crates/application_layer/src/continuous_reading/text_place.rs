@@ -238,9 +238,14 @@ impl TextPlace {
         self.rest = self.sentence_end.filter(|_| is_piece);
     }
 
-    // Tell whether the last text that was asked is a part of a long sentence.
-    pub(super) const fn asked_a_part(&self) -> bool {
-        self.asked_rest.is_some()
+    // Take the end of a long sentence of another object, before going back to it.
+    pub(super) fn enter_sentence(&mut self, end: Option<i32>) {
+        self.sentence_end = end.or(self.sentence_end);
+    }
+
+    // The end of the long sentence of which the last text that was asked is a part.
+    pub(super) const fn end_of_part(&self) -> Option<i32> {
+        self.asked_rest
     }
 }
 

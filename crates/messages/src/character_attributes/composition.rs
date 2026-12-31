@@ -136,11 +136,24 @@ const ATTRIBUTES: [(&str, &str, Value); 15] = [
     ),
 ];
 
+// The same mistake may be told by its mark, by the validity or by both. While it goes on, another way of
+// telling it is not a change.
+fn with_same_mistake(mut layout: CharacterLayout) -> CharacterLayout {
+    layout.misspelled = false;
+    layout
+        .validity_state
+        .get_or_insert(CharacterValidity::SpellingError);
+    layout
+}
+
 pub(super) fn attributes(
-    current_item: CharacterLayout,
-    previous: CharacterLayout,
+    mut current_item: CharacterLayout,
+    mut previous: CharacterLayout,
     language: SessionLanguage,
 ) -> impl Iterator<Item = Change> {
+    if current_item.is_misspelled() && previous.is_misspelled() {
+        (current_item, previous) = (with_same_mistake(current_item), with_same_mistake(previous));
+    }
     ATTRIBUTES
         .into_iter()
         .map(move |(spanish, english, value)| {

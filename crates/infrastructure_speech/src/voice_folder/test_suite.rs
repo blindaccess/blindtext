@@ -9,6 +9,7 @@ use super::archive::checksum;
 use super::look_for_voices;
 use application_layer::voice_choice::{Lack, Speaker, VoiceShelf, VoiceSource};
 
+mod hidden;
 mod refused;
 
 const MATEO: &str = "name=Mateo\nlanguage=Spanish\ngender=male\n";

@@ -25,7 +25,12 @@ impl RequestTableRow {
             self.read.push(ReadCell {
                 cell: (self.cell_role, self.cell_path),
                 paragraph: paragraph.map(|question| (question, self.paragraph)),
-                text: self.cell,
+                text: {
+                    // half of a number would be another one, with the next cell behind it
+                    let mut text = self.cell;
+                    text.drop_cut_word();
+                    text
+                },
             });
         }
     }
@@ -42,6 +47,7 @@ impl RequestTableRow {
             let cell = read.text.as_str().trim();
             let _ = std::fmt::Write::write_fmt(&mut self.text, format_args!("{separator}{cell}"));
         }
+        self.text.drop_cut_word();
     }
 }
 
@@ -51,6 +57,24 @@ mod test_suite {
     use std::fmt::Write as _;
 
     use super::*;
+
+    // A cell that does not fit loses the number that was cut, and not the cells after it.
+    #[test]
+    fn a_number_that_was_cut_is_not_read() {
+        let words = "a".repeat(CELL_BYTES - 4);
+        for (number, is_whole) in [("12345", false), ("123", true)] {
+            let mut row = RequestTableRow::new();
+            for text in [format!("{words} {number}"), "fin".to_owned()] {
+                row.cell.clear();
+                let _ = row.cell.write_str(&text);
+                row.add_cell();
+            }
+            row.join_cells(|_, _| false);
+            let expected = if is_whole { " 123, fin" } else { ", fin" };
+            assert_eq!(row.text(), format!("{words}{expected}"));
+            assert_eq!(row.is_cut(), !is_whole);
+        }
+    }
 
     // A cell that became private while the others were read is left out, with its paragraph or not.
     #[test]

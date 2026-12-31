@@ -54,8 +54,8 @@ impl ProgressBars {
 impl ReaderLoop {
     /// Remembers the last value change of a bar in the active application.
     pub(super) fn collect_progress_event(&mut self) {
-        let mirror = self.live.service_ref().mirror();
-        let active_bus = self.bus.as_str();
+        let mirror = self.desk.live.service_ref().mirror();
+        let active_bus = self.desk.bus.as_str();
         for (event, _) in self.events.told() {
             if event.property() != Some(ObjectProperty::Value) || event.source.sender != active_bus
             {
@@ -86,10 +86,10 @@ impl ReaderLoop {
 
     // Ask for the value of a bar, or first what it is when its role is in doubt.
     fn ask_progress(&mut self, object: ObjectId) {
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let progress = &mut self.announcement.progress;
         let mirror = service.mirror();
-        let Some(destination) = progress_source(mirror, object, self.bus.as_str()) else {
+        let Some(destination) = progress_source(mirror, object, self.desk.bus.as_str()) else {
             return;
         };
         let source = destination.as_reference();
@@ -107,7 +107,7 @@ impl ReaderLoop {
 
     // Once its card has come, ask for the value of a bar that still is one.
     fn collect_progress_card(&mut self, object: ObjectId) {
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let progress = &mut self.announcement.progress;
         if matches!(
             service.advance_batch_focus(&mut progress.card),
@@ -123,9 +123,9 @@ impl ReaderLoop {
 
     /// Discards bar results for bars that are no longer in the active application.
     fn collect_progress_value(&mut self, object: ObjectId) -> Result<(), LoopError> {
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let progress = &mut self.announcement.progress;
-        if progress_source(service.mirror(), object, self.bus.as_str()).is_none() {
+        if progress_source(service.mirror(), object, self.desk.bus.as_str()).is_none() {
             service.cancel_progress(&mut progress.request);
             progress.pending = None;
             return Ok(());
@@ -137,6 +137,7 @@ impl ReaderLoop {
         service.cancel_progress(&mut progress.request);
         progress.pending = None;
         let Ok(Reply::Ready(percent)) = result else {
+            progress.watch.note_unanswered(object, Instant::now());
             return Ok(());
         };
         // It may have become something else meanwhile, so it is asked again from the beginning.
@@ -163,15 +164,20 @@ impl ReaderLoop {
     ) -> Result<bool, LoopError> {
         // A long name leaves room for the number, which is what changed.
         let mut name = TextFixed::<CAPACITY_LABEL>::new();
-        let view = self.live.service_ref().mirror().accessible_object(object);
+        let view = self
+            .desk
+            .live
+            .service_ref()
+            .mirror()
+            .accessible_object(object);
         let known = view.and_then(|view| view.as_domain().object_name);
         let _ = name.write_str(known.unwrap_or_default());
-        say_if_cut(&mut name, name_cut(self.language));
+        say_if_cut(&mut name, name_cut(self.desk.language));
         let mut text = TextFixed::<CAPACITY_PHRASE_FOCUS>::new();
-        let _ = write_progress(&mut text, Some(name.as_str()), percent, self.language);
+        let _ = write_progress(&mut text, Some(name.as_str()), percent, self.desk.language);
         self.voice.play(Tone::Progress(percent));
         // if it has to wait, it is not said over another application
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let scope = mirror
             .reference(object)
             .map_or(Scope::Anywhere, |(sender, _)| Scope::of_application(sender));
@@ -181,7 +187,7 @@ impl ReaderLoop {
     /// Cancels the reading of the connection that was lost.
     pub(super) fn discard_progress_bars(&mut self) {
         let progress = &mut self.announcement.progress;
-        let service = self.live.service();
+        let service = self.desk.live.service();
         service.cancel_progress(&mut progress.request);
         service.cancel_batch_focus(&mut progress.card);
         progress.pending = None;

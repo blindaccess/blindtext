@@ -80,7 +80,7 @@ impl ReaderLoop {
         let Some(mut batch) = self.prewarm.batch.take() else {
             return;
         };
-        match self.live.service().advance_batch_focus(&mut batch) {
+        match self.desk.live.service().advance_batch_focus(&mut batch) {
             Ok(StateBatchFocus::InProgress) => self.prewarm.batch = Some(batch),
             Ok(StateBatchFocus::Completed(outcome)) => {
                 if outcome.complete_item && outcome.expired_items == 0 {
@@ -99,7 +99,7 @@ impl ReaderLoop {
         let Some(mut batch) = self.prewarm.batch.take() else {
             return false;
         };
-        self.live.service().cancel_batch_focus(&mut batch);
+        self.desk.live.service().cancel_batch_focus(&mut batch);
         self.details.free = Some(batch);
         true
     }

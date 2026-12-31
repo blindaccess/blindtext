@@ -56,7 +56,7 @@ pub(super) fn read_change(
 
 fn read_erasure(change: WrittenChange<'_>, time_ns: u64) -> Option<ErasedText> {
     let mut text = TextFixed::new();
-    text.write_str(text_from_the_start(change)?).ok()?;
+    text.write_str(text_from_the_start(change)?.0).ok()?;
     Some(ErasedText {
         time_ns,
         source: ObjectAddress::from_reference(change.object)?,
@@ -64,13 +64,19 @@ fn read_erasure(change: WrittenChange<'_>, time_ns: u64) -> Option<ErasedText> {
     })
 }
 
-fn text_from_the_start(change: WrittenChange<'_>) -> Option<&str> {
+// How many places an application gives to a letter.
+type Places = fn(char) -> usize;
+
+fn text_from_the_start(change: WrittenChange<'_>) -> Option<(&str, Places)> {
     let text = change.text?;
     if change.start != 0 || text.is_empty() || text.len() > LIMIT_BYTES {
         return None;
     }
     let quantity = usize::try_from(change.length).ok()?;
-    (text.chars().count() == quantity).then_some(text)
+    // some applications count an emoji as two places, and the length tells which ones
+    let units: [Places; 2] = [|_| 1, char::len_utf16];
+    let counts = |places: &Places| text.chars().map(*places).sum::<usize>() == quantity;
+    units.into_iter().find(counts).map(|places| (text, places))
 }
 
 fn read_insertion(change: WrittenChange<'_>, hour: Instant) -> Option<Insertion> {
@@ -102,8 +108,8 @@ fn read_replacement(
     {
         return None;
     }
-    let written = text_from_the_start(change)?;
-    let (place, character) = character_changed(previous.text.as_str(), written)?;
+    let (written, places) = text_from_the_start(change)?;
+    let (place, character) = character_changed(previous.text.as_str(), written, places)?;
     Some(Insertion {
         hour,
         character: Some(character),
@@ -112,7 +118,7 @@ fn read_replacement(
     })
 }
 
-fn character_changed(previous: &str, current: &str) -> Option<(i32, char)> {
+fn character_changed(previous: &str, current: &str, places: Places) -> Option<(i32, char)> {
     let mut bytes_prefix = 0;
     let mut place = 0;
     for (before, after) in previous.chars().zip(current.chars()) {
@@ -120,8 +126,9 @@ fn character_changed(previous: &str, current: &str) -> Option<(i32, char)> {
             break;
         }
         bytes_prefix += before.len_utf8();
-        place += 1;
+        place += places(before);
     }
+    let place = i32::try_from(place).ok()?;
     let previous = previous.get(bytes_prefix..)?;
     let current = current.get(bytes_prefix..)?;
     let bytes_suffix = previous
@@ -143,7 +150,22 @@ fn a_character(text: &str) -> Option<char> {
 
 #[cfg(test)]
 mod test_suite {
-    use super::character_changed;
+    use super::Places;
+
+    // The same for an application that counts letters.
+    fn character_changed(previous: &str, current: &str) -> Option<(i32, char)> {
+        super::character_changed(previous, current, |_| 1)
+    }
+
+    // An emoji before the letter takes one place or two.
+    #[test]
+    fn the_place_of_a_letter_follows_the_unit_of_the_application() {
+        let units: [(Places, i32); 2] = [(|_| 1, 2), (char::len_utf16, 3)];
+        for (places, expected) in units {
+            let changed = super::character_changed("a😀", "a😀x", places);
+            assert_eq!(changed, Some((expected, 'x')));
+        }
+    }
 
     #[test]
     fn finds_character_with_unicode_prefix_and_suffix() {

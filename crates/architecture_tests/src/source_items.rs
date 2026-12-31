@@ -1,9 +1,10 @@
 //! reading the `.rs` files of each own crate: `src/`, `tests/`, `benches/`, `examples/` and
 //! `build.rs`.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::model::NodeCrate;
 
@@ -126,6 +127,53 @@ fn traverse_targets(
     Ok(())
 }
 
+/// Adds the modules that a file declares with a path of their own, wherever they are, and the ones that
+/// those declare. A path that names no file is of a text or of a comment: cargo compiles no other.
+fn follow_paths(routes: &mut Vec<PathBuf>) -> Result<(), ErrorSources> {
+    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let mut known: BTreeSet<PathBuf> = routes.iter().map(|route| real(route)).collect();
+    let mut next = 0;
+    while let Some(route) = routes.get(next).cloned() {
+        next += 1;
+        let text = fs::read_to_string(&route).map_err(|cause| error_of(&route, &cause))?;
+        let Some(folder) = route.parent() else {
+            continue;
+        };
+        for declared in declared_paths(&text) {
+            let module = without_steps_back(&folder.join(declared));
+            if module.is_file() && known.insert(real(&module)) {
+                routes.push(module);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The same path without `..`, to tell it from the root of the workspace.
+fn without_steps_back(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        if part == Component::ParentDir {
+            plain.pop();
+        } else {
+            plain.push(part);
+        }
+    }
+    plain
+}
+
+/// The texts of the attributes of the form `path = "..."`.
+fn declared_paths(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices("path").filter_map(|(place, word)| {
+        let value = text[place + word.len()..].trim_start().strip_prefix('=')?;
+        value
+            .trim_start()
+            .strip_prefix('"')?
+            .split_once('"')
+            .map(|(path, _)| path)
+    })
+}
+
 /// the files next to the manifest, and the folders that hold modules of theirs.
 fn traverse_beside_manifest(
     directory: &Path,
@@ -172,6 +220,7 @@ pub fn read_sources(base: &Path, node: &NodeCrate) -> Result<Vec<FileSource>, Er
         routes.push(script);
     }
     traverse_targets(directory, node, &mut routes)?;
+    follow_paths(&mut routes)?;
     routes.sort();
     routes.dedup();
     routes

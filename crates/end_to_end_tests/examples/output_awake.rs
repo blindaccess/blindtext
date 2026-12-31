@@ -24,8 +24,48 @@ mod linux {
     #[global_allocator]
     static ALLOCATOR: AllocatorCounter = AllocatorCounter;
 
+    // How many callbacks came in each second, in memory that is reserved before the first one.
+    struct Seconds {
+        begun: Instant,
+        counts: Box<[AtomicU64]>,
+    }
+
+    impl Default for Seconds {
+        fn default() -> Self {
+            Self {
+                begun: Instant::now(),
+                counts: (0..256).map(|_| AtomicU64::new(0)).collect(),
+            }
+        }
+    }
+
+    impl Seconds {
+        fn note(&self) {
+            let second = usize::try_from(self.begun.elapsed().as_secs());
+            if let Some(count) = second.ok().and_then(|second| self.counts.get(second)) {
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        // Tell whether the output kept its state in every whole second between two times.
+        fn kept(&self, active: bool, from: Duration, to: Duration) -> bool {
+            let first = from.as_secs() + u64::from(from.subsec_nanos() > 0);
+            let seconds = usize::try_from(first)
+                .ok()
+                .zip(usize::try_from(to.as_secs()).ok());
+            seconds
+                .and_then(|(first, last)| self.counts.get(first..last))
+                .filter(|counts| !counts.is_empty())
+                .is_some_and(|counts| {
+                    let mut counts = counts.iter();
+                    counts.all(|count| (count.load(Ordering::Relaxed) > 0) == active)
+                })
+        }
+    }
+
     #[derive(Default)]
     struct Counters {
+        seconds: Seconds,
         enabled: AtomicBool,
         callbacks: AtomicU64,
         samples: AtomicU64,
@@ -54,6 +94,7 @@ mod linux {
             self.counters
                 .samples
                 .fetch_add(output_result.len() as u64, Ordering::Relaxed);
+            self.counters.seconds.note();
             self.counters.callbacks.fetch_add(1, Ordering::Release);
         }
     }
@@ -164,7 +205,7 @@ mod linux {
         std::io::stdout().flush()?;
 
         if consumption {
-            check_consumption(&audio_stream, cycle, active)?;
+            check_consumption(&audio_stream, &counters.seconds, cycle, active)?;
         }
 
         if battery {
@@ -212,6 +253,7 @@ mod linux {
     // Wait for the control to measure, and check that the output kept doing what was measured.
     fn check_consumption(
         audio_stream: &StreamOutput<Recipient>,
+        seconds: &Seconds,
         cycle: u8,
         active: bool,
     ) -> Result<(), Box<dyn Error>> {
@@ -221,8 +263,13 @@ mod linux {
         std::io::stdout().flush()?;
         let mut response = String::new();
         std::io::stdin().read_line(&mut response)?;
-        if response != format!("consumo-finalizado-{cycle}\n") {
-            return Err(std::io::Error::other("audio.confirmacion_consumo_invalida").into());
+        let told = seconds.begun.elapsed();
+        let [from, to] = read_interval(&response, cycle)
+            .ok_or_else(|| std::io::Error::other("audio.confirmacion_consumo_invalida"))?
+            .map(|ago| told.saturating_sub(ago));
+        // what moved before and after says nothing of the interval itself
+        if !seconds.kept(active, from, to) {
+            return Err(std::io::Error::other("audio.consumo_medido_en_otro_estado").into());
         }
         check_state(audio_stream)?;
         let at_end = audio_stream.processed_items();
@@ -233,6 +280,14 @@ mod linux {
             return Err(std::io::Error::other("audio.consumo_medido_en_otro_estado").into());
         }
         Ok(())
+    }
+
+    // How long ago the measured interval began and ended, which the control tells with its confirmation.
+    fn read_interval(response: &str, cycle: u8) -> Option<[Duration; 2]> {
+        let times = response.strip_prefix(&format!("consumo-finalizado-{cycle} "))?;
+        let (from, to) = times.strip_suffix('\n')?.split_once(' ')?;
+        let [from, to] = [from, to].map(|time| time.parse().ok().map(Duration::from_nanos));
+        Some([from?, to?])
     }
 
     // An awake output advances up to after the interval, and an idle one never does.
@@ -346,7 +401,41 @@ mod linux {
 
     #[cfg(test)]
     mod test_suite {
-        use super::{consumption_held, read_order};
+        use super::{Duration, Ordering, Seconds, consumption_held, read_interval, read_order};
+
+        // Eighty callbacks while the output warms up and ten at the end hide none of the seconds between.
+        #[test]
+        fn each_second_of_the_interval_keeps_its_state() {
+            let seconds = Seconds::default();
+            let note =
+                |second: usize, count| seconds.counts[second].store(count, Ordering::Relaxed);
+            note(1, 80);
+            note(24, 10);
+            let [from, to] = [2_500, 22_500].map(Duration::from_millis);
+            assert!(!seconds.kept(true, from, to) && seconds.kept(false, from, to));
+            for second in 3..22 {
+                note(second, 40);
+            }
+            assert!(seconds.kept(true, from, to) && !seconds.kept(false, from, to));
+            // an interval without a whole second proves nothing
+            assert!(!seconds.kept(true, from, from));
+        }
+
+        #[test]
+        fn the_control_tells_when_the_interval_was() {
+            let times = read_interval("consumo-finalizado-2 20000000000 5\n", 2);
+            assert_eq!(
+                times,
+                Some([Duration::from_secs(20), Duration::from_nanos(5)])
+            );
+            for other in [
+                "consumo-finalizado-2\n",
+                "consumo-finalizado-1 1 0\n",
+                "2 1 0",
+            ] {
+                assert_eq!(read_interval(other, 2), None);
+            }
+        }
 
         #[test]
         fn a_measured_output_must_keep_its_state() {

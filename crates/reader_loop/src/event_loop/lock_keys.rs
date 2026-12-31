@@ -32,7 +32,7 @@ impl ReaderLoop {
 
     /// The locks as the applications see them.
     pub(super) fn current_locks(&self) -> KeyboardLocks {
-        let mut locks = self.host.keyboard_locks();
+        let mut locks = self.desk.host.keyboard_locks();
         if let Some(own) = self.own_keyboard_locks() {
             locks.caps_lock = own.caps_lock;
             locks.num_lock = own.num_lock;
@@ -42,9 +42,12 @@ impl ReaderLoop {
 
     // Say the state of a lock.
     fn say_lock(&mut self, lock: LockKey, on: bool) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        self.phrase.clear();
-        let _ = self.phrase.write_str(lock_changed(lock, on, self.language));
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
+        self.desk.phrase.clear();
+        let _ = self
+            .desk
+            .phrase
+            .write_str(lock_changed(lock, on, self.desk.language));
         self.say_response_command(cause)
     }
 }

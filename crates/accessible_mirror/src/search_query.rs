@@ -4,15 +4,17 @@
 //! Queries arrive over the bus; this does not talk to the bus. Each write clears the stale bit
 //! of the data it writes.
 
-use domain::{ObjectId, StateSet};
+use domain::ObjectId;
 
 use super::arena::{MAXIMUM_TEXT, crop};
 use super::error::ErrorMirror;
 use super::interfaces::Interfaces;
 use super::item_set::{Mirror, PATH_NULL, PATH_ROOT};
 use super::late_changes::{Asked, Question};
-use super::table::{BIT_DEFUNCT, Field, Shared, TableApplication, UNKNOWN};
+use super::table::{Field, Shared, TableApplication, UNKNOWN};
 use crate::option_flags;
+
+mod states;
 
 /// Bits that, while any of them is set, leave the object as a simple placeholder.
 const DATA_MINIMUM: u16 = option_flags::OBSOLETE_ROLE
@@ -174,20 +176,6 @@ impl EditorObject<'_> {
             r.role = role;
         }
         self.option_flags(option_flags::OBSOLETE_ROLE, 0);
-    }
-
-    /// Writes the states of an answer and gives those that hold, because an event may be newer.
-    pub fn states(&mut self, mut states: StateSet) -> StateSet {
-        let mut put = 0;
-        if let Some(r) = self.table.slot_mut(self.slot_index) {
-            r.states = r.late.merge_states(self.asked, states.bits(), r.states);
-            states = StateSet::from_bits(r.states);
-            if r.states & BIT_DEFUNCT != 0 {
-                put = option_flags::DEFUNCT;
-            }
-        }
-        self.option_flags(option_flags::OBSOLETE_STATES | option_flags::DEFUNCT, put);
-        states
     }
 
     // Tell whether an event has already brought something newer than this answer.

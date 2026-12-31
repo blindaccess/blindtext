@@ -43,6 +43,8 @@ pub(super) struct NavigationGrabs {
     focus: Vec<(u32, u32)>,
     navigation: Vec<(u32, u32)>,
     active: Table,
+    /// The place of the answer that confirmed the active table, among the keys.
+    active_since: u64,
     /// The table of the key that is handled now. One that came before the last confirmation was still
     /// taken by the table from before.
     in_force: Table,
@@ -127,6 +129,7 @@ impl NavigationGrabs {
             focus: focus.to_vec(),
             navigation,
             active: Table::FIRST,
+            active_since: 0,
             in_force: Table::FIRST,
             previous: Table::FIRST,
             announced: OperatingMode::Focus,
@@ -175,23 +178,25 @@ impl NavigationGrabs {
         }
     }
 
-    // Take the table that waited for the compositor, once it has it.
-    fn confirm(&mut self, state: StateShortcuts) {
+    // Take the table that waited for the compositor, once it has it. The place is the one of its last
+    // answer.
+    fn confirm(&mut self, state: StateShortcuts, place: u64) {
         if let Some((table, expected)) = self.pending
             && state.confirmed_items >= expected
         {
             self.previous = std::mem::replace(&mut self.active, table);
+            self.active_since = place;
             self.pending = None;
         }
     }
 
-    // Choose the table that took a key. The answer about a new one may have been collected before a
-    // key that came earlier.
-    fn settle(&mut self, follows_the_table: bool, state: StateShortcuts) {
-        if follows_the_table {
-            self.confirm(state);
+    // Choose the table that took a key, by the place of both. The answer about a new one may have been
+    // collected before a key that came earlier, even with another change already asked for.
+    fn settle(&mut self, key: u64, state: StateShortcuts, place: u64) {
+        if key >= place {
+            self.confirm(state, place);
         }
-        self.in_force = if follows_the_table || self.pending.is_some() {
+        self.in_force = if key >= self.active_since {
             self.active
         } else {
             self.previous
@@ -222,7 +227,7 @@ impl NavigationGrabs {
             mode,
             without_modifiers: self.held.removes_modifiers(),
         };
-        self.confirm(state);
+        self.confirm(state, monitor.last_confirmation());
         if self.pending.is_none() && self.active != requested {
             let modifiers = if requested.without_modifiers {
                 &[][..]
@@ -286,9 +291,9 @@ impl<V: CutoffImmediate, A: CutoffImmediate> Resources<V, A> {
 
     // Take a table that the compositor had confirmed before a key came.
     pub(super) fn settle_table(&mut self, key: ReceivedKey) {
-        let follows_the_table = self.monitor.follows_the_table(key);
+        let place = self.monitor.last_confirmation();
         if let Some(grabs) = self.navigation_grabs.as_mut() {
-            grabs.settle(follows_the_table, self.monitor.state_shortcuts());
+            grabs.settle(key.after, self.monitor.state_shortcuts(), place);
         }
     }
 
@@ -458,9 +463,9 @@ mod test_suite {
             sent_items: 1,
             confirmed_items,
         };
-        grabs.confirm(state(0));
+        grabs.confirm(state(0), 0);
         assert_eq!(grabs.take_news(true, table.mode), None);
-        grabs.confirm(state(1));
+        grabs.confirm(state(1), 1);
         assert_eq!(grabs.active, table);
         assert_eq!(grabs.take_news(true, table.mode), None);
         assert_eq!(grabs.announced, OperatingMode::Focus);
@@ -491,13 +496,16 @@ mod test_suite {
         );
         grabs.active = web;
         grabs.pending = Some((pass, 1));
-        grabs.settle(false, state(0));
+        grabs.settle(4, state(0), 0);
+        assert_eq!(grabs.in_force, web);
+        // the answer came, and this key was before it
+        grabs.settle(4, state(1), 5);
         assert_eq!(grabs.in_force, web);
         // the thread takes the answer when it finds no key, and then the key comes
-        grabs.confirm(state(1));
+        grabs.confirm(state(1), 5);
         assert_eq!(grabs.active, pass);
-        for (follows_the_table, expected) in [(false, web), (true, pass)] {
-            grabs.settle(follows_the_table, state(1));
+        for (key, expected) in [(4, web), (5, pass)] {
+            grabs.settle(key, state(1), 5);
             assert_eq!(grabs.in_force, expected);
             // and only the first key that passes gives the keys back to the reader
             let capture = CaptureRequests::default();
@@ -505,7 +513,40 @@ mod test_suite {
             grabs.announced = OperatingMode::PassThrough;
             capture.observe(grabs.passed_mode(true), event(u32::from(b'h'), 43, false));
             let passed = capture.mode() != OperatingMode::PassThrough;
-            assert_eq!(passed, follows_the_table);
+            assert_eq!(passed, expected == pass);
+        }
+    }
+
+    // The letter was written in the application, although the page and the next change were already
+    // asked for when it was collected.
+    #[test]
+    fn another_change_does_not_move_an_earlier_key() {
+        let mut grabs = NavigationGrabs::new(&[0xFF63], &[]);
+        let state = |confirmed_items| StateShortcuts {
+            limit_pending: None,
+            in_flight: true,
+            sent_items: 2,
+            confirmed_items,
+        };
+        let table = |mode| Table {
+            mode,
+            without_modifiers: false,
+        };
+        let (web, pass) = (
+            table(OperatingMode::Navigation),
+            table(OperatingMode::PassThrough),
+        );
+        grabs.pending = Some((web, 1));
+        grabs.confirm(state(1), 5);
+        grabs.pending = Some((pass, 2));
+        for (key, expected) in [(4, Table::FIRST), (5, web), (6, web)] {
+            grabs.settle(key, state(1), 5);
+            assert_eq!(grabs.in_force, expected);
+        }
+        // the answer to the second change does not move it either
+        for (key, expected) in [(4, Table::FIRST), (7, web), (8, pass)] {
+            grabs.settle(key, state(2), 8);
+            assert_eq!(grabs.in_force, expected);
         }
     }
 

@@ -129,7 +129,7 @@ impl ReaderLoop {
             return;
         };
         if let Some(hour) = session.clipboard().last_copy() {
-            self.value_copy.last_change = Some(self.marker.nanos_of(hour));
+            self.value_copy.last_change = Some(self.desk.marker.nanos_of(hour));
         }
         if session.is_closed() {
             coexistence.renewal.note_loss(Instant::now());
@@ -223,7 +223,7 @@ impl ReaderLoop {
         let coexistence = self.coexistence.as_ref();
         let updated =
             coexistence.is_some_and(|coexistence| coexistence.keyboard.is_desktop_updated());
-        messages::diagnostics::shortcuts_unavailable(updated, self.language)
+        messages::diagnostics::shortcuts_unavailable(updated, self.desk.language)
     }
 
     // The locks of the reader's own keyboard, whose lights do not follow them.
@@ -253,10 +253,14 @@ impl ReaderLoop {
         if !self.coexistence.as_mut().is_some_and(owes) {
             return Ok(());
         }
+        // it is about the whole reader, so an application that sleeps does not hold it
+        let is_asleep = self.voice.is_asleep();
+        self.voice.sleep(false);
         self.voice.unmute();
-        let notice = ReaderAnnouncement::KeyboardOccupied.text(self.language);
+        let notice = ReaderAnnouncement::KeyboardOccupied.text(self.desk.language);
         let said = self.voice.say(notice);
         self.voice.mute_audio();
+        self.voice.sleep(is_asleep);
         if let (Err(SpeechRefusal::NoRoom), Some(coexistence)) = (&said, self.coexistence.as_mut())
         {
             coexistence.owes_notice = true;
@@ -302,14 +306,14 @@ impl ReaderLoop {
         self.announcement
             .unsaid
             .leave_if(|scope| scope == Scope::Keyboard);
-        self.causes.replace_keys(opened.cuts);
+        self.desk.causes.replace_keys(opened.cuts);
         // The release of a reader key may have been lost with the previous service.
         if let Some(shortcuts) = self.commands.shortcuts.as_mut() {
             shortcuts.restart_service();
         }
         self.restore_worker_slices();
         self.voice.unmute();
-        let greeting = ReaderAnnouncement::Active.text(self.language);
+        let greeting = ReaderAnnouncement::Active.text(self.desk.language);
         match self.voice.say(greeting) {
             Err(SpeechRefusal::NoRoom) => self.keep_unsaid_notice(Scope::Reader, greeting),
             said => said?,

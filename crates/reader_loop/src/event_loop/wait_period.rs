@@ -1,7 +1,7 @@
 //! The loop's wait (f11.029): it sleeps at a single point, and with spin configured it spins for a
 //! short while first, only if there was recent activity.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use application_layer::{
     idle_wait::{LONGEST_END, next_wake},
@@ -25,6 +25,9 @@ impl ReaderLoop {
     pub(super) fn sleep_thread(&mut self, upper_bound: Option<u32>) {
         let currently = Instant::now();
         let terminal = self.announcement.terminal.deadline();
+        let now = self.desk.marker.now_ns();
+        let doubt = self.writing.edits.doubt_ends(now);
+        let doubt = doubt.map(|end| currently + Duration::from_nanos(end.saturating_sub(now)));
         let deadlines = [
             self.timeout_shutdown(upper_bound),
             self.timeout_window(),
@@ -36,6 +39,7 @@ impl ReaderLoop {
             self.value_copy.selection.deadline(),
             self.commands.lock_keys.deadline(),
             self.announcement.hyperlink.deadline(),
+            doubt,
             terminal
                 .filter(|deadline| *deadline > currently || self.voice.accepts_terminal_output()),
         ];
@@ -52,7 +56,7 @@ impl ReaderLoop {
                 self.counters.segments_of_rotation += 1;
                 turn_a_segment();
             }
-            WaitState::Sleep { until } => self.live.wait_until_ready(until),
+            WaitState::Sleep { until } => self.desk.live.wait_until_ready(until),
         }
     }
 

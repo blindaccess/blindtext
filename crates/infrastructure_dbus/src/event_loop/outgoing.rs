@@ -141,7 +141,7 @@ impl LoopDbus {
         mut send: impl FnMut(BorrowedFd<'_>, &[u8]) -> Result<usize, Errno>,
     ) -> Result<Output, ErrorLoop> {
         let mut delivered_message = 0;
-        let mut state = Output::Open;
+        let mut state = Ok(Output::Open);
         while delivered_message < self.ready_state {
             let project_data = self
                 .output_result
@@ -152,10 +152,14 @@ impl LoopDbus {
                 Ok(quantity) => delivered_message = delivered_message.saturating_add(quantity),
                 Err(Errno::INTR) => {}
                 Err(Errno::PIPE | Errno::CONNRESET) => {
-                    state = Output::ClosedState;
+                    state = Ok(Output::ClosedState);
                     break;
                 }
-                Err(error) => return Err(error.into()),
+                // what went out before it still has to be confirmed
+                Err(error) => {
+                    state = Err(error.into());
+                    break;
+                }
             }
         }
         if delivered_message > 0 {
@@ -166,7 +170,7 @@ impl LoopDbus {
             let answers = self.outgoing.note_sent(delivered_message);
             self.confirm_method_replies(answers);
         }
-        Ok(state)
+        state
     }
 }
 
@@ -269,6 +273,13 @@ mod tests {
     // A loop that nobody runs, its client and the other side of its connection.
     #[cfg(target_os = "linux")]
     fn event_loop() -> (LoopDbus, crate::ClientLoop, std::os::unix::net::UnixStream) {
+        event_loop_with(super::super::ConfigurationLoop::default())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn event_loop_with(
+        configuration: super::super::ConfigurationLoop,
+    ) -> (LoopDbus, crate::ClientLoop, std::os::unix::net::UnixStream) {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("bus.sock");
         let server = std::os::unix::net::UnixListener::bind(&path).unwrap();
@@ -281,7 +292,6 @@ mod tests {
         let mut storage = [0_u8; 256];
         let reception = crate::Reception::new(&mut storage);
         let input = crate::InputConnection::new(reception, false);
-        let configuration = super::super::ConfigurationLoop::default();
         let (event_loop, client) = LoopDbus::new(configuration, connection, &input).unwrap();
         (event_loop, client, peer)
     }
@@ -336,6 +346,74 @@ mod tests {
             assert_eq!(wire, expected, "{step}");
         }
         assert!(partial > 0, "no write stopped inside a message");
+    }
+
+    // The cancellation of an abandoned request does not fit behind it. Nobody answers it, and its slot is
+    // free all the same for the next one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_abandoned_request_gives_its_slot_back() {
+        let (mut event_loop, mut client, _peer) =
+            event_loop_with(super::super::ConfigurationLoop {
+                requests: 1,
+                orders: 1,
+                ..super::super::ConfigurationLoop::default()
+            });
+        let first = ask(&mut client, 1, None);
+        client.abandon(first);
+        assert!(!event_loop.handle_commands());
+        // looking for results sends what did not fit
+        assert_eq!(ended(&mut client), []);
+        assert!(!event_loop.handle_commands());
+        let second = ask(&mut client, 2, None);
+        assert_ne!(first.serial(), second.serial());
+        assert!(!event_loop.handle_commands());
+        // an answer that was discarded ends its request too
+        event_loop.end_without_answer(second.serial());
+        assert_eq!(ended(&mut client), [(2, EndRequest::OverLimit)]);
+        ask(&mut client, 3, None);
+    }
+
+    // Tells how many answers were confirmed.
+    #[cfg(target_os = "linux")]
+    struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    #[cfg(target_os = "linux")]
+    impl crate::MethodResponder for Counting {
+        fn reply(
+            &mut self,
+            _message: &crate::MessageText<'_>,
+            _output: &mut [u8],
+            _serial: u32,
+        ) -> Result<usize, crate::ErrorCable> {
+            Ok(0)
+        }
+
+        fn replies_sent(&mut self, count: usize) {
+            self.0
+                .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    // The system has no memory for the second answer, and the first one has already gone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_answer_that_went_out_is_confirmed_before_a_failure() {
+        let (mut event_loop, _client, _peer) = event_loop();
+        let confirmed = std::sync::Arc::default();
+        let methods = Counting(std::sync::Arc::clone(&confirmed));
+        event_loop.methods = Some(super::super::incoming_methods::IncomingMethods::new(
+            methods,
+        ));
+        for _ in 0..2 {
+            event_loop.outgoing.push(Carried::Answer, 10);
+            event_loop.ready_state += 10;
+        }
+        let mut answers = [Ok(10), Err(Errno::NOMEM)].into_iter();
+        let outcome = event_loop.send_ready(|_, _| answers.next().unwrap());
+        assert!(outcome.is_err());
+        assert_eq!(confirmed.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(event_loop.ready_state, 10);
     }
 
     // While nothing can go out, a short request ends in its time behind a long one, and the long

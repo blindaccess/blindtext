@@ -29,7 +29,7 @@ const MAXIMUM_REFUSALS: u8 = 4;
 struct Reload {
     bus: String,
     retry: bool,
-    /// Times that the application did not know the question.
+    /// Times that the application did not know the question, or changed while it answered.
     refusals: u8,
     due: Instant,
 }
@@ -287,9 +287,21 @@ impl ServiceMirror {
                 retry: true,
                 ..reload
             }),
-            Ok(None) => {}
+            // it changes too fast, so the next ones leave it more time
+            Ok(None) => self.reload_after_changes(reload),
         }
         self.wake_if_there_is_reloads();
+    }
+
+    // Ask again an application whose answers come old, or go on without its cache in the end.
+    fn reload_after_changes(&mut self, reload: Reload) {
+        let bus = reload.bus.clone();
+        if let Some(reload) = reload.after_refusal(Instant::now()) {
+            self.deferred_cache.schedule(reload);
+        } else {
+            self.remember_without_cache(&bus);
+            self.note_name_if_missing(&bus);
+        }
     }
 
     fn wake_if_there_is_reloads(&self) {

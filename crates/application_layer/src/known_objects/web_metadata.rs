@@ -37,7 +37,10 @@ pub fn append<const N: usize>(
         return false;
     }
     let metadata = WebMetadata::read(|key| attributes.retrieve_value(key));
-    present_metadata(out, language, metadata, view.states, editor)
+    // the state is only said while it is known, and otherwise the attribute tells it
+    let tells_invalid = !view.obsolete(option_flags::OBSOLETE_STATES)
+        && view.states.includes(State::InputInvalidates);
+    present_metadata(out, language, metadata, tells_invalid, editor)
 }
 
 // Keep other ARIA information alongside the application-specific role.
@@ -45,12 +48,10 @@ fn present_metadata<const N: usize>(
     out: &mut TextFixed<N>,
     language: SessionLanguage,
     mut metadata: WebMetadata<'_>,
-    states: domain::StateSet,
+    tells_invalid: bool,
     editor: bool,
 ) -> bool {
-    if states.includes(State::InputInvalidates)
-        && matches!(metadata.invalid, Some(AriaInvalid::Value))
-    {
+    if tells_invalid && matches!(metadata.invalid, Some(AriaInvalid::Value)) {
         metadata.invalid = None;
     }
     if editor {

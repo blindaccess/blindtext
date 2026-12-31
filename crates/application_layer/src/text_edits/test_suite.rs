@@ -120,6 +120,45 @@ fn two_quick_deletions_are_both_confirmed() {
     assert_eq!([next(), next(), next()], [Some((5, 3)), Some((6, 4)), None]);
 }
 
+// What was cut and the letter that was erased right after it come late, together or one by one.
+#[test]
+fn a_cut_and_a_deletion_keep_their_order() {
+    for together in [true, false] {
+        let mut edits = TextEdits::default();
+        edits.save_key(key(EditionConfirmed::Cutoff, 5, 1));
+        edits.save_key(key(EditionConfirmed::Erasure, 6, 2));
+        edits.save_piece(Author::Known, piece(3, ChangeText::Deletion, "frase"));
+        if !together {
+            assert!(edits.take_next(3).is_none());
+            assert_eq!(edits.doubt_ends(3), Some(3 + DOUBT_NS));
+        }
+        edits.save_piece(Author::Known, piece(4, ChangeText::Deletion, "x"));
+        let mut next = || {
+            let (key, piece) = edits.take_next(5)?;
+            Some((key.cause, piece.words.as_str().to_owned()))
+        };
+        let expected = [
+            Some((5, "frase".to_owned())),
+            Some((6, "x".to_owned())),
+            None,
+        ];
+        assert_eq!([next(), next(), next()], expected);
+        assert_eq!(edits.doubt_ends(5), None);
+    }
+}
+
+// Nothing was selected, so the cut changed nothing and the only change is of the other key.
+#[test]
+fn a_cut_of_nothing_does_not_take_the_deletion() {
+    let mut edits = TextEdits::default();
+    edits.save_key(key(EditionConfirmed::Cutoff, 5, 1));
+    edits.save_key(key(EditionConfirmed::Erasure, 6, 2));
+    edits.save_piece(Author::Known, piece(3, ChangeText::Deletion, "x"));
+    assert!(edits.take_next(4).is_none());
+    let later = edits.take_next(3 + DOUBT_NS).map(|(key, _)| key.cause);
+    assert_eq!(later, Some(6));
+}
+
 #[test]
 fn a_paste_does_not_confirm_the_deletion_of_the_selection() {
     let mut edits = TextEdits::default();

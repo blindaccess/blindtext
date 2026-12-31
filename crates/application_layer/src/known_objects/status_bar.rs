@@ -12,7 +12,7 @@ use messages::{
 /// How many parts of the status bar are said at most.
 const MAXIMUM_PARTS: usize = 16;
 
-/// Tells whether an object is inside another one, also when its parent may be old.
+/// Tells whether an object is inside a window and not in a dialog of it, also when its parent may be old.
 #[must_use]
 pub fn inside(mirror: &Mirror, view: &ViewObject<'_>, ancestor: ObjectId) -> bool {
     let mut current = view.as_domain().parent_node;
@@ -20,14 +20,27 @@ pub fn inside(mirror: &Mirror, view: &ViewObject<'_>, ancestor: ObjectId) -> boo
         match current {
             Some(id) if id == ancestor => return true,
             Some(id) => {
-                current = mirror
-                    .accessible_object(id)
-                    .and_then(|view| view.as_domain().parent_node);
+                let Some(view) = mirror.accessible_object(id) else {
+                    return false;
+                };
+                if is_window_of_focus(view.role) {
+                    return false;
+                }
+                current = view.as_domain().parent_node;
             }
             None => return false,
         }
     }
     false
+}
+
+/// Tells whether an object with this role is the window of what it has inside.
+#[must_use]
+pub const fn is_window_of_focus(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Pane | Role::Dialog | Role::WindowOfApplication | Role::Alert
+    )
 }
 
 /// The visible status bar of a window, if the mirror knows it.
@@ -138,4 +151,41 @@ pub fn write_bar(
         destination.write_str(sentence_cut(language))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod test_suite {
+    use accessible_mirror::{LimitsMirror, interfaces::Interfaces};
+    use domain::StateSet;
+
+    use super::*;
+
+    const SENDER: &str = ":1.7";
+
+    // A dialog hangs from the main window, and what it has is not of that window.
+    #[test]
+    fn what_a_dialog_has_is_not_of_the_window_behind() {
+        let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
+        mirror.register_application(SENDER).unwrap();
+        for (path, parent, role) in [
+            ("/window", "/application", Role::Pane),
+            ("/panel", "/window", Role::Panel),
+            ("/own", "/panel", Role::BarOfState),
+            ("/dialog", "/panel", Role::Dialog),
+            ("/other", "/dialog", Role::BarOfState),
+        ] {
+            let mut object = mirror.edit(SENDER, path).unwrap();
+            object.index_card("", "", 0, Some((SENDER, parent)));
+            object.role(role.number());
+            object.states(StateSet::default());
+            object.interfaces(Interfaces::default());
+        }
+        let id = |path| mirror.id_of(SENDER, path).unwrap();
+        let is_inside = |path, window| {
+            let view = mirror.accessible_object(id(path)).unwrap();
+            inside(&mirror, &view, id(window))
+        };
+        assert!(is_inside("/own", "/window") && is_inside("/other", "/dialog"));
+        assert!(!is_inside("/other", "/window") && !is_inside("/own", "/dialog"));
+    }
 }

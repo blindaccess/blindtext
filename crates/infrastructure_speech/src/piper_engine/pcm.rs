@@ -52,9 +52,10 @@ impl MessagePcm {
     }
 }
 
-/// Failures in a row that can wait while a notice looks for the audio behind them: all the messages
-/// that the ring holds at once.
-const MAXIMUM_FAILURES: usize = PCM_FRAMES;
+/// Failures in a row that can wait without reserving more memory while a notice looks for the audio
+/// behind them: all the messages that the ring holds at once. Several notices may find more, and none of
+/// them can be left before the audio, or the notice would not know what sounds next.
+const USUAL_FAILURES: usize = PCM_FRAMES;
 
 #[derive(Default)]
 struct ConsumptionPcm {
@@ -173,10 +174,9 @@ impl ReaderPcm {
     /// not take its place.
     pub(super) fn front_order(&mut self, current_state: MarkGeneration) -> Option<u64> {
         self.search_current(current_state);
-        while self.failures.len() < MAXIMUM_FAILURES
-            && let Some(failure) = self
-                .current_item
-                .take_if(|message| matches!(message, MessagePcm::Failure { .. }))
+        while let Some(failure) = self
+            .current_item
+            .take_if(|message| matches!(message, MessagePcm::Failure { .. }))
         {
             self.failures.push(failure);
             self.search_current(current_state);
@@ -324,7 +324,7 @@ pub(super) fn create_pcm() -> Result<(WriterPcm, ReaderPcm), ErrorCreationRing> 
             replaced: Arc::default(),
             order: 0,
             current_item: None,
-            failures: Vec::with_capacity(MAXIMUM_FAILURES),
+            failures: Vec::with_capacity(USUAL_FAILURES),
             from: 0,
             startup_state: None,
             separate: false,

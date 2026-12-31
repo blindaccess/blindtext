@@ -1,6 +1,5 @@
 //! Says a cell the mirror does not keep, such as GTK3's transient ones.
 
-use crate::LoopError;
 use std::fmt::Write as _;
 
 use crate::applications::RequestNameRelated;
@@ -12,7 +11,7 @@ use messages::clipboard::text_shortened;
 use messages::screen_reader::object_navigation_unavailable;
 use messages::{text_data_for_role_in, write_reader_text};
 
-use super::{ReaderLoop, TableContext};
+use super::{Answer, Desk, Navigator, TableContext};
 use application_layer::{
     known_objects::ancestry::safe_view,
     queries::{NameQueries, Reply},
@@ -46,23 +45,29 @@ fn has_content(mirror: &Mirror, bus: &str, path: &str) -> bool {
     })
 }
 
-impl ReaderLoop {
+impl Navigator {
     // The object that a shortcut acts on: the last cell that was told, or the one of the object navigator. A
     // cell that the mirror does not have gives none, because the navigator is still in another one.
-    pub(in super::super) fn activation_point(&self) -> Option<ObjectId> {
-        let Some(cell) = self.remembered_table_context().and_then(|table| table.cell) else {
-            return self.commands.navigation.cursor;
+    pub(in super::super) fn activation_point(
+        &self,
+        desk: &Desk,
+        focus: Option<ObjectId>,
+    ) -> Option<ObjectId> {
+        let Some(cell) = self
+            .remembered_table_context(focus)
+            .and_then(|table| table.cell)
+        else {
+            return self.cursor;
         };
         let place = cell.as_reference();
-        let mirror = self.live.service_ref().mirror();
+        let mirror = desk.live.service_ref().mirror();
         mirror.id_of(place.sender, place.path)
     }
 
     // Use the remembered cell while the focus and the object navigator stay in place.
-    pub(super) fn remembered_table_context(&self) -> Option<TableContext> {
-        let remembered = self.commands.navigation.table.current.as_ref()?;
-        let in_place = remembered.anchor == self.commands.navigation.cursor
-            && remembered.focus == self.focus_current();
+    pub(super) fn remembered_table_context(&self, focus: Option<ObjectId>) -> Option<TableContext> {
+        let remembered = self.table.current.as_ref()?;
+        let in_place = remembered.anchor == self.cursor && remembered.focus == focus;
         in_place.then_some(TableContext {
             table: remembered.table,
             cell: Some(remembered.cell),
@@ -72,114 +77,118 @@ impl ReaderLoop {
     // Presents the known cell through the mirror; if it is not listed, requests only its name.
     pub(super) fn present_table_cell(
         &mut self,
+        desk: &mut Desk,
         table: &ObjectAddress,
         path: &str,
         row: Option<i32>,
         cause: u32,
-    ) -> Result<(), LoopError> {
+    ) -> Answer {
         let bus = table.as_reference().sender;
-        let mirror = self.live.service_ref().mirror();
+        let mirror = desk.live.service_ref().mirror();
         let known = has_content(mirror, bus, path);
         let cell = ObjectAddress::from_reference(ReferenceObject { sender: bus, path });
         let Some(cell) = cell.filter(|_| !known || row.is_some()) else {
-            self.commands.navigation.table.current = None;
-            return self.load_navigation_token(bus.to_owned(), path.to_owned(), cause);
+            self.table.current = None;
+            return self.load_navigation_token(desk, bus.to_owned(), path.to_owned(), cause);
         };
         let mut request = RequestNameRelated::default();
-        if self
+        if desk
             .live
             .service()
             .start_name_related(&mut request, bus, path)
             .is_err()
         {
-            return self.say_cell_name(None, cause);
+            return say_cell_name(desk, None, cause);
         }
-        self.commands.navigation.table.naming = Some(Box::new(CellNaming {
+        self.table.naming = Some(Box::new(CellNaming {
             request,
             table: *table,
             cell,
             row,
             cause,
         }));
-        Ok(())
+        Answer::Nothing
     }
 
     // Remembers the cell when its name arrives and announces it.
-    pub(super) fn advance_cell_naming(&mut self) -> Result<(), LoopError> {
-        let Some(mut naming) = self.commands.navigation.table.naming.take() else {
-            return Ok(());
+    pub(super) fn advance_cell_naming(
+        &mut self,
+        desk: &mut Desk,
+        focus: Option<ObjectId>,
+    ) -> Answer {
+        let Some(mut naming) = self.table.naming.take() else {
+            return Answer::Nothing;
         };
         let mut name = TextFixed::<NAME_BYTES>::new();
-        match self
+        match desk
             .live
             .service()
             .advance_name_related(&mut naming.request, &mut name)
         {
             Ok(Reply::Pending) => {
-                self.commands.navigation.table.naming = Some(naming);
-                Ok(())
+                self.table.naming = Some(naming);
+                Answer::Nothing
             }
             Ok(Reply::Ready(())) => {
-                self.commands.navigation.table.current = Some(Box::new(RememberedCell {
+                self.table.current = Some(Box::new(RememberedCell {
                     table: naming.table,
                     cell: naming.cell,
-                    anchor: self.commands.navigation.cursor,
-                    focus: self.focus_current(),
+                    anchor: self.cursor,
+                    focus,
                 }));
                 if let Some(row) = naming.row {
-                    self.start_row_reading(&naming.table, row, naming.cause);
-                    return Ok(());
+                    self.start_row_reading(desk, &naming.table, row, naming.cause);
+                    return Answer::Nothing;
                 }
-                if self.start_cell_text(&naming.cell, &name, naming.cause) {
-                    return Ok(());
+                if self.start_cell_text(desk, &naming.cell, &name, naming.cause) {
+                    return Answer::Nothing;
                 }
-                self.say_cell_name(Some(&name), naming.cause)
+                say_cell_name(desk, Some(&name), naming.cause)
             }
-            _ => self.say_cell_name(None, naming.cause),
+            _ => say_cell_name(desk, None, naming.cause),
         }
     }
 
     // Withdraws the name request that another shortcut made obsolete.
-    pub(super) fn cancel_cell_naming(&mut self) {
-        if let Some(mut naming) = self.commands.navigation.table.naming.take() {
-            self.live.service().cancel_name_related(&mut naming.request);
+    pub(super) fn cancel_cell_naming(&mut self, desk: &mut Desk) {
+        if let Some(mut naming) = self.table.naming.take() {
+            desk.live.service().cancel_name_related(&mut naming.request);
         }
     }
+}
 
-    // Says the cell's name and role, or that there is no target. A name that did not fit says so.
-    pub(super) fn say_cell_name(
-        &mut self,
-        name: Option<&TextFixed<NAME_BYTES>>,
-        cause: u32,
-    ) -> Result<(), LoopError> {
-        let language = self.language;
-        self.phrase.clear();
-        match name {
-            Some(name) => {
-                let mut name = *name;
-                name.drop_cut_word();
-                if !name.as_str().trim().is_empty() {
-                    let _ = write_reader_text(&mut self.phrase, name.as_str().trim(), language);
-                    let _ = self.phrase.write_str(", ");
-                }
-                let role = Role::SpreadsheetCell;
-                if let Some(text) =
-                    text_data_for_role_in(language, PresentationData::Role(role), role)
-                {
-                    let _ = write!(self.phrase, "{text}");
-                }
-                if name.trimmed() {
-                    let _ = self.phrase.write_str(text_shortened(language));
-                }
+// Says the cell's name and role, or that there is no target. A name that did not fit says so.
+pub(super) fn say_cell_name(
+    desk: &mut Desk,
+    name: Option<&TextFixed<NAME_BYTES>>,
+    cause: u32,
+) -> Answer {
+    let language = desk.language;
+    desk.phrase.clear();
+    match name {
+        Some(name) => {
+            let mut name = *name;
+            name.drop_cut_word();
+            if !name.as_str().trim().is_empty() {
+                let _ = write_reader_text(&mut desk.phrase, name.as_str().trim(), language);
+                let _ = desk.phrase.write_str(", ");
             }
-            None => {
-                let _ = self
-                    .phrase
-                    .write_str(object_navigation_unavailable(language));
+            let role = Role::SpreadsheetCell;
+            if let Some(text) = text_data_for_role_in(language, PresentationData::Role(role), role)
+            {
+                let _ = write!(desk.phrase, "{text}");
+            }
+            if name.trimmed() {
+                let _ = desk.phrase.write_str(text_shortened(language));
             }
         }
-        self.say_response_command(cause)
+        None => {
+            let _ = desk
+                .phrase
+                .write_str(object_navigation_unavailable(language));
+        }
     }
+    Answer::Phrase(cause)
 }
 
 #[cfg(test)]

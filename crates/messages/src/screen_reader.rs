@@ -347,6 +347,8 @@ pub enum ReviewFocusNotice {
     AtFocus,
     Moved,
     OutsideView,
+    /// The line under the review went away before the focus could go there.
+    PlaceGone,
     Unavailable,
 }
 
@@ -354,20 +356,24 @@ impl ReviewFocusNotice {
     /// Indicates which point changed or why it could not be moved.
     #[must_use]
     pub const fn text(self, language: SessionLanguage) -> &'static str {
-        match (self, language) {
-            (Self::Following, SessionLanguage::Spanish) => "Revisión en el cursor.",
-            (Self::Following, SessionLanguage::English) => "Review at the caret.",
-            (Self::AtFocus, SessionLanguage::Spanish) => "Revisión en el foco.",
-            (Self::AtFocus, SessionLanguage::English) => "Review at the focus.",
-            (Self::Moved, SessionLanguage::Spanish) => "Foco en la revisión.",
-            (Self::Moved, SessionLanguage::English) => "Focus at review.",
-            (Self::OutsideView, SessionLanguage::Spanish) => "Posición fuera del texto visible.",
-            (Self::OutsideView, SessionLanguage::English) => "Position outside visible text.",
-            (Self::Unavailable, SessionLanguage::Spanish) => {
-                "No se pudo mover el foco o la revisión."
-            }
-            (Self::Unavailable, SessionLanguage::English) => "Could not move focus or review.",
-        }
+        let (spanish, english) = match self {
+            Self::Following => ("Revisión en el cursor.", "Review at the caret."),
+            Self::AtFocus => ("Revisión en el foco.", "Review at the focus."),
+            Self::Moved => ("Foco en la revisión.", "Focus at review."),
+            Self::OutsideView => (
+                "Posición fuera del texto visible.",
+                "Position outside visible text.",
+            ),
+            Self::PlaceGone => (
+                "Ese lugar ya no está. El foco no se movió.",
+                "That place is gone. The focus did not move.",
+            ),
+            Self::Unavailable => (
+                "No se pudo mover el foco o la revisión.",
+                "Could not move focus or review.",
+            ),
+        };
+        language.text(spanish, english)
     }
 }
 

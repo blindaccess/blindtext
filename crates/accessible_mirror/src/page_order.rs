@@ -5,12 +5,17 @@ use std::cmp::Ordering;
 use domain::{NavigationDirection, ObjectId, Role, StructuralElement, object_current};
 
 use crate::item_set::Mirror;
-use crate::navigation_target::{HEIGHT_MAXIMUM, find_document, web_document};
+use crate::navigation_target::{PAGE_HEIGHT, find_document, web_document};
 use crate::view::ViewObject;
 use crate::{INDEXED_ROLES, option_flags};
 
 /// Elements that one list can hold. A list of this size may have been cut.
 pub const RESULT_LIMIT: usize = 512;
+
+/// Room for the steps from a page to any of its objects, as deep as the page itself is looked for.
+pub type PageSteps = [(u32, u32); PAGE_HEIGHT];
+/// That room, still empty.
+pub const NO_STEPS: PageSteps = [(0, 0); PAGE_HEIGHT];
 
 /// Scope of the search in a known document.
 #[derive(Clone, Copy)]
@@ -38,7 +43,7 @@ pub fn compare_places(
     document: ObjectId,
     (first, second): (Option<ObjectId>, Option<ObjectId>),
 ) -> Ordering {
-    let (mut one, mut two) = ([(0, 0); HEIGHT_MAXIMUM], [(0, 0); HEIGHT_MAXIMUM]);
+    let (mut one, mut two) = (NO_STEPS, NO_STEPS);
     let first = first.and_then(|id| page_order_in(mirror, id, document, &mut one));
     let second = second.and_then(|id| page_order_in(mirror, id, document, &mut two));
     match (first, second) {
@@ -68,7 +73,7 @@ pub fn is_inside(mirror: &Mirror, id: ObjectId, root: ObjectId) -> bool {
 /// The steps from the root to an object, without the places that are no longer known.
 #[must_use]
 pub fn page_order(mirror: &Mirror, id: ObjectId, root: ObjectId) -> Option<Vec<(u32, u32)>> {
-    let mut steps = [(0, 0); HEIGHT_MAXIMUM];
+    let mut steps = NO_STEPS;
     Some(page_order_in(mirror, id, root, &mut steps)?.to_vec())
 }
 
@@ -77,13 +82,14 @@ pub fn page_order_in<'a>(
     mirror: &Mirror,
     id: ObjectId,
     root: ObjectId,
-    steps: &'a mut [(u32, u32); HEIGHT_MAXIMUM],
+    steps: &'a mut PageSteps,
 ) -> Option<&'a [(u32, u32)]> {
     let mut current = id;
-    for cursor in (1..=HEIGHT_MAXIMUM).rev() {
+    for cursor in (0..=steps.len()).rev() {
         if current == root {
             return Some(&steps[cursor..]);
         }
+        let place = cursor.checked_sub(1)?;
         let view = mirror.accessible_object(current)?;
         if view.role.is_private() || view.defunct() || view.obsolete(option_flags::OBSOLETE_ROLE) {
             return None;
@@ -91,7 +97,7 @@ pub fn page_order_in<'a>(
         let index = view
             .index_in_parent
             .filter(|_| !view.obsolete(option_flags::OBSOLETE_INDEX));
-        steps[cursor - 1] = (index.unwrap_or(u32::MAX), current.number());
+        steps[place] = (index.unwrap_or(u32::MAX), current.number());
         current = view
             .parent_node
             .filter(|_| !view.obsolete(option_flags::OBSOLETE_PARENT))?;

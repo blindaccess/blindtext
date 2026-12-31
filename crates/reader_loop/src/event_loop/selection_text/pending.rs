@@ -15,7 +15,8 @@ impl ReaderLoop {
     pub(super) fn failure_selection(&mut self, pending: Pending) -> Result<(), LoopError> {
         let selection = &mut self.announcement.selection;
         selection.spoken_text.clear();
-        self.live
+        self.desk
+            .live
             .service()
             .cancel_selection_text(&mut selection.request);
         if pending.document_value.is_some() {

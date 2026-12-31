@@ -64,6 +64,37 @@ fn reads_src_tests_benches_examples_and_build_rs_in_sorted_relative_path_order()
     assert_eq!(files[4].contents_value, "pub fn f() {}");
 }
 
+// A module that hangs outside the usual folders is read, with the ones that it declares in turn.
+#[test]
+fn a_module_with_a_path_of_its_own_is_read() {
+    let folder = folder_of_test("fuentes_path");
+    let base = folder.path();
+    let crate_c = base.join("crates/c");
+    let root = crate_c.join("src/lib.rs");
+    author(&root, "#[path = \"../shared/helper.rs\"]\nmod helper;\n");
+    let helper = "#[path = \"../deep/other.rs\"] mod other; // path = \"none.rs\"";
+    author(&crate_c.join("shared/helper.rs"), helper);
+    author(&crate_c.join("deep/other.rs"), "use forbidden::Thing;");
+    let node = NodeCrate {
+        own: true,
+        directory: Some(crate_c),
+        roots: vec![root],
+        ..NodeCrate::default()
+    };
+    let files = read_sources(base, &node).expect("se puede leer");
+    let read = |name: &str| {
+        files
+            .iter()
+            .filter(|file| file.file_path.ends_with(name))
+            .count()
+    };
+    assert_eq!(files.len(), 3);
+    assert_eq!(
+        ["lib.rs", "shared/helper.rs", "deep/other.rs"].map(read),
+        [1; 3]
+    );
+}
+
 #[test]
 fn crate_without_tests_or_known_directory_is_not_an_error() {
     let folder = folder_of_test("fuentes_sin_tests");

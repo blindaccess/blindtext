@@ -124,11 +124,11 @@ impl SelectionQuestions {
         self.again = Some((hour, Pending::in_focus(hour)));
     }
 
-    /// Asks again after a failure. Tells whether a selection that the user made will not be read, because
-    /// nothing asks it any more.
+    /// Asks again after a failure. Tells whether a change that the application told will not be read,
+    /// because nothing asks it any more.
     pub fn fail(&mut self, failed: Pending, now: Instant) -> bool {
         self.ask_again(failed, now);
-        self.is_told && failed.is_selected && failed.change_event.is_none() && self.again.is_none()
+        self.is_told && failed.change_event.is_none() && self.again.is_none()
     }
 
     // Thunderbird tells a new selection and answers `0 0` for its range during a millisecond.
@@ -233,9 +233,10 @@ mod test_suite {
         assert!(questions.deadline().is_none());
     }
 
-    // A selection that is there and whose range never comes is told once, and not left in silence.
+    // A change that never comes is told once, whether or not something is known to be selected. A look
+    // that nobody asked for stays in silence.
     #[test]
-    fn a_selection_without_a_range_is_told_in_the_end() {
+    fn a_change_that_never_comes_is_told_in_the_end() {
         let now = Instant::now();
         for (is_told, is_selected) in [(true, true), (true, false), (false, true)] {
             let mut questions = SelectionQuestions {
@@ -248,7 +249,7 @@ mod test_suite {
                 assert!(!questions.fail(pending, now));
                 pending = questions.again.take().unwrap().1;
             }
-            assert_eq!(questions.fail(pending, now), is_told && is_selected);
+            assert_eq!(questions.fail(pending, now), is_told);
         }
     }
 

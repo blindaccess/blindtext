@@ -2277,17 +2277,6 @@
     },
     {
       "regla": "lineas_funcion",
-      "archivo": "crates/infrastructure_audio/src/audio_stream/consumption.rs",
-      "sujeto": "impl ProcessorAudio < N >::execute_processing@1",
-      "medida": 52,
-      "tope": 50,
-      "linea": 215,
-      "excepcion": true,
-      "motivo": "Renombrado mecánico al inglés: nombres más largos sin cambio de lógica",
-      "decision": "docs/decisiones/0103-topes-del-renombrado-al-ingles.md"
-    },
-    {
-      "regla": "lineas_funcion",
       "archivo": "crates/infrastructure_audio/src/processor_mixing.rs",
       "sujeto": "test_suite::validates_pan_and_limit_before_reserving_then_updates_both_or_neither@1",
       "medida": 60,

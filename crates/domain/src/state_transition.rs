@@ -5,7 +5,7 @@
 //! which states are said are those of focusing (`presentation_order`): they are not repeated here.
 //! The texts come from `messages`.
 
-use crate::presentation_order::{allows_say_state, says_per_absence};
+use crate::presentation_order::{allows_say_state, contradicts_itself, says_per_absence};
 use crate::{PresentationData, Role, State, StateSet};
 
 /// Says whether the object is still alive and up to date: an `Obsolete` or
@@ -42,8 +42,9 @@ pub fn decide_change_state(
         return None;
     }
     if is_present {
-        return allows_say_state(current_item, current_status)
-            .then_some(PresentationData::State(current_status));
+        return (allows_say_state(current_item, current_status)
+            && !contradicts_itself(current_item, current_status))
+        .then_some(PresentationData::State(current_status));
     }
     phrase_to_the_be_removed(role, declared_value, current_item, current_status)
 }
@@ -60,6 +61,17 @@ fn phrase_to_the_be_removed(
             says_per_absence(role, current_item, current_status)
                 .then_some(PresentationData::StateAbsent(current_status))
         }
+        State::Indeterminate => mark_that_stays(role, declared_value, current_item),
+        // it said both ends and only now tells how it is
+        State::ExpandedState | State::Collapsed
+            if contradicts_itself(declared_value, current_status) =>
+        {
+            [State::ExpandedState, State::Collapsed]
+                .into_iter()
+                .find(|end| current_item.includes(*end))
+                .filter(|end| allows_say_state(current_item, *end))
+                .map(PresentationData::State)
+        }
         // without its own state nothing is expanded, so losing the opposite one says nothing
         State::ExpandedState => opposite(current_item, State::Collapsed),
         State::OnlyReading
@@ -70,6 +82,23 @@ fn phrase_to_the_be_removed(
         }
         _ => None,
     }
+}
+
+/// The mark of an object that is no longer partly marked, unless the mark changed too and tells it.
+fn mark_that_stays(
+    role: Role,
+    declared_value: StateSet,
+    current_item: StateSet,
+) -> Option<PresentationData<'static>> {
+    let is_marked = current_item.includes(State::Marked);
+    if is_marked != declared_value.includes(State::Marked) {
+        return None;
+    }
+    if is_marked {
+        return Some(PresentationData::State(State::Marked));
+    }
+    says_per_absence(role, current_item, State::Marked)
+        .then_some(PresentationData::StateAbsent(State::Marked))
 }
 
 /// The opposite state of a pair, if it is not set (if it is, its own event says it) and it can be
@@ -298,6 +327,61 @@ mod test_suite {
             let expected = [collapsed, expanded, collapsed].map(PresentationData::State);
             assert_eq!(phrases, expected);
         }
+    }
+
+    // Says the changes of some batches, each one with its final states.
+    fn replay(role: Role, first: &[State], batches: &[(&[State], &[State])]) -> Vec<String> {
+        let mut said = focused(first);
+        let mut phrases = Vec::new();
+        for (now, changes) in batches {
+            let (before, now) = (said, focused(now));
+            for &changed in *changes {
+                phrases.extend(decide_change_state(role, before, now, changed));
+                said = remember_state(said, now, changed);
+            }
+        }
+        let name = |phrase: PresentationData| match phrase {
+            PresentationData::State(state) => format!("{state:?}"),
+            PresentationData::StateAbsent(state) => format!("no {state:?}"),
+            _ => String::new(),
+        };
+        phrases.into_iter().map(name).collect()
+    }
+
+    // A branch that says both ends at once is not known, until one of them goes away.
+    #[test]
+    fn both_ends_at_once_are_said_when_one_stays() {
+        let (open, closed, tree) = (State::ExpandedState, State::Collapsed, State::Expandable);
+        for changes in [[open, closed], [closed, open]] {
+            for (lost, stays) in [(open, closed), (closed, open)] {
+                let batches = [
+                    (&[tree, open, closed][..], &changes[..]),
+                    (&[tree, stays], &[lost]),
+                ];
+                let said = replay(Role::ElementOfTree, &[tree], &batches);
+                assert_eq!(said, [format!("{stays:?}")]);
+            }
+        }
+    }
+
+    // A partly checked box tells how it ends, also if only the partial mark goes away.
+    #[test]
+    fn a_partial_mark_that_ends_says_the_mark() {
+        let (partial, mark) = (State::Indeterminate, State::Marked);
+        let say = |first: &[State], now: &[State], changes: &[State]| {
+            replay(Role::CheckboxOfVerification, first, &[(now, changes)])
+        };
+        assert_eq!(say(&[partial], &[], &[partial]), ["no Marked"]);
+        for changes in [[partial, mark], [mark, partial]] {
+            assert_eq!(say(&[partial], &[mark], &changes), ["Marked"]);
+            assert_eq!(say(&[partial, mark], &[], &changes), ["no Marked"]);
+        }
+        assert_eq!(say(&[partial, mark], &[mark], &[partial]), ["Marked"]);
+        // a mark that comes with the partial one is not said
+        let both = [partial, mark];
+        assert_eq!(say(&[], &both, &both), ["Indeterminate"]);
+        let button = replay(Role::ControlButton, &[partial], &[(&[], &[partial])]);
+        assert_eq!(button, [""; 0]);
     }
 
     #[test]

@@ -4,8 +4,10 @@ use std::collections::VecDeque;
 
 use domain::{ObjectAddress, ReferenceObject};
 
-/// Notices that wait for a question, when several come at once.
-const CAPACITY: usize = 16;
+use crate::queries::EVENTS_PER_BATCH;
+
+/// Notices that wait for a question. All the ones of a batch fit.
+const CAPACITY: usize = EVENTS_PER_BATCH;
 
 /// The notices that wait to be asked. The ones that are surely notices go before the objects of the
 /// desktop that nobody knows yet, and take their place if there is no other.
@@ -112,6 +114,15 @@ mod test_suite {
         assert!(notices.take(|bus| bus != ":1.9").is_none());
         // it keeps the turn in which it came
         assert_eq!((taken.turn, notices.take(|_| true).unwrap().turn), (2, 1));
+    }
+
+    // Every event of a batch may be a notice, and none of them is lost.
+    #[test]
+    fn a_whole_batch_of_notices_waits() {
+        let mut notices = WaitingNotices::default();
+        for index in 0..EVENTS_PER_BATCH {
+            assert!(keep(&mut notices, &format!("/{index}"), true));
+        }
     }
 
     // A desktop shows many unknown objects at once, and the only real notice comes the last.

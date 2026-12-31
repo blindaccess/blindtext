@@ -6,7 +6,7 @@
 
 ![Linux](https://img.shields.io/badge/Linux-Wayland%20and%20X11-informational)
 ![Debian 13](https://img.shields.io/badge/Debian-13-a80030)
-![Rust](https://img.shields.io/badge/Rust-1.100-orange)
+![Rust](https://img.shields.io/badge/Rust-1.101-orange)
 ![GPL 3 license](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
 ![Status: in development](https://img.shields.io/badge/status-in%20development-yellow)
 

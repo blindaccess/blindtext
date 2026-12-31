@@ -12,12 +12,17 @@ use crate::prepared_windows::TITLE_BYTES;
 /// How long the focus of the activated window is awaited before the window is said alone.
 const FOCUS_WAIT: Duration = Duration::from_millis(150);
 
+/// How many times the card of a window is awaited before its title is said as it came.
+const MOST_WAITS: u8 = 6;
+
 /// A window that was activated.
 #[derive(Clone, Debug)]
 pub struct ActivatedWindow {
     address: ObjectAddress,
     title: TextFixed<TITLE_BYTES>,
     deadline: Instant,
+    /// The waits for the card of the window, once its focus did not come.
+    waits: u8,
 }
 
 impl ActivatedWindow {
@@ -50,7 +55,19 @@ impl WindowNotice {
             address,
             title: *title,
             deadline: now + FOCUS_WAIT,
+            waits: 0,
         });
+    }
+
+    /// Waits a bit more for the card of a window that nobody knows yet. Tells whether it still waits.
+    pub fn await_card(&mut self, mut window: ActivatedWindow, now: Instant) -> bool {
+        window.waits += 1;
+        window.deadline = now + FOCUS_WAIT;
+        let waits = window.waits <= MOST_WAITS;
+        if waits {
+            self.0 = Some(window);
+        }
+        waits
     }
 
     /// Leaves the notice, because a focus came or the window was already said.
@@ -113,6 +130,24 @@ mod test_suite {
         let window = notice.take_due(notice.deadline().unwrap()).unwrap();
         assert_eq!(window.title(), "Mail");
         assert_eq!(window.address().as_reference(), WINDOW);
+        assert_eq!(notice.deadline(), None);
+    }
+
+    // The card of the window comes late: the notice waits for it, but not for ever, and goes with the window.
+    #[test]
+    fn a_window_without_a_card_is_awaited() {
+        let mut notice = activated("Mail", Instant::now());
+        for turn in 1..=MOST_WAITS + 1 {
+            let due = notice.deadline().unwrap();
+            let window = notice.take_due(due).unwrap();
+            assert_eq!(notice.await_card(window, due), turn <= MOST_WAITS);
+        }
+        assert_eq!(notice.deadline(), None);
+        let mut notice = activated("Mail", Instant::now());
+        let due = notice.deadline().unwrap();
+        let window = notice.take_due(due).unwrap();
+        assert!(notice.await_card(window, due));
+        notice.leave(WINDOW);
         assert_eq!(notice.deadline(), None);
     }
 

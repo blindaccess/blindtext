@@ -11,7 +11,7 @@ impl ReaderLoop {
     // Tell whether the letter of a key goes after the last one instead of cutting it.
     pub(in super::super) fn goes_after_last_letter(&self, cause: u32) -> bool {
         let echo = &self.writing.confirmed;
-        let typed_ns = self.causes.arrival_of(cause);
+        let typed_ns = self.desk.causes.arrival_of(cause);
         echo.late.goes_after(
             typed_ns,
             (self.awaited.last_order(), Instant::now()),
@@ -24,7 +24,7 @@ impl ReaderLoop {
 
     // Remember the letter that was just ordered.
     pub(in super::super) fn note_letter_said(&mut self) {
-        let ordered_ns = self.marker.now_ns();
+        let ordered_ns = self.desk.marker.now_ns();
         self.writing
             .confirmed
             .late
@@ -56,7 +56,7 @@ impl ReaderLoop {
     pub(in super::super) fn keep_refused_echo(&mut self, source: Option<&ObjectAddress>) {
         let is_refused = self.writing.confirmed.late.take_refusal();
         if let Some(focus) = self.focus_current().filter(|_| is_refused) {
-            let mirror = self.live.service_ref().mirror();
+            let mirror = self.desk.live.service_ref().mirror();
             let writer = source
                 .map(ObjectAddress::as_reference)
                 .and_then(|source| mirror.id_of(source.sender, source.path));
@@ -64,7 +64,7 @@ impl ReaderLoop {
                 focus,
                 source,
             });
-            self.keep_unsaid_notice(scope, self.phrase.clone().as_str());
+            self.keep_unsaid_notice(scope, self.desk.phrase.clone().as_str());
         }
     }
 

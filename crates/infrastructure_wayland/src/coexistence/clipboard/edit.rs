@@ -58,16 +58,17 @@ impl Watcher {
             ClipboardEdit::Copy => Step::Store,
             ClipboardEdit::Append => Step::Read,
         };
-        let request_id = self.send_step(provider, step, &text, None)?;
-        Some(Writing {
-            id: request_id,
+        let mut request = Writing {
+            id: IdentifierRequest::from_serial(0),
             provider,
             fallback: Some(provider.alternate()),
             text,
             previous: None,
             step,
             owner: None,
-        })
+        };
+        request.id = self.send_step(&request, step, None)?;
+        Some(request)
     }
 
     // Collects the confirmation or moves on to the next step.
@@ -91,49 +92,11 @@ impl Watcher {
                 ClipboardWriting::Pending
             };
         };
-        if !matches!(reply, Reply::MissingProvider) && request.owner.is_none() {
-            request.owner = sender;
-        }
-        self.continue_writing(request, reply)
-    }
-
-    // Checks whether the manager accepted the write or needs the history to be selected.
-    fn continue_writing(&mut self, request: &mut Writing, reply: Reply) -> ClipboardWriting {
-        let (step, selector) = match (request.step, reply) {
-            (Step::Store, Reply::Stored)
-                if matches!(request.provider, ClipboardProvider::GPaste) =>
-            {
-                request.fallback = None;
-                (Step::Find, None)
-            }
-            (Step::Store | Step::Select, Reply::Stored) => return ClipboardWriting::Written,
-            (Step::Read, Reply::Text(current)) => {
-                let Some(merged) = append_text(&current, &request.text) else {
-                    return ClipboardWriting::Unavailable;
-                };
-                request.text = merged;
-                request.previous = Some(current);
-                request.fallback = None;
-                (Step::Verify, None)
-            }
-            (Step::Verify, Reply::Text(current))
-                if request.previous.take().as_deref() == Some(current.as_str()) =>
-            {
-                (Step::Store, None)
-            }
-            (Step::Find, Reply::Identifier(uuid)) => (Step::Select, Some(uuid)),
-            (step, Reply::MissingProvider) => {
-                let Some(fallback) = request.fallback.take() else {
-                    return ClipboardWriting::Unavailable;
-                };
-                request.provider = fallback;
-                (step, None)
-            }
-            _ => return ClipboardWriting::Unavailable,
+        let (step, selector) = match request.next_step(reply, sender) {
+            Ok(next) => next,
+            Err(end) => return end,
         };
-        let payload = selector.as_deref().unwrap_or(&request.text);
-        let owner = request.owner.as_deref();
-        let Some(id) = self.send_step(request.provider, step, payload, owner) else {
+        let Some(id) = self.send_step(request, step, selector.as_deref()) else {
             return ClipboardWriting::Unavailable;
         };
         request.id = id;
@@ -144,21 +107,78 @@ impl Watcher {
     // Reserves an asynchronous call without activating the manager if it is not open.
     fn send_step(
         &mut self,
-        provider: ClipboardProvider,
+        request: &Writing,
         step: Step,
-        text: &str,
-        owner: Option<&str>,
+        selector: Option<&str>,
     ) -> Option<IdentifierRequest> {
         self.client
-            .send_request(EDIT_CONTEXT, Some(TIMEOUT), |buffer, serial| match step {
-                Step::Read | Step::Verify | Step::Find => {
-                    write_request(buffer, serial, provider, owner)
-                }
-                Step::Store | Step::Select => {
-                    write_edit(buffer, serial, (provider, owner), (step, text))
-                }
+            .send_request(EDIT_CONTEXT, Some(TIMEOUT), |buffer, serial| {
+                request.write_step(buffer, serial, (step, selector))
             })
             .ok()
+    }
+}
+
+impl Writing {
+    // Take an answer and who gave it. Gives the next step, with the entry to select if it needs one, or how
+    // it all ended.
+    fn next_step(
+        &mut self,
+        reply: Reply,
+        sender: Option<String>,
+    ) -> Result<(Step, Option<String>), ClipboardWriting> {
+        if matches!(reply, Reply::MissingProvider) {
+            let fallback = self.fallback.take();
+            self.provider = fallback.ok_or(ClipboardWriting::Unavailable)?;
+            return Ok((self.step, None));
+        }
+        // whoever answers first is the only one that gets the text
+        self.owner = self.owner.take().or(sender);
+        match (self.step, reply) {
+            (Step::Store, Reply::Stored) => self.after_store(),
+            (Step::Select, Reply::Stored) => Err(ClipboardWriting::Written),
+            (Step::Read, Reply::Text(current)) => self.merge(current),
+            (Step::Verify, Reply::Text(current)) if self.previous.as_ref() == Some(&current) => {
+                Ok((Step::Store, None))
+            }
+            (Step::Find, Reply::Identifier(uuid)) => Ok((Step::Select, Some(uuid))),
+            _ => Err(ClipboardWriting::Unavailable),
+        }
+    }
+
+    // GPaste adds the text to its history, where it still has to be selected.
+    fn after_store(&mut self) -> Result<(Step, Option<String>), ClipboardWriting> {
+        if !matches!(self.provider, ClipboardProvider::GPaste) {
+            return Err(ClipboardWriting::Written);
+        }
+        self.fallback = None;
+        Ok((Step::Find, None))
+    }
+
+    // Put the text after the one that there was, which is read again before it is written.
+    fn merge(&mut self, current: String) -> Result<(Step, Option<String>), ClipboardWriting> {
+        let merged = append_text(&current, &self.text);
+        self.text = merged.ok_or(ClipboardWriting::Unavailable)?;
+        self.previous = Some(current);
+        self.fallback = None;
+        Ok((Step::Verify, None))
+    }
+
+    // Write the call of a step for the manager that answered first, or for the name of the service.
+    fn write_step(
+        &self,
+        buffer: &mut [u8],
+        serial: u32,
+        (step, selector): (Step, Option<&str>),
+    ) -> Result<usize, ErrorCable> {
+        let to = (self.provider, self.owner.as_deref());
+        match step {
+            Step::Read | Step::Verify | Step::Find => write_request(buffer, serial, to.0, to.1),
+            Step::Store | Step::Select => {
+                let text = selector.unwrap_or(&self.text);
+                write_edit(buffer, serial, to, (step, text))
+            }
+        }
     }
 }
 
@@ -268,26 +288,84 @@ fn find_added(message: &infrastructure_dbus::MessageText<'_>, text: &str) -> Opt
 mod tests {
     use infrastructure_dbus::MessageText;
 
-    use super::super::write_request;
-    use super::{ClipboardProvider, MAX_TEXT, Step, append_text, write_edit};
+    use super::{
+        ClipboardProvider, ClipboardWriting, IdentifierRequest, MAX_TEXT, Reply, Step, Writing,
+        append_text,
+    };
 
-    // After the first answer every step goes to the manager that gave it, by its own name.
+    // Who gets the call of a step, and whether the call has this text.
+    fn sent(request: &Writing, next: (Step, Option<&str>), text: &str) -> (String, bool) {
+        let mut buffer = [0_u8; 512];
+        let length = request.write_step(&mut buffer, 1, next).unwrap();
+        let bytes = &buffer[..length];
+        let message = MessageText::decode_message(bytes).unwrap();
+        let to = message.masthead().data_fields.destination.unwrap();
+        let has_text = bytes
+            .windows(text.len())
+            .any(|part| part == text.as_bytes());
+        (to.spoken_text().unwrap().to_owned(), has_text)
+    }
+
+    // A text on its way to be put after another one.
+    fn appending(provider: ClipboardProvider) -> Writing {
+        Writing {
+            id: IdentifierRequest::from_serial(1),
+            provider,
+            fallback: Some(provider.alternate()),
+            text: "dos".to_owned(),
+            previous: None,
+            step: Step::Read,
+            owner: None,
+        }
+    }
+
+    // The first manager answers by its own name, and then another one takes the name of the service. Every
+    // step after the first one goes to the first manager, which is the only one that gets the text.
     #[test]
     fn each_step_goes_to_the_manager_that_answered() {
-        for provider in [ClipboardProvider::GPaste, ClipboardProvider::Klipper] {
-            for owner in [None, Some(":1.42")] {
-                let mut buffer = [0_u8; 512];
-                let check = |length: usize, buffer: &[u8]| {
-                    let message = MessageText::decode_message(&buffer[..length]).unwrap();
-                    let to = message.masthead().data_fields.destination.unwrap();
-                    assert_eq!(to.spoken_text().unwrap() == ":1.42", owner.is_some());
+        let text = |text: &str| Reply::Text(text.to_owned());
+        let after_store = Reply::Identifier("uuid".to_owned());
+        for (provider, service, answers) in [
+            (
+                ClipboardProvider::GPaste,
+                "org.gnome.GPaste",
+                vec![
+                    text("uno"),
+                    text("uno"),
+                    Reply::Stored,
+                    after_store,
+                    Reply::Stored,
+                ],
+            ),
+            (
+                ClipboardProvider::Klipper,
+                "org.kde.klipper",
+                vec![text("uno"), text("uno"), Reply::Stored],
+            ),
+        ] {
+            let mut request = appending(provider);
+            assert_eq!(
+                sent(&request, (Step::Read, None), "dos"),
+                (service.to_owned(), false)
+            );
+            let mut stored = 0;
+            let count = answers.len();
+            for (place, reply) in answers.into_iter().enumerate() {
+                let sender = if place == 0 { ":1.42" } else { ":1.99" };
+                let next = request.next_step(reply, Some(sender.to_owned()));
+                if place + 1 == count {
+                    assert!(matches!(next, Err(ClipboardWriting::Written)));
+                    break;
+                }
+                let Ok((step, selector)) = next else {
+                    panic!("the step {place} ended it");
                 };
-                let length = write_request(&mut buffer, 1, provider, owner).unwrap();
-                check(length, &buffer);
-                let edit = (Step::Store, "text");
-                let length = write_edit(&mut buffer, 2, (provider, owner), edit).unwrap();
-                check(length, &buffer);
+                let (to, has_text) = sent(&request, (step, selector.as_deref()), "uno\ndos");
+                assert_eq!(to, ":1.42", "{place}");
+                stored += usize::from(has_text);
+                request.step = step;
             }
+            assert_eq!(stored, 1);
         }
     }
 

@@ -12,14 +12,18 @@
 use std::io;
 use std::os::fd::OwnedFd;
 
-use ffi_linux::{ErrorReception as ErrorDescriptors, MAX_DESCRIPTORS_RECEIVED};
+use ffi_linux::ErrorReception as ErrorDescriptors;
 use thiserror::Error;
 
 use crate::connection::ConnectionUnix;
 use crate::faults::ErrorCable;
 use crate::masthead::{Header, MessageText};
 use crate::reception::{ErrorReception, Reception};
+use crate::request_table::classify_header;
 use crate::unreadable_header::descriptors_in;
+use descriptors::QueueDescriptors;
+
+mod descriptors;
 
 /// Errors when reading messages or claiming their descriptors.
 #[derive(Debug, Error)]
@@ -75,124 +79,16 @@ pub enum Reading {
     ClosedState,
 }
 
-/// Fixed queue of received descriptors that no message has claimed yet.
-struct QueueDescriptors {
-    /// The first `quantity` are `Some`, in arrival order; the rest are `None`.
-    slots: [Option<OwnedFd>; MAX_DESCRIPTORS_RECEIVED],
-    quantity: usize,
-    /// Reads that closed descriptors and have not yet been attributed to a message.
-    losses: usize,
-    /// Descriptors that were already in the queue when the loss occurred. They belong to messages
-    /// earlier than the one that lost them, and those messages claim them first.
-    before_of_the_loss: usize,
-}
-
-impl QueueDescriptors {
-    fn new() -> Self {
-        Self {
-            slots: std::array::from_fn(|_| None),
-            quantity: 0,
-            losses: 0,
-            before_of_the_loss: 0,
-        }
-    }
-
-    /// Takes out the oldest descriptor. Whoever receives it owns it.
-    fn remove_first(&mut self) -> Option<OwnedFd> {
-        let first_element = self.slots.first_mut()?.take()?;
-        self.slots.rotate_left(1);
-        self.quantity = self.quantity.saturating_sub(1);
-        Some(first_element)
-    }
-
-    fn register_entry(&mut self, incoming: usize, lost_items: bool) {
-        if lost_items {
-            if self.losses == 0 {
-                self.before_of_the_loss = self.quantity;
-            }
-            self.losses = self.losses.saturating_add(1);
-        } else {
-            self.quantity = self.quantity.saturating_add(incoming);
-        }
-    }
-
-    /// Delivers to `output_result` the descriptors the message declares, or says why it cannot.
-    fn claim(
-        &mut self,
-        declared: u32,
-        negotiated: bool,
-        output_result: &mut [Option<OwnedFd>],
-    ) -> Result<(), ErrorInput> {
-        if declared == 0 {
-            return Ok(());
-        }
-        if !negotiated {
-            return Err(ErrorInput::DescriptorsWithoutNegotiate { declared });
-        }
-        let how_many = usize::try_from(declared).unwrap_or(usize::MAX);
-        if self.losses > 0 && how_many > self.before_of_the_loss {
-            // This message owns the loss: the earlier ones were left over.
-            for _ in 0..self.before_of_the_loss {
-                drop(self.remove_first());
-            }
-            self.losses = self.losses.saturating_sub(1);
-            self.before_of_the_loss = 0;
-            return Err(ErrorInput::DescriptorsLost);
-        }
-        if how_many > self.quantity {
-            return Err(ErrorInput::DescriptorsMissing {
-                declared,
-                incoming: self.quantity,
-            });
-        }
-        let available_items = output_result
-            .iter()
-            .filter(|slot_index| slot_index.is_none())
-            .count();
-        if how_many > available_items {
-            return Err(ErrorInput::OutputInsufficient {
-                declared,
-                available_items,
-            });
-        }
-        for slot_index in output_result
-            .iter_mut()
-            .filter(|slot_index| slot_index.is_none())
-            .take(how_many)
-        {
-            *slot_index = self.remove_first();
-        }
-        if self.losses > 0 {
-            self.before_of_the_loss = self.before_of_the_loss.saturating_sub(how_many);
-        }
-        Ok(())
-    }
-
-    /// Takes the descriptors of a message that is left out, and closes them.
-    fn drop_claimed(&mut self, declared: u32, negotiated: bool) -> Result<(), ErrorInput> {
-        let mut unused: [Option<OwnedFd>; MAX_DESCRIPTORS_RECEIVED] = std::array::from_fn(|_| None);
-        match self.claim(declared, negotiated, &mut unused) {
-            Ok(()) | Err(ErrorInput::DescriptorsLost) => Ok(()),
-            Err(error) => Err(error),
-        }
-    }
-
-    /// With an empty reception there cannot be descriptors without an owner: every message that
-    /// carried them has already been delivered.
-    fn require_without_leftovers(&self, bytes_pending: usize) -> Result<(), ErrorInput> {
-        if bytes_pending == 0 && (self.quantity > 0 || self.losses > 0) {
-            return Err(ErrorInput::DescriptorsLeftovers {
-                remaining_excess: self.quantity.saturating_add(self.losses),
-            });
-        }
-        Ok(())
-    }
-}
-
 /// A complete message, with the descriptors that it declares.
 enum Opened<'a> {
     Readable(MessageText<'a>, u32),
-    Unreadable(u32),
+    /// With the request that it answers, if that can be read.
+    Unreadable(u32, Option<u32>),
+}
+
+// The request that a message answers.
+fn answered_by(header: &Header<'_>) -> Option<u32> {
+    classify_header(header).map(|(serial, _)| serial)
 }
 
 // Separate a message that only has to be left out from a stream that cannot be followed.
@@ -202,7 +98,7 @@ fn open_message(bytes: &[u8]) -> Result<Opened<'_>, ErrorInput> {
         // The daemon starts the count of nested lists again in each structure, so it forwards
         // signatures that are too deep here. Its descriptors go away with it, and no others.
         Err(ErrorCable::DepthListsExceeded) => {
-            return Ok(Opened::Unreadable(descriptors_in(bytes)?));
+            return Ok(Opened::Unreadable(descriptors_in(bytes)?, None));
         }
         Err(error) => return Err(error.into()),
     };
@@ -212,8 +108,27 @@ fn open_message(bytes: &[u8]) -> Result<Opened<'_>, ErrorInput> {
     Ok(if correspondence.validate_input().is_ok() {
         Opened::Readable(correspondence, declared)
     } else {
-        Opened::Unreadable(declared)
+        Opened::Unreadable(declared, answered_by(correspondence.masthead()))
     })
+}
+
+// Pass the header of a message that does not fit to whoever asks, and count its descriptors.
+fn read_exceeded<R>(
+    header_state: &[u8],
+    execute_processing: impl FnOnce(Option<&Header<'_>>) -> R,
+) -> Result<(R, u32), ErrorInput> {
+    match Header::decode_message(header_state) {
+        Ok(masthead) => {
+            masthead.data_fields.validate_names()?;
+            let declared = masthead.data_fields.amount_descriptors();
+            Ok((execute_processing(Some(&masthead)), declared))
+        }
+        // the same signature that is left out when the message fits
+        Err(ErrorCable::DepthListsExceeded) => {
+            Ok((execute_processing(None), descriptors_in(header_state)?))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Message reception for a connection, with its descriptor queue.
@@ -221,6 +136,8 @@ pub struct InputConnection<'a> {
     reception: Reception<'a>,
     descriptors: QueueDescriptors,
     negotiated: bool,
+    /// The request whose answer was in the last message that was left out.
+    unanswered: Option<u32>,
 }
 
 impl<'a> InputConnection<'a> {
@@ -233,7 +150,14 @@ impl<'a> InputConnection<'a> {
             reception,
             descriptors: QueueDescriptors::new(),
             negotiated: descriptors_negotiated,
+            unanswered: None,
         }
+    }
+
+    /// The request whose answer was discarded, once, after an error that only discards a message. No
+    /// other answer to it will come.
+    pub const fn take_unanswered(&mut self) -> Option<u32> {
+        self.unanswered.take()
     }
 
     /// Bytes received and not yet delivered.
@@ -265,7 +189,8 @@ impl<'a> InputConnection<'a> {
     /// [`Reading::WithoutData`], and `EINTR` is retried.
     pub fn read_from(&mut self, connection: &ConnectionUnix) -> Result<Reading, ErrorInput> {
         let free = self.reception.space_free();
-        if free.is_empty() {
+        // without its place, a loss could take the descriptors of another message
+        if free.is_empty() || !self.descriptors.has_room_for_loss() {
             return Err(ErrorInput::BufferFull);
         }
         let outcome = loop {
@@ -327,10 +252,7 @@ impl<'a> InputConnection<'a> {
         let Some((_, header_state)) = self.reception.first_exceeded()? else {
             return Ok(None);
         };
-        let masthead = Header::decode_message(header_state)?;
-        masthead.data_fields.validate_names()?;
-        let outcome = execute_processing(Some(&masthead));
-        let declared = masthead.data_fields.amount_descriptors();
+        let (outcome, declared) = read_exceeded(header_state, execute_processing)?;
         self.descriptors.drop_claimed(declared, self.negotiated)?;
         self.reception.discard_exceeded()?;
         self.descriptors
@@ -357,9 +279,11 @@ impl<'a> InputConnection<'a> {
         let Some(bytes) = self.reception.first_message()? else {
             return Ok(None);
         };
+        self.unanswered = None;
         let (correspondence, declared) = match open_message(bytes)? {
             Opened::Readable(correspondence, declared) => (correspondence, declared),
-            Opened::Unreadable(declared) => {
+            Opened::Unreadable(declared, answered) => {
+                self.unanswered = answered;
                 self.descriptors.drop_claimed(declared, self.negotiated)?;
                 return self.leave_out_first();
             }
@@ -370,7 +294,10 @@ impl<'a> InputConnection<'a> {
         let outcome = match claim_notice {
             Ok(()) => Some(execute_processing(&correspondence)),
             // The bytes were valid: only this message is discarded, so as not to lose the thread.
-            Err(ErrorInput::DescriptorsLost) => None,
+            Err(ErrorInput::DescriptorsLost) => {
+                self.unanswered = answered_by(correspondence.masthead());
+                None
+            }
             Err(error) => return Err(error),
         };
         self.reception.consume_first_message()?;
@@ -545,6 +472,55 @@ mod test_suite {
         }
         changed.extend_from_slice(&message[message.len() - 4..]);
         changed
+    }
+
+    // A signature that is too deep is left out also when its message is larger than the buffer.
+    #[test]
+    fn a_large_message_with_a_deep_signature_is_skipped() -> Result<(), Box<dyn Error>> {
+        let deep = [b"a".repeat(33), b"y".to_vec()].concat();
+        let mut large = with_deep_signature(&correspondence(1, None, &[0]), &deep);
+        let body = 5000_u32;
+        large.truncate(large.len() - 4);
+        large[4..8].copy_from_slice(&body.to_le_bytes());
+        large.extend(vec![0; usize::try_from(body)?]);
+        let (connection, mut peer) = couple()?;
+        peer.write_all(&large)?;
+        peer.write_all(&correspondence(2, None, &[]))?;
+        let mut storage = [0_u8; 1024];
+        let mut input = InputConnection::new(Reception::new(&mut storage), true);
+        assert!(matches!(input.read_from(&connection)?, Reading::Bytes(_)));
+        assert!(input.with_first_message(&mut [], |_| ())?.is_none());
+        let is_unknown = input.skip_first_exceeded(|header| header.is_none())?;
+        assert_eq!(is_unknown, Some(true));
+        let serial = |message: &crate::masthead::MessageText<'_>| message.masthead().fixed.serial;
+        assert_eq!(following(&mut input, &connection, &mut [], serial)?, 2);
+        Ok(())
+    }
+
+    // The answer lost its descriptors, and whoever asked can be told.
+    #[test]
+    fn an_answer_that_is_left_out_names_its_request() -> Result<(), Box<dyn Error>> {
+        let (connection, peer) = couple()?;
+        let (_reader, writer) = pipe();
+        let carried: Vec<_> = (0..70).map(|_| writer.as_fd()).collect();
+        let fields = DataFields {
+            serial_response: Some(9),
+            descriptors: Some(70),
+            ..DataFields::default()
+        };
+        let mut buffer = [0_u8; 256];
+        let kind = (TypeMessage::ReturnMethod, Flags::default());
+        let answer = WriterMessage::new(&mut buffer, OrderBytes::Small, kind, 1, &fields)?;
+        send_with_descriptors(&peer, answer.complete()?, &carried)?;
+        send_with_descriptors(&peer, &correspondence(2, Some(70), &[]), &carried)?;
+        let mut storage = [0_u8; 1024];
+        let mut input = InputConnection::new(Reception::new(&mut storage), true);
+        for expected in [Some(9), None] {
+            let lost = following(&mut input, &connection, &mut [], |_| ());
+            assert!(matches!(lost, Err(ErrorInput::DescriptorsLost)));
+            assert_eq!(input.take_unanswered(), expected);
+        }
+        Ok(())
     }
 
     // A header larger than the buffer is skipped, and the small messages around it arrive.
@@ -889,6 +865,48 @@ mod test_suite {
         assert_eq!(serial, 2);
         // nobody keeps the other end of the pipe once the message is dropped
         read_whole(&mut reader, &mut String::new())?;
+        Ok(())
+    }
+
+    // Three messages wait. The first one and the last one lost their descriptors, and the one in the middle
+    // keeps its own.
+    #[test]
+    fn two_losses_keep_the_descriptors_of_the_message_between_them() -> Result<(), Box<dyn Error>> {
+        let (connection, peer) = couple()?;
+        let mut storage = [0_u8; 4096];
+        let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
+        let (mut middle, middle_writer) = pipe();
+        let (_other, other_writer) = pipe();
+        for (serial, count, writer) in [
+            (1, 70, &other_writer),
+            (2, 64, &middle_writer),
+            (3, 64, &other_writer),
+        ] {
+            let carried: Vec<_> = (0..count).map(|_| writer.as_fd()).collect();
+            let indices: Vec<u32> = (0..count).collect();
+            let message = correspondence(serial, Some(count), &indices);
+            send_with_descriptors(&peer, &message, &carried)?;
+            assert!(matches!(
+                input_entry.read_from(&connection)?,
+                Reading::Bytes(_)
+            ));
+        }
+        drop((middle_writer, other_writer));
+        let mut given: Vec<Option<OwnedFd>> = (0..70).map(|_| None).collect();
+        let lost = input_entry.with_first_message(&mut given, |_| ());
+        assert!(matches!(lost, Err(ErrorInput::DescriptorsLost)));
+        let serial = input_entry
+            .with_first_message(&mut given, |message| message.masthead().fixed.serial)?;
+        assert_eq!((serial, given.iter().flatten().count()), (Some(2), 64));
+        for descriptor in given.iter_mut().filter_map(Option::take) {
+            File::from(descriptor).write_all(b"x")?;
+        }
+        let mut text = String::new();
+        read_whole(&mut middle, &mut text)?;
+        assert_eq!(text.len(), 64);
+        let lost = input_entry.with_first_message(&mut given, |_| ());
+        assert!(matches!(lost, Err(ErrorInput::DescriptorsLost)));
+        assert_eq!(input_entry.long_accumulated(), 0);
         Ok(())
     }
 

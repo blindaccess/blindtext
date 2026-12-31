@@ -43,7 +43,7 @@ pub enum Scope {
     Application(u64),
     /// The object that has the focus.
     Object(ObjectId),
-    /// What was typed in the object that has the focus, while it is not a password.
+    /// What was typed or read in the object that has the focus, while it is not a password.
     Echo(ObjectId),
     /// What another object wrote inside the focus, while neither of them is a password.
     Written {
@@ -52,6 +52,10 @@ pub enum Scope {
     },
     /// What an object announced by itself, wherever the user is, while it is not a password.
     Told(ObjectId),
+    /// The title of a document that finished loading, while the focus is in it.
+    Document(ObjectId),
+    /// What an object of an application shows, while the user is in its window.
+    Shown(ObjectId),
     /// What was chosen last while this object has the focus, such as a page tab.
     Choice(ObjectId),
     /// A window without a focus, until something takes it.
@@ -97,6 +101,8 @@ impl Scope {
             (
                 Self::Anywhere
                 | Self::Told(_)
+                | Self::Document(_)
+                | Self::Shown(_)
                 | Self::Window(_)
                 | Self::UnknownFocus
                 | Self::Switcher

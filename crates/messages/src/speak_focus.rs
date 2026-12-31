@@ -16,6 +16,8 @@ pub const TYPE_MARKS_LOST: &str = "marcas_perdidas";
 pub const TYPE_SPEAK_END: &str = "hablar_foco_fin";
 /// The command has finished mounting and starts listening for focus.
 pub const TYPE_READY: &str = "listo";
+/// The reader started without its keys, and why.
+pub const TYPE_WITHOUT_KEYBOARD: &str = "sin_teclado";
 /// How long the core took to take a focus change since the bus thread published it: the core's
 /// wake-up over the bus, plus the time it took to drain the channel (f11.029).
 pub const TYPE_WAKE_BUS: &str = "despertar_bus";

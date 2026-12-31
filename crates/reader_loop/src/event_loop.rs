@@ -38,7 +38,7 @@ use application_layer::{
     window_notice::WindowNotice,
 };
 use concurrency::{Consumer, PolicyWait};
-use domain::{MAXIMUM_ANCESTORS, ObjectId, TextFixed};
+use domain::{MAXIMUM_ANCESTORS, ObjectId};
 
 mod announcement_memory;
 mod audio;
@@ -52,6 +52,7 @@ mod confirmed_echo;
 mod continuous_reading;
 mod counters;
 mod descendant;
+mod desk;
 mod displaced_focus;
 mod document_load;
 mod focus_details;
@@ -116,28 +117,19 @@ const WITHOUT_ANCESTOR: ObjectId = match ObjectId::new(1) {
 // each boolean is a single-use state of the same loop (waits and pending marks)
 #[allow(clippy::struct_excessive_bools)]
 pub struct ReaderLoop {
-    live: Live,
-    /// what is asked of the computer.
-    host: &'static dyn ReaderHost,
+    /// what every order needs, and where its answer is written.
+    desk: desk::Desk,
     pub voice: Box<dyn VoiceOutput>,
-    /// The language of what the reader says by itself.
-    language: SessionLanguage,
-    marker: Marker,
     /// the cause waiting for its first frame in the audio callback.
     frame_state: Arc<NoticeFrame>,
     events: Batch,
     journal: Log,
-    phrase: TextFixed<CAPACITY_TEXT>,
     value_copy: value_copy::Duplicate,
     /// What each source of announcements remembers.
     announcement: announcement_memory::AnnouncementMemory,
     /// the session's desktop environment, read once at startup (decision 0070). the coexistence
     /// with Orca in the keyboard monitor, if the session bus could be watched.
     coexistence: Option<coexistence::Coexistence>,
-    bus: TextFixed<CAPACITY_REFERENCE>,
-    path: TextFixed<CAPACITY_REFERENCE>,
-    /// where the causes come from: the shared generator and the keys that originate them.
-    causes: Origin,
     /// the orders whose first sound has not been written.
     awaited: AwaitedSound,
     counters: Counters,
@@ -183,21 +175,14 @@ impl ReaderLoop {
         frame: Arc<NoticeFrame>,
     ) -> Self {
         Self {
-            live,
-            host,
+            desk: desk::Desk::new((live, host), language, marker),
             voice,
-            language,
-            marker,
             frame_state: frame,
             events: Batch::default(),
             journal: Log::without_text(),
-            phrase: TextFixed::new(),
             value_copy: value_copy::new(),
             announcement: announcement_memory::AnnouncementMemory::new(),
             coexistence: None,
-            bus: TextFixed::new(),
-            path: TextFixed::new(),
-            causes: Origin::new(),
             awaited: AwaitedSound::starting(Instant::now()),
             counters: Counters::default(),
             details: focus_details::FocusDetails::default(),
@@ -253,7 +238,7 @@ impl ReaderLoop {
     /// key: whatever a key causes carries its cause.
     #[must_use]
     pub fn with_source(mut self, causes: Arc<Causes>, keycaps: Consumer<Key>) -> Self {
-        self.causes = Origin::new().with_keys(causes, keycaps);
+        self.desk.causes = Origin::new().with_keys(causes, keycaps);
         self
     }
 
@@ -292,7 +277,7 @@ impl ReaderLoop {
         self.close_source_items();
         self.close_count_focus();
         ShutdownEvent {
-            live: self.live,
+            live: self.desk.live,
             voice: self.voice,
             journal: self.journal,
             counters: self.counters,
@@ -305,11 +290,11 @@ impl ReaderLoop {
     /// whether there was a focus to handle; a focus whose reference did not fit in its buffer is
     /// discarded and counted, and the round goes on as if it had not arrived.
     fn handle_events(&mut self) -> Result<bool, LoopError> {
-        if self.live.populate(&mut self.events) == 0 {
+        if self.desk.live.populate(&mut self.events) == 0 {
             return Ok(false);
         }
-        let delivered_value = self.marker.now_ns();
-        self.live.apply(&mut self.events);
+        let delivered_value = self.desk.marker.now_ns();
+        self.desk.live.apply(&mut self.events);
         self.handle_audit_changes();
         self.note_windows_for_preheat();
         self.note_minimized_window();
@@ -338,7 +323,7 @@ impl ReaderLoop {
             return self.meet_unreadable_focus();
         }
         // the batch is already filtered: the focus's cause is assigned inside `speak`
-        let filtered = self.marker.now_ns();
+        let filtered = self.desk.marker.now_ns();
         self.speak(delivered_value, filtered, received_bus)?;
         self.manage_the_focus_changes(delivered_value, received_bus);
         // a cursor of the new focus in the same batch is also handled

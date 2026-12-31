@@ -2,9 +2,9 @@ use std::collections::HashMap;
 
 use accessible_mirror::{
     Mirror, ViewObject,
-    navigation_target::{HEIGHT_MAXIMUM, Privacy, enclosing_window, privacy_of, web_document},
+    navigation_target::{Privacy, enclosing_window, privacy_of, web_document},
     option_flags,
-    page_order::{is_inside, page_order, page_order_in},
+    page_order::{NO_STEPS, is_inside, page_order, page_order_in},
 };
 use domain::{AccessibleEvent, Happening, ObjectId, ObjectProperty, Role, State, object_current};
 
@@ -72,7 +72,7 @@ fn refresh_window_targets(
 
 // Tell whether all that is around an object is known and is not private.
 fn is_public_inside(mirror: &Mirror, id: ObjectId, root: ObjectId) -> bool {
-    page_order_in(mirror, id, root, &mut [(0, 0); HEIGHT_MAXIMUM]).is_some()
+    page_order_in(mirror, id, root, &mut NO_STEPS.clone()).is_some()
 }
 
 // Sorts the known text of the document by its position in the tree.
@@ -165,7 +165,7 @@ pub(super) fn changes_review_targets(event: &AccessibleEvent<'_>) -> bool {
         Happening::State { state, .. } => {
             matches!(
                 state,
-                State::Obsolete | State::VisibleInScreen | State::Visible
+                State::Obsolete | State::Stale | State::VisibleInScreen | State::Visible
             )
         }
         _ => false,

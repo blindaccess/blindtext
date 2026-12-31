@@ -63,7 +63,7 @@ impl AttributesCharacter {
 
 impl ReaderLoop {
     pub(super) fn request_attributes_character(&mut self) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
         self.ask_format(cause, false)
     }
 
@@ -73,11 +73,12 @@ impl ReaderLoop {
             return self.say_format_no_available(cause);
         };
         let accessible_object = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
         let attributes = &mut self.commands.character_attributes;
         if self
+            .desk
             .live
             .service()
             .start_attributes_character(&mut attributes.request, accessible_object)
@@ -94,6 +95,14 @@ impl ReaderLoop {
         Ok(())
     }
 
+    // The cursor came back to a known place, so the format of the one that it left is not told.
+    fn leave_format_of_another_place(&mut self) {
+        let pending = self.commands.character_attributes.pending;
+        if pending.is_some_and(|query| query.usage_text == Use::Navigation) {
+            self.cancel_attributes_character();
+        }
+    }
+
     pub(super) fn request_format_to_the_navigate(&mut self, item_position: i32, cause: u32) {
         // it is queried even when the format announcement is off: the spelling tone needs it.
         if self
@@ -101,17 +110,18 @@ impl ReaderLoop {
             .character_attributes
             .knows_position(item_position)
         {
+            self.leave_format_of_another_place();
             return;
         }
         let Some(navigation_target) = self.focus_for_attributes_character() else {
             return;
         };
         let accessible_object = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
         let attributes = &mut self.commands.character_attributes;
-        let startup_state = self.live.service().start_segment_attributes(
+        let startup_state = self.desk.live.service().start_segment_attributes(
             &mut attributes.request,
             accessible_object,
             item_position,
@@ -132,14 +142,21 @@ impl ReaderLoop {
         };
         if self.focus_for_attributes_character() != Some(search_query.navigation_target) {
             self.cancel_attributes_character();
-            return Ok(());
+            // the user is still there, but the text cannot be read any more
+            let is_same = self.focus_current() == Some(search_query.navigation_target);
+            return if is_same && search_query.usage_text == Use::CommandLine {
+                self.say_format_no_available(search_query.cause)
+            } else {
+                Ok(())
+            };
         }
         let accessible_object = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
         let attributes = &mut self.commands.character_attributes;
         let outcome = self
+            .desk
             .live
             .service()
             .advance_attributes_character(&mut attributes.request, accessible_object);
@@ -177,23 +194,23 @@ impl ReaderLoop {
             self.sound_spelling(enters_misspelling);
             return Ok(());
         }
-        self.phrase.clear();
+        self.desk.phrase.clear();
         let previous = match search_query.usage_text {
             Use::CommandLine => None,
             Use::Navigation => previous,
         };
         write_character_format(
-            &mut self.phrase,
+            &mut self.desk.phrase,
             &range_segment.value_format,
             previous,
-            self.language,
+            self.desk.language,
         )?;
         attributes.register_entry(range_segment);
         match search_query.usage_text {
             Use::CommandLine => self.say_response_command(search_query.cause),
             Use::Navigation => {
                 self.sound_spelling(enters_misspelling);
-                if self.phrase.is_empty() {
+                if self.desk.phrase.is_empty() {
                     return Ok(());
                 }
                 self.say_change_of_format(search_query.navigation_target)
@@ -210,7 +227,7 @@ impl ReaderLoop {
 
     // Say a change after what sounds. Without room it waits, while the focus is the same.
     fn say_change_of_format(&mut self, object: ObjectId) -> Result<(), LoopError> {
-        let phrase = self.phrase;
+        let phrase = self.desk.phrase;
         let scope = Scope::Object(object);
         self.speak_in(scope, phrase.as_str(), ClassAnnouncement::ContinuationFocus)
             .map(|_| ())
@@ -219,7 +236,8 @@ impl ReaderLoop {
     pub(super) fn cancel_attributes_character(&mut self) {
         let attributes = &mut self.commands.character_attributes;
         if attributes.pending.take().is_some() {
-            self.live
+            self.desk
+                .live
                 .service()
                 .cancel_attributes_character(&mut attributes.request);
         }
@@ -233,8 +251,8 @@ impl ReaderLoop {
 
     pub(super) fn invalidate_format_of_the_batch(&mut self) -> Result<(), LoopError> {
         let focus = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: self.desk.bus.as_str(),
+            path: self.desk.path.as_str(),
         };
         let change_event = self.events.told().any(|(event, _)| {
             matches!(event.what, Happening::Text { .. } | Happening::TextFormat)
@@ -257,16 +275,18 @@ impl ReaderLoop {
     fn focus_for_attributes_character(&self) -> Option<ObjectId> {
         let navigation_target = self.focus_current()?;
         allows_reading(
-            self.live.service_ref().mirror(),
-            self.bus.as_str(),
-            self.path.as_str(),
+            self.desk.live.service_ref().mirror(),
+            self.desk.bus.as_str(),
+            self.desk.path.as_str(),
         )
         .then_some(navigation_target)
     }
 
     fn say_format_no_available(&mut self, cause: u32) -> Result<(), LoopError> {
-        self.phrase.clear();
-        self.phrase.write_str(unavailable(self.language))?;
+        self.desk.phrase.clear();
+        self.desk
+            .phrase
+            .write_str(unavailable(self.desk.language))?;
         self.say_response_command(cause)
     }
 }

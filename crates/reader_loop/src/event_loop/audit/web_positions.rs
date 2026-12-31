@@ -10,8 +10,9 @@ use accessible_mirror::{
 use application_layer::queries::{AddressQueries, AskedAddress, Reply};
 use domain::{ObjectId, ReviewBookmark, ReviewCursor, ReviewPoint, ReviewRows, Role, TextFixed};
 
+use super::super::desk::Desk;
 use super::AuditOrigin;
-use super::{AuditResponse, ReaderLoop, ReviewFlat};
+use super::{AuditResponse, Review, ReviewFlat};
 
 const MAXIMUM_DOCUMENT_POSITIONS: usize = 32;
 const DOCUMENT_URI_BYTES: usize = 2048;
@@ -188,13 +189,13 @@ fn position_matches(
         })
 }
 
-impl ReaderLoop {
+impl Review {
     // Save the provider point and the fallback before discarding the review.
-    pub(super) fn save_web_position(&mut self, audit: &ReviewFlat) {
+    pub(super) fn save_web_position(&mut self, desk: &mut Desk, audit: &ReviewFlat) {
         let Some(document) = audit.reviewed_page() else {
             return;
         };
-        let mirror = self.live.service_ref().mirror();
+        let mirror = desk.live.service_ref().mirror();
         let point = audit
             .cursor
             .source_position(&audit.rows)
@@ -205,7 +206,7 @@ impl ReaderLoop {
             .and_then(|identity| identity.page);
         let bookmark = page.and_then(|_| audit.cursor.bookmark(&audit.rows));
         if point.is_some() || bookmark.is_some() {
-            self.commands.web_positions.remember(SavedWebPosition {
+            self.positions.remember(SavedWebPosition {
                 document,
                 point,
                 page,

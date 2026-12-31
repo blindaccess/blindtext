@@ -62,7 +62,7 @@ impl ReaderLoop {
             return;
         };
         let source = query.source.as_reference();
-        let sent = self.live.service().start_text(
+        let sent = self.desk.live.service().start_text(
             &mut piece.request,
             source.sender,
             source.path,
@@ -84,7 +84,7 @@ impl ReaderLoop {
         if let Some(focus) = self.writing.confirmed.piece.failed_in.take()
             && self.focus_current() == Some(focus)
         {
-            let notice = CommandNotice::UnreadEcho.text(self.language);
+            let notice = CommandNotice::UnreadEcho.text(self.desk.language);
             let class = ClassAnnouncement::AnnouncementPolite;
             self.speak_in(Scope::Echo(focus), notice, class)?;
         }
@@ -107,6 +107,7 @@ impl ReaderLoop {
         }
         let piece = &mut self.writing.confirmed.piece;
         let current_status = self
+            .desk
             .live
             .service()
             .advance_text(&mut piece.request, &mut piece.spoken_text);
@@ -125,9 +126,9 @@ impl ReaderLoop {
         let Some(spoken_text) = search_query.read(answer, request.range_extent(), places_of) else {
             return Ok(());
         };
-        self.phrase.clear();
-        write_reader_text(&mut self.phrase, spoken_text, self.language)?;
-        if self.phrase.is_empty() {
+        self.desk.phrase.clear();
+        write_reader_text(&mut self.desk.phrase, spoken_text, self.desk.language)?;
+        if self.desk.phrase.is_empty() {
             return Ok(());
         }
         self.say_or_keep_echo(search_query.cause, false, Some(&search_query.source))
@@ -136,7 +137,7 @@ impl ReaderLoop {
     pub(in crate::event_loop) fn cancel_echo_of_fragment(&mut self) {
         let piece = &mut self.writing.confirmed.piece;
         if piece.search_query.take().is_some() {
-            self.live.service().cancel_text(&mut piece.request);
+            self.desk.live.service().cancel_text(&mut piece.request);
             piece.spoken_text.clear();
         }
     }
@@ -144,8 +145,8 @@ impl ReaderLoop {
     // The focus, while its text and the one of the source can be said.
     fn focus_for_echo_of_fragment(&self, source: &ObjectAddress) -> Option<ObjectId> {
         let navigation_target = self.focus_current()?;
-        let (bus, file_path) = (self.bus.as_str(), self.path.as_str());
-        let allowed = current_object(self.live.service_ref().mirror(), bus, file_path)
+        let (bus, file_path) = (self.desk.bus.as_str(), self.desk.path.as_str());
+        let allowed = current_object(self.desk.live.service_ref().mirror(), bus, file_path)
             .is_some_and(allows_echo)
             && self.is_text_of_focus(source.as_reference());
         allowed.then_some(navigation_target)

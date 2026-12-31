@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::time::Instant;
 
 use domain::{ObjectAddress, TextGranularity};
+use messages::command_notice::CommandNotice;
 
 use super::ReaderLoop;
 use super::audit::RestOfUnit;
@@ -27,6 +28,8 @@ pub(super) struct RefusedAnswer {
     focus: Option<ObjectAddress>,
     /// Its window was active, and an answer about it is not said after it is left.
     was_active: bool,
+    /// The focus was already private, so it is not what makes the answer secret.
+    was_private: bool,
     /// The last thing that the voice took.
     last_order: Instant,
 }
@@ -40,14 +43,15 @@ impl ReaderLoop {
         mark: Option<VoiceMark>,
     ) {
         self.announcement.refused = mark.map(|mark| RefusedAnswer {
-            phrase: self.phrase.as_str().into(),
+            phrase: self.desk.phrase.as_str().into(),
             cause,
             text,
             is_after_context: false,
             rest: None,
             mark,
-            focus: self.focus_destination(),
+            focus: self.desk.focus_address(),
             was_active: self.focus_current().is_some(),
+            was_private: self.is_focus_private(),
             last_order: self.awaited.last_order(),
         });
     }
@@ -65,7 +69,7 @@ impl ReaderLoop {
             && self.awaited.last_order() == answer.last_order
             && (answer.text.is_none() || self.is_asked_text_free())
             && self.voice.voice_uncut(answer.mark)
-            && self.focus_destination() == answer.focus
+            && self.desk.focus_address() == answer.focus
             && (!answer.was_active || self.focus_current().is_some())
     }
 
@@ -82,8 +86,12 @@ impl ReaderLoop {
         if !self.is_answer_current(&answer) {
             return Ok(());
         }
-        self.phrase.clear();
-        let _ = self.phrase.write_str(&answer.phrase);
+        // the text of a field that became a password while the answer waited
+        if !answer.was_private && self.is_focus_private() {
+            return self.say_command_notice(CommandNotice::Unavailable);
+        }
+        self.desk.phrase.clear();
+        let _ = self.desk.phrase.write_str(&answer.phrase);
         // the only answer that can wait in a sleeping application is the one that tells that it sleeps
         let sleeping = self.voice.is_asleep();
         self.voice.sleep(false);

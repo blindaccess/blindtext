@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use application_layer::held_speech::{HeldReading, HeldSpeech};
 use domain::{ClassAnnouncement, KeyEvent};
+use messages::command_notice::CommandNotice;
 
 use super::super::ReaderLoop;
 use super::super::continuous_reading::WebSayAll;
@@ -32,6 +33,7 @@ impl ReaderLoop {
     // Keep what Control has just silenced, and tell whether there was something.
     fn hold_speech(&mut self) -> bool {
         let unheard = self.voice.take_unheard();
+        let was_private = self.is_focus_private();
         let reading = if self.commands.say_all.is_some() {
             HeldReading::Text
         } else if let Some(mut page) = self.commands.web_say_all.take() {
@@ -40,7 +42,7 @@ impl ReaderLoop {
         } else {
             HeldReading::None
         };
-        let Some(newer) = HeldSpeech::hold(unheard, reading, Instant::now()) else {
+        let Some(newer) = HeldSpeech::hold(unheard, reading, Instant::now(), was_private) else {
             return false;
         };
         let before = match self.commands.held.as_mut() {
@@ -70,16 +72,30 @@ impl ReaderLoop {
         }
     }
 
+    // Leave what was silenced if the focus became private since then. Tells whether it did.
+    fn forget_secret_speech(&mut self) -> bool {
+        let is_private = self.is_focus_private();
+        let held = self.commands.held.as_ref();
+        let is_secret = held.is_some_and(|held| held.is_secret(is_private));
+        if is_secret {
+            self.forget_held_speech();
+        }
+        is_secret
+    }
+
     // Say what was left, and go on with the reading after it.
     pub(in super::super) fn resume_speech(&mut self) -> Result<(), LoopError> {
+        if self.forget_secret_speech() {
+            return self.say_command_notice(CommandNotice::Unavailable);
+        }
         let focus = self.focus_current();
         let Some(mut held) = self.commands.held.take() else {
             return Ok(());
         };
         if let Some(first) = held.resume(focus) {
-            self.phrase.clear();
-            let _ = self.phrase.write_str(&first);
-            self.commands.cause = self.causes.of_source(self.marker.now_ns());
+            self.desk.phrase.clear();
+            let _ = self.desk.phrase.write_str(&first);
+            self.commands.cause = self.desk.causes.of_source(self.desk.marker.now_ns());
             self.say_response_command(self.commands.cause)?;
         }
         self.commands.held = Some(held);
@@ -88,7 +104,7 @@ impl ReaderLoop {
 
     // Say the rest once the voice has taken the first phrase, or something newer replaced it.
     pub(in super::super) fn follow_resumed_speech(&mut self) -> Result<(), LoopError> {
-        if self.announcement.refused.is_some() {
+        if self.announcement.refused.is_some() || self.forget_secret_speech() {
             return Ok(());
         }
         let Some(held) = self.commands.held.take_if(|held| held.is_following()) else {

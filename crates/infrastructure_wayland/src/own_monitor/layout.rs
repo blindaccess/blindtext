@@ -166,7 +166,8 @@ impl Layout {
         }
     }
 
-    /// Gives both locks the bits that the protocol's clients expect.
+    /// Gives both locks the bits that the protocol's clients expect. Another modifier that has one of those
+    /// bits goes above the real ones, so nobody takes it for a lock.
     fn normalized(&self, state: u32) -> u32 {
         let state = state & REAL_MODIFIERS;
         let moved = [
@@ -177,10 +178,14 @@ impl Layout {
             .iter()
             .filter_map(|(mask, _)| *mask)
             .fold(0, |all, mask| all | mask.get());
+        let others = state & !own;
+        let displaced = others & (CAPS_LOCK | NUM_LOCK);
         moved
             .iter()
             .filter(|(mask, _)| mask.is_some_and(|mask| state & mask.get() != 0))
-            .fold(state & !own, |all, (_, bit)| all | bit)
+            .fold(others & !displaced | displaced << 8, |all, (_, bit)| {
+                all | bit
+            })
     }
 }
 
@@ -206,6 +211,17 @@ mod test_suite {
         let key = layout.translate(KEYPAD_ONE);
         assert_eq!((key.symbol, key.state), (0xFFB1, NUM_LOCK));
         assert_eq!(layout.locks(), locks);
+    }
+
+    // Mod2 is free in this layout, and a key that has it is not Num Lock.
+    #[test]
+    fn another_modifier_in_mod2_is_not_num_lock() {
+        let layout = Layout::new(LAYOUT.to_vec(), InitialLocks::default()).unwrap();
+        let (num_lock, other) = (0x20, 0x10);
+        let states = [0, num_lock, other, num_lock | other].map(|state| layout.normalized(state));
+        assert_eq!(states[..2], [0, NUM_LOCK]);
+        assert_eq!(states[2] & NUM_LOCK, 0);
+        assert!(states[2] != 0 && states[3] == states[2] | NUM_LOCK);
     }
 
     #[test]

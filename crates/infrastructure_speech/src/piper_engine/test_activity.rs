@@ -98,6 +98,49 @@ fn prior_cutoff_and_completion_do_not_hide_new_command() {
     assert!(engine.without_activity());
 }
 
+// Several notices come while nobody reads, and each one sets aside the failures that it finds. The first
+// phrase with audio is still the one that stays.
+#[test]
+fn many_notices_over_many_failures_keep_the_first_phrase() {
+    let (mut engine, mut receiver, mut output_writer) = engine();
+    let fail = |engine: &mut Piper, receiver: &mut _, writer: &mut pcm::WriterPcm, id| {
+        let error = ErrorPiperEngine::AnnouncementFailed {
+            id,
+            source_object: Box::new(ErrorPiperEngine::WithoutPcm),
+        };
+        let mark = receive(receiver).mark;
+        engine.processed_item.store(id, Ordering::Release);
+        assert!(
+            writer
+                .send_failure(pcm::MessagePcm::Failure { mark, error })
+                .is_ok()
+        );
+    };
+    for id in 1..=256 {
+        engine.launch("uno", Priority::Enqueue).unwrap();
+        fail(&mut engine, &mut receiver, &mut output_writer, id);
+    }
+    engine.launch("aviso", Priority::Replace).unwrap();
+    fail(&mut engine, &mut receiver, &mut output_writer, 257);
+    engine.launch("dos", Priority::Enqueue).unwrap();
+    let block_segment = pcm::BlockPcm {
+        samples: [1.0; crate::piper::SAMPLES_PER_FRAME],
+        mark: receive(&mut receiver).mark,
+        startup_state: Some(258),
+    };
+    output_writer.transmit_message(&block_segment).unwrap();
+    engine.processed_item.store(258, Ordering::Release);
+    engine.launch("otro aviso", Priority::Replace).unwrap();
+    let mut pcm = [0.0; crate::piper::SAMPLES_PER_FRAME];
+    for expected in 1..=257 {
+        assert!(matches!(
+            engine.synthesize(&mut pcm),
+            Err(ErrorPiperEngine::AnnouncementFailed { id, .. }) if id == expected
+        ));
+    }
+    assert_eq!(engine.synthesize(&mut pcm).unwrap().samples, pcm.len());
+}
+
 // The phrase that was about to sound stays when a notice comes, although a failure is before it.
 #[test]
 fn a_failure_does_not_take_the_place_of_the_next_phrase() {

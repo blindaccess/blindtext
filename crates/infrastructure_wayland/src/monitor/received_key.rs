@@ -55,8 +55,9 @@ impl MonitorKeyboard {
         }
     }
 
-    /// Whether a key came after the last table that the compositor confirmed.
-    pub(crate) const fn follows_the_table(&self, key: ReceivedKey) -> bool {
-        key.after >= self.confirmed_at
+    /// The place among the answers of the last table that the compositor confirmed. A key after it was
+    /// taken by that table.
+    pub(crate) const fn last_confirmation(&self) -> u64 {
+        self.confirmed_at
     }
 }

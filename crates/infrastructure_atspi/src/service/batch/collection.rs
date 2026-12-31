@@ -124,15 +124,11 @@ impl CollectionQueries for ServiceMirror {
             return Ok(Reply::Pending);
         }
         let found = self.collection_matches(&request.paths, &sender, document, roles);
-        if request.full_query
-            && let Reply::Ready(objects) = &found
-        {
-            // the mirror has more than the application told, and its own list says if it is whole
-            if self.lacks_known_object(request.newest, objects, document, roles) {
-                return Ok(Reply::Unavailable);
-            }
-            self.mirror
-                .remember_collection(document, roles, objects.clone());
+        if self.is_old_boundary(request, document, &found) {
+            return Ok(Reply::Unavailable);
+        }
+        if !self.keep_whole_collection(request, &found, document, roles) {
+            return Ok(Reply::Unavailable);
         }
         Ok(found)
     }
@@ -159,6 +155,28 @@ impl CollectionQueries for ServiceMirror {
 }
 
 impl ServiceMirror {
+    // Keep the answer to a whole query. Tells false if the mirror has more than the application told.
+    fn keep_whole_collection(
+        &mut self,
+        request: &RequestCollection,
+        found: &Reply<Vec<ObjectId>>,
+        document: ObjectId,
+        roles: &'static [Role],
+    ) -> bool {
+        let Reply::Ready(objects) = found else {
+            return true;
+        };
+        if !request.full_query {
+            return true;
+        }
+        if self.lacks_known_object(request.newest, objects, document, roles) {
+            return false;
+        }
+        self.mirror
+            .remember_collection(document, roles, objects.clone());
+        true
+    }
+
     // Tell whether the mirror knows an object of the list that is not there, because its card came
     // during the search. A full list lacks others anyway, so only the newest ones count.
     fn lacks_known_object(
@@ -178,6 +196,18 @@ impl ServiceMirror {
             .filter(|view| matches_role(view, roles))
             .filter(|view| !objects.contains(&view.id))
             .any(|view| selected_path(mirror, document, view.id).is_some())
+    }
+
+    // Tell whether nothing was found in a page that has changed since. It may have grown, and the mirror
+    // knows.
+    fn is_old_boundary(
+        &self,
+        request: &RequestCollection,
+        document: ObjectId,
+        found: &Reply<Vec<ObjectId>>,
+    ) -> bool {
+        matches!(found, Reply::Ready(objects) if objects.is_empty())
+            && request.revision != self.mirror().collection_revision(document)
     }
 
     // Find the provider unless a full list no longer describes the document.

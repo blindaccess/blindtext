@@ -37,9 +37,9 @@ impl ReaderLoop {
         let Some(say) = self.commands.say_all.as_mut() else {
             return;
         };
-        let cause = self.causes.of_source(self.marker.now_ns());
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
         self.cursor_text.cause = cause;
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let request = &mut self.cursor_text.request;
         let question = say.course.text.ask(granularity);
         let source = say.course.object().as_reference();
@@ -67,7 +67,7 @@ impl ReaderLoop {
         &mut self,
         granularity: TextGranularity,
     ) -> Result<(), LoopError> {
-        let style = (self.language, self.programming_say_all());
+        let style = (self.desk.language, self.programming_say_all());
         let Some(say) = self.commands.say_all.as_mut() else {
             return Ok(());
         };
@@ -88,8 +88,8 @@ impl ReaderLoop {
                 return Ok(());
             }
         };
-        self.phrase.clear();
-        let part = write_part(&mut self.phrase, piece.text, style)?;
+        self.desk.phrase.clear();
+        let part = write_part(&mut self.desk.phrase, piece.text, style)?;
         let inside = if piece.is_whole(part.len()) {
             None
         } else {
@@ -101,8 +101,8 @@ impl ReaderLoop {
 
     // Tell that the voice left a part out, so that nobody takes the text for whole.
     pub(in super::super) fn tell_unsaid_part(&mut self) -> Result<(), LoopError> {
-        let notice = CommandNotice::UnsaidPart.text(self.language);
-        let scope = Scope::of_application(self.bus.as_str());
+        let notice = CommandNotice::UnsaidPart.text(self.desk.language);
+        let scope = Scope::of_application(self.desk.bus.as_str());
         self.speak_in(scope, notice, ClassAnnouncement::AnnouncementPolite)?;
         Ok(())
     }
@@ -123,7 +123,7 @@ impl ReaderLoop {
 
     // Queue what was written, or go on at once if it has no sound.
     fn queue_reading_part(&mut self) -> Result<(), LoopError> {
-        if self.phrase.as_str().trim().is_empty() {
+        if self.desk.phrase.as_str().trim().is_empty() {
             self.request_after_of_text();
             return Ok(());
         }
@@ -139,7 +139,7 @@ impl ReaderLoop {
             TurnOfReading::Refused(mark) => {
                 self.counters.rejections_queue += 1;
                 say.refused = Some(RefusedText {
-                    phrase: self.phrase.as_str().into(),
+                    phrase: self.desk.phrase.as_str().into(),
                     mark,
                 });
             }
@@ -159,8 +159,8 @@ impl ReaderLoop {
             self.cut_say_all();
             return Ok(());
         }
-        self.phrase.clear();
-        let _ = self.phrase.write_str(&refused.phrase);
+        self.desk.phrase.clear();
+        let _ = self.desk.phrase.write_str(&refused.phrase);
         self.queue_reading_part()
     }
 

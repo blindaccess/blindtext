@@ -120,6 +120,9 @@ pub(super) fn spoken_name<'a>(
     language: SessionLanguage,
 ) -> Option<&'a str> {
     name_of_focus(panel, accessible_object, language)
+        .or_else(|| relations.row_of(accessible_object.id))
+        // the label may have another name since it was copied with the focus
+        .or_else(|| related_label(mirror, accessible_object.id))
         .or_else(|| relations.name_of(accessible_object.id))
         .or_else(|| {
             let is_foreign = relations.denies_label(accessible_object.id);
@@ -127,16 +130,17 @@ pub(super) fn spoken_name<'a>(
         })
 }
 
-/// the name the object's labels give it, if the mirror knows them: the `LabelledBy` relation or, if
-/// there is none, the label that precedes it, unless it is of another object.
-fn label_in_mirror(mirror: &Mirror, id: ObjectId, is_foreign: bool) -> Option<&str> {
-    let named = |bus: &str, file_path: &str| {
-        mirror
-            .id_of(bus, file_path)
-            .and_then(|label| mirror.accessible_object(label))
-            .and_then(|view| view.lent_name())
-            .filter(|name| !name.trim().is_empty())
-    };
+// The name that an object of the mirror lends to another one.
+fn named<'m>(mirror: &'m Mirror, bus: &str, path: &str) -> Option<&'m str> {
+    mirror
+        .id_of(bus, path)
+        .and_then(|label| mirror.accessible_object(label))
+        .and_then(|view| view.lent_name())
+        .filter(|name| !name.trim().is_empty())
+}
+
+// The object that the `LabelledBy` relation gives as the label, if it is known now.
+fn labelled_by(mirror: &Mirror, id: ObjectId) -> Option<(&str, &str)> {
     let has_old_relations = mirror
         .accessible_object(id)
         .is_some_and(|view| view.obsolete(option_flags::OBSOLETE_RELATIONS));
@@ -147,9 +151,24 @@ fn label_in_mirror(mirror: &Mirror, id: ObjectId, is_foreign: bool) -> Option<&s
         )
         .object_name
     });
-    if let Some(relation) = related {
-        return named(relation.bus, relation.path);
+    related.map(|relation| (relation.bus, relation.path))
+}
+
+// The name of that label, as the mirror has it now.
+fn related_label(mirror: &Mirror, id: ObjectId) -> Option<&str> {
+    let (bus, path) = labelled_by(mirror, id)?;
+    named(mirror, bus, path)
+}
+
+/// the name of the label that precedes the object, unless it is of another one or a relation gives it.
+fn label_in_mirror(mirror: &Mirror, id: ObjectId, is_foreign: bool) -> Option<&str> {
+    if is_foreign || labelled_by(mirror, id).is_some() {
+        return None;
     }
-    let previous = (!is_foreign).then(|| label_previous(mirror, id)).flatten();
-    previous.and_then(|label| named(label.as_reference().sender, label.as_reference().path))
+    let label = label_previous(mirror, id)?;
+    named(
+        mirror,
+        label.as_reference().sender,
+        label.as_reference().path,
+    )
 }

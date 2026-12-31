@@ -2,6 +2,7 @@ use application_layer::queries::{
     AskedFormat, FormatQueries, QueryRefusal, Reply, SegmentFormat, Toolkit,
 };
 use std::fmt::Write as _;
+use std::time::Instant;
 
 use domain::{
     CharacterColor, CharacterFormat, CharacterLanguage, CharacterTypography, FontStyle, RangeText,
@@ -9,14 +10,10 @@ use domain::{
 };
 use infrastructure_dbus::{Amount, Dictionary, MessageText};
 
-use super::individual_query::{EndIndividual, MethodIndividual, RequestIndividual};
-use crate::batch::{ArgumentsBatch, INTERFACE_PROPERTIES, METHOD_PROPERTIES_GET};
-use crate::generated::constants::{
-    INTERFACE_ORG_A11Y_ATSPI_TEXT, METHOD_ORG_A11Y_ATSPI_TEXT_GET_ATTRIBUTE_RUN,
-    PROPERTY_ORG_A11Y_ATSPI_TEXT_CARET_OFFSET,
-};
+use super::individual_query::{EndIndividual, PATIENCE_FOR_ROOM, RequestIndividual};
 use crate::service::ServiceMirror;
 
+mod asking;
 mod composition;
 mod paragraph;
 mod strike;
@@ -60,7 +57,11 @@ impl FormatProvider {
 
 #[derive(Clone, Copy)]
 enum Phase {
+    /// The question about the cursor had no room, and is asked again until then.
+    AskPosition(Instant),
     Position,
+    /// The same with the question about the format of this place.
+    AskFormat(i32, Instant),
     Format(i32),
 }
 
@@ -101,20 +102,8 @@ impl FormatQueries for ServiceMirror {
         request: &mut RequestAttributesCharacter,
         accessible_object: ReferenceObject<'_>,
     ) -> Result<(), QueryRefusal> {
-        request.phase = Phase::Position;
-        request.range_segment = None;
-        self.send_individual(
-            &mut request.individual,
-            accessible_object,
-            MethodIndividual {
-                interface: INTERFACE_PROPERTIES,
-                member: METHOD_PROPERTIES_GET,
-                call_arguments: ArgumentsBatch::TwoTexts(
-                    INTERFACE_ORG_A11Y_ATSPI_TEXT,
-                    PROPERTY_ORG_A11Y_ATSPI_TEXT_CARET_OFFSET,
-                ),
-            },
-        )
+        let until = Instant::now() + PATIENCE_FOR_ROOM;
+        self.ask_position(request, accessible_object, until)
     }
 
     fn advance_attributes_character(
@@ -122,8 +111,17 @@ impl FormatQueries for ServiceMirror {
         request: &mut RequestAttributesCharacter,
         accessible_object: ReferenceObject<'_>,
     ) -> Result<Reply, QueryRefusal> {
-        let Phase::Format(item_position) = request.phase else {
-            return self.advance_position_character(request, accessible_object);
+        let item_position = match request.phase {
+            Phase::Format(item_position) => item_position,
+            Phase::Position => return self.advance_position_character(request, accessible_object),
+            Phase::AskPosition(until) => {
+                self.ask_position(request, accessible_object, until)?;
+                return Ok(Reply::Pending);
+            }
+            Phase::AskFormat(item_position, until) => {
+                self.ask_format(request, accessible_object, (item_position, until))?;
+                return Ok(Reply::Pending);
+            }
         };
         // Use the same toolkit selection as the focus batch.
         let provider = FormatProvider::from_toolkit_adapter(
@@ -147,18 +145,8 @@ impl FormatQueries for ServiceMirror {
         accessible_object: ReferenceObject<'_>,
         item_position: i32,
     ) -> Result<(), QueryRefusal> {
-        request.range_segment = None;
-        self.send_individual(
-            &mut request.individual,
-            accessible_object,
-            MethodIndividual {
-                interface: INTERFACE_ORG_A11Y_ATSPI_TEXT,
-                member: METHOD_ORG_A11Y_ATSPI_TEXT_GET_ATTRIBUTE_RUN,
-                call_arguments: ArgumentsBatch::DisplacementWithDefaults(item_position),
-            },
-        )?;
-        request.phase = Phase::Format(item_position);
-        Ok(())
+        let until = Instant::now() + PATIENCE_FOR_ROOM;
+        self.ask_format(request, accessible_object, (item_position, until))
     }
 
     fn cancel_attributes_character(&mut self, request: &mut RequestAttributesCharacter) {

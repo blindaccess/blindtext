@@ -37,7 +37,7 @@ impl ReaderLoop {
 
     // Starts a read for the command that requested it.
     fn start_read_clipboard(&mut self, use_for: ReadUse) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
         let site = self.site_of_focus();
         let pending = PendingRead {
             cause,
@@ -101,7 +101,10 @@ impl ReaderLoop {
     ) -> Result<(), LoopError> {
         if matches!(pending.use_for, ReadUse::ReviewQuery) {
             let whole = content.filter(|content| !content.trimmed());
-            return self.accept_review_query(whole.map(TextFixed::as_str), pending.cause);
+            let text = whole.map(TextFixed::as_str);
+            let review = &mut self.commands.review;
+            let answer = review.accept_review_query(&mut self.desk, text, pending.cause);
+            return self.give(answer);
         }
         let text = content.map_or(ClipboardText::Unavailable, |content| {
             ClipboardText::Available {
@@ -109,8 +112,8 @@ impl ReaderLoop {
                 shortened: content.trimmed(),
             }
         });
-        self.phrase.clear();
-        let _ = write_clipboard(&mut self.phrase, text, self.language);
+        self.desk.phrase.clear();
+        let _ = write_clipboard(&mut self.desk.phrase, text, self.desk.language);
         self.say_response_command(pending.cause)
     }
 }

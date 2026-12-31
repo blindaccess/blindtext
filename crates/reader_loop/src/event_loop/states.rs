@@ -19,11 +19,14 @@ use messages::{PresentationText, text_data_for_role_in};
 
 use super::{MAXIMUM_ANCESTORS, ReaderLoop, WITHOUT_ANCESTOR};
 use application_layer::{
-    marks::Stage, queries::EventBatch, spoken_states::SpokenStates, waiting_speech::Scope,
+    marks::Stage,
+    queries::{EVENTS_PER_BATCH, EventBatch},
+    spoken_states::SpokenStates,
+    waiting_speech::Scope,
 };
 
-/// state changes of a batch handled at most; the extra ones are left.
-const MAXIMUM_CHANGES: usize = 16;
+/// state changes of a batch handled at most: all of them may be of the focused object.
+const MAXIMUM_CHANGES: usize = EVENTS_PER_BATCH;
 
 /// the states that changed in the object of `bus` and `file_path` in the batch, in presentation order,
 /// and the time the bus received the last one. each state appears once: the batch already discarded
@@ -60,7 +63,7 @@ fn states_changed(
 impl ReaderLoop {
     // Tell whether nobody knows any more the states of the object that has the focus.
     pub(super) fn focus_has_old_states(&self) -> bool {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         self.focus_current()
             .and_then(|id| mirror.accessible_object(id))
             .is_some_and(|view| view.obsolete(option_flags::OBSOLETE_STATES))
@@ -69,7 +72,7 @@ impl ReaderLoop {
     /// remembers the states the focus announcement of `accessible_object` was built with, as the mirror has
     /// them now.
     pub(super) fn remember_spoken_states(&mut self, accessible_object: ObjectId) {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         self.announcement.spoken = mirror
             .accessible_object(accessible_object)
             .map(|view| SpokenStates::new(accessible_object, view.states));
@@ -78,8 +81,8 @@ impl ReaderLoop {
     /// updates what was said with the states the mirror has for the focused object: the focus's
     /// second part says them all, so an earlier change is not announced afterward.
     pub(super) fn synchronize_spoken_states(&mut self) {
-        let mirror = self.live.service_ref().mirror();
-        let Some(id) = mirror.id_of(self.bus.as_str(), self.path.as_str()) else {
+        let mirror = self.desk.live.service_ref().mirror();
+        let Some(id) = mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str()) else {
             return;
         };
         self.remember_spoken_states(id);
@@ -96,15 +99,15 @@ impl ReaderLoop {
             return Ok(());
         }
         let with_focus = self.follows_last_answer(delivered_value);
-        if with_focus && self.retry.pending().is_some() {
-            // the buffer still holds the name, which goes first
+        if with_focus && self.is_continuation_waiting() {
+            // the name goes first, and what comes after it already has these states
             return Ok(());
         }
         let mut changed_values = [None; MAXIMUM_CHANGES];
         let (how_many, hour) = states_changed(
             &self.events,
-            self.bus.as_str(),
-            self.path.as_str(),
+            self.desk.bus.as_str(),
+            self.desk.path.as_str(),
             &mut changed_values,
         );
         let Some((invalidated, hour)) =
@@ -118,9 +121,9 @@ impl ReaderLoop {
             self.keep_change_of_state(annotated);
             (self.details.turns.current_cause(), annotated)
         } else {
-            let filtered = self.marker.now_ns();
+            let filtered = self.desk.marker.now_ns();
             let (cause, _) = self.open_announcement(delivered_value, filtered, hour)?;
-            self.marker.stamp(Stage::FocusResolved, cause);
+            self.desk.marker.stamp(Stage::FocusResolved, cause);
             (cause, self.say_first_part(cause)?)
         };
         if invalidated {
@@ -130,11 +133,16 @@ impl ReaderLoop {
         Ok(())
     }
 
+    // Tell whether the first part of the focus waits for the voice, and its second part for its answers.
+    fn is_continuation_waiting(&self) -> bool {
+        self.retry.pending().is_some() && self.there_is_continuation_of_focus()
+    }
+
     // Leave a change that found no room for later, while its object has the focus.
     fn keep_change_of_state(&mut self, is_told: bool) {
-        let is_lost = !is_told && !self.phrase.is_empty();
+        let is_lost = !is_told && !self.desk.phrase.is_empty();
         if let Some(focus) = self.focus_current().filter(|_| is_lost) {
-            self.keep_unsaid_notice(Scope::Object(focus), self.phrase.clone().as_str());
+            self.keep_unsaid_notice(Scope::Object(focus), self.desk.phrase.clone().as_str());
         }
     }
 
@@ -151,9 +159,9 @@ impl ReaderLoop {
         let invalidated = self.assemble_phrase_of_states(changed_values);
         if let Some((label, when)) = modal {
             if invalidated.is_none() {
-                self.phrase.clear();
+                self.desk.phrase.clear();
             }
-            append_state(&mut self.phrase, label);
+            append_state(&mut self.desk.phrase, label);
             return Some((invalidated.unwrap_or_default(), received.max(Some(when))));
         }
         invalidated.map(|invalidated| (invalidated, received))
@@ -164,8 +172,8 @@ impl ReaderLoop {
     /// states.
     fn assemble_phrase_of_states(&mut self, changed_values: &[Option<State>]) -> Option<bool> {
         let in_progress = self.there_is_continuation_of_focus();
-        let mirror = self.live.service_ref().mirror();
-        let id = mirror.id_of(self.bus.as_str(), self.path.as_str())?;
+        let mirror = self.desk.live.service_ref().mirror();
+        let id = mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str())?;
         let view = mirror.accessible_object(id)?;
         let spoken = self
             .announcement
@@ -177,21 +185,21 @@ impl ReaderLoop {
             return None;
         }
         let invalidated = spoken.becomes_invalid(changed_values, view.states);
-        self.phrase.clear();
-        let (phrase, language) = (&mut self.phrase, self.language);
+        self.desk.phrase.clear();
+        let (phrase, language) = (&mut self.desk.phrase, self.desk.language);
         spoken.follow(changed_values, (view.role, view.states), |data| {
             if let Some(text) = text_data_for_role_in(language, data, view.role) {
                 append_state(phrase, text);
             }
         });
-        (!self.phrase.is_empty() || invalidated).then_some(invalidated)
+        (!self.desk.phrase.is_empty() || invalidated).then_some(invalidated)
     }
 
     // Announces the modality of the window that contains the focus.
     fn modal_ancestor_change(&self) -> Option<(PresentationText<'static>, Instant)> {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let mut changes = self.events.told().filter_map(|(event, when)| {
-            (event.turns(State::Modal, true) && event.source.sender == self.bus.as_str())
+            (event.turns(State::Modal, true) && event.source.sender == self.desk.bus.as_str())
                 .then_some((event.source.path, when))
         });
         let first = changes.next()?;
@@ -200,7 +208,7 @@ impl ReaderLoop {
         let count = ancestors_in(mirror, focused, &mut ancestors);
         let (_, when) = std::iter::once(first).chain(changes).find(|(path, _)| {
             mirror
-                .id_of(self.bus.as_str(), path)
+                .id_of(self.desk.bus.as_str(), path)
                 .filter(|id| ancestors[..count].contains(id))
                 .and_then(|id| mirror.accessible_object(id))
                 .is_some_and(|view| {
@@ -211,7 +219,7 @@ impl ReaderLoop {
                 })
         })?;
         let label = text_data_for_role_in(
-            self.language,
+            self.desk.language,
             domain::PresentationData::State(State::Modal),
             Role::Dialog,
         )?;

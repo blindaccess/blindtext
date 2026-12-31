@@ -1,13 +1,12 @@
 //! Reads the size and position of the focus in its window.
 
-use crate::LoopError;
 use crate::applications::RequestExtents;
 use crate::applications::Service;
 use application_layer::queries::{ExtentsQueries, Reply};
 use domain::{ObjectAddress, ReferenceObject};
 use messages::window_title::write_size_position;
 
-use super::super::ReaderLoop;
+use super::super::desk::{Answer, Desk};
 
 /// the rectangle requested from the bus and the cause of the request.
 pub(in super::super) struct ExtentsRequest {
@@ -34,67 +33,52 @@ impl ExtentsRequest {
     }
 }
 
-impl ReaderLoop {
+impl ExtentsRequest {
     /// requests the focus rectangle in its window's coordinates (f20.005).
-    pub(super) fn say_size_position(&mut self) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
+    pub(super) fn ask(&mut self, desk: &mut Desk) -> Answer {
+        let cause = desk.new_cause();
         let accessible_object = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: desk.bus.as_str(),
+            path: desk.path.as_str(),
         };
-        let request = &mut self.commands.extents.request;
-        if self
+        let request = &mut self.request;
+        if desk
             .live
             .service()
             .start_extents(request, accessible_object)
             .is_ok()
         {
-            self.commands.extents.source = self.focus_destination();
-            self.commands.extents.cause = Some(cause);
-            return Ok(());
+            self.source = desk.focus_address();
+            self.cause = Some(cause);
+            return Answer::Nothing;
         }
-        self.say_extents(None, cause)
-    }
-
-    pub(in super::super) fn focus_destination(&self) -> Option<ObjectAddress> {
-        ObjectAddress::from_reference(ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
-        })
+        say_extents(desk, None, cause)
     }
 
     /// collects the rectangle without blocking and says it when it arrives.
-    pub(super) fn advance_size_position(&mut self) -> Result<(), LoopError> {
-        let Some(cause) = self.commands.extents.cause else {
-            return Ok(());
+    pub(super) fn advance(&mut self, desk: &mut Desk) -> Answer {
+        let Some(cause) = self.cause else {
+            return Answer::Nothing;
         };
-        if self.commands.extents.source != self.focus_destination() {
-            self.commands.extents.cancel(self.live.service());
-            return Ok(());
+        if self.source != desk.focus_address() {
+            self.cancel(desk.live.service());
+            return Answer::Nothing;
         }
-        let extents = match self
-            .live
-            .service()
-            .advance_extents(&mut self.commands.extents.request)
-        {
-            Ok(Reply::Pending) => return Ok(()),
+        let extents = match desk.live.service().advance_extents(&mut self.request) {
+            Ok(Reply::Pending) => return Answer::Nothing,
             Ok(Reply::Ready(extents)) => {
                 Some((extents.x, extents.y, extents.width, extents.height))
             }
             Ok(Reply::Unavailable) | Err(_) => None,
         };
-        self.commands.extents.cause = None;
-        self.say_extents(extents, cause)
+        self.cause = None;
+        say_extents(desk, extents, cause)
     }
+}
 
-    fn say_extents(
-        &mut self,
-        extents: Option<(i32, i32, i32, i32)>,
-        cause: u32,
-    ) -> Result<(), LoopError> {
-        self.phrase.clear();
-        // the fixed buffer never returns an error
-        let _ = write_size_position(&mut self.phrase, extents, self.language);
-        self.say_response_command(cause)
-    }
+fn say_extents(desk: &mut Desk, extents: Option<(i32, i32, i32, i32)>, cause: u32) -> Answer {
+    desk.phrase.clear();
+    // the fixed buffer never returns an error
+    let _ = write_size_position(&mut desk.phrase, extents, desk.language);
+    Answer::Phrase(cause)
 }

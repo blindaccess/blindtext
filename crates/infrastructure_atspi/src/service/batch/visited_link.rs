@@ -3,7 +3,7 @@
 use application_layer::queries::VisitedLinkQueries;
 use std::task::Poll;
 
-use domain::{ObjectId, State};
+use domain::{ObjectId, State, object_current};
 
 use super::individual_query::{EndIndividual, RequestIndividual};
 use crate::batch::Query;
@@ -43,6 +43,8 @@ impl VisitedLinkQueries for ServiceMirror {
         match self.advance_individual(&mut request.0, set_from_response) {
             Ok(EndIndividual::InProgress) => Poll::Pending,
             Ok(EndIndividual::Response(states)) => {
+                // the states of an object that is not current confirm nothing
+                let states = states.filter(|states| object_current(*states));
                 Poll::Ready(states.map(|states| states.includes(State::Visited)))
             }
             Ok(EndIndividual::Unsuccessful) | Err(_) => Poll::Ready(None),

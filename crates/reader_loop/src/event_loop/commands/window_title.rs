@@ -9,16 +9,15 @@ use crate::applications::Service;
 use accessible_mirror::{Mirror, ViewObject, navigation_target::HEIGHT_MAXIMUM, option_flags};
 use application_layer::{
     SpeechRefusal,
+    known_objects::status_bar::is_window_of_focus,
     queries::{EventBatch, NameQueries, Reply},
 };
-use domain::{
-    ClassAnnouncement, Happening, ObjectAddress, ReferenceObject, Role, TextFixed, say_if_cut,
-};
+use domain::{ClassAnnouncement, Happening, ObjectAddress, ReferenceObject, TextFixed, say_if_cut};
 use messages::command_notice::CommandNotice;
 use messages::screen_reader::sentence_cut;
 use messages::window_title::write_window_title;
 
-use super::super::ReaderLoop;
+use super::super::{ReaderLoop, desk::Answer};
 
 /// Bytes of a title that are read. The phrase has room for them and for the notice that there is more.
 const TITLE_BYTES: usize = 512;
@@ -84,10 +83,7 @@ pub(super) fn window_in_mirror<'a>(
         if view.obsolete(option_flags::OBSOLETE_ROLE) {
             return None;
         }
-        if matches!(
-            view.role,
-            Role::Pane | Role::Dialog | Role::WindowOfApplication | Role::Alert
-        ) {
+        if is_window_of_focus(view.role) {
             return Some(view);
         }
         current = view.as_domain().parent_node?;
@@ -98,13 +94,17 @@ pub(super) fn window_in_mirror<'a>(
 impl ReaderLoop {
     /// says the title of the window or dialog that contains the focus (f20.003).
     pub(super) fn say_window_title(&mut self) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        let mirror = self.live.service_ref().mirror();
-        let known = window_in_mirror(mirror, self.bus.as_str(), self.path.as_str());
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
+        let mirror = self.desk.live.service_ref().mirror();
+        let known = window_in_mirror(mirror, self.desk.bus.as_str(), self.desk.path.as_str());
         if let Some(window) = known.filter(|view| !view.obsolete(option_flags::OBSOLETE_NAME)) {
-            self.phrase.clear();
+            self.desk.phrase.clear();
             // the fixed buffer never returns an error
-            let _ = write_window_title(&mut self.phrase, window.object_name, self.language);
+            let _ = write_window_title(
+                &mut self.desk.phrase,
+                window.object_name,
+                self.desk.language,
+            );
             return self.say_response_command(cause);
         }
         // a window that the mirror does not hold, or whose name changed: the application tells it
@@ -112,13 +112,14 @@ impl ReaderLoop {
             return self.say_command_notice(CommandNotice::NoFocus);
         };
         let asked = AskedTitle {
-            focus: self.focus_destination(),
+            focus: self.desk.focus_address(),
             window,
             foreground: self.window_in_front(),
         };
         let title = &mut self.commands.window_title;
         let source = window.as_reference();
         if self
+            .desk
             .live
             .service()
             .start_name_related(&mut title.request, source.sender, source.path)
@@ -133,13 +134,13 @@ impl ReaderLoop {
 
     // The window of the focus that the mirror knows or, without it, the last one that was activated.
     fn window_of_focus(&self) -> Option<ObjectAddress> {
-        let mirror = self.live.service_ref().mirror();
-        window_in_mirror(mirror, self.bus.as_str(), self.path.as_str())
+        let mirror = self.desk.live.service_ref().mirror();
+        window_in_mirror(mirror, self.desk.bus.as_str(), self.desk.path.as_str())
             .and_then(|view| mirror.reference(view.id))
             .map_or_else(
                 || {
                     self.window_in_front()
-                        .filter(|window| window.as_reference().sender == self.bus.as_str())
+                        .filter(|window| window.as_reference().sender == self.desk.bus.as_str())
                 },
                 |(sender, path)| ObjectAddress::from_reference(ReferenceObject { sender, path }),
             )
@@ -156,7 +157,7 @@ impl ReaderLoop {
                 && event.source == asked.window.as_reference()
         });
         if is_left {
-            title.cancel(self.live.service());
+            title.cancel(self.desk.live.service());
         }
     }
 
@@ -170,21 +171,22 @@ impl ReaderLoop {
         let Some(cause) = self.commands.window_title.cause else {
             return Ok(());
         };
-        let (focus, window) = (self.focus_destination(), self.window_of_focus());
+        let (focus, window) = (self.desk.focus_address(), self.window_of_focus());
         let foreground = self.window_in_front();
         let asked = self.commands.window_title.asked.as_ref();
         if !asked.is_some_and(|asked| {
             asked.is_current(focus.as_ref(), window.as_ref(), foreground.as_ref())
         }) {
-            self.commands.window_title.cancel(self.live.service());
+            self.commands.window_title.cancel(self.desk.live.service());
             return Ok(());
         }
         let title = &mut self.commands.window_title;
         let state = self
+            .desk
             .live
             .service()
             .advance_name_related(&mut title.request, &mut title.response);
-        let language = self.language;
+        let language = self.desk.language;
         let answer = match state {
             Ok(Reply::Pending) => return Ok(()),
             // what was cut may have only blanks, and that is not a window without a title
@@ -200,15 +202,29 @@ impl ReaderLoop {
             Ok(Reply::Unavailable) | Err(_) => None,
         };
         title.cause = None;
-        self.phrase.clear();
+        self.desk.phrase.clear();
         // the fixed buffer never returns an error
         let _ = match answer {
-            Some(answer) => write_window_title(&mut self.phrase, Some(answer), language),
+            Some(answer) => write_window_title(&mut self.desk.phrase, Some(answer), language),
             None => self
+                .desk
                 .phrase
                 .write_str(CommandNotice::Unavailable.text(language)),
         };
         self.say_response_command(cause)
+    }
+
+    // Give the voice what an order has written.
+    pub(in super::super) fn give(&mut self, answer: Answer) -> Result<(), LoopError> {
+        match answer {
+            Answer::Nothing => Ok(()),
+            Answer::Phrase(cause) => self.say_response_command(cause),
+            Answer::Review(response, notice) => self.say_review(response, notice),
+            Answer::Late => {
+                let phrase = self.desk.phrase;
+                self.speak_announcement(phrase.as_str(), ClassAnnouncement::AnnouncementPolite)
+            }
+        }
     }
 
     // Answer a key that has nothing to read.
@@ -216,9 +232,9 @@ impl ReaderLoop {
         &mut self,
         notice: CommandNotice,
     ) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        self.phrase.clear();
-        let _ = self.phrase.write_str(notice.text(self.language));
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
+        self.desk.phrase.clear();
+        let _ = self.desk.phrase.write_str(notice.text(self.desk.language));
         self.say_response_command(cause)
     }
 
@@ -235,10 +251,10 @@ impl ReaderLoop {
         self.voice.assign_cause(cause);
         match self
             .voice
-            .announce(self.phrase.as_str(), ClassAnnouncement::WhereIAm)
+            .announce(self.desk.phrase.as_str(), ClassAnnouncement::WhereIAm)
         {
             Ok(()) => {
-                self.journal.note(cause, self.phrase.as_str());
+                self.journal.note(cause, self.desk.phrase.as_str());
                 self.awaited.note_order(Instant::now());
             }
             Err(SpeechRefusal::NoRoom) => {

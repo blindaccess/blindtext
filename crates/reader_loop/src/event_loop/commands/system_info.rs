@@ -29,7 +29,10 @@ impl ReaderLoop {
             | ReaderCommand::SelectPreviousObjectAction
             | ReaderCommand::SelectNextObjectAction
             | ReaderCommand::ExecuteSelectedObjectAction => {
-                self.execute_action_command(reader_command)
+                let generation = self.details.turns.current_cause();
+                let actions = &mut self.commands.actions;
+                let answer = actions.execute(&mut self.desk, generation, reader_command);
+                self.give(answer)
             }
             ReaderCommand::ShowTheListOfNotifications => self.toggle_notification_list(),
             ReaderCommand::MovePerRegionsLive(movement) => self.read_live_region(movement),
@@ -48,39 +51,39 @@ impl ReaderLoop {
         if calendar {
             self.commands.last_time = None;
         }
-        let cause = self.causes.of_source(self.marker.now_ns());
-        let Some(instant) = local_instant(self.host) else {
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
+        let Some(instant) = local_instant(self.desk.host) else {
             return self.say_command_notice(CommandNotice::Unavailable);
         };
-        self.phrase.clear();
+        self.desk.phrase.clear();
         // the fixed buffer never returns an error
         let _ = if calendar {
-            write_calendar(&mut self.phrase, instant, self.language)
+            write_calendar(&mut self.desk.phrase, instant, self.desk.language)
         } else {
-            write_clock(&mut self.phrase, instant)
+            write_clock(&mut self.desk.phrase, instant)
         };
         self.say_response_command(cause)
     }
 
     /// the main battery charge, or that there is none.
     fn say_battery(&mut self) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        let Ok(battery) = self.host.battery() else {
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
+        let Ok(battery) = self.desk.host.battery() else {
             return self.say_command_notice(CommandNotice::Unavailable);
         };
-        self.phrase.clear();
-        let _ = write_battery(&mut self.phrase, battery, self.language);
+        self.desk.phrase.clear();
+        let _ = write_battery(&mut self.desk.phrase, battery, self.desk.language);
         self.say_response_command(cause)
     }
 
     /// The processor load and the memory in use.
     fn say_usage(&mut self) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        let Ok(usage) = self.host.usage() else {
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
+        let Ok(usage) = self.desk.host.usage() else {
             return self.say_command_notice(CommandNotice::Unavailable);
         };
-        self.phrase.clear();
-        let _ = write_usage(&mut self.phrase, usage, self.language);
+        self.desk.phrase.clear();
+        let _ = write_usage(&mut self.desk.phrase, usage, self.desk.language);
         self.say_response_command(cause)
     }
 }
@@ -98,6 +101,8 @@ fn in_zone(seconds: i64, offset: Result<i32, HostUnreadable>) -> Option<CivilIns
 
 #[cfg(test)]
 mod tests {
+    use messages::language::SessionLanguage;
+
     use super::*;
 
     // At 01:30 UTC of a day it is still 22:30 of the one before in Córdoba.
@@ -106,11 +111,21 @@ mod tests {
         let night = 1_798_162_200;
         let clock = |offset| {
             let mut text = String::new();
-            write_clock(&mut text, in_zone(night, offset)?).ok()?;
+            let instant = in_zone(night, offset)?;
+            write_clock(&mut text, instant).ok()?;
+            text.push_str(", ");
+            write_calendar(&mut text, instant, SessionLanguage::Spanish).ok()?;
             Some(text)
         };
         let (universal, local) = (clock(Ok(0)).unwrap(), clock(Ok(-3 * 3_600)).unwrap());
-        assert_ne!(universal, local);
+        assert!(
+            universal.starts_with("1:30, ") && universal.contains("25"),
+            "{universal}"
+        );
+        assert!(
+            local.starts_with("22:30, ") && local.contains("24"),
+            "{local}"
+        );
         assert!(clock(Err(HostUnreadable)).is_none());
     }
 }

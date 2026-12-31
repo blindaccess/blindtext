@@ -27,16 +27,15 @@ use application_layer::{
 };
 use domain::{
     CAPACITY_SEGMENTS, ObjectAddress, ReaderCommand, SegmentsPresentation, TextFixed,
-    TextGranularity,
+    TextGranularity, say_if_cut,
 };
 use messages::command_notice::CommandNotice;
-use messages::speak_focus::{
-    CAPACITY_PHRASE_FOCUS, FocusParts, write_focus, write_focus_continuation,
-};
+use messages::screen_reader::sentence_cut;
+use messages::speak_focus::{FocusParts, write_focus, write_focus_continuation};
 
-use super::ReaderLoop;
 use super::continuous_reading::WebSayAll;
 use super::spoken_text::{AncestorPresentation, write_ancestors};
+use super::{CAPACITY_TEXT, ReaderLoop, desk::Desk};
 
 mod action_list;
 mod default_button;
@@ -57,12 +56,9 @@ mod window_title;
 /// the state of the commands that lives in the loop.
 pub(super) struct CommandState {
     pub character_attributes: super::character_attributes::AttributesCharacter,
-    pub audit: Option<super::audit::ReviewFlat>,
+    pub(super) review: super::audit::Review,
     pub(super) sleeping_apps: super::application_sleep::SleepingApps,
-    pub(super) web_positions: super::audit::WebPositions,
-    pub(super) web_navigation: super::audit::WebNavigation,
-    pub(super) structure: super::audit::StructuralNavigation,
-    navigation: object_navigation::NavigationState,
+    pub(super) navigation: object_navigation::Navigator,
     /// what remains of say-all from the position, if it is running (f11.015).
     pub say_all: Option<SayAll>,
     pub(super) web_say_all: Option<super::continuous_reading::WebSayAll>,
@@ -87,7 +83,7 @@ pub(super) struct CommandState {
     pub candidate_reverse: Option<ObjectAddress>,
     pub loading: super::document_load::DocumentLoad,
     /// the focus data for «where am I», in a separate buffer (f11.016).
-    pub continuation: TextFixed<CAPACITY_PHRASE_FOCUS>,
+    pub continuation: TextFixed<CAPACITY_TEXT>,
     /// cause of the command announcements, for the journal.
     pub cause: u32,
     /// closing the reader with its shortcut was requested (f11.017).
@@ -101,16 +97,26 @@ pub(super) struct CommandState {
 }
 
 impl CommandState {
+    // The connection was lost, and with it every object of the review and of the navigator.
+    pub(super) fn leave_connection(&mut self, desk: &mut Desk) {
+        self.review.cancel_structural_background(desk);
+        self.review.discard_audit(desk);
+        self.review.positions = super::audit::WebPositions::default();
+        self.navigation.discard_object_navigation(desk);
+    }
+
+    // Leave the questions about a table that belonged to the focus before.
+    pub(super) fn leave_table(&mut self, desk: &mut Desk) {
+        self.navigation.cancel_table_navigation(desk);
+    }
+
     /// empty state, with its buffer already reserved.
     pub(super) fn new() -> Self {
         Self {
             character_attributes: super::character_attributes::AttributesCharacter::new(),
-            audit: None,
+            review: super::audit::Review::default(),
             sleeping_apps: super::application_sleep::SleepingApps::default(),
-            web_positions: super::audit::WebPositions::default(),
-            web_navigation: super::audit::WebNavigation::default(),
-            structure: super::audit::StructuralNavigation::default(),
-            navigation: object_navigation::NavigationState::default(),
+            navigation: object_navigation::Navigator::default(),
             say_all: None,
             web_say_all: None,
             say_all_on_page_load: false,
@@ -164,11 +170,16 @@ impl ReaderLoop {
         reader_command: ReaderCommand,
     ) -> Result<(), LoopError> {
         self.forget_other_presses(reader_command);
-        if let Some(result) = self.execute_table_navigation(reader_command) {
-            return result;
+        let focus = self.focus_current();
+        let navigator = &mut self.commands.navigation;
+        if let Some(answer) =
+            navigator.execute_table_navigation(&mut self.desk, focus, reader_command)
+        {
+            return self.give(answer);
         }
         if let Some(direction) = object_navigation::ObjectMove::from_command(reader_command) {
-            return self.navigate_object(direction);
+            let answer = navigator.navigate_object(&mut self.desk, direction);
+            return self.give(answer);
         }
         if let Some(result) = self.execute_review_command(reader_command) {
             return result;
@@ -195,7 +206,12 @@ impl ReaderLoop {
             ReaderCommand::ReadAttributesOfCharacter => self.request_attributes_character(),
             ReaderCommand::ExitOfReader => self.close_per_shortcut(),
             ReaderCommand::ChangeOfVoice => self.choose_next_voice(),
-            ReaderCommand::Activate => self.activate_navigated_object(),
+            ReaderCommand::Activate => {
+                let focus = self.focus_current();
+                let navigator = &mut self.commands.navigation;
+                let answer = navigator.activate_navigated_object(&mut self.desk, focus);
+                self.give(answer)
+            }
             _ => self.execute_window_command(reader_command),
         }
     }
@@ -203,9 +219,9 @@ impl ReaderLoop {
     /// says everything from the cursor if the focus has text; otherwise it says the full focus.
     fn start_say_all(&mut self) -> Result<(), LoopError> {
         if !allows_reading(
-            self.live.service_ref().mirror(),
-            self.bus.as_str(),
-            self.path.as_str(),
+            self.desk.live.service_ref().mirror(),
+            self.desk.bus.as_str(),
+            self.desk.path.as_str(),
         ) {
             return self.say_where_i_am();
         }
@@ -245,7 +261,7 @@ impl ReaderLoop {
         if !self.assemble_where_i_am() {
             return self.say_command_notice(CommandNotice::NoFocus);
         }
-        self.commands.cause = self.causes.of_source(self.marker.now_ns());
+        self.commands.cause = self.desk.causes.of_source(self.desk.marker.now_ns());
         self.say_response_command(self.commands.cause)?;
         self.add_line_of_paragraph();
         Ok(())
@@ -254,18 +270,18 @@ impl ReaderLoop {
     /// assembles in the buffer the full focus with what the mirror knows, without requesting
     /// anything from the bus.
     fn assemble_where_i_am(&mut self) -> bool {
-        self.phrase.clear();
-        let (service, language) = (self.live.service_ref(), self.language);
+        self.desk.phrase.clear();
+        let (service, language) = (self.desk.live.service_ref(), self.desk.language);
         // a label may be of a password since its name was asked
         self.announcement.relations.leave_private(service, language);
         let mirror = service.mirror();
-        let Some(id) = mirror.id_of(self.bus.as_str(), self.path.as_str()) else {
+        let Some(id) = mirror.id_of(self.desk.bus.as_str(), self.desk.path.as_str()) else {
             return false;
         };
         let chain = AncestorChain::read(|ids| ancestors_in(mirror, id, ids));
-        let panel = panel_in(mirror, chain.as_slice(), self.bus.as_str());
+        let panel = panel_in(mirror, chain.as_slice(), self.desk.bus.as_str());
         write_ancestors(
-            &mut self.phrase,
+            &mut self.desk.phrase,
             chain.as_slice(),
             mirror,
             AncestorPresentation {
@@ -275,13 +291,14 @@ impl ReaderLoop {
             },
             language,
         );
-        let Some(accessible_object) = current_object(mirror, self.bus.as_str(), self.path.as_str())
+        let Some(accessible_object) =
+            current_object(mirror, self.desk.bus.as_str(), self.desk.path.as_str())
         else {
             return false;
         };
         let names = (mirror, &self.announcement.relations);
         let _ = write_focus(
-            &mut self.phrase,
+            &mut self.desk.phrase,
             super::inverse_label::spoken_name(names, panel, &accessible_object, language),
             accessible_object.role,
             language,
@@ -290,11 +307,16 @@ impl ReaderLoop {
         let continuation = &mut self.commands.continuation;
         write_details(continuation, accessible_object, has_old_states, language);
         if !self.commands.continuation.is_empty() {
-            let _ = self.phrase.write_str(", ");
-            let _ = self.phrase.write_str(self.commands.continuation.as_str());
+            let _ = self.desk.phrase.write_str(", ");
+            let _ = self
+                .desk
+                .phrase
+                .write_str(self.commands.continuation.as_str());
         }
-        add_context(&mut self.phrase, mirror, id, language);
-        !self.phrase.is_empty()
+        // a number that was cut would be another one
+        say_if_cut(&mut self.desk.phrase, sentence_cut(language));
+        add_context(&mut self.desk.phrase, mirror, id, language);
+        !self.desk.phrase.is_empty()
     }
 }
 

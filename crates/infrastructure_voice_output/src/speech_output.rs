@@ -19,6 +19,7 @@ use infrastructure_audio::{BenchmarkSounds, ControlAudio, ErrorStreamAudio, Prod
 use infrastructure_speech::{ControlOfSpeech, EngineReader, engine_reader};
 
 use causes::OrderCauses;
+use unrepeated::Unrepeated;
 
 mod announcements;
 mod orders;
@@ -26,6 +27,7 @@ mod report;
 mod ring;
 mod state;
 mod tone;
+mod unrepeated;
 
 /// The recording of a key, if there is one in the language of the reader.
 pub type ClipOfKey = fn(char) -> Option<KeyClipCharacter>;
@@ -74,8 +76,7 @@ pub struct SpeechOutput {
     start_pending: Option<u64>,
     /// The last order that sounded, failed or ended in silence.
     last_started: u64,
-    /// The last order that waits its turn and that nobody would say again.
-    last_unrepeated: u64,
+    unrepeated: Unrepeated,
     /// An order that failed, until another one sounds or nothing is left to say.
     failed: Option<u64>,
     owed: Owed,
@@ -116,7 +117,7 @@ impl SpeechOutput {
             until: 0,
             start_pending: None,
             last_started: 0,
-            last_unrepeated: 0,
+            unrepeated: Unrepeated::default(),
             failed: None,
             owed: Owed::default(),
             completed_record: false,
@@ -187,6 +188,7 @@ impl VoiceOutput for SpeechOutput {
         self.note_cause_of_order();
         self.memory.forget();
         self.memory.add(self.engine.last_order(), phrase, false);
+        self.unrepeated.forget();
         self.complete();
         self.active = true;
         Ok(())
@@ -237,6 +239,7 @@ impl VoiceOutput for SpeechOutput {
     fn adopt_cutoff(&mut self) -> Result<(), VoiceBroken> {
         self.complete();
         self.causes.keep_first_sound(0);
+        self.unrepeated.forget();
         self.replaced = true;
         let Some(mark) = self.control_audio.current_item() else {
             return Ok(());

@@ -44,8 +44,8 @@ Date: 2026-12-30. It goes on from [0136](0136-the-reader-loop-is-taken-apart.md)
 
 ## What is next
 
-- The commands and the review could be types of their own, which receive the applications and the voice and not the
-  whole loop. That is what would really cut the number of methods.
+- The commands and the review are types of their own since
+  [0140](0140-the-orders-and-the-review-do-not-speak.md).
 
 - The frozen list has 356 entries, none of the loop nor of `application_layer`. Most are of the end to end tests, D-Bus,
   the keyboard of Wayland and PipeWire.

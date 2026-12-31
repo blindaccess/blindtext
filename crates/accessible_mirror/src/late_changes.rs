@@ -485,6 +485,33 @@ mod tests {
         }
     }
 
+    // A box was checked among the events that were lost. The answer from before does not uncheck it, in
+    // whichever order both come.
+    #[test]
+    fn a_state_confirmed_after_a_loss_is_kept() {
+        let checked = StateSet::from_bits(1 << State::Marked as u8 | 1 << State::Visible as u8);
+        let unchecked = StateSet::from_bits(1 << State::Visible as u8);
+        for old_is_last in [true, false] {
+            let mut mirror = Mirror::new(LimitsMirror::default()).unwrap();
+            mirror.register_application(BUS).unwrap();
+            let before = mirror.new_question();
+            mirror.expect_answers(before, BUS, "/box");
+            mirror.invalidate_per_loss(Some(BUS));
+            let after = mirror.new_question();
+            mirror.expect_answers(after, BUS, "/box");
+            let mut answers = [(before, unchecked), (after, checked)];
+            if old_is_last {
+                answers.reverse();
+            }
+            let held = answers.map(|(question, states)| {
+                let object = mirror.edit(BUS, "/box").unwrap();
+                object.of_question(question).states(states)
+            });
+            assert_eq!(held[1], checked);
+            assert!(!mirror.plan_query(BUS, "/box", false).states);
+        }
+    }
+
     // The label of a field changed among the events that were lost. The answer from before the loss still has
     // the old one, and it is the last word in neither order.
     #[test]

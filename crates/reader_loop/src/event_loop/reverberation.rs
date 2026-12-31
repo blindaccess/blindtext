@@ -30,7 +30,7 @@ use super::text_cursor::event_in_focus;
 impl ReaderLoop {
     // Tell whether an object that wrote something may be secret by now.
     pub(super) fn may_hide(&self, source: &ObjectAddress) -> bool {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let source = source.as_reference();
         mirror
             .id_of(source.sender, source.path)
@@ -41,7 +41,7 @@ impl ReaderLoop {
     pub(super) fn reading_source_allowed(&self) -> bool {
         self.commands.say_all.as_ref().is_some_and(|reading| {
             let source = reading.course.object().as_reference();
-            allows_provider_text(self.live.service_ref().mirror(), source)
+            allows_provider_text(self.desk.live.service_ref().mirror(), source)
         })
     }
 
@@ -70,9 +70,9 @@ impl ReaderLoop {
             return Ok(());
         }
         // a key that writes nothing here still belongs to what it brings
-        let key = self.causes.last_key();
+        let key = self.desk.causes.last_key();
         let cause = if field == Field::Open {
-            self.causes.claim_last()
+            self.desk.causes.claim_last()
         } else {
             key.map_or(0, |key_button| key_button.cause)
         };
@@ -155,14 +155,17 @@ impl ReaderLoop {
         reverberation: &ConfirmedLetter,
     ) -> Result<(), LoopError> {
         // the text may have become a password since it was written
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let source = reverberation.source.as_reference();
         if is_known_object(mirror, source) && !allows_provider_text(mirror, source) {
             return Ok(());
         }
-        let hour = self.marker.nanos_of(reverberation.hour);
-        self.marker
-            .mark_number_in(StageEcho::TextInserted.number(), reverberation.cause, hour);
+        let hour = self.desk.marker.nanos_of(reverberation.hour);
+        self.desk.marker.mark_number_in(
+            StageEcho::TextInserted.number(),
+            reverberation.cause,
+            hour,
+        );
         if self.writing.mode == EchoMode::ConfirmedItem {
             return self.say_echo(reverberation.character, reverberation.cause);
         }
@@ -174,9 +177,9 @@ impl ReaderLoop {
     /// first-audible-frame mark. it arms it before synthesizing, like the focus: the callback that
     /// sees the cause already sees the new generation.
     pub(super) fn say_echo(&mut self, character: char, cause: u32) -> Result<(), LoopError> {
-        self.phrase.clear();
+        self.desk.phrase.clear();
         // the fixed buffer never returns an error
-        let _ = write_character_in(&mut self.phrase, character, self.language);
+        let _ = write_character_in(&mut self.desk.phrase, character, self.desk.language);
         self.say_echo_phrase(cause, Some(character))
     }
 
@@ -202,20 +205,21 @@ impl ReaderLoop {
         }
         self.voice.assign_cause(cause);
         let ordered = if follows {
-            self.voice.keep_going(self.phrase.as_str())
+            self.voice.keep_going(self.desk.phrase.as_str())
         } else {
-            self.voice.say_echo(self.phrase.as_str(), character)
+            self.voice.say_echo(self.desk.phrase.as_str(), character)
         };
         match ordered {
             Ok(()) => {
                 self.counters.echoes_said += 1;
-                self.marker
+                self.desk
+                    .marker
                     .mark_number(StageEcho::OrderTOSpeech.number(), cause);
-                self.journal.note(cause, self.phrase.as_str());
+                self.journal.note(cause, self.desk.phrase.as_str());
                 self.awaited.note_order(Instant::now());
                 self.note_letter_said();
                 // what the key brings, such as a proposal, goes after its echo
-                if let Some(arrival_ns) = self.causes.arrival_of(cause) {
+                if let Some(arrival_ns) = self.desk.causes.arrival_of(cause) {
                     self.announcement.answered_ns = arrival_ns;
                 }
             }
@@ -270,9 +274,9 @@ impl ReaderLoop {
         if matches!(self.writing.mode, EchoMode::No | EchoMode::Immediate) {
             return;
         }
-        let bus = self.bus.as_str();
-        let path = self.path.as_str();
-        let mirror = self.live.service_ref().mirror();
+        let bus = self.desk.bus.as_str();
+        let path = self.desk.path.as_str();
+        let mirror = self.desk.live.service_ref().mirror();
         let focus = ReferenceObject { sender: bus, path };
         let mut changes = self.events.told().filter(|(event, _)| {
             matches!(event.what, Happening::Text { .. }) && event_in_focus(mirror, focus, event)
@@ -286,7 +290,7 @@ impl ReaderLoop {
         let writers = &mut self.cursor_text.inner;
         for (event, hour) in std::iter::once(first_element).chain(changes) {
             if let Some(author) = writers.author(mirror, focus, event.source) {
-                let times = (hour, self.marker.nanos_of(hour));
+                let times = (hour, self.desk.marker.nanos_of(hour));
                 self.writing
                     .confirmed
                     .letters

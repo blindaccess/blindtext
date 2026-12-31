@@ -27,7 +27,8 @@ pub enum EndRequest {
     ClosedState,
     /// The request was cancelled: its reply, if it arrives, is ignored.
     CancelledRequest,
-    /// The reply arrived, but does not fit in the request's buffer: it was discarded.
+    /// The reply arrived, but could not be received whole: it does not fit in the request's buffer, or
+    /// lost its descriptors. It was discarded.
     OverLimit,
     /// The loop could not register the request (repeated serial): it was not sent.
     Denied,

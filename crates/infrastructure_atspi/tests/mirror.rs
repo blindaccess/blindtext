@@ -353,6 +353,12 @@ fn add_and_remove_accessible_update_mirror() {
         mirror.accessible_object(id_new).unwrap().object_name,
         Some("texto")
     );
+    // a signal of another form is not one that takes an object away
+    for signature in [&b"(so)i"[..], b"(soi)"] {
+        let other = armed::remove_with(signature, BUS, "/etiqueta");
+        assert_eq!(apply(&mut mirror, &other), Effect::Ignored);
+        assert_eq!(mirror.id_of(BUS, "/etiqueta"), Some(id_new));
+    }
     let effect = apply(&mut mirror, &armed::remove_from(BUS, "/etiqueta"));
     assert_eq!(effect, Effect::DestroyedObject(id_new));
     assert!(mirror.accessible_object(id_new).is_none());

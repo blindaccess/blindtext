@@ -116,12 +116,13 @@ pub(crate) const fn allows_say_state(states: StateSet, current_status: State) ->
     match current_status {
         State::Collapsed => states.includes(State::Expandable),
         State::Editable => !states.includes(State::OnlyReading),
+        State::Marked => !states.includes(State::Indeterminate),
         _ => true,
     }
 }
 
 /// An object that is declared both expanded and collapsed: how it is stays unknown until it says one.
-const fn contradicts_itself(states: StateSet, current_status: State) -> bool {
+pub(crate) const fn contradicts_itself(states: StateSet, current_status: State) -> bool {
     matches!(current_status, State::Collapsed | State::ExpandedState)
         && states.includes(State::Collapsed)
         && states.includes(State::ExpandedState)
@@ -502,6 +503,31 @@ mod test_suite {
             !sort_presentation(&[], checkbox)
                 .any(|data_record| data_record == PresentationData::StateAbsent(State::Marked))
         );
+    }
+
+    // A box with both marks is only partly checked.
+    #[test]
+    fn a_partly_checked_box_is_not_checked_too() {
+        let mut states = StateSet::default();
+        for state in [State::Sensitive, State::Indeterminate, State::Marked] {
+            states.insert_item(state);
+        }
+        let checkbox = AccessibleObject {
+            id: ObjectId::new(1).unwrap(),
+            role: Role::CheckboxOfVerification,
+            states,
+            object_name: None,
+            details: None,
+            parent_node: None,
+            amount_children: None,
+            size_of_group: None,
+            index_in_parent: None,
+            attributes: crate::Attributes::default(),
+        };
+        let is_told = |state| {
+            sort_presentation(&[], checkbox).any(|data| data == PresentationData::State(state))
+        };
+        assert!(is_told(State::Indeterminate) && !is_told(State::Marked));
     }
 
     // Both ends at once tell nothing, and each one alone is told.

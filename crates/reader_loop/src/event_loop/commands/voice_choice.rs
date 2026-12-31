@@ -122,14 +122,14 @@ impl ReaderLoop {
 
     /// Looks for the voices again, so that one that has just been downloaded is there.
     pub(super) fn choose_next_voice(&mut self) -> Result<(), LoopError> {
-        let language = self.language;
+        let language = self.desk.language;
         if self.commands.voice.is_fixed {
             return self.answer_voice(messages::voices::not_in_a_diagnostic(language));
         }
         if self.commands.voice.work.is_some() {
             return self.answer_voice(messages::voices::still_looking(language));
         }
-        let host = self.host;
+        let host = self.desk.host;
         self.go_on_with(apart(move || host.voices()).map(Work::Looking))
     }
 
@@ -155,17 +155,19 @@ impl ReaderLoop {
                 self.commands.voice.saved = true;
                 Ok(())
             }
-            Ok(Done::Saved(false)) => self.answer_voice(messages::voices::not_saved(self.language)),
+            Ok(Done::Saved(false)) => {
+                self.answer_voice(messages::voices::not_saved(self.desk.language))
+            }
             Err(_) => self.say_command_notice(CommandNotice::Unavailable),
         }
     }
 
     fn go_to_next_voice(&mut self, voices: &VoiceShelf) -> Result<(), LoopError> {
-        let language = self.language;
+        let language = self.desk.language;
         let missing = self.commands.voice.missing.take();
         if let Some(chosen) = missing.filter(|chosen| is_whole(chosen, voices)) {
             self.commands.voice.told = chosen;
-            let host = self.host;
+            let host = self.desk.host;
             return self.go_on_with(apart(move || host.save_voice(chosen)).map(Work::Saving));
         }
         let told_name = self.commands.voice.told_name.take();
@@ -184,7 +186,7 @@ impl ReaderLoop {
                     let heard = as_heard(voice, voices);
                     return self.answer_voice(&messages::voices::chosen(&heard, language));
                 }
-                let host = self.host;
+                let host = self.desk.host;
                 self.go_on_with(apart(move || host.save_voice(voice)).map(Work::Saving))
             }
         }
@@ -192,9 +194,9 @@ impl ReaderLoop {
 
     // Say the answer in the place of whatever sounds.
     fn answer_voice(&mut self, text: &str) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        self.phrase.clear();
-        let _ = self.phrase.write_str(text);
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
+        self.desk.phrase.clear();
+        let _ = self.desk.phrase.write_str(text);
         self.say_response_command(cause)
     }
 }

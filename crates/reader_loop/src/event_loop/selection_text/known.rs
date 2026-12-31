@@ -45,7 +45,7 @@ impl ReaderLoop {
             .told()
             .filter(|(event, _)| {
                 matches!(event.what, Happening::Caret(_))
-                    && event.source.sender == self.bus.as_str()
+                    && event.source.sender == self.desk.bus.as_str()
             })
             .map(|(_, hour)| hour)
             .last();
@@ -63,7 +63,7 @@ impl ReaderLoop {
     // Ask for the selection that came before the focus was known.
     pub(in super::super) fn ask_early_selection(&mut self) {
         let focus = self.focus_current();
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         if let Some(hour) = self.announcement.selection.take_early(mirror, focus) {
             self.request_selection_in_focus(hour);
         }
@@ -72,7 +72,7 @@ impl ReaderLoop {
     // Leave what was selected in another focus. The document around both keeps its own.
     pub(super) fn prepare_selection(&mut self, navigation_target: ObjectId) {
         if self.announcement.selection.memory.object() != Some(navigation_target) {
-            let mirror = self.live.service_ref().mirror();
+            let mirror = self.desk.live.service_ref().mirror();
             let document_value =
                 self.announcement
                     .selection

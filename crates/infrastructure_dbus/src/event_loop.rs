@@ -31,14 +31,13 @@ use crate::loop_channels::{Order, RequestSent, ResultLoop, Shared};
 use crate::loop_client::ClientLoop;
 use crate::masthead::MessageText;
 use crate::reception::Reception;
-use crate::request_table::{
-    EndRequest, ErrorRequests, TableRequests, classify_header, classify_response,
-};
+use crate::request_table::{EndRequest, ErrorRequests, TableRequests, classify_response};
 
 // Route opt-in method replies through the socket's output buffer.
 mod deadlines;
 mod incoming_methods;
 mod launch;
+mod left_out;
 mod outgoing;
 mod socket_drain;
 
@@ -601,36 +600,10 @@ impl LoopDbus {
                     }
                     return Ok(());
                 }
-                Err(error) if error.only_discard_a_message() => {}
+                Err(error) if error.only_discard_a_message() => self.end_left_out(input_entry)?,
                 Err(error) => return Err(error.into()),
             }
         }
-    }
-
-    /// A first message that does not fit is skipped without being stored. A request whose reply it
-    /// was ends as too long, and the rest goes on. Returns `true` if it skipped one.
-    fn skip_exceeded(&mut self, input_entry: &mut InputConnection<'_>) -> Result<bool, ErrorLoop> {
-        let Some(response) =
-            input_entry.skip_first_exceeded(|header| header.and_then(classify_header))?
-        else {
-            return Ok(false);
-        };
-        if let Some((serial, _)) = response
-            && let Some((loading, is_late)) = self.take_answered(serial)
-        {
-            self.deliver(
-                serial,
-                loading.context,
-                if is_late {
-                    EndRequest::Deadline
-                } else {
-                    EndRequest::OverLimit
-                },
-                0,
-                loading.buffer_data,
-            );
-        }
-        Ok(true)
     }
 
     fn dispatch(

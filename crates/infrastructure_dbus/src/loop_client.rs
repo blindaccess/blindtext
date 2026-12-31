@@ -34,6 +34,8 @@ struct SlotClient {
     /// Cancellation of the request occupying the slot has already been requested.
     cancelling: bool,
     abandoned: bool,
+    /// The cancellation of an abandoned request that did not fit in the order ring.
+    owed_cancel: Option<IdentifierRequest>,
 }
 
 /// End of the loop for a single client thread. It is not shared: its operations take `&mut self`.
@@ -131,6 +133,7 @@ impl ClientLoop {
                 buffer_data: Some(vec![0_u8; configuration.bytes_message].into_boxed_slice()),
                 cancelling: false,
                 abandoned: false,
+                owed_cancel: None,
             })
             .collect();
         Ok(Self {
@@ -302,10 +305,34 @@ impl ClientLoop {
     /// Takes a free slot, or the one of an abandoned request that has already ended. Nobody else
     /// collects those: with all the slots in them, no request could ever be sent again.
     fn take_slot(&mut self) -> Option<(usize, IdentifierRequest)> {
+        self.cancel_owed();
         self.emitter.record().or_else(|| {
             self.release_abandoned();
             self.emitter.record()
         })
+    }
+
+    /// Asks again for the cancellations that did not fit. Without them, a request that nobody answers
+    /// would keep its slot for ever.
+    fn cancel_owed(&mut self) {
+        while let Some(place) = self
+            .slots
+            .iter()
+            .position(|slot| slot.owed_cancel.is_some())
+        {
+            let owed = self
+                .slots
+                .get_mut(place)
+                .and_then(|slot| slot.owed_cancel.take());
+            if let Some(identifier) = owed
+                && matches!(self.cancel(identifier), Err(ErrorLoop::CommandsFull))
+            {
+                if let Some(slot) = self.slots.get_mut(place) {
+                    slot.owed_cancel = owed;
+                }
+                return;
+            }
+        }
     }
 
     /// Frees the slots of the abandoned requests that have already ended. The results that somebody
@@ -323,6 +350,7 @@ impl ClientLoop {
                 slot_index.buffer_data = Some(buffer_data);
                 slot_index.cancelling = false;
                 slot_index.abandoned = false;
+                slot_index.owed_cancel = None;
             }
             self.emitter.return_output(item_index);
         }

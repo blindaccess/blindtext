@@ -34,7 +34,7 @@ impl InitialFocus {
 impl ReaderLoop {
     // Search every known application when no cached object has the focus.
     pub(super) fn search_startup_focus(&mut self) {
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let waiting = &mut self.announcement.initial_focus.waiting;
         waiting.clear();
         for (_, bus) in service.mirror().applications() {
@@ -50,13 +50,13 @@ impl ReaderLoop {
         if !self.follow_initial_focus() {
             return Ok(());
         }
-        let notice = CommandNotice::UnknownFocus.text(self.language);
+        let notice = CommandNotice::UnknownFocus.text(self.desk.language);
         self.queue_notice(Scope::UnknownFocus, notice)
     }
 
     // Go on with the search. Tells whether the active window did not answer.
     fn follow_initial_focus(&mut self) -> bool {
-        let service = self.live.service();
+        let service = self.desk.live.service();
         let initial = &mut self.announcement.initial_focus;
         while let Some(bus) = service.take_arrival() {
             initial.waiting.push_back(bus);
@@ -70,7 +70,7 @@ impl ReaderLoop {
                     return false;
                 };
                 // A focus event from this application already said more.
-                if bus == self.bus.as_str()
+                if bus == self.desk.bus.as_str()
                     || service
                         .start_focus_search(&mut initial.request, &bus)
                         .is_err()
@@ -88,7 +88,7 @@ impl ReaderLoop {
                     let Some(bus) = initial.searching.take() else {
                         return false;
                     };
-                    initial.waiting.clear();
+                    // the others wait until this one is confirmed
                     self.confirm_found_focus(bus.as_str(), path.as_str());
                     return false;
                 }
@@ -106,7 +106,8 @@ impl ReaderLoop {
         let initial = &mut self.announcement.initial_focus;
         initial.waiting.clear();
         if initial.searching.take().is_some() {
-            self.live
+            self.desk
+                .live
                 .service()
                 .cancel_focus_search(&mut initial.request);
         }

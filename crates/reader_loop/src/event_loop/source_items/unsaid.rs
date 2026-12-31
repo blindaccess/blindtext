@@ -8,7 +8,8 @@ use domain::{ClassAnnouncement, ObjectAddress, object_current};
 use super::super::ReaderLoop;
 use application_layer::{
     SpeechRefusal,
-    known_objects::privacy::may_be_secret,
+    chosen_item::is_in_another_window,
+    known_objects::{ancestry::ancestor_check, privacy::may_be_secret},
     live_regions::permissions::is_still_public,
     waiting_speech::{Admission, Occupancy, Scope, UserPlace},
 };
@@ -32,7 +33,7 @@ impl ReaderLoop {
         class_kind: ClassAnnouncement,
     ) -> Result<(), LoopError> {
         let source = source.as_reference();
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let object = mirror.id_of(source.sender, source.path);
         let scope = object.map_or(Scope::Anywhere, Scope::Told);
         self.speak_in(scope, phrase, class_kind).map(|_| ())
@@ -50,14 +51,14 @@ impl ReaderLoop {
         if self.commands.exit_request.is_some() {
             return Ok(true);
         }
-        let key = self.causes.last_key().map(|key| key.cause);
+        let key = self.desk.causes.last_key().map(|key| key.cause);
         let answer_waits = self.announcement.refused.is_some();
         let unsaid = &mut self.announcement.unsaid;
         let Admission {
             class_kind,
             goes_now,
         } = unsaid.admit(class_kind, key, Instant::now(), answer_waits);
-        let cause = self.causes.of_source(self.marker.now_ns());
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
         let taken = goes_now && self.send_announcement(phrase, class_kind, cause)?;
         let unsaid = &mut self.announcement.unsaid;
         if taken {
@@ -85,7 +86,7 @@ impl ReaderLoop {
     }
 
     fn keep_unsaid_as(&mut self, class_kind: ClassAnnouncement, scope: Scope, phrase: &str) {
-        let key = self.causes.last_key().map(|key| key.cause);
+        let key = self.desk.causes.last_key().map(|key| key.cause);
         let unsaid = &mut self.announcement.unsaid;
         let is_kept = unsaid.keep(phrase, class_kind, (key, scope), Instant::now());
         self.counters.rejections_queue += u32::from(!is_kept);
@@ -96,7 +97,7 @@ impl ReaderLoop {
         let focus = self.focus_current();
         UserPlace {
             web: self.page_of_focus(),
-            application: Scope::of_application(self.bus.as_str()),
+            application: Scope::of_application(self.desk.bus.as_str()),
             focus,
             public_focus: focus.filter(|_| self.is_focus_public()),
         }
@@ -110,16 +111,23 @@ impl ReaderLoop {
         {
             return Ok(());
         }
-        let key = self.causes.last_key().map(|key| key.cause);
+        let key = self.desk.causes.last_key().map(|key| key.cause);
         let place = self.user_place();
         let left = self.announcement.last_focus.left_window();
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
+        let focus = (self.desk.bus.as_str(), self.desk.path.as_str());
         let holds = |scope| match scope {
             Scope::Window(window) => {
                 let view = mirror.accessible_object(window);
                 left != Some(window) && view.is_some_and(|view| object_current(view.states))
             }
             Scope::Told(source) | Scope::Written { source, .. } => !may_be_secret(mirror, source),
+            Scope::Document(document) => place
+                .focus
+                .is_some_and(|focus| focus == document || ancestor_check(mirror, document, focus)),
+            Scope::Shown(source) => mirror.reference(source).is_some_and(|source| {
+                source.0 == focus.0 && !is_in_another_window(mirror, focus, source)
+            }),
             Scope::Region { page, sources } => {
                 sources.are_public(|object| is_still_public(mirror, page, object))
             }

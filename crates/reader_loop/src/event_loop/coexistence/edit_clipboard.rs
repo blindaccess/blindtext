@@ -22,8 +22,13 @@ impl ReaderLoop {
         &mut self,
         edit: ClipboardEdit,
     ) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        let Some(text) = self.reviewed_text().map(str::to_owned) else {
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
+        let Some(text) = self
+            .commands
+            .review
+            .reviewed_text(&self.desk)
+            .map(str::to_owned)
+        else {
             return self.say_clipboard_edit(ClipboardEditNotice::NothingReviewed, cause);
         };
         let Some(connection) = self.coexistence.as_mut() else {
@@ -71,7 +76,7 @@ impl ReaderLoop {
             _ => ClipboardEditNotice::Unavailable,
         };
         if pending.is_superseded {
-            let text = notice.text(self.language);
+            let text = notice.text(self.desk.language);
             return self.speak_announcement(text, ClassAnnouncement::AnnouncementPolite);
         }
         self.say_clipboard_edit(notice, pending.cause)
@@ -91,8 +96,8 @@ impl ReaderLoop {
         notice: ClipboardEditNotice,
         cause: u32,
     ) -> Result<(), LoopError> {
-        self.phrase.clear();
-        let _ = self.phrase.write_str(notice.text(self.language));
+        self.desk.phrase.clear();
+        let _ = self.desk.phrase.write_str(notice.text(self.desk.language));
         self.say_response_command(cause)
     }
 }

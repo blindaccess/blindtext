@@ -39,16 +39,20 @@ impl ReaderLoop {
         granularity: TextGranularity,
         displacement: i32,
     ) -> bool {
-        self.phrase.clear();
+        self.desk.phrase.clear();
         let programming = self.programming_text();
         let spoken_text = self.cursor_text.buffer.as_str();
         let written = match granularity {
             TextGranularity::Character => match spoken_text.chars().next() {
                 Some(character) => {
-                    let (capitals, language) = (self.cursor_text.capitals, self.language);
-                    let written = write_letter(&mut self.phrase, character, capitals, language);
-                    if self.phrase.is_empty() {
-                        let _ = self.phrase.write_str(messages::control_character(language));
+                    let (capitals, language) = (self.cursor_text.capitals, self.desk.language);
+                    let written =
+                        write_letter(&mut self.desk.phrase, character, capitals, language);
+                    if self.desk.phrase.is_empty() {
+                        let _ = self
+                            .desk
+                            .phrase
+                            .write_str(messages::control_character(language));
                     }
                     written.is_ok()
                 }
@@ -59,9 +63,9 @@ impl ReaderLoop {
                 self.write_blank().is_ok()
             }
             TextGranularity::Word | TextGranularity::Sentence => {
-                let language = self.language;
+                let language = self.desk.language;
                 write_or_notice(
-                    &mut self.phrase,
+                    &mut self.desk.phrase,
                     (spoken_text.trim(), self.cursor_text.buffer.trimmed()),
                     text_cut(language),
                     |phrase, part| {
@@ -76,16 +80,16 @@ impl ReaderLoop {
             }
             TextGranularity::Line => self.write_line(displacement, programming).is_ok(),
         };
-        written && !self.phrase.is_empty()
+        written && !self.desk.phrase.is_empty()
     }
 
     // Say that there is nothing to read in this place, or that it comes after more blanks than fit.
     fn write_blank(&mut self) -> fmt::Result {
         if self.cursor_text.buffer.trimmed() {
-            return self.phrase.write_str(text_cut(self.language));
+            return self.desk.phrase.write_str(text_cut(self.desk.language));
         }
-        let blank = ReaderAnnouncement::Blank.text(self.language);
-        self.phrase.write_str(blank)
+        let blank = ReaderAnnouncement::Blank.text(self.desk.language);
+        self.desk.phrase.write_str(blank)
     }
 
     // Plays the capital tone before a capital letter read alone, when the user chose it.
@@ -102,7 +106,7 @@ impl ReaderLoop {
         self.cursor_text.programming_profile
             && self
                 .focus_current()
-                .is_some_and(|object| is_code_editor(self.live.service_ref().mirror(), object))
+                .is_some_and(|object| is_code_editor(self.desk.live.service_ref().mirror(), object))
     }
 
     // Speak a provider line with the selected formatting and indentation.
@@ -120,16 +124,16 @@ impl ReaderLoop {
             text_line.trim().is_empty()
         };
         if !(startup_state..=end_point).contains(&displacement) {
-            let blank = ReaderAnnouncement::Blank.text(self.language);
-            return self.phrase.write_str(blank);
+            let blank = ReaderAnnouncement::Blank.text(self.desk.language);
+            return self.desk.phrase.write_str(blank);
         }
         if blank {
             return self.write_blank();
         }
-        let language = self.language;
+        let language = self.desk.language;
         let has_indentation = self.cursor_text.indentation;
         write_or_notice(
-            &mut self.phrase,
+            &mut self.desk.phrase,
             (text_line, self.cursor_text.buffer.trimmed()),
             text_cut(language),
             |phrase, part| match (programming, has_indentation) {

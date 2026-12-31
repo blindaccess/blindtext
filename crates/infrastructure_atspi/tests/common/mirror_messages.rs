@@ -130,17 +130,35 @@ pub fn add_to_end(f: &EntryRecord<'_>) -> Vec<u8> {
 
 /// Signal `RemoveAccessible`.
 pub fn remove_from(bus: &str, file_path: &str) -> Vec<u8> {
+    remove_with(b"(so)", bus, file_path)
+}
+
+/// The same signal with another signature: a number inside the reference, or after it.
+pub fn remove_with(signature: &'static [u8], bus: &str, file_path: &str) -> Vec<u8> {
     let mut buffer_data = vec![0_u8; 1024];
     let mut data_fields = DataFields::event_signal(
         DirectoryPath::new(b"/org/a11y/atspi/cache").unwrap(),
         "org.a11y.atspi.Cache",
         "RemoveAccessible",
-        MethodSignature::new(b"(so)").unwrap(),
+        MethodSignature::new(signature).unwrap(),
     );
     data_fields.sender = Some(StringValue::of_text(bus));
     let mut correspondence =
         WriterMessage::event_signal(&mut buffer_data, OrderBytes::Small, 3, &data_fields).unwrap();
-    reference(correspondence.message_body(), bus, file_path);
+    let body = correspondence.message_body();
+    if signature == b"(soi)" {
+        body.open_structure().unwrap();
+        body.write_string(bus).unwrap();
+        body.write_path(DirectoryPath::new(file_path.as_bytes()).unwrap())
+            .unwrap();
+        body.write_i32(7).unwrap();
+        body.close_structure();
+    } else {
+        reference(body, bus, file_path);
+    }
+    if signature == b"(so)i" {
+        body.write_i32(7).unwrap();
+    }
     correspondence.complete().unwrap().to_vec()
 }
 

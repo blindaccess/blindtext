@@ -12,10 +12,16 @@ use crate::LoopError;
 use std::time::Instant;
 
 use application_layer::{
-    SpeechRefusal, known_objects::shell::is_object_internal_of_shell, marks::Stage,
-    queries::EventBatch, waiting_speech::Scope, window_notice::ActivatedWindow,
+    SpeechRefusal,
+    known_objects::shell::is_object_internal_of_shell,
+    marks::Stage,
+    queries::EventBatch,
+    waiting_speech::{NoticeText, Scope},
+    window_notice::ActivatedWindow,
 };
-use domain::{AccessibleObject, ClassAnnouncement, Happening, State, WindowChange, object_current};
+use domain::{
+    AccessibleObject, ClassAnnouncement, Happening, Role, State, WindowChange, object_current,
+};
 use messages::speak_focus::write_focus;
 
 use super::ReaderLoop;
@@ -28,6 +34,7 @@ impl ReaderLoop {
         };
         last_focus.left_window() == Some(pane)
             || self
+                .desk
                 .live
                 .service_ref()
                 .mirror()
@@ -45,7 +52,7 @@ impl ReaderLoop {
         let mut activation = None;
         let mut disabling = None;
         {
-            let mirror = self.live.service_ref().mirror();
+            let mirror = self.desk.live.service_ref().mirror();
             for (event, delivered_value) in self.events.told() {
                 let is_activation = match event.what {
                     Happening::Window(WindowChange::Activated, _) => true,
@@ -107,6 +114,7 @@ impl ReaderLoop {
         let last_focus = &self.announcement.last_focus;
         let last = last_focus.place();
         let already_said = self
+            .desk
             .live
             .service_ref()
             .mirror()
@@ -128,7 +136,7 @@ impl ReaderLoop {
 
     // The window of this focus, if its title came with its activation.
     pub(super) fn take_titled_window(&mut self) -> Option<ActivatedWindow> {
-        let bus = self.bus.as_str();
+        let bus = self.desk.bus.as_str();
         self.window_notice.take_titled(bus, Instant::now())
     }
 
@@ -153,49 +161,72 @@ impl ReaderLoop {
     // Tell whether an activated window is still the one of the user, who may already be somewhere
     // else although nothing there has told it yet.
     fn is_in_front(&self, bus: &str, window: &AccessibleObject<'_>) -> bool {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         self.announcement.last_focus.left_window() != Some(window.id)
             && !window.states.includes(State::Minimized)
             && object_current(window.states)
             && !is_object_internal_of_shell(mirror, bus, window)
     }
 
+    // The mirror does not have the window yet. It is awaited, and then said by the title of its activation:
+    // if it were not in front any more, its notice would have gone with it.
+    fn say_unknown_window(&mut self, window: &ActivatedWindow) -> Result<(), LoopError> {
+        let waits = self
+            .window_notice
+            .await_card(window.clone(), Instant::now());
+        if waits || window.title().trim().is_empty() {
+            return Ok(());
+        }
+        let mut text = NoticeText::new();
+        let _ = write_focus(
+            &mut text,
+            Some(window.title()),
+            Role::Pane,
+            self.desk.language,
+        );
+        self.speak_in(
+            Scope::UnknownFocus,
+            text.as_str(),
+            ClassAnnouncement::WindowWithoutFocus,
+        )
+        .map(|_| ())
+    }
+
     /// arms and says the window's phrase, without a second part: the window alone adds no data.
     fn say_window(&mut self, pane: &ActivatedWindow) -> Result<(), LoopError> {
         let window = pane.address().as_reference();
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let Some(view) = mirror
             .id_of(window.sender, window.path)
             .and_then(|id| mirror.accessible_object(id))
         else {
-            // the window is not yet in the mirror: the next focus will say it as an ancestor
-            return Ok(());
+            return self.say_unknown_window(pane);
         };
         let accessible_object = view.as_domain();
         if !self.is_in_front(window.sender, &accessible_object) {
             return Ok(());
         }
-        self.phrase.clear();
+        self.desk.phrase.clear();
         let (name, role) = (accessible_object.object_name, accessible_object.role);
         let window = accessible_object.id;
-        if write_focus(&mut self.phrase, name, role, self.language).is_err() {
+        if write_focus(&mut self.desk.phrase, name, role, self.desk.language).is_err() {
             return Ok(());
         }
-        let cause = self.causes.new_cause();
+        let cause = self.desk.causes.new_cause();
         self.voice.assign_cause(cause);
-        match self
-            .voice
-            .announce(self.phrase.as_str(), ClassAnnouncement::WindowWithoutFocus)
-        {
+        match self.voice.announce(
+            self.desk.phrase.as_str(),
+            ClassAnnouncement::WindowWithoutFocus,
+        ) {
             Ok(()) => {
-                self.marker.stamp(Stage::OrderTOSpeech, cause);
-                self.journal.note(cause, self.phrase.as_str());
+                self.desk.marker.stamp(Stage::OrderTOSpeech, cause);
+                self.journal.note(cause, self.desk.phrase.as_str());
                 self.awaited.await_first(cause);
                 self.awaited.note_order(Instant::now());
             }
             Err(SpeechRefusal::NoRoom) => {
                 let scope = Scope::Window(window);
-                self.keep_unsaid(scope, self.phrase.clone().as_str());
+                self.keep_unsaid(scope, self.desk.phrase.clone().as_str());
             }
             Err(SpeechRefusal::Unsayable) => {
                 self.counters.declined_items += 1;

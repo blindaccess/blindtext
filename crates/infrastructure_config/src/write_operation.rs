@@ -265,7 +265,12 @@ mod test_suite {
         std::fs::remove_file(&path).unwrap();
         let pipe = std::process::Command::new("mkfifo").arg(&path).status();
         assert!(pipe.unwrap().success());
-        assert!(kind(Duration::ZERO).is_err());
+        // opening it is what could wait for ever, so another thread does it
+        let (told, answer) = std::sync::mpsc::channel();
+        let pipe = path.clone();
+        thread::spawn(move || told.send(hold_lock(&pipe, Duration::ZERO).is_err()));
+        let is_refused = answer.recv_timeout(Duration::from_secs(5));
+        assert_eq!(is_refused, Ok(true), "the pipe held the writer");
     }
 
     use crate::reading::{extract_text, read_file};

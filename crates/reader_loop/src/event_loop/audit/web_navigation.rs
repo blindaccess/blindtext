@@ -11,7 +11,8 @@ use domain::{
 use messages::command_notice::CommandNotice;
 use messages::screen_reader::web_navigation_mode;
 
-use super::{AuditOrigin, AuditResponse, ReaderLoop};
+use super::super::desk::{Answer, Desk};
+use super::{AuditOrigin, AuditResponse, ReaderLoop, Review};
 use application_layer::{
     keyboard_port::KeyReader,
     queries::{ReviewFocusQueries, ReviewQueries},
@@ -117,10 +118,15 @@ impl WebNavigation {
     }
 }
 
-impl ReaderLoop {
+impl Review {
     // Remember native Enter on a link while reviewing its document.
-    pub(in super::super) fn note_web_link_activation(&mut self, symbol: u32, handled: bool) {
-        let navigation = &mut self.commands.web_navigation;
+    pub(in super::super) fn note_web_link_activation(
+        &mut self,
+        desk: &Desk,
+        symbol: u32,
+        handled: bool,
+    ) {
+        let navigation = &mut self.web;
         navigation.link_activation = None;
         if handled || !matches!(symbol, 0xFF0D | 0xFF8D) {
             return;
@@ -129,12 +135,11 @@ impl ReaderLoop {
             return;
         };
         let document = self
-            .commands
-            .audit
+            .view
             .as_ref()
             .filter(|audit| audit.origin_state == AuditOrigin::WebDocument)
             .and_then(|audit| audit.web_document);
-        let mirror = self.live.service_ref().mirror();
+        let mirror = desk.live.service_ref().mirror();
         if document == Some(origin.document)
             && mirror
                 .accessible_object(origin.object)
@@ -147,141 +152,63 @@ impl ReaderLoop {
         }
     }
 
-    // Sets the other mode for the current document.
-    pub(in super::super) fn toggle_web_navigation(&mut self) -> Result<(), LoopError> {
-        let Some(focus) = self.web_mode_focus() else {
-            return self.say_command_notice(CommandNotice::NoPage);
-        };
-        let navigation = self.commands.web_navigation.choose(focus);
-        self.set_web_navigation(Some(focus.document), navigation, true)
-    }
-
     // Reuses the document's review or prepares one for navigation mode.
     fn set_web_navigation(
         &mut self,
+        desk: &mut Desk,
         document: Option<ObjectId>,
         navigation: bool,
         manual: bool,
-    ) -> Result<(), LoopError> {
+    ) -> Answer {
         if !navigation {
-            if self.commands.web_navigation.requested() {
-                self.discard_audit();
-                self.commands.web_navigation.announce_manual = manual;
+            if self.web.requested() {
+                self.discard_audit(desk);
+                self.web.announce_manual = manual;
             }
-            return Ok(());
+            return Answer::Nothing;
         }
+        let mut answer = Answer::Nothing;
         // the review of a field of the page has only the text of that field
-        let is_ready = self.commands.audit.as_ref().is_some_and(|audit| {
+        let is_ready = self.view.as_ref().is_some_and(|audit| {
             audit.origin_state == AuditOrigin::WebDocument && audit.web_document == document
         });
         if !is_ready {
-            let cause = self.audit_cause();
+            let cause = desk.new_cause();
             let response = if manual {
                 AuditResponse::Activate(cause)
             } else {
                 AuditResponse::Prime(cause)
             };
-            self.open_audit_in_scope(response, Some(AuditOrigin::WebDocument))?;
+            answer = self.open_audit_in_scope(desk, response, Some(AuditOrigin::WebDocument));
         }
-        if !self.commands.web_navigation.requested() && self.commands.audit.is_some() {
-            self.commands.web_navigation.capture = Capture::Opening;
-            self.commands.web_navigation.announce_manual = manual;
+        if !self.web.requested() && self.view.is_some() {
+            self.web.capture = Capture::Opening;
+            self.web.announce_manual = manual;
         }
-        Ok(())
-    }
-
-    // Announce pass-through only after the compositor releases its grabs.
-    pub(in super::super) fn sync_pass_through(
-        &mut self,
-        input: &dyn KeyReader,
-    ) -> Result<(), LoopError> {
-        if std::mem::take(&mut self.commands.web_navigation.bypass) {
-            input.pass_next_key()?;
-        }
-        if input.take_pass_confirmation() {
-            let cause = self.audit_cause();
-            self.announce_audit_state(messages::pass_next_key(self.language), cause)?;
-        }
-        Ok(())
-    }
-
-    // Updates snapshots when the view is ready or focus has left the document.
-    pub(in super::super) fn sync_web_navigation(
-        &mut self,
-        input: &dyn KeyReader,
-    ) -> Result<(), LoopError> {
-        input.follow_table(self.goes_through_table());
-        if self.voice.is_asleep() {
-            input.request_web_navigation(false)?;
-            return Ok(());
-        }
-        self.sync_awake_navigation(input)
-    }
-
-    // Restore the correct document capture on wake.
-    fn sync_awake_navigation(&mut self, input: &dyn KeyReader) -> Result<(), LoopError> {
-        self.observe_web_focus()?;
-        if self.commands.web_navigation.capture == Capture::Focus {
-            return Ok(());
-        }
-        let can_capture = match self.commands.web_navigation.capture {
-            Capture::Opening => self
-                .commands
-                .audit
-                .as_ref()
-                .is_some_and(|audit| audit.response.is_none()),
-            Capture::Navigation => true,
-            Capture::Focus | Capture::Closing => false,
-        };
-        input.request_web_navigation(can_capture)?;
-        let confirmed = input.web_navigation_active();
-        if confirmed != can_capture {
-            return Ok(());
-        }
-        if let Some(active) = self.commands.web_navigation.acknowledge(confirmed) {
-            self.announce_web_mode(active)?;
-        }
-        Ok(())
-    }
-
-    // Apply focus changes before synchronizing the keyboard capture.
-    fn observe_web_focus(&mut self) -> Result<(), LoopError> {
-        if self.focus_is_being_confirmed() {
-            return Ok(());
-        }
-        let focus = self.web_mode_focus();
-        if let Some(navigation) = self.commands.web_navigation.mode.observe(focus) {
-            self.commands.web_navigation.reset_retry();
-            self.set_web_navigation(focus.map(|focus| focus.document), navigation, false)?;
-        }
-        self.retry_web_review(focus)?;
-        if let Some(target) = self.commands.web_navigation.take_fragment_target(focus) {
-            self.follow_fragment(target);
-        }
-        Ok(())
+        answer
     }
 
     // Open the review again once the page had time to answer.
-    fn retry_web_review(&mut self, focus: Option<WebFocus>) -> Result<(), LoopError> {
-        let navigation = &mut self.commands.web_navigation;
+    fn retry_web_review(&mut self, desk: &mut Desk, focus: Option<WebFocus>) -> Answer {
+        let navigation = &mut self.web;
         if navigation.capture != Capture::Focus
             || navigation
                 .review_retry
                 .is_none_or(|time| Instant::now() < time)
         {
-            return Ok(());
+            return Answer::Nothing;
         }
         navigation.review_retry = None;
         match focus {
-            Some(focus) => self.set_web_navigation(Some(focus.document), true, false),
-            None => Ok(()),
+            Some(focus) => self.set_web_navigation(desk, Some(focus.document), true, false),
+            None => Answer::Nothing,
         }
     }
 
     // Move review silently to the browser's fragment target.
-    fn follow_fragment(&mut self, target: ObjectId) {
-        self.discard_structure();
-        let Some(audit) = self.commands.audit.as_mut() else {
+    fn follow_fragment(&mut self, desk: &mut Desk, target: ObjectId) {
+        self.discard_structure(desk);
+        let Some(audit) = self.view.as_mut() else {
             return;
         };
         let point = ReviewPoint {
@@ -293,13 +220,14 @@ impl ReaderLoop {
             && audit.focus_exchange.is_none()
             && audit.cursor.locate_source(&audit.rows, point)
         {
+            audit.forget_destinations();
             return;
         }
         let reference = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: desk.bus.as_str(),
+            path: desk.path.as_str(),
         };
-        let service = self.live.service();
+        let service = desk.live.service();
         let Some(request) = service.request_document_review(reference) else {
             return;
         };
@@ -308,23 +236,132 @@ impl ReaderLoop {
             service.cancel_review_focus(&mut exchange.request);
         }
         audit.request = request;
+        audit.forget_destinations();
         audit.stale_item = false;
         audit.rows = ReviewRows::default();
         audit.cursor = ReviewCursor::default();
-        let cause = self.causes.of_source(self.marker.now_ns());
+        let cause = desk.new_cause();
         audit.response = Some(AuditResponse::FollowFragment(cause));
+    }
+}
+
+// Reads the role, states and web root of the current focus.
+fn web_mode_focus(desk: &Desk, focus: Option<ObjectId>) -> Option<WebFocus> {
+    let mirror = desk.live.service_ref().mirror();
+    let object = focus?;
+    let view = mirror.accessible_object(object)?;
+    Some(WebFocus {
+        document: web_document(mirror, object)?,
+        object,
+        native_keys: uses_native_keys(view.role, view.states),
+    })
+}
+
+impl ReaderLoop {
+    // Sets the other mode for the current document.
+    pub(in super::super) fn toggle_web_navigation(&mut self) -> Result<(), LoopError> {
+        let focus = self.focus_current();
+        let review = &mut self.commands.review;
+        let Some(focus) = web_mode_focus(&self.desk, focus) else {
+            return self.say_command_notice(CommandNotice::NoPage);
+        };
+        let navigation = review.web.choose(focus);
+        let answer =
+            review.set_web_navigation(&mut self.desk, Some(focus.document), navigation, true);
+        self.give(answer)
+    }
+
+    // Announce pass-through only after the compositor releases its grabs.
+    pub(in super::super) fn sync_pass_through(
+        &mut self,
+        input: &dyn KeyReader,
+    ) -> Result<(), LoopError> {
+        if std::mem::take(&mut self.commands.review.web.bypass) {
+            input.pass_next_key()?;
+        }
+        if input.take_pass_confirmation() {
+            let cause = self.desk.new_cause();
+            let notice = messages::pass_next_key(self.desk.language);
+            let answer = self.desk.say(notice, cause);
+            self.give(answer)?;
+        }
+        Ok(())
+    }
+
+    // Updates snapshots when the view is ready or focus has left the document.
+    pub(in super::super) fn sync_web_navigation(
+        &mut self,
+        input: &dyn KeyReader,
+    ) -> Result<(), LoopError> {
+        input.follow_table(self.commands.navigation.goes_through_table());
+        if self.voice.is_asleep() {
+            input.request_web_navigation(false)?;
+            return Ok(());
+        }
+        self.sync_awake_navigation(input)
+    }
+
+    // Restore the correct document capture on wake.
+    fn sync_awake_navigation(&mut self, input: &dyn KeyReader) -> Result<(), LoopError> {
+        self.observe_web_focus()?;
+        if self.commands.review.web.capture == Capture::Focus {
+            return Ok(());
+        }
+        let can_capture = match self.commands.review.web.capture {
+            Capture::Opening => self
+                .commands
+                .review
+                .view
+                .as_ref()
+                .is_some_and(|audit| audit.response.is_none()),
+            Capture::Navigation => true,
+            Capture::Focus | Capture::Closing => false,
+        };
+        input.request_web_navigation(can_capture)?;
+        let confirmed = input.web_navigation_active();
+        if confirmed != can_capture {
+            return Ok(());
+        }
+        if let Some(active) = self.commands.review.web.acknowledge(confirmed) {
+            self.announce_web_mode(active)?;
+        }
+        Ok(())
+    }
+
+    // Apply focus changes before synchronizing the keyboard capture.
+    fn observe_web_focus(&mut self) -> Result<(), LoopError> {
+        if self.focus_is_being_confirmed() {
+            return Ok(());
+        }
+        let focus = self.focus_current();
+        let focus = web_mode_focus(&self.desk, focus);
+        if let Some(navigation) = self.commands.review.web.mode.observe(focus) {
+            self.commands.review.web.reset_retry();
+            let document = focus.map(|focus| focus.document);
+            let review = &mut self.commands.review;
+            let answer = review.set_web_navigation(&mut self.desk, document, navigation, false);
+            self.give(answer)?;
+        }
+        let answer = self.commands.review.retry_web_review(&mut self.desk, focus);
+        self.give(answer)?;
+        if let Some(target) = self.commands.review.web.take_fragment_target(focus) {
+            self.commands.review.follow_fragment(&mut self.desk, target);
+        }
+        Ok(())
     }
 
     // Distinguishes the modes with tones and keeps the spoken announcement of the shortcut.
     fn announce_web_mode(&mut self, navigation: bool) -> Result<(), LoopError> {
-        if std::mem::take(&mut self.commands.web_navigation.announce_manual) {
-            let cause = self.audit_cause();
-            self.announce_audit_state(web_navigation_mode(self.language, navigation), cause)?;
-            if self.commands.web_navigation.notice == WebModeNotice::Word {
+        if std::mem::take(&mut self.commands.review.web.announce_manual) {
+            let cause = self.desk.new_cause();
+            let mode = web_navigation_mode(self.desk.language, navigation);
+            let answer = self.desk.say(mode, cause);
+            self.give(answer)?;
+            if self.commands.review.web.notice == WebModeNotice::Word {
                 return Ok(());
             }
         }
-        match self.commands.web_navigation.notice {
+        match self.commands.review.web.notice {
             WebModeNotice::Nothing => Ok(()),
             WebModeNotice::Tone => {
                 self.voice.play(Tone::WebMode {
@@ -333,22 +370,10 @@ impl ReaderLoop {
                 Ok(())
             }
             WebModeNotice::Word => {
-                let mode = web_navigation_mode(self.language, navigation);
+                let mode = web_navigation_mode(self.desk.language, navigation);
                 self.speak_announcement(mode, ClassAnnouncement::ContinuationFocus)
             }
         }
-    }
-
-    // Reads the role, states and web root of the current focus.
-    fn web_mode_focus(&self) -> Option<WebFocus> {
-        let mirror = self.live.service_ref().mirror();
-        let object = self.focus_current()?;
-        let view = mirror.accessible_object(object)?;
-        Some(WebFocus {
-            document: web_document(mirror, object)?,
-            object,
-            native_keys: uses_native_keys(view.role, view.states),
-        })
     }
 }
 

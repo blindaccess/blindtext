@@ -45,7 +45,7 @@ todo se leyó el 2026-11-01. donde dice commit, el código se bajó en esa versi
 
 ## versiones consultadas en los repositorios oficiales
 
-- [Rust 1.100.1](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/), confirmado en los toolchains de la Mac y Debian el 2026-12-02.
+- [Rust 1.101.0](https://github.com/rust-lang/rust/releases/tag/1.101.0), confirmado en los toolchains de la Mac y Debian el 2026-12-31.
 - [onnx runtime](https://github.com/microsoft/onnxruntime/releases): 1.31.1.
 - [openvino](https://github.com/openvinotoolkit/openvino/releases): 2026.4.1.
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases): 2.0.1.

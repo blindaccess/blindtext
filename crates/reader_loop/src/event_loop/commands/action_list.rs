@@ -1,19 +1,18 @@
 //! Allows exploring and running the actions of the focused object.
 
-use crate::LoopError;
 use std::fmt::Write as _;
 
 use crate::applications::RequestActions;
 use crate::applications::Service;
 use application_layer::queries::{ActionQueries, AvailableAction, ObjectActions, Reply};
-use domain::{ClassAnnouncement, ObjectAddress, ReaderCommand, ReferenceObject, TextFixed};
+use domain::{ObjectAddress, ReaderCommand, ReferenceObject, TextFixed};
 use messages::action_list::{
     ActionNotice, write_action_notice, write_actions, write_selected_action,
 };
 use messages::command_notice::CommandNotice;
 use messages::screen_reader::text_cut;
 
-use super::super::ReaderLoop;
+use super::super::desk::{Answer, Desk};
 
 #[derive(Clone, Copy)]
 enum RequestStage {
@@ -104,161 +103,163 @@ impl ActionsRequest {
     }
 }
 
-impl ReaderLoop {
+impl ActionsRequest {
     /// Opens, explores or runs the action list.
-    pub(super) fn execute_action_command(
+    pub(super) fn execute(
         &mut self,
+        desk: &mut Desk,
+        generation: u32,
         command: ReaderCommand,
-    ) -> Result<(), LoopError> {
+    ) -> Answer {
         match command {
-            ReaderCommand::ShowTheListOfActionsOfObject => self.say_actions(),
-            ReaderCommand::SelectPreviousObjectAction => self.select_action(false),
-            ReaderCommand::SelectNextObjectAction => self.select_action(true),
-            ReaderCommand::ExecuteSelectedObjectAction => self.perform_selected_action(),
-            _ => Ok(()),
+            ReaderCommand::ShowTheListOfActionsOfObject => self.say_actions(desk, generation),
+            ReaderCommand::SelectPreviousObjectAction => {
+                self.select_action(desk, generation, false)
+            }
+            ReaderCommand::SelectNextObjectAction => self.select_action(desk, generation, true),
+            ReaderCommand::ExecuteSelectedObjectAction => {
+                self.perform_selected_action(desk, generation)
+            }
+            _ => Answer::Nothing,
         }
     }
 
     /// Opens the list for the current focus and selects the first action.
-    fn say_actions(&mut self) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        let pending = &mut self.commands.actions;
-        if !matches!(pending.stage, RequestStage::Idle) {
-            return self.say_action_notice(cause, ActionNotice::Busy);
+    fn say_actions(&mut self, desk: &mut Desk, generation: u32) -> Answer {
+        let cause = desk.new_cause();
+        if !matches!(self.stage, RequestStage::Idle) {
+            return action_notice(desk, cause, ActionNotice::Busy);
         }
-        pending.selected = 0;
-        pending.list.clear();
+        self.selected = 0;
+        self.list.clear();
         let source = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: desk.bus.as_str(),
+            path: desk.path.as_str(),
         };
-        pending.focus = ObjectAddress::from_reference(source).map(|destination| ActionFocus {
+        self.focus = ObjectAddress::from_reference(source).map(|destination| ActionFocus {
             destination,
-            generation: self.details.turns.current_cause(),
+            generation,
         });
-        if self
+        if desk
             .live
             .service()
-            .start_actions(&mut pending.request, source)
+            .start_actions(&mut self.request, source)
             .is_ok()
         {
-            pending.stage = RequestStage::Listing(cause);
-            return Ok(());
+            self.stage = RequestStage::Listing(cause);
+            return Answer::Nothing;
         }
-        self.refuse_action_list()
+        self.refuse_action_list(desk)
     }
 
     // A list that did not come is not an empty one.
-    fn refuse_action_list(&mut self) -> Result<(), LoopError> {
-        self.discard_actions();
-        self.say_command_notice(CommandNotice::Unavailable)
+    fn refuse_action_list(&mut self, desk: &mut Desk) -> Answer {
+        self.discard_actions(desk);
+        desk.notice(CommandNotice::Unavailable)
     }
 
     /// Announces the chosen action by its name and position.
-    fn select_action(&mut self, forward: bool) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        if !self.actions_belong_to_focus() {
-            return self.say_action_notice(cause, ActionNotice::OpenList);
+    fn select_action(&mut self, desk: &mut Desk, generation: u32, forward: bool) -> Answer {
+        let cause = desk.new_cause();
+        if !self.actions_belong_to_focus(desk, generation) {
+            return action_notice(desk, cause, ActionNotice::OpenList);
         }
-        let pending = &mut self.commands.actions;
-        if !matches!(pending.stage, RequestStage::Idle) {
-            return self.say_action_notice(cause, ActionNotice::Busy);
+        if !matches!(self.stage, RequestStage::Idle) {
+            return action_notice(desk, cause, ActionNotice::Busy);
         }
-        pending.move_selection(forward);
-        let entries = pending.list.entries();
-        let Some(action) = entries.get(pending.selected) else {
-            return self.say_action_list(cause);
+        self.move_selection(forward);
+        let entries = self.list.entries();
+        let Some(action) = entries.get(self.selected) else {
+            return self.say_action_list(desk, cause);
         };
-        self.phrase.clear();
+        desk.phrase.clear();
         let _ = write_selected_action(
-            &mut self.phrase,
+            &mut desk.phrase,
             action.name(),
-            pending.selected + 1,
+            self.selected + 1,
             entries.len(),
-            self.language,
+            desk.language,
         );
         if action.is_cut() {
-            let _ = write!(self.phrase, ". {}", text_cut(self.language));
+            let _ = write!(desk.phrase, ". {}", text_cut(desk.language));
         }
-        self.say_response_command(cause)
+        Answer::Phrase(cause)
     }
 
     /// Runs the selection only if it is still on the focus it was queried for.
-    fn perform_selected_action(&mut self) -> Result<(), LoopError> {
-        let cause = self.causes.of_source(self.marker.now_ns());
-        if !self.actions_belong_to_focus() {
-            return self.say_action_notice(cause, ActionNotice::OpenList);
+    fn perform_selected_action(&mut self, desk: &mut Desk, generation: u32) -> Answer {
+        let cause = desk.new_cause();
+        if !self.actions_belong_to_focus(desk, generation) {
+            return action_notice(desk, cause, ActionNotice::OpenList);
         }
-        let pending = &mut self.commands.actions;
-        if !matches!(pending.stage, RequestStage::Idle) {
-            return self.say_action_notice(cause, ActionNotice::Busy);
+        if !matches!(self.stage, RequestStage::Idle) {
+            return action_notice(desk, cause, ActionNotice::Busy);
         }
-        if pending.list.entries().get(pending.selected).is_none() {
-            return self.say_action_list(cause);
+        if self.list.entries().get(self.selected).is_none() {
+            return self.say_action_list(desk, cause);
         }
         let source = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: desk.bus.as_str(),
+            path: desk.path.as_str(),
         };
-        let service = self.live.service();
-        pending.is_superseded = false;
-        if service.start_actions(&mut pending.request, source).is_ok() {
-            pending.stage = RequestStage::Checking(cause);
-            return Ok(());
+        let service = desk.live.service();
+        self.is_superseded = false;
+        if service.start_actions(&mut self.request, source).is_ok() {
+            self.stage = RequestStage::Checking(cause);
+            return Answer::Nothing;
         }
-        self.say_action_notice(cause, ActionNotice::Failed)
+        action_notice(desk, cause, ActionNotice::Failed)
     }
 
     // Perform the chosen action, unless its place belongs to another one by now.
-    fn perform_confirmed_action(&mut self, cause: u32) -> Result<(), LoopError> {
-        let pending = &mut self.commands.actions;
-        let Some(action) = pending.confirm_selection() else {
-            return self.say_action_outcome(cause, ActionNotice::Changed);
+    fn perform_confirmed_action(&mut self, desk: &mut Desk, cause: u32) -> Answer {
+        let Some(action) = self.confirm_selection() else {
+            return self.say_action_outcome(desk, cause, ActionNotice::Changed);
         };
         let source = ReferenceObject {
-            sender: self.bus.as_str(),
-            path: self.path.as_str(),
+            sender: desk.bus.as_str(),
+            path: desk.path.as_str(),
         };
-        let service = self.live.service();
-        let started = service.start_action_execution(&mut pending.request, source, action);
+        let service = desk.live.service();
+        let started = service.start_action_execution(&mut self.request, source, action);
         if started.is_ok() {
-            pending.stage = RequestStage::Executing(cause);
-            return Ok(());
+            self.stage = RequestStage::Executing(cause);
+            return Answer::Nothing;
         }
-        self.say_action_outcome(cause, ActionNotice::Failed)
+        self.say_action_outcome(desk, cause, ActionNotice::Failed)
     }
 
     /// Collects a reply and discards those that belong to another focus.
-    pub(super) fn advance_actions(&mut self) -> Result<(), LoopError> {
-        if !self.actions_belong_to_focus() {
-            self.discard_actions();
-            return Ok(());
+    pub(super) fn advance(&mut self, desk: &mut Desk, generation: u32) -> Answer {
+        if !self.actions_belong_to_focus(desk, generation) {
+            self.discard_actions(desk);
+            return Answer::Nothing;
         }
-        let pending = &mut self.commands.actions;
-        let stage = pending.stage;
-        let service = self.live.service();
+        let stage = self.stage;
+        let service = desk.live.service();
         let outcome = match stage {
-            RequestStage::Idle => return Ok(()),
+            RequestStage::Idle => return Answer::Nothing,
             RequestStage::Listing(_) | RequestStage::Checking(_) => {
                 let source = ReferenceObject {
-                    sender: self.bus.as_str(),
-                    path: self.path.as_str(),
+                    sender: desk.bus.as_str(),
+                    path: desk.path.as_str(),
                 };
                 let list = if matches!(stage, RequestStage::Listing(_)) {
-                    &mut pending.list
+                    &mut self.list
                 } else {
-                    &mut pending.fresh
+                    &mut self.fresh
                 };
-                service.advance_actions(&mut pending.request, source, list)
+                service.advance_actions(&mut self.request, source, list)
             }
-            RequestStage::Executing(_) => service.advance_action_execution(&mut pending.request),
+            RequestStage::Executing(_) => service.advance_action_execution(&mut self.request),
         };
         if matches!(outcome, Ok(Reply::Pending)) {
-            return Ok(());
+            return Answer::Nothing;
         }
-        pending.stage = RequestStage::Idle;
-        service.cancel_actions(&mut pending.request);
+        self.stage = RequestStage::Idle;
+        service.cancel_actions(&mut self.request);
         self.finish_action_request(
+            desk,
             stage,
             outcome.is_ok_and(|status| status == Reply::Ready(())),
         )
@@ -267,42 +268,47 @@ impl ReaderLoop {
     /// Announces the result of the query or the execution.
     fn finish_action_request(
         &mut self,
+        desk: &mut Desk,
         stage: RequestStage,
         succeeded: bool,
-    ) -> Result<(), LoopError> {
+    ) -> Answer {
         match stage {
-            RequestStage::Listing(cause) if succeeded => self.say_action_list(cause),
-            RequestStage::Listing(_) => self.refuse_action_list(),
-            RequestStage::Checking(cause) if succeeded => self.perform_confirmed_action(cause),
-            RequestStage::Checking(cause) | RequestStage::Executing(cause) if !succeeded => {
-                self.say_action_outcome(cause, ActionNotice::Failed)
+            RequestStage::Listing(cause) if succeeded => self.say_action_list(desk, cause),
+            RequestStage::Listing(_) => self.refuse_action_list(desk),
+            RequestStage::Checking(cause) if succeeded => {
+                self.perform_confirmed_action(desk, cause)
             }
-            RequestStage::Checking(_) | RequestStage::Executing(_) | RequestStage::Idle => Ok(()),
+            RequestStage::Checking(cause) | RequestStage::Executing(cause) if !succeeded => {
+                self.say_action_outcome(desk, cause, ActionNotice::Failed)
+            }
+            RequestStage::Checking(_) | RequestStage::Executing(_) | RequestStage::Idle => {
+                Answer::Nothing
+            }
         }
     }
 
     /// Checks the object's identity and the focus generation.
-    fn actions_belong_to_focus(&self) -> bool {
-        self.commands.actions.belongs_to(
+    fn actions_belong_to_focus(&self, desk: &Desk, generation: u32) -> bool {
+        self.belongs_to(
             ReferenceObject {
-                sender: self.bus.as_str(),
-                path: self.path.as_str(),
+                sender: desk.bus.as_str(),
+                path: desk.path.as_str(),
             },
-            self.details.turns.current_cause(),
+            generation,
         )
     }
 
     /// Forgets the list when the focus changes or the connection is lost.
-    fn discard_actions(&mut self) {
-        self.commands.actions.forget(self.live.service());
+    fn discard_actions(&mut self, desk: &mut Desk) {
+        self.forget(desk.live.service());
     }
 
     /// Keeps the full announcement of Insert+O.
-    fn say_action_list(&mut self, cause: u32) -> Result<(), LoopError> {
-        let list = &self.commands.actions.list;
+    fn say_action_list(&mut self, desk: &mut Desk, cause: u32) -> Answer {
+        let list = &self.list;
         // an object whose names did not come has actions
         if list.entries().is_empty() && !list.tells_all() {
-            return self.refuse_action_list();
+            return self.refuse_action_list(desk);
         }
         let mut names = TextFixed::<1024>::new();
         for action in list.entries() {
@@ -311,44 +317,37 @@ impl ReaderLoop {
             }
             let _ = names.write_str(action.name());
         }
-        self.phrase.clear();
+        desk.phrase.clear();
         let _ = write_actions(
-            &mut self.phrase,
+            &mut desk.phrase,
             Some(names.as_str()),
             !list.tells_all()
                 || names.trimmed()
                 || list.entries().iter().any(AvailableAction::is_cut),
-            self.language,
+            desk.language,
         );
-        self.say_response_command(cause)
-    }
-
-    /// Warns that the list still needs to be opened or that the provider rejected the action.
-    pub(super) fn say_action_notice(
-        &mut self,
-        cause: u32,
-        notice: ActionNotice,
-    ) -> Result<(), LoopError> {
-        self.phrase.clear();
-        let _ = write_action_notice(&mut self.phrase, notice, self.language);
-        self.say_response_command(cause)
+        Answer::Phrase(cause)
     }
 
     // Say why an action was not performed, after the answer of a newer key if there is one.
-    fn say_action_outcome(&mut self, cause: u32, notice: ActionNotice) -> Result<(), LoopError> {
-        if !self.commands.actions.is_superseded {
-            return self.say_action_notice(cause, notice);
+    fn say_action_outcome(&mut self, desk: &mut Desk, cause: u32, notice: ActionNotice) -> Answer {
+        if !self.is_superseded {
+            return action_notice(desk, cause, notice);
         }
-        self.say_late_action_failure(notice)
+        late_action_failure(desk, notice)
     }
+}
 
-    // Say a failure after what another key asked.
-    pub(super) fn say_late_action_failure(
-        &mut self,
-        notice: ActionNotice,
-    ) -> Result<(), LoopError> {
-        let mut phrase = TextFixed::<256>::new();
-        let _ = write_action_notice(&mut phrase, notice, self.language);
-        self.speak_announcement(phrase.as_str(), ClassAnnouncement::AnnouncementPolite)
-    }
+/// Warns that the list still needs to be opened or that the provider rejected the action.
+pub(super) fn action_notice(desk: &mut Desk, cause: u32, notice: ActionNotice) -> Answer {
+    desk.phrase.clear();
+    let _ = write_action_notice(&mut desk.phrase, notice, desk.language);
+    Answer::Phrase(cause)
+}
+
+/// Tells a failure after what another key asked.
+pub(super) fn late_action_failure(desk: &mut Desk, notice: ActionNotice) -> Answer {
+    desk.phrase.clear();
+    let _ = write_action_notice(&mut desk.phrase, notice, desk.language);
+    Answer::Late
 }

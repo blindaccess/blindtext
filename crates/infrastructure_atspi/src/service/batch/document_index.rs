@@ -9,8 +9,8 @@ use std::ops::Range;
 
 use accessible_mirror::{
     ApplicationId, INDEXED_ROLES, Mirror,
-    navigation_target::{HEIGHT_MAXIMUM, web_document},
-    page_order::{category_index, matches_role, page_order_in},
+    navigation_target::{in_password, web_document},
+    page_order::{NO_STEPS, category_index, matches_role, page_order_in},
 };
 use domain::{NavigationDirection, ObjectId, StructuralElement};
 
@@ -39,6 +39,8 @@ pub struct DocumentIndex {
     additions: u64,
     entries: [OrderedObjects; INDEXED_ROLES.len()],
     stage: IndexStage,
+    /// Some element of the page could not be put in its place.
+    has_unplaced: bool,
     groups: RequestedGroups,
 }
 
@@ -60,18 +62,25 @@ impl DocumentIndex {
         if first == 0 {
             self.additions = mirror.structural_additions(self.application);
         }
-        let mut steps = [(0, 0); HEIGHT_MAXIMUM];
+        let mut steps = NO_STEPS;
         for view in mirror.objects_in_slots(self.application, first..end) {
             if let Some(category) = INDEXED_ROLES
                 .iter()
                 .position(|roles| matches_role(&view, roles))
                 && web_document(mirror, view.id) == Some(self.root)
-                && let Some(order) = page_order_in(mirror, view.id, self.root, &mut steps)
             {
-                self.entries[category].insert(order.into(), view.id);
+                match page_order_in(mirror, view.id, self.root, &mut steps) {
+                    Some(order) => {
+                        self.entries[category].insert(order.into(), view.id);
+                    }
+                    // one that has no known place now may still be the next one
+                    None => self.has_unplaced |= !in_password(mirror, view.id),
+                }
             }
         }
-        self.stage = if end == limit {
+        self.stage = if end == limit && self.has_unplaced {
+            IndexStage::Partial
+        } else if end == limit {
             IndexStage::Complete
         } else {
             IndexStage::Indexing(end)
@@ -105,7 +114,7 @@ impl PageIndex for DocumentIndex {
         if !matches!(self.stage, IndexStage::Complete) || !self.tracks(mirror, document) {
             return IndexedJump::Unavailable;
         }
-        let mut steps = [(0, 0); HEIGHT_MAXIMUM];
+        let mut steps = NO_STEPS;
         let (Some(category), Some(order)) = (
             category_index(element),
             page_order_in(mirror, anchor, document, &mut steps),
@@ -153,6 +162,7 @@ impl PageIndexQueries for ServiceMirror {
             additions: 0,
             entries: std::array::from_fn(|_| BTreeMap::new()),
             stage: IndexStage::Partial,
+            has_unplaced: false,
             groups: RequestedGroups::default(),
         };
         let discovery = index.start_discovery(mirror)?;

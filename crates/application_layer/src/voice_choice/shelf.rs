@@ -62,6 +62,8 @@ pub enum Lack {
 pub struct ShelfVoice {
     pub name: String,
     pub source: Result<VoiceSource, Lack>,
+    /// It comes up when the voices are gone through. One that does not is still found by its name.
+    pub is_listed: bool,
     /// The names that it may have had, according to the voices that were beside it.
     short_name: String,
     full_name: String,
@@ -89,10 +91,12 @@ pub struct Candidate {
     /// Its name with all that tells it from others.
     pub full_name: String,
     pub source: Result<VoiceSource, Lack>,
+    /// Whether it comes up when the voices are gone through. A file may have hundreds of speakers.
+    pub is_listed: bool,
 }
 
-/// The names that the preferences give to the engines, which no file can take.
-const ENGINES: [&str; 3] = ["espeak", "mixta", "rhvoice"];
+/// The names that the preferences and the command line give to the engines, which no file can take.
+const ENGINES: [&str; 4] = ["espeak", "mixta", "mixed", "rhvoice"];
 /// The voice that has an engine of its own, by the name of her file.
 const DANIELA: (&str, &str) = ("daniela", "es_AR-daniela-high");
 
@@ -121,6 +125,7 @@ impl Candidate {
             file: name.clone(),
             name,
             source: Err(lack),
+            is_listed: true,
         }
     }
 }
@@ -149,6 +154,7 @@ impl VoiceShelf {
                 let mut found = ShelfVoice {
                     name: name.clone(),
                     source: voice.source,
+                    is_listed: voice.is_listed,
                     short_name: voice.name,
                     full_name: voice.full_name,
                 };
@@ -213,12 +219,18 @@ impl VoiceShelf {
 
 // Of several copies of a voice only one counts, and never one that is not whole.
 fn without_copies(candidates: Vec<Candidate>) -> Vec<Candidate> {
-    let whole = candidates.iter().filter(|voice| voice.source.is_ok());
-    let whole: HashSet<_> = whole.map(|voice| voice.file.to_lowercase()).collect();
+    let whole = || candidates.iter().filter(|voice| voice.source.is_ok());
+    let whole_files: HashSet<_> = whole().map(|voice| voice.file.to_lowercase()).collect();
+    // a damaged file may have the name of a speaker of another one
+    let whole_names: HashSet<_> = whole()
+        .map(|voice| voice.full_name.to_lowercase())
+        .collect();
     let mut taken = HashSet::new();
     let mut is_needed = |voice: &Candidate| {
-        (voice.source.is_ok() || !whole.contains(&voice.file.to_lowercase()))
-            && taken.insert(voice.full_name.to_lowercase())
+        let full_name = voice.full_name.to_lowercase();
+        let is_covered =
+            whole_files.contains(&voice.file.to_lowercase()) || whole_names.contains(&full_name);
+        (voice.source.is_ok() || !is_covered) && taken.insert(full_name)
     };
     let mut candidates = candidates;
     candidates.retain(&mut is_needed);

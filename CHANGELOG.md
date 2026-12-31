@@ -1,5 +1,56 @@
 # Cambios
 
+## 1.08.25
+
+- Una voz de Piper ya no se saltea una oración entera sin avisar: si el equipo la devuelve vacía, se vuelve a pedir.
+- Una notificación que espera su turno no se pierde si falla la frase que viene después y se abre una ventana.
+- Una letra escrita en una aplicación no salta en la página si llega justo cuando cambia el modo web.
+- Con el teclado propio, el lector suelta el teclado si cambiás de sesión en el medio, y también si en la misma terminal
+  entra otra persona o abrís una sesión de texto.
+- Una casilla marcada a medias dice cómo queda cuando deja de estarlo, y nunca «marcada, parcialmente marcada».
+- Una rama que dice estar abierta y cerrada a la vez se anuncia recién cuando se sabe cómo quedó.
+- Si muchas cosas cambian juntas en el foco, no se pierde el último cambio. Tampoco se pierden avisos si llegan muchos.
+- Una barra de progreso que terminó se anuncia aunque otra no pare de cambiar.
+- Dos órdenes que dan con el mismo error en un editor se contestan las dos.
+- Un error de ortografía que sigue no se anuncia como quitado.
+- Al enchufar el equipo en silencio, la salida de audio se despierta sola.
+- Un ZIP de voz dañado, o una carpeta con miles de archivos, no esconde las voces que sirven.
+- En una voz de Piper con más de ocho hablantes, los que siguen al octavo se pueden elegir por su nombre. Con la tecla
+  que recorre las voces siguen saliendo los primeros ocho.
+- Una voz en otro idioma recibe la pronunciación de su idioma, también si se llama Daniela.
+- Dos avisos seguidos no se comen el comienzo de la frase con Piper.
+- Al volver hacia atrás en la lectura continua no se pierde el final de una oración larga.
+- El eco de lo escrito no pierde letras después de un emoji cuando la aplicación reescribe todo el texto.
+- Si no se llega a leer una selección que cambió, el lector lo dice en lugar de callarse.
+- La rueda del teclado no se pierde al soltar la captura, y una pulsación no se repite ni se pierde.
+- Si la conexión con las aplicaciones está llena, la lista de acciones, el formato y la revisión esperan su lugar.
+- Un elemento que no contesta no esconde a los que siguen en la página.
+- Una cifra larga de una celda no se corta por la mitad, que cambiaba el valor.
+- Una notificación conocida se anuncia aunque la aplicación conteste algo ilegible.
+- Llevar el foco a la revisión no activa otro campo si la línea elegida desapareció: el lector avisa y no mueve el foco.
+- Una barra de progreso que no sabe cuánto falta dice «indeterminada» y no «parcialmente marcada».
+- Al volver de una aplicación dormida se repite el control que quedó a medio decir.
+- Después de un enlace que salta dentro de la página, la lectura sigue en el destino y no vuelve al lugar anterior.
+- El tono de falta de ortografía no suena por una letra que ya dejaste.
+- El aviso de que Orca toma el teclado se oye también si la aplicación en foco está dormida.
+- «Botón predeterminado» no nombra un botón que la aplicación ya marcó como viejo.
+- Si un campo pasa a ser contraseña, lo que esperaba para decirse no se dice: la selección, lo que silenciaste con
+  Control, la salida de una terminal, una línea de la página que se lee sola o la etiqueta del campo.
+- No se dice en una ventana lo que era de otra: una línea pedida con las flechas, un borrado, el título de una pestaña o
+  de un documento que terminó de cargar, un aviso de la aplicación o una celda.
+- El navegador de objetos no se mueve si cambiaste de ventana antes de la respuesta, y no activa un objeto que la
+  aplicación ya marcó como viejo.
+- «Barra de estado» y «botón predeterminado» no toman los de un diálogo que cuelga de la ventana.
+- «Dónde estoy» usa el nombre de ahora de la etiqueta y no corta una cifra por la mitad.
+- El último valor de un deslizador, el fin de una barra de progreso, el encabezado de una tabla, el nombre elegido con
+  Alt+Tab o el de una pestaña se vuelven a pedir si la aplicación no contestó o no había lugar.
+- Una casilla que cambia mientras su nombre espera la voz dice cómo quedó.
+- Una ventana que tarda en conocerse se anuncia igual, con el título que trajo.
+- El espacio escrito en una terminal no se pierde si la voz está ocupada.
+- Sin bus de sesión, el lector avisa que no tiene atajos.
+- Al llevar el foco a la revisión, el lector ya no dice «vista parcial» si el foco se movió bien.
+- El proyecto usa Rust 1.101.0.
+
 ## 1.08.24
 
 - El instalador avisa si el sistema usa PulseAudio, como Debian con Xfce, y ofrece poner PipeWire en su lugar. Antes

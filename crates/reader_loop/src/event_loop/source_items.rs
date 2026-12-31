@@ -24,7 +24,7 @@ pub(super) use application_layer::waiting_speech::NoticeText;
 impl ReaderLoop {
     /// checks whether the bus was lost and, if so, tries to reconnect.
     fn handle_bus(&mut self) {
-        match self.live.manage(Instant::now()) {
+        match self.desk.live.manage(Instant::now()) {
             Some(NoticeBus::Lost) => {
                 self.counters.lost_bus += 1;
                 // the session goes with the bus: the pending batch can no longer finish
@@ -47,10 +47,7 @@ impl ReaderLoop {
                 self.cancel_previous();
                 self.leave_say_all();
                 self.forget_held_speech();
-                self.cancel_structural_background();
-                self.discard_audit();
-                self.commands.web_positions = super::audit::WebPositions::default();
-                self.discard_object_navigation();
+                self.commands.leave_connection(&mut self.desk);
                 self.discard_notifications();
                 self.discard_live_regions();
                 self.discard_unknown_announcements();
@@ -61,8 +58,8 @@ impl ReaderLoop {
                 self.announcement.terminal.restart(None);
                 self.commands.sleeping_apps = super::application_sleep::SleepingApps::default();
                 self.voice.sleep(false);
-                self.bus.clear();
-                self.path.clear();
+                self.desk.bus.clear();
+                self.desk.path.clear();
             }
             Some(NoticeBus::Reconnected) => {
                 self.counters.reconnected_bus += 1;
@@ -76,7 +73,10 @@ impl ReaderLoop {
         self.handle_events_measured()?;
         self.advance_initial_focus()?;
         self.advance_rescue_of_focus()?;
-        self.close_departed_review();
+        let focus = self.focus_current();
+        self.commands
+            .review
+            .close_departed_review(&mut self.desk, focus);
         self.say_minimized_window()?;
         self.say_announcements()?;
         self.handle_loads_of_document()
@@ -103,8 +103,7 @@ impl ReaderLoop {
     // Finish terminal output before advancing low-priority document work.
     fn advance_background_work(&mut self) -> Result<(), LoopError> {
         self.advance_terminal_output()?;
-        self.advance_structural_background();
-        self.advance_review_expansion();
+        self.advance_review_background();
         Ok(())
     }
 
@@ -121,13 +120,15 @@ impl ReaderLoop {
         self.handle_movement_pending();
         self.offer_refused_answer()?;
         self.follow_resumed_speech()?;
+        self.leave_text_of_left_window();
         self.advance_text_cursor()?;
         self.retry_text()?;
         self.advance_review()?;
         // Follow the final review state after focus and command processing.
-        self.live
+        self.desk
+            .live
             .service()
-            .sync_review_subscription(self.commands.audit.is_some());
+            .sync_review_subscription(self.commands.review.view.is_some());
         self.advance_structure()?;
         self.advance_load_announcement()
     }
@@ -137,8 +138,10 @@ impl ReaderLoop {
         self.discard_link();
         self.discard_rescue_of_focus();
         self.discard_initial_focus();
-        self.cancel_structural_background();
-        self.discard_audit();
+        self.commands
+            .review
+            .cancel_structural_background(&mut self.desk);
+        self.commands.review.discard_audit(&mut self.desk);
         self.discard_page_summary();
         self.cancel_web_say_all();
         self.discard_notifications();

@@ -494,6 +494,45 @@ mod test_suite {
         assert!(table.arena().in_use() <= 64);
     }
 
+    // Many small objects go away for a long name, and the arena is copied once.
+    #[test]
+    fn a_long_text_takes_the_place_of_many_small_ones_at_once() {
+        let mut comp = shared_value(512);
+        let mut table = TableApplication::new(":1.1", 256, 4096, 0).unwrap();
+        let (a, _) = table.get_or_create("/a", None, &mut comp).unwrap();
+        let mut count = 0;
+        while table.arena().in_use() + 16 <= 4096 {
+            let path = format!("/{count:015}");
+            table.get_or_create(&path, None, &mut comp).unwrap();
+            count += 1;
+        }
+        assert!(count > 200);
+        let name = [b'x'; 3000];
+        table.place_text(a, Field::Name, &name, &mut comp).unwrap();
+        assert_eq!(table.spoken_text(a, Field::Name).map(str::len), Some(3000));
+        let statistics = table.summary_statistics();
+        assert_eq!(statistics.compactions, 1);
+        assert!(statistics.evictions > 64);
+        // the name that is replaced leaves its place to the new one
+        table
+            .place_text(a, Field::Name, &[b'y'; 4094], &mut comp)
+            .unwrap();
+        assert_eq!(table.spoken_text(a, Field::Name).map(str::len), Some(4094));
+        assert_eq!(table.summary_statistics().compactions, 2);
+    }
+
+    // A text that does not fit takes nobody away.
+    #[test]
+    fn a_text_that_never_fits_evicts_nothing() {
+        let mut comp = shared_value(16);
+        let mut table = TableApplication::new(":1.1", 4, 16, 0).unwrap();
+        let (a, _) = table.get_or_create("/a", None, &mut comp).unwrap();
+        table.get_or_create("/b", None, &mut comp).unwrap();
+        let refused = table.place_text(a, Field::Name, &[b'x'; 15], &mut comp);
+        assert_eq!(refused, Err(ErrorMirror::WithoutSpace));
+        assert!(table.look_up("/b").is_some());
+    }
+
     #[test]
     fn text_that_cannot_fit_even_after_eviction_returns_error() {
         let mut comp = shared_value(16);

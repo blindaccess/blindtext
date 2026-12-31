@@ -49,8 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::io::stdout().flush()?;
 
     if operation_mode == OperatingMode::Overrun {
-        wait_overflow(&mut monitor, &runtime, upper_bound)?;
-        monitor.shut()?;
+        wait_overflow(monitor, &runtime, upper_bound)?;
         println!("total desbordada");
         return Ok(());
     }
@@ -180,22 +179,33 @@ fn wait_confirmation(
 
 #[cfg(target_os = "linux")]
 fn wait_overflow(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
+    monitor: infrastructure_wayland::MonitorKeyboard,
     runtime: &std::path::Path,
     upper_bound: std::time::Instant,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // renewed until the overflow, after which there is nothing left to renew
+    // Renewed until the overflow. Then the monitor is closed at once: its deadline would pass while the
+    // script looks at the keyboard, and hide why it ended.
+    let mut active = Some(monitor);
     keyboard_common::wait_marker_with(runtime, "permitir-lectura", || {
-        let _ = monitor.renew_capture_total();
-        Ok(())
+        let Some(monitor) = active.as_mut() else {
+            return Ok(());
+        };
+        match monitor.renew_capture_total() {
+            Ok(()) => Ok(()),
+            Err(error) if is_overflow(&error) => active.take().map_or(Ok(()), |monitor| {
+                monitor
+                    .shut()
+                    .map_err(|_| keyboard_common::failure("teclado.cierre"))
+            }),
+            Err(_) => Err(keyboard_common::failure("teclado.renovacion")),
+        }
     })?;
+    let Some(mut monitor) = active else {
+        return Ok(());
+    };
     while std::time::Instant::now() < upper_bound {
-        match keyboard_common::next_event_measured(monitor) {
-            Err(infrastructure_wayland::ErrorMonitorKeyboard::Reception(
-                infrastructure_wayland::ErrorReceptionMonitor::Overflowed,
-            )) => {
-                return Ok(());
-            }
+        match keyboard_common::next_event_measured(&mut monitor) {
+            Err(error) if is_overflow(&error) => return Ok(monitor.shut()?),
             Err(error) => return Err(error.into()),
             Ok(Some(_)) => {
                 return Err(
@@ -206,6 +216,17 @@ fn wait_overflow(
         }
     }
     Err(keyboard_common::failure("teclado.desbordamiento_vencido").into())
+}
+
+// Whether more keys came than the monitor can keep.
+#[cfg(target_os = "linux")]
+const fn is_overflow(error: &infrastructure_wayland::ErrorMonitorKeyboard) -> bool {
+    matches!(
+        error,
+        infrastructure_wayland::ErrorMonitorKeyboard::Reception(
+            infrastructure_wayland::ErrorReceptionMonitor::Overflowed
+        )
+    )
 }
 
 // Wait for the script without losing the capture, which ends five seconds after its last renewal.

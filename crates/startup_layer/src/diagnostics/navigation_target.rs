@@ -155,6 +155,7 @@ mod linux {
         mirror
             .id_of(&root.sender, &root.file_path)
             .and_then(|id| mirror.accessible_object(id))
+            .filter(|view| !view.obsolete(option_flags::OBSOLETE_NAME))
             .and_then(|view| view.object_name)
             .unwrap_or("")
             .into()
@@ -283,16 +284,20 @@ mod linux {
                 continue;
             };
             let (bus, file_path) = mirror.reference(id).unwrap_or(("", ""));
-            output_result.text_line(
-                texts::TYPE_FOCUS_ANCESTOR,
-                &[
-                    ("nivel", number(item_position + 1)),
-                    ("rol", text_role(view.role).into()),
-                    ("nombre", view.object_name.unwrap_or("").into()),
-                    ("activo", view.states.includes(State::ActiveState).into()),
-                    ("objeto", format!("{bus}{file_path}").into()),
-                ],
-            )?;
+            // a name that changed and was not asked again is not the one of now
+            let is_old = view.obsolete(option_flags::OBSOLETE_NAME);
+            let name = view.object_name.filter(|_| !is_old).unwrap_or("");
+            let mut fields = vec![
+                ("nivel", number(item_position + 1)),
+                ("rol", text_role(view.role).into()),
+                ("nombre", name.into()),
+                ("activo", view.states.includes(State::ActiveState).into()),
+                ("objeto", format!("{bus}{file_path}").into()),
+            ];
+            if is_old {
+                fields.push(("pendiente", true.into()));
+            }
+            output_result.text_line(texts::TYPE_FOCUS_ANCESTOR, &fields)?;
         }
         Ok(())
     }

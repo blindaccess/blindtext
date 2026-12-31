@@ -111,9 +111,14 @@ pub(crate) fn set_from_response(correspondence: &MessageText<'_>) -> Option<Stat
     {
         return None;
     }
-    let Some(Ok(Amount::List(listing))) = correspondence.input_values().next() else {
+    let mut values = correspondence.input_values();
+    let Some(Ok(Amount::List(listing))) = values.next() else {
         return None;
     };
+    // something after the list means that it is not this answer
+    if values.next().is_some() {
+        return None;
+    }
     set_from_list(listing).ok()
 }
 
@@ -152,6 +157,11 @@ mod tests_detail {
     };
 
     fn response_of_states(project_data: &[u32]) -> Vec<u8> {
+        response_with(project_data, &[])
+    }
+
+    // The same, with more numbers after the end of the list.
+    fn response_with(project_data: &[u32], leftovers: &[u32]) -> Vec<u8> {
         let mut bytes = [0u8; 256];
         let data_fields = DataFields {
             serial_response: Some(1),
@@ -174,6 +184,9 @@ mod tests_detail {
             message_body.write_u32(data_record).unwrap();
         }
         message_body.close_list(listing).unwrap();
+        for &leftover in leftovers {
+            message_body.write_u32(leftover).unwrap();
+        }
         output_writer.complete().unwrap().to_vec()
     }
 
@@ -187,6 +200,9 @@ mod tests_detail {
         }
         let another_item = crate::tests_common::socket_available(":1.2", ":1.2");
         let correspondence = MessageText::decode_message(&another_item).unwrap();
+        assert!(set_from_response(&correspondence).is_none());
+        let with_more = response_with(&[1 << 12, 0], &[7]);
+        let correspondence = MessageText::decode_message(&with_more).unwrap();
         assert!(set_from_response(&correspondence).is_none());
     }
 

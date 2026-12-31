@@ -60,7 +60,7 @@ pub fn next_voice(
 // eSpeak first, and then the others by their names. After Daniela comes her mix with eSpeak.
 fn order(shelf: &VoiceShelf) -> Vec<(ReaderVoice, Option<&ShelfVoice>)> {
     let mut all = vec![(ReaderVoice::Espeak, None)];
-    for found in shelf.voices() {
+    for found in shelf.voices().iter().filter(|found| found.is_listed) {
         let voice = if found.name == DANIELA {
             ReaderVoice::Daniela
         } else {

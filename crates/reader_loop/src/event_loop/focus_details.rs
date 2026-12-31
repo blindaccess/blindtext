@@ -24,9 +24,12 @@ impl ReaderLoop {
             return;
         };
         self.counters.batches_cancelled += 1;
-        self.announcement.relations.cancel(self.live.service());
+        self.announcement.relations.cancel(self.desk.live.service());
         self.announcement.relations.clean_up();
-        self.live.service().cancel_batch_focus(&mut pending.batch);
+        self.desk
+            .live
+            .service()
+            .cancel_batch_focus(&mut pending.batch);
         self.details.turns.batch_discarded();
         self.details.free = Some(pending.batch);
     }

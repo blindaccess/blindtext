@@ -164,14 +164,18 @@ pub(super) const fn is_release(event: EventInputRaw, code: u16) -> bool {
     event.value_type == KEY && event.input_value == RELEASED && event.source_code == code
 }
 
-/// The last keys of a keyboard in their order, so that a chord stays a chord, and whether the
+/// The last keys and turns of a keyboard in their order, so that a chord stays a chord, and whether the
 /// reader knows each one. Nothing is left down, because the releases that are missing will come
 /// from the physical keyboard.
-pub(super) fn last_changes(mut held: HeldKeys, events: &[EventInputRaw]) -> Vec<(KeyChange, bool)> {
+pub(super) fn last_changes(mut held: HeldKeys, events: &[EventInputRaw]) -> Vec<(Meaning, bool)> {
     let mut untold = Vec::new();
     let mut changes = Vec::new();
     for event in events {
-        let Meaning::Change(change) = held.apply(*event) else {
+        let meaning = held.apply(*event);
+        let Meaning::Change(change) = meaning else {
+            if matches!(meaning, Meaning::Turn { .. }) {
+                changes.push((meaning, false));
+            }
             continue;
         };
         if change.repeated {
@@ -183,24 +187,24 @@ pub(super) fn last_changes(mut held: HeldKeys, events: &[EventInputRaw]) -> Vec<
         } else if let Some(position) = position {
             untold.swap_remove(position);
         }
-        changes.push((change, !change.pressed && position.is_none()));
+        changes.push((meaning, !change.pressed && position.is_none()));
     }
     let releases = held.release_all();
-    changes.extend(releases.map(|change| (change, !untold.contains(&change.code))));
+    let is_known = |change: KeyChange| !untold.contains(&change.code);
+    changes.extend(releases.map(|change| (Meaning::Change(change), is_known(change))));
     changes
 }
 
-/// The keys of a keyboard that could not be kept, in their order. The applications saw the owed ones go down,
+/// The keys and turns of a keyboard that could not be kept, in their order. The applications saw the owed ones go down,
 /// so they are down from the beginning and go up where they really did, and a chord stays a chord.
-pub(super) fn changes_to_pay(owed: &[u16], events: &[EventInputRaw]) -> Vec<(u16, bool)> {
+pub(super) fn changes_to_pay(owed: &[u16], events: &[EventInputRaw]) -> Vec<Meaning> {
     let mut held = HeldKeys::new();
     let mut changes = Vec::new();
     for code in owed {
-        held.hold(*code, Duration::ZERO);
-        changes.push((*code, true));
+        changes.push(Meaning::Change(held.hold(*code, Duration::ZERO)));
     }
     let later = last_changes(held, events).into_iter();
-    changes.extend(later.map(|(change, _)| (change.code, change.pressed)));
+    changes.extend(later.map(|(meaning, _)| meaning));
     changes
 }
 
@@ -232,6 +236,33 @@ mod test_suite {
             repeated: false,
             time: Duration::from_millis(2_500),
         })
+    }
+
+    // The key of a change, and whether it goes down.
+    fn key_of(meaning: &Meaning) -> (u16, bool) {
+        match meaning {
+            Meaning::Change(change) => (change.code, change.pressed),
+            other => panic!("{other:?} is not a key"),
+        }
+    }
+
+    // The wheel turned while only this process had the keyboard, between two keys.
+    #[test]
+    fn a_wheel_turns_in_its_place_when_the_keyboard_is_let_go() {
+        let events = [
+            event(KEY, 30, 1),
+            event(KEY, 30, 0),
+            event(RELATIVE, 8, 1),
+            event(RELATIVE, 6, -1),
+            event(KEY, 31, 1),
+            event(KEY, 31, 0),
+        ];
+        let turn = |wheel, amount| Meaning::Turn { wheel, amount };
+        let expected = [turn(8, 1), turn(6, -1)];
+        assert_eq!(changes_to_pay(&[], &events)[2..4], expected);
+        let last = last_changes(HeldKeys::new(), &events);
+        assert_eq!(last.len(), events.len());
+        assert_eq!(last[2..4], expected.map(|turn| (turn, false)));
     }
 
     #[test]
@@ -272,7 +303,7 @@ mod test_suite {
                 .collect();
             last_changes(HeldKeys::new(), &events)
                 .iter()
-                .map(|(change, _)| (change.code, change.pressed))
+                .map(|(meaning, _)| key_of(meaning))
                 .collect::<Vec<_>>()
         };
         let chord = [(29, true), (46, true), (46, false), (29, false)];
@@ -291,6 +322,10 @@ mod test_suite {
     #[test]
     fn a_keyboard_that_is_given_back_pays_the_whole_chord() {
         let events = [event(KEY, 46, 1), event(KEY, 46, 0), event(KEY, 29, 0)];
+        let changes_to_pay = |owed: &[u16], events: &[EventInputRaw]| {
+            let paid = changes_to_pay(owed, events);
+            paid.iter().map(key_of).collect::<Vec<_>>()
+        };
         let paid = changes_to_pay(&[29], &events);
         assert_eq!(paid, [(29, true), (46, true), (46, false), (29, false)]);
         // without its release in the events the key does not stay down
@@ -309,7 +344,10 @@ mod test_suite {
         let queued = [event(KEY, 46, 1), event(KEY, 46, 0), event(KEY, 29, 0)];
         let told: Vec<_> = last_changes(held, &queued)
             .iter()
-            .map(|(change, is_known)| (change.code, change.pressed, *is_known))
+            .map(|(meaning, is_known)| {
+                let (code, pressed) = key_of(meaning);
+                (code, pressed, *is_known)
+            })
             .collect();
         assert_eq!(
             told,

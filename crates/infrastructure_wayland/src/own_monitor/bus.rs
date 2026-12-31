@@ -5,15 +5,17 @@ use std::os::fd::{BorrowedFd, OwnedFd};
 use ffi_linux::MAX_DESCRIPTORS_RECEIVED;
 use infrastructure_dbus::{
     Amount, ConnectionUnix, DataFields, DirectoryPath, ErrorCable, Flags, InputConnection,
-    MessageText, MethodSignature, OrderBytes, Reading, RequestBus, ResponseRequestName,
-    StringValue, TypeMessage, TypeUnique, WriterMessage, decode_change_owner,
-    decode_response_get_name_owner, decode_response_request_name,
+    MessageText, MethodSignature, OrderBytes, Reading, RequestBus, StringValue, TypeMessage,
+    TypeUnique, WriterMessage, decode_change_owner,
 };
 
 use super::ErrorOwnMonitor;
 use super::grabs::{GRAB_LIMIT, Key, KeyGrabs, Request};
 use super::layout::Translated;
 use crate::coexistence::connect_bus;
+use answers::read_answer;
+
+mod answers;
 
 const MANAGER: &str = "org.freedesktop.a11y.Manager";
 const MANAGER_PATH: &[u8] = b"/org/freedesktop/a11y/Manager";
@@ -25,9 +27,6 @@ const READER_RULE: &str = "type='signal',sender='org.freedesktop.DBus',\
     interface='org.freedesktop.DBus',member='NameOwnerChanged',\
     arg0='org.gnome.Orca.KeyboardMonitor'";
 const WITHOUT_QUEUE: u32 = 4;
-const RULE_SERIAL: u32 = 2;
-const OWNER_SERIAL: u32 = 3;
-const NAME_SERIAL: u32 = 4;
 const MESSAGE: usize = 8 * 1024;
 // A client this far behind is not reading its keys.
 const PENDING_LIMIT: usize = 64 * 1024;
@@ -232,34 +231,6 @@ fn authorize(message: &MessageText<'_>, request: &mut Request, reader: Option<&s
     } else {
         Reply::Refused("org.freedesktop.DBus.Error.AccessDenied")
     }
-}
-
-/// Reads the answers to the requests made when connecting.
-fn read_answer(
-    message: &MessageText<'_>,
-    reader: &mut Option<String>,
-    named: &mut bool,
-) -> Result<(), ErrorOwnMonitor> {
-    let header = message.masthead();
-    match header.data_fields.serial_response {
-        // Without the rule nobody tells who the reader is, so no key would reach it.
-        Some(RULE_SERIAL) if header.fixed.value_type == TypeMessage::Error => {
-            return Err(ErrorOwnMonitor::RuleRefused);
-        }
-        // Without an owner the bus answers with an error, and there is no reader yet.
-        Some(OWNER_SERIAL) => {
-            let owner = decode_response_get_name_owner(message).ok();
-            *reader = owner.map(str::to_owned);
-        }
-        Some(NAME_SERIAL) => {
-            if decode_response_request_name(message)? != ResponseRequestName::OwnerPrimary {
-                return Err(ErrorOwnMonitor::NameTaken);
-            }
-            *named = true;
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 /// Tells whether a call without arguments brings some.

@@ -14,6 +14,11 @@ pub(super) struct Opening {
 }
 
 impl Opening {
+    /// Whether the device gave something else than noughts until now.
+    pub(super) const fn has_signal(self) -> bool {
+        self.has_signal
+    }
+
     // What the listener has to hear. A phrase that is all silence keeps its last frame, but one of
     // only noughts keeps nothing: no voice gives them, so its device has failed.
     pub(super) fn skip<'pcm>(&mut self, pcm: &'pcm [f32], is_last: bool) -> &'pcm [f32] {
@@ -75,6 +80,11 @@ mod test_suite {
         let mut opening = Opening::default();
         for is_last in [false, true] {
             assert_eq!(opening.skip(&frames(&[0.0, 0.0]), is_last), [0.0_f32; 0]);
+            assert!(!opening.has_signal());
         }
+        // one that was heard has it, also after a pause of noughts
+        opening.skip(&frames(&[0.2]), false);
+        opening.skip(&frames(&[0.0]), true);
+        assert!(opening.has_signal());
     }
 }

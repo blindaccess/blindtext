@@ -43,6 +43,12 @@ fn judge(
     }
 }
 
+// How many children the root has, if the mirror knows.
+fn child_count(service: &ServiceMirror, root: ObjectId) -> Option<i32> {
+    let view = service.mirror().accessible_object(root)?;
+    i32::try_from(view.amount_children?).ok()
+}
+
 impl DocumentDiscovery {
     // Stop at the group boundary.
     pub(super) fn request_indexed_child(
@@ -91,6 +97,11 @@ impl DocumentDiscovery {
         }
     }
 
+    // The application may go on, and this child be the only one that it does not give.
+    fn gives_up_child(&self, service: &ServiceMirror, sender: &str) -> bool {
+        self.child_retries >= MAXIMUM_CHILD_RETRIES && !service.omitted_item(sender)
+    }
+
     // Go on until the end of the group or of the root.
     pub(super) fn accept_indexed_child(
         &mut self,
@@ -106,16 +117,19 @@ impl DocumentDiscovery {
         if matches!(outcome, Ok(EndIndividual::InProgress)) {
             return false;
         }
-        let Ok(EndIndividual::Response(answer)) = outcome else {
-            self.come_back_to(index);
-            return true;
+        let answer = match outcome {
+            Ok(EndIndividual::Response(answer)) => answer,
+            Ok(EndIndividual::Unsuccessful) if self.gives_up_child(service, sender) => None,
+            _ => {
+                self.come_back_to(index);
+                return true;
+            }
         };
         self.step = Step::Next;
         if service.mirror().collection_revision(root) != self.children_revision {
             return true;
         }
-        let view = service.mirror().accessible_object(root);
-        let count = view.and_then(|view| i32::try_from(view.amount_children?).ok());
+        let count = child_count(service, root);
         let answer = answer.filter(|is_child| !is_child || names_object(path.as_str()));
         let waits = matches!(self.priority, DiscoveryPriority::Background);
         match judge(answer, (index, count), (self.child_retries, waits)) {
@@ -154,6 +168,8 @@ mod tests {
             (None, 64, Some(200), 0, true, Retry),
             (None, 64, Some(200), UNUSABLE_RETRIES, true, Skip),
             (None, 64, Some(200), 0, false, Skip),
+            // the one that never answers
+            (None, 64, Some(200), MAXIMUM_CHILD_RETRIES, true, Skip),
             (Some(false), 64, Some(200), UNUSABLE_RETRIES, true, Skip),
             (Some(false), 200, Some(200), 0, true, End),
             (Some(false), 64, None, 0, true, End),

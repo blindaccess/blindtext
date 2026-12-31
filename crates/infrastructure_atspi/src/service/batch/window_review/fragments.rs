@@ -112,7 +112,10 @@ impl<'a> DocumentFragments<'a> {
                     offset: 0,
                 },
                 continues_line: parent.continues_line,
-                measure: RunMeasure::default(),
+                measure: RunMeasure {
+                    is_cut: target.is_cut,
+                    ..RunMeasure::default()
+                },
             });
         }
         parent.continues_line =

@@ -4,7 +4,10 @@ use application_layer::queries::PageIndex;
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use accessible_mirror::{Mirror, navigation_target::HEIGHT_MAXIMUM, page_order::page_order_in};
+use accessible_mirror::{
+    Mirror,
+    page_order::{NO_STEPS, page_order_in},
+};
 use domain::{NavigationDirection, ObjectId};
 
 use super::super::window_review::discovery::{CHILDREN_PER_GROUP, wide_root};
@@ -99,7 +102,7 @@ impl RequestedGroups {
 
 // Find the group of the child of the root that contains this object.
 fn group_of(mirror: &Mirror, root: ObjectId, object: ObjectId) -> Option<u32> {
-    let mut steps = [(0, 0); HEIGHT_MAXIMUM];
+    let mut steps = NO_STEPS;
     match page_order_in(mirror, object, root, &mut steps)?.first() {
         None => Some(0),
         Some(&(u32::MAX, _)) => None,

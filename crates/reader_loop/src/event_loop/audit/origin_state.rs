@@ -5,7 +5,8 @@ use accessible_mirror::{
 };
 use domain::{ObjectId, ReferenceObject, Role, object_current};
 
-use super::{ReaderLoop, ReviewFlat};
+use super::super::desk::Desk;
+use super::{Review, ReviewFlat};
 use application_layer::{
     known_objects::text_field::allows_reading,
     queries::{AskedReview, ReviewQueries},
@@ -102,14 +103,18 @@ impl ReviewFlat {
     }
 }
 
-impl ReaderLoop {
+impl Review {
     // Close the review once the focus is known to be somewhere else.
-    pub(in super::super) fn close_departed_review(&mut self) {
-        let Some((audit, focus)) = self.commands.audit.as_ref().zip(self.focus_current()) else {
+    pub(in super::super) fn close_departed_review(
+        &mut self,
+        desk: &mut Desk,
+        focus: Option<ObjectId>,
+    ) {
+        let Some((audit, focus)) = self.view.as_ref().zip(focus) else {
             return;
         };
-        if audit.left_behind(self.live.service_ref().mirror(), focus) {
-            self.discard_audit();
+        if audit.left_behind(desk.live.service_ref().mirror(), focus) {
+            self.discard_audit(desk);
         }
     }
 }

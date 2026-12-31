@@ -254,6 +254,29 @@ fn a_false_notice_does_not_take_the_data_of_another_application() {
     }
 }
 
+// The child has the name of a service, which is not kept. Only the registry makes it a loss of everybody.
+#[test]
+fn a_false_notice_about_a_service_is_only_of_who_sent_it() {
+    let (mut emitter, mut receiver) = create_channel_events(1).unwrap();
+    let root = "/org/a11y/atspi/accessible/root";
+    let child = Some(("org.example.Service", root));
+    let notice = input_event("Object", A, root, "ChildrenChanged", "add", 0, child);
+    let notice = MessageText::decode_message(&notice).unwrap();
+    for (registry, lost) in [(":1.1", Some(A)), (A, None)] {
+        for _ in 0..8 {
+            emitter.publish_value(&notice);
+        }
+        let mut seen = Vec::new();
+        while let Some(entry) = receiver.following() {
+            if let InputChannel::Loss(loss) = entry {
+                loss.judge(|teller| teller == registry);
+                seen.push(loss.emitter().map(str::to_owned));
+            }
+        }
+        assert_eq!(seen, [lost.map(str::to_owned)]);
+    }
+}
+
 #[test]
 fn later_normal_focus_cancels_rescue_before_presentation() {
     let (mut emitter, mut receiver) = create_channel_events(1).unwrap();

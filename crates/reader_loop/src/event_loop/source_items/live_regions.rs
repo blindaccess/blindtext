@@ -109,7 +109,11 @@ impl LiveRegions {
             && !ready.text.as_str().trim().is_empty()
             && !self.is_part_of_told(mirror, ready)
             && !self.redundant_diagnostic(mirror, &notice)
-            && self.history.remember(notice, holds)
+            && if is_code_status(mirror, notice.object) {
+                self.history.remember_status(notice, holds)
+            } else {
+                self.history.remember(notice, holds)
+            }
     }
 
     // Note that a phrase was taken. One that nobody took may come again.
@@ -178,7 +182,7 @@ impl ReaderLoop {
             self.look_for_the_page();
         }
         let regions = &mut self.announcement.live_regions;
-        let service = self.live.service();
+        let service = self.desk.live.service();
         if document.is_some() {
             regions.page.find();
             regions.select(service, document);
@@ -191,7 +195,7 @@ impl ReaderLoop {
             .keep_words_of(|emitter| is_known_public(mirror, emitter));
         let changes = new_changes(&changes, &parts);
         doubt_plain_objects(&mut regions.silences, service, &changes);
-        regions.collect(service, (self.bus.as_str(), document), &changes);
+        regions.collect(service, (self.desk.bus.as_str(), document), &changes);
     }
 
     /// Says the finished utterances with the region's politeness.
@@ -209,7 +213,7 @@ impl ReaderLoop {
         let is_known = self.follow_live_page(now);
         let regions = &mut self.announcement.live_regions;
         for slot in &mut regions.pending {
-            slot.prepare(self.live.service(), now);
+            slot.prepare(self.desk.live.service(), now);
         }
         let Some(document) = regions.page.page().filter(|_| is_known) else {
             return Ok(());
@@ -217,18 +221,18 @@ impl ReaderLoop {
         let settled = regions.arrivals.are_over(now);
         while let Some(mut ready) = self.next_live_phrase(settled, now) {
             self.leave_private_words(document, &mut ready);
-            let key = self.causes.last_key().map(|key| key.cause);
-            let mirror = self.live.service_ref().mirror();
+            let key = self.desk.causes.last_key().map(|key| key.cause);
+            let mirror = self.desk.live.service_ref().mirror();
             let regions = &mut self.announcement.live_regions;
             if regions.admit(mirror, document, (&ready, key)) {
                 let class = ready.politeness.announcement();
-                let text = said_text(&ready.text, self.language);
+                let text = said_text(&ready.text, self.desk.language);
                 let scope = Scope::Region {
                     page: document,
                     sources: PhraseSources::of(&ready),
                 };
                 let is_taken = self.speak_in(scope, text.as_str(), class)?;
-                let mirror = self.live.service_ref().mirror();
+                let mirror = self.desk.live.service_ref().mirror();
                 let regions = &mut self.announcement.live_regions;
                 regions.settle(mirror, &ready, is_taken);
             }
@@ -238,7 +242,7 @@ impl ReaderLoop {
 
     // Say only what a part has by itself if one of the objects inside it is not public any more.
     fn leave_private_words(&self, document: ObjectId, ready: &mut ReadyRegion) {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let Some(expansion) = ready.expansion else {
             return;
         };
@@ -251,7 +255,7 @@ impl ReaderLoop {
 
     // Take the phrase whose turn it is.
     fn next_live_phrase(&mut self, settled: bool, now: Instant) -> Option<ReadyRegion> {
-        let mirror = self.live.service_ref().mirror();
+        let mirror = self.desk.live.service_ref().mirror();
         let holds = |outer, inner| ancestor_check(mirror, outer, inner);
         let pending = &mut self.announcement.live_regions.pending;
         take_ready(pending, settled, now, holds)
@@ -267,11 +271,11 @@ impl ReaderLoop {
             return self.say_command_notice(CommandNotice::Unavailable);
         }
         self.follow_live_page(Instant::now());
-        self.phrase.clear();
-        let language = self.language;
+        self.desk.phrase.clear();
+        let language = self.desk.language;
         let boundary = messages::screen_reader::live_region_history_boundary(language);
         let regions = &mut self.announcement.live_regions;
-        let (page, mirror) = (regions.page.page(), self.live.service_ref().mirror());
+        let (page, mirror) = (regions.page.page(), self.desk.live.service_ref().mirror());
         let is_public = |object| page.is_some_and(|page| is_still_public(mirror, page, object));
         let text = regions.history.read(movement).map(|notice| {
             let words = notice.public_words(is_public);
@@ -282,15 +286,17 @@ impl ReaderLoop {
             Some(None) => CommandNotice::Unavailable.text(language),
             None => boundary,
         };
-        self.phrase.write_str(said)?;
-        let cause = self.causes.of_source(self.marker.now_ns());
+        self.desk.phrase.write_str(said)?;
+        let cause = self.desk.causes.of_source(self.desk.marker.now_ns());
         self.say_response_command(cause)
     }
 
     /// Releases requests and messages from the previous document.
     pub(super) fn discard_live_regions(&mut self) {
         self.discard_unsaid_of_pages();
-        self.announcement.live_regions.clear(self.live.service());
+        self.announcement
+            .live_regions
+            .clear(self.desk.live.service());
     }
 }
 
