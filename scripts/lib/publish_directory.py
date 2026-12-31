@@ -23,9 +23,7 @@ def publish_directory(origin_state: Path, destination: Path) -> None:
             ctypes.c_char_p,
             ctypes.c_uint,
         )
-        outcome = relabel(
-            at_fdcwd, origin_path, at_fdcwd, path_destination, rename_noreplace
-        )
+        outcome = relabel(at_fdcwd, origin_path, at_fdcwd, path_destination, rename_noreplace)
     elif sys.platform == "darwin" and hasattr(libc, "renamex_np"):
         rename_excl = 4
         relabel = libc.renamex_np
@@ -39,6 +37,8 @@ def publish_directory(origin_state: Path, destination: Path) -> None:
         if source_code == errno.ENOTEMPTY:
             source_code = errno.EEXIST
         raise OSError(source_code, os.strerror(source_code), destination)
+
+
 # End of publish_directory.
 
 
@@ -56,6 +56,8 @@ def main() -> int:
         print(f"Error al publicar Daniela High: {error}.", file=sys.stderr)
         return 1
     return 0
+
+
 # End of main.
 
 

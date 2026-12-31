@@ -376,8 +376,9 @@ mod test_suite {
     #![allow(clippy::unwrap_used)]
 
     use super::{name_symbol, text_abbreviation, write_mail, write_path, write_url};
+    use crate::limited_writer::WriterLimited;
     use crate::{language::SessionLanguage, write_character, write_character_in};
-    use std::fmt::{self, Write};
+    use std::fmt;
 
     use domain::PunctuationLevel;
     #[test]
@@ -512,25 +513,6 @@ mod test_suite {
             write_to_text(|destination| write_url("scheme://a?x=1", destination)),
             "scheme dos puntos barra barra a?x=1"
         );
-    }
-
-    struct WriterLimited<'a> {
-        buffer: &'a mut [u8],
-        written_items: usize,
-    }
-
-    impl Write for WriterLimited<'_> {
-        fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
-            let Some(end_point) = self.written_items.checked_add(spoken_text.len()) else {
-                return Err(fmt::Error);
-            };
-            if end_point > self.buffer.len() {
-                return Err(fmt::Error);
-            }
-            self.buffer[self.written_items..end_point].copy_from_slice(spoken_text.as_bytes());
-            self.written_items = end_point;
-            Ok(())
-        }
     }
 
     #[test]

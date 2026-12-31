@@ -141,7 +141,7 @@ impl Default for FadeCutoff {
 ///
 /// the output is overwritten. non-finite samples of an input are treated as silence and reported at
 /// the end; non-finite values are never written. the summed values are limited to `[-1.0, 1.0]`.
-/// the fade affects only the voice.
+/// the fade affects only the voice. the channels go in the order of the inputs.
 ///
 /// # Errors
 ///
@@ -154,8 +154,7 @@ pub fn blend(
     voice: &[f32],
     sounds: &[f32],
     output_result: &mut [f32],
-    channel_speech: ChannelMix,
-    channel_sounds: ChannelMix,
+    [channel_speech, channel_sounds]: [ChannelMix; 2],
     fade: &mut FadeCutoff,
 ) -> Result<(), ErrorMix> {
     if voice.len() != sounds.len() {
@@ -285,8 +284,7 @@ mod test_suite {
             &voice,
             &sounds,
             &mut output_result,
-            audio_channel(1.0, -1.0),
-            audio_channel(0.0, 0.0),
+            [audio_channel(1.0, -1.0), audio_channel(0.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -296,8 +294,7 @@ mod test_suite {
             &voice,
             &sounds,
             &mut output_result,
-            audio_channel(1.0, 1.0),
-            audio_channel(0.0, 0.0),
+            [audio_channel(1.0, 1.0), audio_channel(0.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -312,8 +309,7 @@ mod test_suite {
             &[0.8],
             &[0.8],
             &mut output_result,
-            audio_channel(0.5, 0.0),
-            audio_channel(0.25, 0.0),
+            [audio_channel(0.5, 0.0), audio_channel(0.25, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -332,8 +328,7 @@ mod test_suite {
                 &[0.5],
                 &sounds,
                 &mut output_result,
-                audio_channel(1.0, 0.0),
-                audio_channel(1.0, 0.0),
+                [audio_channel(1.0, 0.0), audio_channel(1.0, 0.0)],
                 &mut fade,
             )
             .unwrap();
@@ -347,8 +342,7 @@ mod test_suite {
             &[0.5],
             &sounds,
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(1.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(1.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -359,8 +353,7 @@ mod test_suite {
             &[0.5],
             &sounds,
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(1.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(1.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -379,8 +372,7 @@ mod test_suite {
             &voice,
             &sounds,
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(0.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(0.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -391,8 +383,7 @@ mod test_suite {
             &voice,
             &sounds,
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(0.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(0.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -403,8 +394,7 @@ mod test_suite {
             &voice,
             &sounds,
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(0.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(0.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -423,8 +413,7 @@ mod test_suite {
             &voice,
             &sounds,
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(1.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(1.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -435,8 +424,7 @@ mod test_suite {
             &voice,
             &sounds,
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(1.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(1.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -447,8 +435,7 @@ mod test_suite {
             &voice,
             &sounds,
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(1.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(1.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -464,8 +451,7 @@ mod test_suite {
             &[0.8],
             &[0.0],
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(0.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(0.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -477,8 +463,7 @@ mod test_suite {
             &[0.8],
             &[0.0],
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(0.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(0.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -489,8 +474,7 @@ mod test_suite {
             &[0.8],
             &[0.0],
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(0.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(0.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -517,8 +501,7 @@ mod test_suite {
             &[0.8],
             &[0.8],
             &mut output_result,
-            audio_channel(1.0, 0.0),
-            audio_channel(1.0, 0.0),
+            [audio_channel(1.0, 0.0), audio_channel(1.0, 0.0)],
             &mut fade,
         )
         .unwrap();
@@ -534,8 +517,7 @@ mod test_suite {
                 &[f32::NAN, f32::INFINITY],
                 &[0.25, 0.25],
                 &mut output_result,
-                audio_channel(1.0, 0.0),
-                audio_channel(1.0, 0.0),
+                [audio_channel(1.0, 0.0), audio_channel(1.0, 0.0)],
                 &mut fade,
             ),
             Err(ErrorMix::SampleNoFinite)
@@ -558,8 +540,7 @@ mod test_suite {
                 &[0.0],
                 &[],
                 &mut output_result,
-                audio_channel(1.0, 0.0),
-                audio_channel(1.0, 0.0),
+                [audio_channel(1.0, 0.0), audio_channel(1.0, 0.0)],
                 &mut fade,
             ),
             Err(ErrorMix::LengthsOfInput)
@@ -569,8 +550,7 @@ mod test_suite {
                 &[0.0],
                 &[0.0],
                 &mut output_empties,
-                audio_channel(1.0, 0.0),
-                audio_channel(1.0, 0.0),
+                [audio_channel(1.0, 0.0), audio_channel(1.0, 0.0)],
                 &mut fade,
             ),
             Err(ErrorMix::LengthOfOutput)

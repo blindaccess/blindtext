@@ -3,11 +3,12 @@
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::time::Duration;
 
-use rustix::io::Errno;
 use rustix::time::{
     Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, timerfd_create,
     timerfd_settime,
 };
+
+use crate::counter_descriptor::take_counter;
 
 /// a single shared clock: it is armed at the nearest deadline and re-armed when it changes.
 ///
@@ -52,15 +53,7 @@ impl ClockTimeout {
     /// # Errors
     /// system errors other than `EAGAIN` and `EINTR`.
     pub fn consume(&self) -> rustix::io::Result<bool> {
-        let mut counter = [0_u8; 8];
-        loop {
-            match rustix::io::read(&self.descriptor, &mut counter) {
-                Ok(_) => return Ok(true),
-                Err(Errno::AGAIN) => return Ok(false),
-                Err(Errno::INTR) => {}
-                Err(error) => return Err(error),
-            }
-        }
+        take_counter(&self.descriptor)
     }
 }
 

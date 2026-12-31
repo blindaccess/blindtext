@@ -108,7 +108,9 @@ impl Found {
         if let Some(base) = text.strip_suffix(".onnx.json") {
             self.piper.entry(base.into()).or_default().json = true;
         } else if let Some(base) = text.strip_suffix(".onnx") {
-            self.piper.entry(base.into()).or_default().model = true;
+            // a broken link or a pipe does not hide another copy that can be opened
+            let can_open = path.is_file() && std::fs::File::open(path).is_ok();
+            self.piper.entry(base.into()).or_default().model |= can_open;
         }
     }
 

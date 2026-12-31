@@ -121,6 +121,9 @@ def main() -> int:
         if not reader.is_file():
             print(f"missing: {reader}", file=sys.stderr)
             return 2
+    if options.previous.samefile(options.current):
+        print("both are the same program, so there is nothing to compare", file=sys.stderr)
+        return 2
     marks = {options.previous: "", options.current: ""}
     with tempfile.TemporaryDirectory(prefix="blindtext-speed.") as folder:
         for turn in range(options.rounds):

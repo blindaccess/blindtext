@@ -1,11 +1,7 @@
 //! Manual probe of the shortcut reconfiguration window.
 
-// Returns inline errors outside the measured zone; a box inside the counter would alter the test.
-#![allow(clippy::result_large_err)]
-
 #[cfg(target_os = "linux")]
 #[path = "keyboard_common/mod.rs"]
-#[allow(dead_code)]
 mod keyboard_common;
 
 #[cfg(target_os = "linux")]
@@ -13,288 +9,180 @@ mod keyboard_common;
 static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
 #[cfg(target_os = "linux")]
-#[allow(clippy::result_large_err)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use infrastructure_wayland::{ConfigurationMonitor, MonitorKeyboard};
-    use std::io::Write;
-    use std::time::{Duration, Instant};
-
-    let runtime = keyboard_common::validate_session_private()?;
-    let direction_value = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
-    let limit_global = Instant::now() + Duration::from_secs(20);
-    let mut monitor = MonitorKeyboard::open_with_shortcuts_exact(
-        &direction_value,
-        ConfigurationMonitor::default(),
-        &[],
-        &[(97, 0)],
-        limit_global,
-    )?;
-    keyboard_common::control_positive();
-    println!("preparado");
-    std::io::stdout().flush()?;
-
-    read_pair(&mut monitor, 97, limit_global)?;
-    println!("inicial a");
-    std::io::stdout().flush()?;
-    read_pair(&mut monitor, 98, limit_global)?;
-    println!("inicial b");
-    std::io::stdout().flush()?;
-    keyboard_common::wait_marker(&runtime, "permitir-reconfigurar")?;
-
-    let startup_state = Instant::now();
-    let limit_window = startup_state + Duration::from_millis(10);
-    schedule(&mut monitor, &[], &[(97, 0)], None, startup_state)?;
-    schedule(
-        &mut monitor,
-        &[],
-        &[(99, 0)],
-        None,
-        startup_state + Duration::from_millis(5),
-    )?;
-    schedule(
-        &mut monitor,
-        &[],
-        &[(98, 0)],
-        None,
-        startup_state + Duration::from_millis(9),
-    )?;
-    let before = state_measured(&monitor)?;
-    if before.limit_pending != Some(limit_window) || before.sent_items != 0 {
-        return Err(keyboard_common::failure("teclado.ventana_no_conservada").into());
-    }
-    let early = manage(&mut monitor, startup_state + Duration::from_millis(9))?;
-    if early.sent_items != 0 || early.limit_pending != Some(limit_window) {
-        return Err(keyboard_common::failure("teclado.envio_anticipado").into());
-    }
-
-    reject_without_change(&mut monitor, before, limit_global)?;
-    wait_until(limit_window, limit_global)?;
-    let delivered_message = manage(&mut monitor, Instant::now())?;
-    if delivered_message.sent_items != 1 || delivered_message.limit_pending.is_some() {
-        return Err(keyboard_common::failure("teclado.envio_no_confirmado").into());
-    }
-    wait_confirmation(&mut monitor, 1, limit_global)?;
-    println!("reconfigurado b");
-    std::io::stdout().flush()?;
-    read_pair(&mut monitor, 97, limit_global)?;
-    println!("nueva a");
-    std::io::stdout().flush()?;
-    read_pair(&mut monitor, 98, limit_global)?;
-    println!("nueva b");
-    std::io::stdout().flush()?;
-
-    many_updates(&mut monitor, limit_global)?;
-    println!("muchas actualizaciones confirmadas");
-    std::io::stdout().flush()?;
-    keyboard_common::wait_marker(&runtime, "permitir-cierre")?;
-    monitor.shut()?;
-    println!("agrupacion cerrada");
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn schedule(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    modifiers: &[u32],
-    keystrokes: &[(u32, u32)],
-    masks: Option<infrastructure_wayland::shortcuts::MasksLock>,
-    currently: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let (outcome, reservations) = ffi_linux::count_reservations(|| {
-        monitor.schedule_shortcuts(modifiers, keystrokes, masks, currently)
-    });
-    if reservations != 0 {
-        return Err(keyboard_common::failure("teclado.programar_reservo").into());
-    }
-    outcome?;
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn manage(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    currently: std::time::Instant,
-) -> Result<infrastructure_wayland::StateShortcuts, Box<dyn std::error::Error>> {
-    let (outcome, reservations) = ffi_linux::count_reservations(|| {
-        monitor.handle_shortcuts(currently, std::time::Duration::from_secs(2))
-    });
-    if reservations != 0 {
-        return Err(keyboard_common::failure("teclado.atender_reservo").into());
-    }
-    Ok(outcome?)
-}
-
-#[cfg(target_os = "linux")]
-fn state_measured(
-    monitor: &infrastructure_wayland::MonitorKeyboard,
-) -> Result<infrastructure_wayland::StateShortcuts, Box<dyn std::error::Error>> {
-    let (current_status, reservations) =
-        ffi_linux::count_reservations(|| monitor.state_shortcuts());
-    if reservations != 0 {
-        return Err(keyboard_common::failure("teclado.estado_reservo").into());
-    }
-    Ok(current_status)
-}
-
-// Ask for something that does not fit. A reservation is a failure of its own, and not the refusal.
-#[cfg(target_os = "linux")]
-fn refuse(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    (modifiers, keystrokes): (&[u32], &[(u32, u32)]),
-    masks: Option<infrastructure_wayland::shortcuts::MasksLock>,
-    accepted: &'static str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let now = std::time::Instant::now();
-    let (outcome, reservations) = ffi_linux::count_reservations(|| {
-        monitor.schedule_shortcuts(modifiers, keystrokes, masks, now)
-    });
-    if reservations != 0 {
-        return Err(keyboard_common::failure("teclado.programar_reservo").into());
-    }
-    match outcome {
-        Err(infrastructure_wayland::ErrorMonitorKeyboard::CapacityShortcuts(_)) => Ok(()),
-        Err(error) => Err(error.into()),
-        Ok(()) => Err(keyboard_common::failure(accepted).into()),
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn reject_without_change(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    state_previous: infrastructure_wayland::StateShortcuts,
-    upper_bound: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    use infrastructure_wayland::shortcuts::MasksLock;
-
-    let too_many_modifiers = [0_u32; 257];
-    refuse(
-        monitor,
-        (&too_many_modifiers, &[(97, 0)]),
-        None,
-        "teclado.acepto_demasiados_modificadores",
-    )?;
-    let too_many_keystrokes = [(97_u32, 0_u32); 257];
-    refuse(
-        monitor,
-        (&[], &too_many_keystrokes),
-        None,
-        "teclado.acepto_demasiadas_pulsaciones",
-    )?;
-    let mut table_expanded = [(0_u32, 0_u32); 256];
-    for (item_index, input_entry) in table_expanded.iter_mut().enumerate() {
-        *input_entry = (
-            u32::try_from(item_index)
-                .map_err(|_| keyboard_common::failure("teclado.indice_invalido"))?,
-            0,
-        );
-    }
-    let masks = MasksLock {
-        capital_letters: 2,
-        numeric: 16,
-    };
-    refuse(
-        monitor,
-        (&[], &table_expanded),
-        Some(masks),
-        "teclado.acepto_expansion_excesiva",
-    )?;
-    let current_item = state_measured(monitor)?;
-    if current_item != state_previous || current_item.sent_items != 0 {
-        return Err(keyboard_common::failure("teclado.rechazo_altero_estado").into());
-    }
-    if std::time::Instant::now() >= upper_bound {
-        return Err(keyboard_common::failure("teclado.plazo_global").into());
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn wait_confirmation(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    quantity: u64,
-    upper_bound: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    while std::time::Instant::now() < upper_bound {
-        if keyboard_common::next_event_measured(monitor)?.is_some() {
-            return Err(keyboard_common::failure("teclado.evento_inesperado_en_control").into());
-        }
-        let current_status = state_measured(monitor)?;
-        if current_status.confirmed_items == quantity && !current_status.in_flight {
-            return Ok(());
-        }
-        keyboard_common::wait_a_millisecond(upper_bound);
-    }
-    Err(keyboard_common::failure("teclado.confirmacion_vencida").into())
-}
-
-#[cfg(target_os = "linux")]
-fn many_updates(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    limit_global: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    use std::time::{Duration, Instant};
-
-    for item_index in 0..16_u32 {
-        let symbol = if item_index.is_multiple_of(2) { 99 } else { 98 };
-        let startup_state = Instant::now();
-        let expiry = startup_state + Duration::from_millis(10);
-        schedule(monitor, &[], &[(symbol, 0)], None, startup_state)?;
-        wait_until(expiry, limit_global)?;
-        let delivered_message = manage(monitor, Instant::now())?;
-        let anticipated = u64::from(item_index) + 2;
-        if delivered_message.sent_items != anticipated {
-            return Err(keyboard_common::failure("teclado.secuencia_envios_incorrecta").into());
-        }
-        wait_confirmation(monitor, anticipated, limit_global)?;
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn wait_until(
-    goal: std::time::Instant,
-    limit_global: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    if goal > limit_global {
-        return Err(keyboard_common::failure("teclado.plazo_global").into());
-    }
-    while std::time::Instant::now() < goal {
-        keyboard_common::wait_a_millisecond(goal);
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn read_pair(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    symbol: u32,
-    upper_bound: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut quantity = 0_u8;
-    let mut source_code = 0_u16;
-    let mut current_status = 0_u32;
-    while quantity < 2 && std::time::Instant::now() < upper_bound {
-        if let Some(input_event) = keyboard_common::next_event_measured(monitor)? {
-            if input_event.symbol != symbol {
-                return Err(keyboard_common::failure("teclado.simbolo_no_esperado").into());
-            }
-            keyboard_common::validate_event(
-                input_event,
-                quantity,
-                symbol,
-                &mut source_code,
-                &mut current_status,
-            )?;
-            quantity += 1;
-        } else {
-            keyboard_common::wait_a_millisecond(upper_bound);
-        }
-    }
-    if quantity != 2 {
-        return Err(keyboard_common::failure("teclado.falta_pareja").into());
-    }
-    Ok(())
+    linux::execute()
 }
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
+
+#[cfg(target_os = "linux")]
+#[allow(clippy::result_large_err)] // keeps the errors of the monitor inline.
+mod linux {
+    use crate::keyboard_common::{self as common, Outcome};
+    use infrastructure_wayland::shortcuts::{MasksLock, Shortcuts};
+    use infrastructure_wayland::{
+        ConfigurationMonitor, ErrorMonitorKeyboard, MonitorKeyboard, StateShortcuts,
+    };
+    use std::time::{Duration, Instant};
+
+    pub(super) fn execute() -> Outcome {
+        let runtime = common::validate_session_private()?;
+        let limit = Instant::now() + Duration::from_secs(20);
+        let shortcuts = Shortcuts::exact(&[], &[(97, 0)]);
+        let mut monitor = common::open_ready(shortcuts, ConfigurationMonitor::default(), limit)?;
+        read_both(&mut monitor, "inicial", limit)?;
+        common::wait_marker(&runtime, "permitir-reconfigurar")?;
+        check_grouping(&mut monitor, limit)?;
+        common::say("reconfigurado b")?;
+        read_both(&mut monitor, "nueva", limit)?;
+        many_updates(&mut monitor, limit)?;
+        common::say("muchas actualizaciones confirmadas")?;
+        common::close(monitor, &runtime, "agrupacion cerrada")
+    }
+
+    fn read_both(monitor: &mut MonitorKeyboard, stage: &str, limit: Instant) -> Outcome {
+        for (symbol, letter) in [(97, 'a'), (98, 'b')] {
+            common::read_pair(monitor, symbol, limit)?;
+            common::say(&format!("{stage} {letter}"))?;
+        }
+        Ok(())
+    }
+
+    /// Three changes inside one window are sent once, when the window of the first one ends.
+    fn check_grouping(monitor: &mut MonitorKeyboard, limit: Instant) -> Outcome {
+        let start = Instant::now();
+        let window = start + Duration::from_millis(10);
+        for (symbol, later) in [(97, 0), (99, 5), (98, 9)] {
+            schedule(monitor, symbol, start + Duration::from_millis(later))?;
+        }
+        let is_pending =
+            |state: &StateShortcuts| state.sent_items == 0 && state.limit_pending == Some(window);
+        let before = state_measured(monitor)?;
+        common::require(is_pending(&before), "teclado.ventana_no_conservada")?;
+        let early = manage(monitor, start + Duration::from_millis(9))?;
+        common::require(is_pending(&early), "teclado.envio_anticipado")?;
+
+        reject_without_change(monitor, before, limit)?;
+        check_sending(monitor, window, limit)
+    }
+
+    /// Once the window ends there is one single request.
+    fn check_sending(monitor: &mut MonitorKeyboard, window: Instant, limit: Instant) -> Outcome {
+        wait_until(window, limit)?;
+        let sent = manage(monitor, Instant::now())?;
+        let is_sent = sent.sent_items == 1 && sent.limit_pending.is_none();
+        common::require(is_sent, "teclado.envio_no_confirmado")?;
+        wait_confirmation(monitor, 1, limit)
+    }
+
+    /// Asks for the capture of one letter.
+    fn schedule(monitor: &mut MonitorKeyboard, symbol: u32, now: Instant) -> Outcome {
+        let keystrokes = [(symbol, 0)];
+        let shortcuts = Shortcuts::exact(&[], &keystrokes);
+        common::without_reserving("teclado.programar_reservo", || {
+            monitor.schedule_shortcuts(shortcuts, now)
+        })??;
+        Ok(())
+    }
+
+    fn manage(monitor: &mut MonitorKeyboard, now: Instant) -> Outcome<StateShortcuts> {
+        Ok(common::without_reserving(
+            "teclado.atender_reservo",
+            || monitor.handle_shortcuts(now, Duration::from_secs(2)),
+        )??)
+    }
+
+    fn state_measured(monitor: &MonitorKeyboard) -> Result<StateShortcuts, std::io::Error> {
+        common::without_reserving("teclado.estado_reservo", || monitor.state_shortcuts())
+    }
+
+    /// Asks for something that does not fit; a reservation is a failure of its own.
+    fn refuse(
+        monitor: &mut MonitorKeyboard,
+        shortcuts: Shortcuts<'_>,
+        accepted: &'static str,
+    ) -> Outcome {
+        let now = Instant::now();
+        let outcome = common::without_reserving("teclado.programar_reservo", || {
+            monitor.schedule_shortcuts(shortcuts, now)
+        })?;
+        match outcome {
+            Err(ErrorMonitorKeyboard::CapacityShortcuts(_)) => Ok(()),
+            Err(error) => Err(error.into()),
+            Ok(()) => Err(common::failure(accepted).into()),
+        }
+    }
+
+    /// What does not fit leaves the pending change as it was.
+    fn reject_without_change(
+        monitor: &mut MonitorKeyboard,
+        previous: StateShortcuts,
+        limit: Instant,
+    ) -> Outcome {
+        refuse(
+            monitor,
+            Shortcuts::exact(&[0; 257], &[(97, 0)]),
+            "teclado.acepto_demasiados_modificadores",
+        )?;
+        refuse(
+            monitor,
+            Shortcuts::exact(&[], &[(97, 0); 257]),
+            "teclado.acepto_demasiadas_pulsaciones",
+        )?;
+        let mut table = [(0_u32, 0_u32); 256];
+        for (entry, symbol) in table.iter_mut().zip(0..) {
+            entry.0 = symbol;
+        }
+        let masks = MasksLock {
+            capital_letters: 2,
+            numeric: 16,
+        };
+        refuse(
+            monitor,
+            Shortcuts::with_locks(&[], &table, masks),
+            "teclado.acepto_expansion_excesiva",
+        )?;
+        let same = state_measured(monitor)? == previous;
+        common::require(same, "teclado.rechazo_altero_estado")?;
+        Ok(common::require(
+            Instant::now() < limit,
+            "teclado.plazo_global",
+        )?)
+    }
+
+    fn wait_confirmation(monitor: &mut MonitorKeyboard, quantity: u64, limit: Instant) -> Outcome {
+        while Instant::now() < limit {
+            let event = common::next_event_measured(monitor)?;
+            common::require(event.is_none(), "teclado.evento_inesperado_en_control")?;
+            let state = state_measured(monitor)?;
+            if state.confirmed_items == quantity && !state.in_flight {
+                return Ok(());
+            }
+            common::wait_a_millisecond(limit);
+        }
+        Err(common::failure("teclado.confirmacion_vencida").into())
+    }
+
+    /// Sixteen changes in a row, each one sent and confirmed.
+    fn many_updates(monitor: &mut MonitorKeyboard, limit: Instant) -> Outcome {
+        for index in 0..16_u64 {
+            let symbol = if index.is_multiple_of(2) { 99 } else { 98 };
+            let start = Instant::now();
+            schedule(monitor, symbol, start)?;
+            wait_until(start + Duration::from_millis(10), limit)?;
+            let sent = manage(monitor, Instant::now())?.sent_items;
+            common::require(sent == index + 2, "teclado.secuencia_envios_incorrecta")?;
+            wait_confirmation(monitor, index + 2, limit)?;
+        }
+        Ok(())
+    }
+
+    fn wait_until(goal: Instant, limit: Instant) -> Outcome {
+        common::require(goal <= limit, "teclado.plazo_global")?;
+        while Instant::now() < goal {
+            common::wait_a_millisecond(goal);
+        }
+        Ok(())
+    }
+}

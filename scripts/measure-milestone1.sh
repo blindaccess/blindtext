@@ -47,10 +47,12 @@ if [ -z "$binary" ]; then
   binary="$directory_script/../target/release/blindtext"
 fi
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
-case "$series" in '' | *[!0-9]* | 0) echo "error: --series pide un entero mayor que cero" >&2; exit 2 ;; esac
+case "$series" in '' | *[!0-9]*) series=0 ;; esac
+[ "$series" -gt 0 ] || { echo "error: --series pide un entero mayor que cero" >&2; exit 2; }
 # The whole list is known before anything is deleted. Its words are names and never patterns.
 set -f
 complete=" corte eco12 flecha "
+[ -n "$(printf '%s' "$scenarios" | tr -d '[:space:]')" ] || { echo "error: --escenarios pide al menos uno" >&2; exit 2; }
 for scenario in $scenarios; do
   case "$scenario" in
     foco | eco12 | eco15 | corte | flecha) complete=$(printf '%s' "$complete" | sed "s/ $scenario / /") ;;
@@ -155,7 +157,7 @@ for scenario in $scenarios; do
     cat "$directory/analisis-$scenario.txt" >&2
     exit 1
   }
-  # shellcheck disable=SC2086
+  # shellcheck disable=SC2086,SC2015 # the options are split by words, and any failure ends the measurement
   python3 "$directory_script/analyze-external-measurement.py" --escenario "$scenario_harness" --json \
     ${calibration:+--calibracion-ms "$calibration"} $correlation "$@" >"$measured/analisis.json" &&
     mv -f -- "$measured/analisis.json" "$directory/$scenario.json" || {

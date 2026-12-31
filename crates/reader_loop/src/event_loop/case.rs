@@ -13,7 +13,12 @@ impl ReaderLoop {
         let Some(wait_period) = self.pause_pending.take() else {
             return;
         };
-        eprintln!("{TYPE_PAUSE_CORE}: ms={}", wait_period.as_millis());
+        // the times are of the clock of the marks, to tell which key came in between
+        let milliseconds = wait_period.as_millis();
+        let start = self.desk.marker.now_ns();
+        eprintln!("{TYPE_PAUSE_CORE}: ms={milliseconds} desde_ns={start}");
         std::thread::sleep(wait_period);
+        let end = self.desk.marker.now_ns();
+        eprintln!("{TYPE_PAUSE_CORE}_fin: hasta_ns={end}");
     }
 }

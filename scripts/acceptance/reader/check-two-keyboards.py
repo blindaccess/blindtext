@@ -8,7 +8,6 @@ leaves the machine on the terminal 1.
 """
 
 import fcntl
-import glob
 import os
 import pwd
 import shutil
@@ -16,7 +15,9 @@ import struct
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 USER, UNIT, HOME_TERMINAL, OTHER_TERMINAL = "blindtext", f"two-keyboards-{os.getpid()}", 2, 3
 TERMINALS = (HOME_TERMINAL, OTHER_TERMINAL)
@@ -29,14 +30,14 @@ LETTERS = {"a": 30, "s": 31, "d": 32, "t": 20, "x": 45, "y": 21}
 VT_ACTIVATE, EVIOCGRAB = 0x5606, 0x40044590
 
 
-def request(number, size=4):
+def request(number: int, size: int = 4) -> int:
     return 1 << 30 | size << 16 | ord("U") << 8 | number
 
 
 class Keyboard:
     """A keyboard that this program types on."""
 
-    def __init__(self, name):
+    def __init__(self, name: str) -> None:
         self.name = name
         self.device = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         fcntl.ioctl(self.device, request(100), EV_KEY)
@@ -46,26 +47,26 @@ class Keyboard:
         fcntl.ioctl(self.device, request(3, 92), identity + struct.pack("=I", 0))
         fcntl.ioctl(self.device, ord("U") << 8 | 1)
 
-    def change(self, code, value):
+    def change(self, code: int, value: int) -> None:
         for event in ((EV_KEY, code, value), (EV_SYN, 0, 0)):
             os.write(self.device, struct.pack("=qqHHi", 0, 0, *event))
         time.sleep(0.12)
 
-    def tap(self, *codes):
+    def tap(self, *codes: int) -> None:
         for code in codes:
             self.change(code, 1)
         for code in reversed(codes):
             self.change(code, 0)
 
-    def unplug(self):
+    def unplug(self) -> None:
         os.close(self.device)
         time.sleep(0.6)
 
-    def path(self):
+    def path(self) -> str | None:
         return device_named(self.name)
 
     # Tell whether another program has this keyboard for itself.
-    def is_captured(self):
+    def is_captured(self) -> bool | None:
         device = os.open(self.path(), os.O_RDONLY | os.O_NONBLOCK)
         try:
             fcntl.ioctl(device, EVIOCGRAB, 1)
@@ -78,14 +79,14 @@ class Keyboard:
 
 
 # Find a device by its name, or nothing if it is not there.
-def device_named(name):
-    for path in glob.glob("/sys/class/input/event*/device/name"):
+def device_named(name: str) -> str | None:
+    for path in map(str, Path("/sys/class/input").glob("event*/device/name")):
         if Path(path).read_text().strip() == name:
             return "/dev/input/" + path.split("/")[4]
     return None
 
 
-def wait_for(condition, seconds, what):
+def wait_for(condition: Callable[..., Any], seconds: int, what: str) -> None:
     limit = time.monotonic() + seconds
     while not condition():
         if time.monotonic() > limit:
@@ -94,7 +95,7 @@ def wait_for(condition, seconds, what):
 
 
 # Go to a terminal. It is asked again, because a session that ends may lose the first time.
-def show_terminal(number):
+def show_terminal(number: int) -> None:
     active = Path("/sys/class/tty/tty0/active")
 
     def is_shown() -> bool:
@@ -103,7 +104,7 @@ def show_terminal(number):
         fcntl.ioctl(terminal, VT_ACTIVATE, number)
         return False
 
-    with open("/dev/tty0", "wb", buffering=0) as terminal:
+    with Path("/dev/tty0").open("wb", buffering=0) as terminal:
         wait_for(is_shown, 10, f"the terminal {number}")
 
 
@@ -111,10 +112,12 @@ GRANTED = []
 
 
 # Let the user read the keyboards and write to uinput, as the optional rule does.
-def allow(*paths):
+def allow(*paths: str) -> None:
     for path in ("/dev/uinput", *paths):
-        before = subprocess.run(["getfacl", "--absolute-names", path], check=False, capture_output=True, text=True)
-        if before.returncode != 0 and not os.path.exists(path):
+        before = subprocess.run(
+            ["getfacl", "--absolute-names", path], check=False, capture_output=True, text=True
+        )
+        if before.returncode != 0 and not Path(path).exists():
             continue
         before.check_returncode()
         GRANTED.append((path, before.stdout))
@@ -122,21 +125,23 @@ def allow(*paths):
 
 
 # Leave the permissions as they were. A device that is not there any more has none.
-def take_back_permissions():
+def take_back_permissions() -> None:
     failed = []
     while GRANTED:
         path, before = GRANTED.pop()
         restored = subprocess.run(["setfacl", "--restore=-"], input=before, check=False, text=True)
-        if restored.returncode != 0 and os.path.exists(path):
+        if restored.returncode != 0 and Path(path).exists():
             failed.append(path)
     if failed:
         raise SystemExit(f"the permissions of {' '.join(failed)} were not restored")
 
 
 # Tell the sessions that are on the terminals of the test.
-def sessions_there():
+def sessions_there() -> list[Any]:
     # without an answer nobody knows whose terminal it is
-    sessions = subprocess.run(["loginctl", "--no-legend", "list-sessions"], check=True, capture_output=True, text=True)
+    sessions = subprocess.run(
+        ["loginctl", "--no-legend", "list-sessions"], check=True, capture_output=True, text=True
+    )
     names = {f"tty{number}" for number in TERMINALS}
     return [line.split()[0] for line in sessions.stdout.splitlines() if names & set(line.split())]
 
@@ -144,10 +149,18 @@ def sessions_there():
 # Remember the session that our unit opened, by the process that leads it.
 def remember_session() -> None:
     def leads(session: str) -> bool:
-        shown = subprocess.run(["loginctl", "show-session", session, "-p", "Leader", "--value"],
-                               check=False, capture_output=True, text=True)
-        unit = subprocess.run(["systemctl", "show", UNIT, "-p", "MainPID", "--value"], check=False,
-                              capture_output=True, text=True)
+        shown = subprocess.run(
+            ["loginctl", "show-session", session, "-p", "Leader", "--value"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        unit = subprocess.run(
+            ["systemctl", "show", UNIT, "-p", "MainPID", "--value"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
         return shown.stdout.strip() not in ("", "0") and shown.stdout == unit.stdout
 
     def is_there() -> bool:
@@ -158,8 +171,10 @@ def remember_session() -> None:
 
 
 # Never take a terminal or a unit that somebody else uses.
-def refuse_busy_terminal():
-    is_active = subprocess.run(["systemctl", "is-active", "--quiet", UNIT], check=False).returncode == 0
+def refuse_busy_terminal() -> None:
+    is_active = (
+        subprocess.run(["systemctl", "is-active", "--quiet", UNIT], check=False).returncode == 0
+    )
     if is_active or sessions_there():
         raise SystemExit(f"tty{HOME_TERMINAL} or tty{OTHER_TERMINAL} is in use")
     # a program may be there without a session
@@ -175,19 +190,36 @@ def refuse_busy_terminal():
 # Read what is typed on the other terminal with a program of ours: no key goes to anybody else.
 def take_other_terminal(output: Path) -> Path:
     typed = output / "other.txt"
-    subprocess.run(["systemd-run", "--quiet", f"--unit={OTHER_UNIT}", "-p",
-                    f"TTYPath=/dev/tty{OTHER_TERMINAL}", "-p", "StandardInput=tty-force",
-                    "-p", "TTYReset=yes",
-                    "/bin/sh", "-c", 'stty raw -echo; : >"$1"; exec cat >>"$1"',
-                    "sh", str(typed)], check=True)
+    subprocess.run(
+        [
+            "systemd-run",
+            "--quiet",
+            f"--unit={OTHER_UNIT}",
+            "-p",
+            f"TTYPath=/dev/tty{OTHER_TERMINAL}",
+            "-p",
+            "StandardInput=tty-force",
+            "-p",
+            "TTYReset=yes",
+            "/bin/sh",
+            "-c",
+            'stty raw -echo; : >"$1"; exec cat >>"$1"',
+            "sh",
+            str(typed),
+        ],
+        check=True,
+    )
     CREATED.append(OTHER_UNIT)
 
     def is_ours() -> bool:
         command = ["fuser", f"/dev/tty{OTHER_TERMINAL}"]
         users = subprocess.run(command, check=False, capture_output=True, text=True)
-        shown = subprocess.run(["systemctl", "show", OTHER_UNIT, "-p", "MainPID", "--value"],
-                               check=False,
-                               capture_output=True, text=True)
+        shown = subprocess.run(
+            ["systemctl", "show", OTHER_UNIT, "-p", "MainPID", "--value"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
         return typed.exists() and shown.stdout.strip() in users.stdout.split()
 
     wait_for(is_ours, 10, "the program of the other terminal")
@@ -195,11 +227,14 @@ def take_other_terminal(output: Path) -> Path:
 
 
 # Start Sway, the reader and the window on the terminal of the user.
-def open_session(reader, output):
+def open_session(reader: Path, output: Path) -> None:
     config = output / "sway.conf"
     config.write_text(
-        f"exec sh -c 'BLINDTEXT_REGISTRAR_DICHOS={output}/reader.speech {reader} 2>{output}/reader.log'\n"
-        f"exec sh -c 'sleep 3; exec python3 {output}/key-window.py {output}/keys.log 2>{output}/window.log'\n")
+        f"exec sh -c 'BLINDTEXT_REGISTRAR_DICHOS={output}/reader.speech {reader} "
+        f"2>{output}/reader.log'\n"
+        f"exec sh -c 'sleep 3; exec python3 {output}/key-window.py {output}/keys.log "
+        f"2>{output}/window.log'\n"
+    )
     session = output / "session.sh"
     session.write_text(f"""#!/bin/sh
 export XDG_CURRENT_DESKTOP=sway XDG_CONFIG_HOME={output}/config
@@ -215,10 +250,32 @@ exec dbus-run-session -- sway --config {config} >{output}/sway.log 2>&1
     # a login prompt, which starts when the terminal is shown, would keep it
     mask_prompts()
     OPENED.append(HOME_TERMINAL)
-    subprocess.run(["systemd-run", "--quiet", f"--unit={UNIT}", f"--uid={USER}", "-p", "PAMName=login",
-                    "-p", f"TTYPath={terminal}", "-p", "StandardInput=tty", "-p", "TTYReset=yes",
-                    "-E", "XDG_SEAT=seat0", "-E", f"XDG_VTNR={HOME_TERMINAL}",
-                    "-E", "XDG_SESSION_TYPE=wayland", "-E", "XDG_SESSION_CLASS=user", str(session)], check=True)
+    subprocess.run(
+        [
+            "systemd-run",
+            "--quiet",
+            f"--unit={UNIT}",
+            f"--uid={USER}",
+            "-p",
+            "PAMName=login",
+            "-p",
+            f"TTYPath={terminal}",
+            "-p",
+            "StandardInput=tty",
+            "-p",
+            "TTYReset=yes",
+            "-E",
+            "XDG_SEAT=seat0",
+            "-E",
+            f"XDG_VTNR={HOME_TERMINAL}",
+            "-E",
+            "XDG_SESSION_TYPE=wayland",
+            "-E",
+            "XDG_SESSION_CLASS=user",
+            str(session),
+        ],
+        check=True,
+    )
     CREATED.append(UNIT)
     remember_session()
     show_terminal(HOME_TERMINAL)
@@ -230,22 +287,24 @@ CREATED = []
 
 
 # Keep the login prompts away from the terminal, and remember the ones that were not masked before.
-def mask_prompts():
+def mask_prompts() -> None:
     for prompt in PROMPTS:
-        state = subprocess.run(["systemctl", "is-enabled", prompt], check=False, capture_output=True, text=True)
+        state = subprocess.run(
+            ["systemctl", "is-enabled", prompt], check=False, capture_output=True, text=True
+        )
         if not state.stdout.startswith("masked"):
             MASKED.append(prompt)
     subprocess.run(["systemctl", "mask", "--quiet", "--runtime", "--now", *MASKED], check=False)
 
 
 # Copy the reader with a name of this run, so that only this one is stopped.
-def own_copy(reader, output):
+def own_copy(reader: Path, output: Path) -> Path:
     return Path(shutil.copy(reader, output / f"reader-{os.getpid()}"))
 
 
 # End the session of the user, whose programs outlive the unit that started it. Before it was opened
 # there is only the access to take back.
-def close_session():
+def close_session() -> None:
     steps = [take_back_permissions]
     if OPENED:
         steps = [stop_session, unmask_prompts, lambda: show_terminal(1), take_back_permissions]
@@ -258,7 +317,7 @@ def do_all(steps: list) -> None:
     for step in steps:
         try:
             step()
-        except (Exception, SystemExit) as error:  # noqa: BLE001 - the other steps must run
+        except (Exception, SystemExit) as error:  # noqa: BLE001 # every step runs, and the end tells what failed
             failed.append(str(error))
     if failed:
         raise SystemExit("; ".join(failed))
@@ -269,8 +328,11 @@ def stop_session() -> None:
     if CREATED:
         subprocess.run(["systemctl", "stop", *CREATED], check=False, stderr=subprocess.DEVNULL)
     for session in SESSIONS:
-        subprocess.run(["systemctl", "kill", "-s", "KILL", f"session-{session}.scope"], check=False,
-                       stderr=subprocess.DEVNULL)
+        subprocess.run(
+            ["systemctl", "kill", "-s", "KILL", f"session-{session}.scope"],
+            check=False,
+            stderr=subprocess.DEVNULL,
+        )
 
 
 def unmask_prompts() -> None:
@@ -282,11 +344,17 @@ def unmask_prompts() -> None:
 def judge(results: dict[str, str]) -> int:
     ctrl_s = "press Control_L press s release s release Control_L"
     expected = {
-        "typing": "press a release a press Shift_L press S release S release Shift_L", "command": "",
-        "both": ctrl_s, "unplugged": ctrl_s, "elsewhere": "", "other": "xy",
+        "typing": "press a release a press Shift_L press S release S release Shift_L",
+        "command": "",
+        "both": ctrl_s,
+        "unplugged": ctrl_s,
+        "elsewhere": "",
+        "other": "xy",
         "return": "press d release d",
     }
-    wrong = {name: results.get(name) for name, keys in expected.items() if results.get(name) != keys}
+    wrong = {
+        name: results.get(name) for name, keys in expected.items() if results.get(name) != keys
+    }
     said = results.get("speech", "").split(" | ")
     wrong.update({key: "not said" for key in "ad" if key not in said})
     wrong.update({key: "said" for key in "xy" if key in said})
@@ -294,7 +362,7 @@ def judge(results: dict[str, str]) -> int:
     return 1 if wrong else 0
 
 
-def main():
+def main() -> int:
     reader, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     refuse_busy_terminal()
     output.mkdir(mode=0o755)
@@ -307,14 +375,14 @@ def main():
     log = output / "keys.log"
 
     # Do something and give what the window received meanwhile.
-    def received(name, action):
+    def received(name: str, action: Callable[..., Any]) -> None:
         start = log.stat().st_size
         action()
         time.sleep(0.6)
         results[name] = " ".join(log.read_text()[start:].split())
 
     try:
-        allow(*glob.glob("/dev/input/event*"))
+        allow(*map(str, Path("/dev/input").glob("event*")))
         open_session(reader, output)
         wait_for(log.exists, 20, "the window")
         wait_for(lambda: first.is_captured() and second.is_captured(), 10, "the capture")
@@ -322,10 +390,26 @@ def main():
         received("typing", lambda: (first.tap(LETTERS["a"]), second.tap(SHIFT, LETTERS["s"])))
         received("command", lambda: first.tap(INSERT, LETTERS["t"]))
         # one Ctrl on each keyboard, and the second one goes up first
-        received("both", lambda: (first.change(CTRL, 1), second.change(CTRL, 1), second.change(CTRL, 0),
-                                  first.tap(LETTERS["s"]), first.change(CTRL, 0)))
-        received("unplugged", lambda: (first.change(CTRL, 1), second.change(CTRL, 1), second.unplug(),
-                                       first.tap(LETTERS["s"]), first.change(CTRL, 0)))
+        received(
+            "both",
+            lambda: (
+                first.change(CTRL, 1),
+                second.change(CTRL, 1),
+                second.change(CTRL, 0),
+                first.tap(LETTERS["s"]),
+                first.change(CTRL, 0),
+            ),
+        )
+        received(
+            "unplugged",
+            lambda: (
+                first.change(CTRL, 1),
+                second.change(CTRL, 1),
+                second.unplug(),
+                first.tap(LETTERS["s"]),
+                first.change(CTRL, 0),
+            ),
+        )
         # another terminal frees the keyboard before anyone types there
         other = take_other_terminal(output)
         start = time.monotonic()
@@ -343,7 +427,9 @@ def main():
         speech = output / "reader.speech"
         wait_for(speech.exists, 10, "what the reader said")
         time.sleep(0.5)
-        results["speech"] = " | ".join(line.partition("\t")[2] for line in speech.read_text().splitlines())
+        results["speech"] = " | ".join(
+            line.partition("\t")[2] for line in speech.read_text().splitlines()
+        )
     finally:
         close_session()
         for name, result in results.items():

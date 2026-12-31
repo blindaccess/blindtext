@@ -124,10 +124,18 @@ if [ "$internal" -eq 0 ]; then
   while :; do
     # dconf-service is activated by the bus and inherits this environment: without XDG_CONFIG_HOME
     # here, gsettings would write to the user's real dconf (fixed 2026-11-06).
+    # An option goes only when it is asked for.
+    set --
+    [ "$preactivate" -ne 1 ] || set -- "$@" --preactivar
+    [ -z "$freeze" ] || set -- "$@" --congelar "$freeze"
+    [ "$p2p_off" -ne 1 ] || set -- "$@" --p2p-apagado
+    [ "$delayed_items" -ne 1 ] || set -- "$@" --tardias
+    [ "$without_gtk" -ne 1 ] || set -- "$@" --sin-gtk
+    [ "$witness" -ne 1 ] || set -- "$@" --testigo-desregistro
     env -u DISPLAY -u AT_SPI_BUS_ADDRESS XDG_RUNTIME_DIR="$base/runtime" XDG_CONFIG_HOME="$base/runtime/config" \
       XDG_CACHE_HOME="$base/runtime/cache" GSETTINGS_BACKEND=dconf \
       timeout $((seconds + 90)) dbus-run-session -- "$0" --interno --segundos "$seconds" \
-      --salida "$output_absolute" --binario "$binary_absolute" --argumentos "$call_arguments" $([ "$preactivate" -eq 1 ] && echo --preactivar) $([ -n "$freeze" ] && echo --congelar "$freeze") $([ "$p2p_off" -eq 1 ] && echo --p2p-apagado) $([ "$delayed_items" -eq 1 ] && echo --tardias) $([ "$without_gtk" -eq 1 ] && echo --sin-gtk) --orden "$order" $([ "$witness" -eq 1 ] && echo --testigo-desregistro) ${restart_record:+--reiniciar-registro "$restart_record"} ${kill_bus:+--matar-bus "$kill_bus"} --espera-gnome "$wait_gnome" --espera-lector "$wait_reader" ${life:+--vida "$life"} --aplicaciones-internas "$applications"
+      --salida "$output_absolute" --binario "$binary_absolute" --argumentos "$call_arguments" "$@" --orden "$order" ${restart_record:+--reiniciar-registro "$restart_record"} ${kill_bus:+--matar-bus "$kill_bus"} --espera-gnome "$wait_gnome" --espera-lector "$wait_reader" ${life:+--vida "$life"} --aplicaciones-internas "$applications"
     current_status=$?
     # Only `arbol` lists gnome-shell (clutter) and allows seeing whether it responded: the others
     # are not repeated.
@@ -274,10 +282,12 @@ if [ -n "$restart_record" ]; then
   busctl --address="unix:path=$XDG_RUNTIME_DIR/at-spi/bus" call org.a11y.atspi.Registry \
     /org/a11y/atspi/accessible/root org.freedesktop.DBus.Peer Ping >>"$output_result.notas" 2>&1
   sleep 3
-  echo "--- registro después de matarlo" >>"$output_result.notas"
-  pgrep -a -f at-spi2-registryd >>"$output_result.notas"
-  echo "--- señales Socket vistas por el testigo (todas, con sus remitentes)" >>"$output_result.notas"
-  grep -A6 'member=Available' "$XDG_RUNTIME_DIR/monitor-socket.log" >>"$output_result.notas"
+  {
+    echo "--- registro después de matarlo"
+    pgrep -a -f at-spi2-registryd
+    echo "--- señales Socket vistas por el testigo (todas, con sus remitentes)"
+    grep -A6 'member=Available' "$XDG_RUNTIME_DIR/monitor-socket.log"
+  } >>"$output_result.notas"
 fi
 
 if [ -n "$kill_bus" ]; then
@@ -296,19 +306,21 @@ if [ -n "$kill_bus" ]; then
   done
   [ -n "$stopped" ] || { echo "error: no se pudo detener el bus de esta sesión" >&2; exit 1; }
   sleep 2
-  echo "--- procesos de at-spi justo después" >>"$output_result.notas"
-  pgrep -a -f 'at-spi|accessibility.conf' >>"$output_result.notas"
-  # The session bus reactivates org.a11y.Bus (the launcher) on the first request.
-  busctl --user call org.a11y.Bus /org/a11y/bus org.a11y.Bus GetAddress >>"$output_result.notas" 2>&1
-  sleep 3
-  echo "--- procesos de at-spi después de pedir la dirección" >>"$output_result.notas"
-  pgrep -a -f 'at-spi|accessibility.conf' >>"$output_result.notas"
-  # What remains on the new bus: connected names and applications the registry knows.
-  echo "--- nombres en el bus de accesibilidad nuevo" >>"$output_result.notas"
-  busctl --address="unix:path=$XDG_RUNTIME_DIR/at-spi/bus" list --no-pager >>"$output_result.notas" 2>&1
-  echo "--- hijos del escritorio (aplicaciones) en el bus nuevo" >>"$output_result.notas"
-  busctl --address="unix:path=$XDG_RUNTIME_DIR/at-spi/bus" call org.a11y.atspi.Registry \
-    /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible GetChildren >>"$output_result.notas" 2>&1
+  {
+    echo "--- procesos de at-spi justo después"
+    pgrep -a -f 'at-spi|accessibility.conf'
+    # The session bus reactivates org.a11y.Bus (the launcher) on the first request.
+    busctl --user call org.a11y.Bus /org/a11y/bus org.a11y.Bus GetAddress 2>&1
+    sleep 3
+    echo "--- procesos de at-spi después de pedir la dirección"
+    pgrep -a -f 'at-spi|accessibility.conf'
+    # What remains on the new bus: connected names and applications the registry knows.
+    echo "--- nombres en el bus de accesibilidad nuevo"
+    busctl --address="unix:path=$XDG_RUNTIME_DIR/at-spi/bus" list --no-pager 2>&1
+    echo "--- hijos del escritorio (aplicaciones) en el bus nuevo"
+    busctl --address="unix:path=$XDG_RUNTIME_DIR/at-spi/bus" call org.a11y.atspi.Registry \
+      /org/a11y/atspi/accessible/root org.a11y.atspi.Accessible GetChildren 2>&1
+  } >>"$output_result.notas"
 fi
 
 wait "$diagnostics"

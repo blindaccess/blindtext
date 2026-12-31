@@ -268,22 +268,23 @@ impl EngineEspeak {
         // restore before destroying the payload: its destructor can also fail. both operations
         // occur after returning from the c boundary.
         drop(context.crash.take());
-        if current_status != 0 && current_status != STOPPED {
-            inspect_state(operation, current_status)?;
-        }
-        if let Some(cause) = context.cause {
-            return match cause {
-                Cause::CancelledItem => Ok(ResultSynthesis::CancelledItem),
-                Cause::Recipient => Ok(ResultSynthesis::StoppedPerReceiver),
-                Cause::Invalidates => Err(ErrorEspeak::SamplesInvalid),
-                Cause::Panic => Err(ErrorEspeak::PanicReceiver),
-            };
-        }
-        if current_status == STOPPED {
-            return Err(ErrorEspeak::StoppingUnexpected);
-        }
+        conclude(operation, current_status, context.cause)
+    }
+}
+
+/// How a synthesis ended. A failure of the library counts more than the cause of a stop.
+fn conclude(
+    operation: &'static str,
+    current_status: c_int,
+    cause: Option<Cause>,
+) -> Result<ResultSynthesis, ErrorEspeak> {
+    if current_status != STOPPED {
         inspect_state(operation, current_status)?;
-        Ok(ResultSynthesis::Finished)
+    }
+    match cause {
+        Some(cause) => cause.outcome(),
+        None if current_status == STOPPED => Err(ErrorEspeak::StoppingUnexpected),
+        None => Ok(ResultSynthesis::Finished),
     }
 }
 
@@ -294,12 +295,57 @@ enum Cause {
     Invalidates,
     Panic,
 }
+impl Cause {
+    /// How a synthesis that this cause stopped ends.
+    const fn outcome(self) -> Result<ResultSynthesis, ErrorEspeak> {
+        match self {
+            Self::CancelledItem => Ok(ResultSynthesis::CancelledItem),
+            Self::Recipient => Ok(ResultSynthesis::StoppedPerReceiver),
+            Self::Invalidates => Err(ErrorEspeak::SamplesInvalid),
+            Self::Panic => Err(ErrorEspeak::PanicReceiver),
+        }
+    }
+}
+
 struct Context<'a> {
     receiver: &'a mut dyn FnMut(&[i16]) -> bool,
     cancel: &'a AtomicBool,
     cause: Option<Cause>,
     crash: Option<Box<dyn Any + Send>>,
 }
+impl Context<'_> {
+    /// Gives one block to the receiver. Fails with why the synthesis has to stop.
+    ///
+    /// # Safety
+    /// `samples` is null or points to `quantity` samples that nobody changes during the call.
+    unsafe fn take_block(&mut self, samples: *mut c_short, quantity: c_int) -> Result<(), Cause> {
+        if let Some(cause) = self.cause {
+            return Err(cause);
+        }
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(Cause::CancelledItem);
+        }
+        let length = usize::try_from(quantity).map_err(|_| Cause::Invalidates)?;
+        if length == 0 {
+            return Ok(());
+        }
+        if samples.is_null()
+            || !samples.is_aligned()
+            || length > isize::MAX as usize / std::mem::size_of::<i16>()
+        {
+            return Err(Cause::Invalidates);
+        }
+        // SAFETY: the pointer is aligned and not null, its length was validated, and the caller
+        // promises that the block lives during the call.
+        let block_segment = unsafe { std::slice::from_raw_parts(samples.cast::<i16>(), length) };
+        if (self.receiver)(block_segment) {
+            Ok(())
+        } else {
+            Err(Cause::Recipient)
+        }
+    }
+}
+
 thread_local! { static CONTEXT: Cell<*mut ()> = const { Cell::new(ptr::null_mut()) }; }
 struct Guard;
 impl Guard {
@@ -326,42 +372,16 @@ unsafe extern "C" fn callback(
         }
         // SAFETY: tls points to the exclusive context during this call, which is not reentrant.
         let context = unsafe { &mut *pointer.cast::<Context<'_>>() };
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            if context.cause.is_some() {
-                return 1;
-            }
-            if context.cancel.load(Ordering::Acquire) {
-                context.cause = Some(Cause::CancelledItem);
-                return 1;
-            }
-            if quantity < 0 || (samples.is_null() && quantity != 0) {
-                context.cause = Some(Cause::Invalidates);
-                return 1;
-            }
-            if samples.is_null() || quantity == 0 {
-                return 0;
-            }
-            let Ok(sequence_length) = usize::try_from(quantity) else {
-                context.cause = Some(Cause::Invalidates);
-                return 1;
-            };
-            if sequence_length > isize::MAX as usize / std::mem::size_of::<i16>()
-                || !samples.is_aligned()
-            {
-                context.cause = Some(Cause::Invalidates);
-                return 1;
-            }
-            // SAFETY: the short block is valid during the callback, and its length was validated.
-            let block_segment =
-                unsafe { std::slice::from_raw_parts(samples.cast::<i16>(), sequence_length) };
-            if !(context.receiver)(block_segment) {
-                context.cause = Some(Cause::Recipient);
-                return 1;
-            }
-            0
+        // SAFETY: the block is the one of this call of the callback, and it is valid until it returns.
+        let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
+            context.take_block(samples, quantity)
         }));
         match outcome {
-            Ok(input_value) => input_value,
+            Ok(Ok(())) => 0,
+            Ok(Err(cause)) => {
+                context.cause = Some(cause);
+                1
+            }
             Err(payload) => {
                 context.crash = Some(payload);
                 context.cause = Some(Cause::Panic);
@@ -438,67 +458,10 @@ mod test_suite {
         std::thread::spawn(move || {
             let mut engine = preparation.adopt();
             check_first_key(&mut engine);
-            assert!(engine.frequency() > 0);
-            assert!(engine.speed(79).is_err());
-            assert!(engine.tone(101).is_err());
-            assert!(engine.volume(201).is_err());
             let cancel = AtomicBool::new(false);
-            let mut summed_total = 0_u128;
-            let mut quantity = 0_usize;
-            assert_eq!(
-                engine
-                    .synthesize(
-                        c"hola, esta es una prueba de voz",
-                        |samples| {
-                            for &demonstration in samples {
-                                summed_total +=
-                                    u128::from(i32::from(demonstration).unsigned_abs()).pow(2);
-                                quantity += 1;
-                            }
-                            true
-                        },
-                        &cancel
-                    )
-                    .unwrap(),
-                ResultSynthesis::Finished
-            );
-            assert!(quantity > 0 && summed_total > 0);
-            cancel.store(true, Ordering::Release);
-            assert_eq!(
-                engine
-                    .synthesize(c"cancelar esta frase", |_| true, &cancel)
-                    .unwrap(),
-                ResultSynthesis::CancelledItem
-            );
-            cancel.store(false, Ordering::Release);
-            assert_eq!(
-                engine
-                    .synthesize(c"detener esta frase", |_| false, &cancel)
-                    .unwrap(),
-                ResultSynthesis::StoppedPerReceiver
-            );
+            check_speech_and_stops(&mut engine, &cancel);
             #[cfg(panic = "unwind")]
-            assert!(matches!(
-                engine.synthesize(c"un receptor que falla", |_| panic!("prueba"), &cancel),
-                Err(ErrorEspeak::PanicReceiver)
-            ));
-            #[cfg(panic = "unwind")]
-            {
-                struct PayloadThatFails;
-                impl Drop for PayloadThatFails {
-                    fn drop(&mut self) {
-                        panic!("fallo del destructor del payload");
-                    }
-                }
-                let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    engine.synthesize(
-                        c"payload con destructor que falla",
-                        |_| std::panic::panic_any(PayloadThatFails),
-                        &cancel,
-                    )
-                }));
-                assert!(outcome.is_err());
-            }
+            check_receivers_that_fail(&mut engine, &cancel);
             check_voice(&mut engine, c"se puede hablar otra vez", &cancel);
             check_keys(&mut engine, &cancel);
             check_phonemes(&mut engine, &cancel);
@@ -513,6 +476,70 @@ mod test_suite {
             Err(ErrorEspeak::CycleClaimed)
         ));
     }
+    fn check_speech_and_stops(engine: &mut EngineEspeak, cancel: &AtomicBool) {
+        assert!(engine.frequency() > 0);
+        assert!(engine.speed(79).is_err());
+        assert!(engine.tone(101).is_err());
+        assert!(engine.volume(201).is_err());
+        let mut summed_total = 0_u128;
+        let mut quantity = 0_usize;
+        assert_eq!(
+            engine
+                .synthesize(
+                    c"hola, esta es una prueba de voz",
+                    |samples| {
+                        for &demonstration in samples {
+                            summed_total +=
+                                u128::from(i32::from(demonstration).unsigned_abs()).pow(2);
+                            quantity += 1;
+                        }
+                        true
+                    },
+                    cancel
+                )
+                .unwrap(),
+            ResultSynthesis::Finished
+        );
+        assert!(quantity > 0 && summed_total > 0);
+        cancel.store(true, Ordering::Release);
+        assert_eq!(
+            engine
+                .synthesize(c"cancelar esta frase", |_| true, cancel)
+                .unwrap(),
+            ResultSynthesis::CancelledItem
+        );
+        cancel.store(false, Ordering::Release);
+        assert_eq!(
+            engine
+                .synthesize(c"detener esta frase", |_| false, cancel)
+                .unwrap(),
+            ResultSynthesis::StoppedPerReceiver
+        );
+    }
+
+    #[cfg(panic = "unwind")]
+    fn check_receivers_that_fail(engine: &mut EngineEspeak, cancel: &AtomicBool) {
+        struct PayloadThatFails;
+        impl Drop for PayloadThatFails {
+            fn drop(&mut self) {
+                panic!("fallo del destructor del payload");
+            }
+        }
+
+        assert!(matches!(
+            engine.synthesize(c"un receptor que falla", |_| panic!("prueba"), cancel),
+            Err(ErrorEspeak::PanicReceiver)
+        ));
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            engine.synthesize(
+                c"payload con destructor que falla",
+                |_| std::panic::panic_any(PayloadThatFails),
+                cancel,
+            )
+        }));
+        assert!(outcome.is_err());
+    }
+
     fn check_restoration(engine: &mut EngineEspeak, cancel: &AtomicBool) {
         // injection into the private c executor and real repair of the same engine.
         let error = engine
@@ -531,6 +558,27 @@ mod test_suite {
         // The rehearsal is at the end of the cycle: a partial engine is not reused.
     }
 
+    fn check_refused_texts(engine: &mut EngineEspeak, destination: &mut [u8]) {
+        assert_eq!(engine.phonemize(c"", &mut [], || true).unwrap(), 0);
+        assert!(matches!(
+            engine.phonemize(c"hola", &mut [], || true),
+            Err(ErrorEspeak::DestinationPhonemesInsufficient)
+        ));
+        assert!(matches!(
+            engine.phonemize(c"hola", destination, || false),
+            Err(ErrorEspeak::PhonemizationCancelled)
+        ));
+        assert!(matches!(
+            engine.phonemize(c"\xff", destination, || true),
+            Err(ErrorEspeak::TextPhonemesInvalid)
+        ));
+        let long_form = std::ffi::CString::new(vec![b'a'; 4097]).unwrap();
+        assert!(matches!(
+            engine.phonemize(&long_form, destination, || true),
+            Err(ErrorEspeak::TextPhonemesInvalid)
+        ));
+    }
+
     fn check_phonemes(engine: &mut EngineEspeak, cancel: &AtomicBool) {
         let preceding = engine.parameters_current().unwrap();
         let mut destination = [0; 16_384];
@@ -544,24 +592,7 @@ mod test_suite {
             .unwrap();
         assert!(phrase > lexical_item);
         assert!(std::str::from_utf8(&destination[..phrase]).is_ok());
-        assert_eq!(engine.phonemize(c"", &mut [], || true).unwrap(), 0);
-        assert!(matches!(
-            engine.phonemize(c"hola", &mut [], || true),
-            Err(ErrorEspeak::DestinationPhonemesInsufficient)
-        ));
-        assert!(matches!(
-            engine.phonemize(c"hola", &mut destination, || false),
-            Err(ErrorEspeak::PhonemizationCancelled)
-        ));
-        assert!(matches!(
-            engine.phonemize(c"\xff", &mut destination, || true),
-            Err(ErrorEspeak::TextPhonemesInvalid)
-        ));
-        let long_form = std::ffi::CString::new(vec![b'a'; 4097]).unwrap();
-        assert!(matches!(
-            engine.phonemize(&long_form, &mut destination, || true),
-            Err(ErrorEspeak::TextPhonemesInvalid)
-        ));
+        check_refused_texts(engine, &mut destination);
         let repeated_instance = engine
             .phonemize(c"hola", &mut destination, || true)
             .unwrap();

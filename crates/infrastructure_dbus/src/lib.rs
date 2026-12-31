@@ -89,7 +89,9 @@ mod asset_owner;
 pub use asset_owner::{ChangeOwner, ErrorOwner, decode_change_owner};
 
 mod properties;
-pub use properties::{DestinationProperties, decode_response_get, decode_response_get_all};
+pub use properties::{
+    DestinationProperties, TypedProperty, decode_response_get, decode_response_get_all,
+};
 
 mod responses;
 pub use responses::{

@@ -1,125 +1,42 @@
 //! Reinjection exclusively between our own uinput keyboards, initially neutral.
 #![forbid(unsafe_code)]
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-#[path = "support/virtual_keyboards.rs"]
-mod virtual_keyboards;
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 #[global_allocator]
 static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[path = "support/virtual_keyboards.rs"]
+mod virtual_keyboards;
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod linux {
     use crate::virtual_keyboards::{
-        Outcome, check_descriptor_closed, failure, file_path, make, open_monotonic, receive,
-        transmit_message, wait_node, wait_removal,
+        Outcome, Published, SYNC, check_counter, check_descriptor_closed, check_drained, failure,
+        open_monotonic, raw, receive, unique_name, wait_removal,
     };
-    use ffi_linux::{
-        Errno, ErrorReadingInput, EventInputRaw, KeyboardVirtual, StateKeyVirtual,
-        count_reservations,
-    };
+    use ffi_linux::StateKeyVirtual::{PressedKey, ReleasedResource, Repeated};
+    use ffi_linux::{CaptureInput, Errno, ErrorReadingInput, count_reservations};
     use infrastructure_input::{
         ErrorReinjection, PolicyReinjection, ProgressReinjection, ReinjectorKeyboard,
     };
     use std::os::fd::{AsFd, AsRawFd};
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
 
     pub(super) fn execute() -> Outcome<()> {
         // No keyboard is searched for by name, capabilities or arbitrary index.
-        let object_name = format!(
-            "blindtext-reinyeccion-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
-        );
+        let name = unique_name("blindtext-reinyeccion")?;
         let codes: Vec<u16> = (1..=31).chain([42, 48]).collect();
-        let mut source_object = make(&format!("{object_name}-fuente"), &codes)?;
-        let source_path = file_path(&source_object);
-        let index_source = wait_node(&source_path)?;
-        let mut observer_source = open_monotonic(index_source)?;
-
-        let output_result = make(&format!("{object_name}-destino"), &codes)?;
-        let path_output = file_path(&output_result);
-        let index_output = wait_node(&path_output)?;
-        // Capturing before emitting allows observing without injecting into the desktop.
-        let mut observer_output = open_monotonic(index_output)?.capture_record()?;
-        let capture = open_monotonic(index_source)?.capture_record()?;
-        let descriptor_capture = capture.as_fd().as_raw_fd();
-        let descriptor_output = output_result.as_fd().as_raw_fd();
-        let policy = PolicyReinjection::new(&[30])?;
-        let mut reinjector =
-            ReinjectorKeyboard::from_source_in_idle(capture, output_result, policy)?;
-
-        assert_eq!(
-            reinjector
-                .descriptor_input()
-                .map(|descriptor| descriptor.as_raw_fd()),
-            Some(descriptor_capture)
-        );
-
-        // The positive control shows that the counter is active on this thread.
-        let (_, control) = count_reservations(|| std::hint::black_box(vec![0_u8; 4096]));
-        assert!(control > 0, "el control positivo no detectó reservas");
-        let sequence_chain = [
-            (30, StateKeyVirtual::PressedKey),
-            (30, StateKeyVirtual::ReleasedResource),
-            (42, StateKeyVirtual::PressedKey),
-            (48, StateKeyVirtual::PressedKey),
-            (48, StateKeyVirtual::Repeated),
-            (48, StateKeyVirtual::ReleasedResource),
-            (42, StateKeyVirtual::ReleasedResource),
-        ];
-        for (source_code, current_status) in sequence_chain {
-            transmit_message(&mut source_object, source_code, current_status)?;
+        let mut source = Published::new(&format!("{name}-fuente"), &codes)?;
+        check_counter();
+        let turns = check_filter(&name, &mut source, &codes)?;
+        for with_pending in [false, true] {
+            check_destination_rejected(&name, &source, &codes, with_pending)?;
         }
-        let turns = exhaust(&mut reinjector)?;
-        let events = receive::<10>(&mut observer_output)?;
-        let expected_values = [
-            (1, 42, 1),
-            (0, 0, 0),
-            (1, 48, 1),
-            (0, 0, 0),
-            (1, 48, 2),
-            (0, 0, 0),
-            (1, 48, 0),
-            (0, 0, 0),
-            (1, 42, 0),
-            (0, 0, 0),
-        ];
-        for (input_event, anticipated) in events.iter().zip(expected_values) {
-            assert_eq!(
-                (
-                    input_event.value_type,
-                    input_event.source_code,
-                    input_event.input_value
-                ),
-                anticipated
-            );
+        for is_closed in [false, true] {
+            check_shutdown_retained(&name, &mut source, &codes, is_closed)?;
         }
-        let mut remaining_excess = [EventInputRaw::default(); 64];
-        assert_eq!(
-            observer_output.read_from(&mut remaining_excess),
-            Err(ErrorReadingInput::Platform(Errno::AGAIN)),
-            "el destino recibió eventos adicionales"
-        );
-        assert_eq!(
-            observer_source.read_from(&mut remaining_excess),
-            Err(ErrorReadingInput::Platform(Errno::AGAIN)),
-            "la captura dejó pasar eventos de la fuente"
-        );
-
-        // Normal close: removal from the target, without asserting synthesized releases.
-        reinjector.shut();
-        assert!(reinjector.descriptor_input().is_none());
-        check_descriptor_closed(descriptor_capture);
-        check_descriptor_closed(descriptor_output);
-        wait_removal(&path_output)?;
-        drop(observer_output);
-        // The source stays alive and can be captured again, without child processes.
-        drop(open_monotonic(index_source)?.capture_record()?);
-
-        check_destination_rejected(&object_name, index_source, &codes)?;
-        check_shutdown_retained(&object_name, index_source, &mut source_object, &codes)?;
-        check_withdrawal_source(&object_name, index_source, source_object, &codes)?;
-        wait_removal(&source_path)?;
+        check_withdrawal_source(&name, source, &codes)?;
         println!(
             "reinyección propia: filtro a, shift+b con repetición, 10 eventos exactos y cero reservas del motor comprobados ({turns} turnos)"
         );
@@ -129,39 +46,132 @@ mod linux {
         Ok(())
     }
 
-    fn check_destination_rejected(
-        object_name: &str,
-        index_source: u32,
-        codes: &[u16],
-    ) -> Outcome<()> {
-        for pending in [false, true] {
-            let keycaps = if pending { codes } else { &[1] };
-            let mut output_result = make(&format!("{object_name}-rechazo-{pending}"), keycaps)?;
-            let path_output = file_path(&output_result);
-            let _ = wait_node(&path_output)?;
-            if pending {
-                output_result.enqueue_key(48, StateKeyVirtual::PressedKey)?;
-            }
-            let descriptor_output = output_result.as_fd().as_raw_fd();
-            let capture = open_monotonic(index_source)?.capture_record()?;
-            let descriptor_capture = capture.as_fd().as_raw_fd();
-            let policy = PolicyReinjection::new(&[30])?;
-            let outcome = ReinjectorKeyboard::from_source_in_idle(capture, output_result, policy);
-            let anticipated = if pending {
-                ErrorReinjection::OutputWithDataPending
-            } else {
-                ErrorReinjection::DestinationIncomplete { source_code: 2 }
+    /// A reinjector between the source and a keyboard of its own, and who sees what comes out.
+    struct Route {
+        reinjector: ReinjectorKeyboard,
+        observer: CaptureInput,
+        ends: Ends,
+    }
+
+    /// What has to be closed when a reinjector ends.
+    struct Ends {
+        capture: i32,
+        output: i32,
+        path_output: PathBuf,
+    }
+
+    impl Route {
+        fn new(name: &str, source: &Published, codes: &[u16], filtered: &[u16]) -> Outcome<Self> {
+            let output = Published::new(name, codes)?;
+            // Capturing before emitting allows observing without injecting into the desktop.
+            let observer = output.capture()?;
+            let capture = source.capture()?;
+            let ends = Ends {
+                capture: capture.as_fd().as_raw_fd(),
+                output: output.keyboard.as_fd().as_raw_fd(),
+                path_output: output.path,
             };
-            assert!(
-                matches!(&outcome, Err(error) if *error == anticipated),
-                "rechazo incorrecto: {outcome:?}"
-            );
-            drop(outcome);
-            check_descriptor_closed(descriptor_capture);
-            check_descriptor_closed(descriptor_output);
-            wait_removal(&path_output)?;
-            drop(open_monotonic(index_source)?.capture_record()?);
+            let policy = PolicyReinjection::new(filtered)?;
+            let reinjector =
+                ReinjectorKeyboard::from_source_in_idle(capture, output.keyboard, policy)?;
+            Ok(Self {
+                reinjector,
+                observer,
+                ends,
+            })
         }
+
+        /// The press of a letter goes from the source to the output.
+        fn press(&mut self, source: &mut Published) -> Outcome<()> {
+            source.send(48, PressedKey)?;
+            exhaust(&mut self.reinjector)?;
+            let events = receive::<2>(&mut self.observer)?;
+            assert_eq!(events.each_ref().map(raw), [(1, 48, 1), SYNC]);
+            Ok(())
+        }
+    }
+
+    impl Ends {
+        fn check_closed(&self) -> Outcome<()> {
+            check_descriptor_closed(self.capture);
+            check_descriptor_closed(self.output);
+            wait_removal(&self.path_output)
+        }
+    }
+
+    /// The filtered letter does not come out, and the others do, with their repetitions.
+    fn check_filter(name: &str, source: &mut Published, codes: &[u16]) -> Outcome<usize> {
+        let mut observer_source = open_monotonic(source.index)?;
+        let mut route = Route::new(&format!("{name}-destino"), source, codes, &[30])?;
+        let descriptor = route.reinjector.descriptor_input();
+        assert_eq!(
+            descriptor.map(|descriptor| descriptor.as_raw_fd()),
+            Some(route.ends.capture)
+        );
+        let turns = check_exact_events(&mut route, source)?;
+        check_drained(&mut observer_source, "prueba.fuente_no_capturada")?;
+
+        // Normal close: removal from the target, without asserting synthesized releases.
+        route.reinjector.shut();
+        assert!(route.reinjector.descriptor_input().is_none());
+        route.ends.check_closed()?;
+        // The source stays alive and can be captured again, without child processes.
+        drop(source.capture()?);
+        Ok(turns)
+    }
+
+    fn check_exact_events(route: &mut Route, source: &mut Published) -> Outcome<usize> {
+        let sent = [
+            (30, PressedKey),
+            (30, ReleasedResource),
+            (42, PressedKey),
+            (48, PressedKey),
+            (48, Repeated),
+            (48, ReleasedResource),
+            (42, ReleasedResource),
+        ];
+        for (code, state) in sent {
+            source.send(code, state)?;
+        }
+        let turns = exhaust(&mut route.reinjector)?;
+        let events = receive::<10>(&mut route.observer)?;
+        let keys = [(1, 42, 1), (1, 48, 1), (1, 48, 2), (1, 48, 0), (1, 42, 0)];
+        let expected = keys.map(|key| [key, SYNC]);
+        assert_eq!(events.each_ref().map(raw), *expected.as_flattened());
+        check_drained(&mut route.observer, "prueba.destino_con_eventos_de_mas")?;
+        Ok(turns)
+    }
+
+    /// An output without the keys of the source, or with something pending, is refused.
+    fn check_destination_rejected(
+        name: &str,
+        source: &Published,
+        codes: &[u16],
+        with_pending: bool,
+    ) -> Outcome<()> {
+        let keys = if with_pending { codes } else { &[1] };
+        let mut output = Published::new(&format!("{name}-rechazo-{with_pending}"), keys)?;
+        let expected = if with_pending {
+            output.keyboard.enqueue_key(48, PressedKey)?;
+            ErrorReinjection::OutputWithDataPending
+        } else {
+            ErrorReinjection::DestinationIncomplete { source_code: 2 }
+        };
+        let capture = source.capture()?;
+        let ends = Ends {
+            capture: capture.as_fd().as_raw_fd(),
+            output: output.keyboard.as_fd().as_raw_fd(),
+            path_output: output.path,
+        };
+        let policy = PolicyReinjection::new(&[30])?;
+        let outcome = ReinjectorKeyboard::from_source_in_idle(capture, output.keyboard, policy);
+        assert!(
+            matches!(&outcome, Err(error) if *error == expected),
+            "rechazo incorrecto: {outcome:?}"
+        );
+        drop(outcome);
+        ends.check_closed()?;
+        drop(source.capture()?);
         Ok(())
     }
 
@@ -181,90 +191,38 @@ mod linux {
         Err(failure("prueba.presupuesto_agotado").into())
     }
 
+    /// Closing, or only dropping, frees everything also with a key down.
     fn check_shutdown_retained(
-        object_name: &str,
-        item_index: u32,
-        source_object: &mut KeyboardVirtual,
+        name: &str,
+        source: &mut Published,
         codes: &[u16],
+        is_closed: bool,
     ) -> Outcome<()> {
-        for explicit_value in [false, true] {
-            let output_result = make(&format!("{object_name}-retenida-{explicit_value}"), codes)?;
-            let path_output = file_path(&output_result);
-            let mut observer = open_monotonic(wait_node(&path_output)?)?.capture_record()?;
-            let capture = open_monotonic(item_index)?.capture_record()?;
-            let descriptor_capture = capture.as_fd().as_raw_fd();
-            let descriptor_output = output_result.as_fd().as_raw_fd();
-            let mut engine = ReinjectorKeyboard::from_source_in_idle(
-                capture,
-                output_result,
-                PolicyReinjection::new(&[])?,
-            )?;
-            transmit_message(source_object, 48, StateKeyVirtual::PressedKey)?;
-            exhaust(&mut engine)?;
-            let events = receive::<2>(&mut observer)?;
-            assert_eq!(
-                (
-                    events[0].value_type,
-                    events[0].source_code,
-                    events[0].input_value
-                ),
-                (1, 48, 1)
-            );
-            assert_eq!(
-                (
-                    events[1].value_type,
-                    events[1].source_code,
-                    events[1].input_value
-                ),
-                (0, 0, 0)
-            );
-            if explicit_value {
-                engine.shut();
-            }
-            drop(engine);
-            check_descriptor_closed(descriptor_capture);
-            check_descriptor_closed(descriptor_output);
-            wait_removal(&path_output)?;
-            // Restore our own source under another capture, without touching the desktop.
-            let guard = open_monotonic(item_index)?.capture_record()?;
-            transmit_message(source_object, 48, StateKeyVirtual::ReleasedResource)?;
-            drop(guard);
+        let mut route = Route::new(&format!("{name}-retenida-{is_closed}"), source, codes, &[])?;
+        route.press(source)?;
+        if is_closed {
+            route.reinjector.shut();
         }
+        drop(route.reinjector);
+        route.ends.check_closed()?;
+        // Restore our own source under another capture, without touching the desktop.
+        let guard = source.capture()?;
+        source.send(48, ReleasedResource)?;
+        drop(guard);
         Ok(())
     }
 
-    fn check_withdrawal_source(
-        object_name: &str,
-        item_index: u32,
-        mut source_object: KeyboardVirtual,
-        codes: &[u16],
-    ) -> Outcome<()> {
-        let output_result = make(&format!("{object_name}-retiro"), codes)?;
-        let path_output = file_path(&output_result);
-        let mut observer = open_monotonic(wait_node(&path_output)?)?.capture_record()?;
-        let capture = open_monotonic(item_index)?.capture_record()?;
-        let descriptor_capture = capture.as_fd().as_raw_fd();
-        let descriptor_output = output_result.as_fd().as_raw_fd();
-        let mut engine = ReinjectorKeyboard::from_source_in_idle(
-            capture,
-            output_result,
-            PolicyReinjection::new(&[])?,
-        )?;
-        transmit_message(&mut source_object, 48, StateKeyVirtual::PressedKey)?;
-        exhaust(&mut engine)?;
-        let _ = receive::<2>(&mut observer)?;
-        source_object.release_resource()?;
-        assert!(matches!(
-            engine.move_ahead(),
-            Err(ErrorReinjection::Reading(ErrorReadingInput::Platform(
-                Errno::NODEV
-            )))
-        ));
-        check_descriptor_closed(descriptor_capture);
-        check_descriptor_closed(descriptor_output);
-        wait_removal(&path_output)?;
-        assert_eq!(engine.move_ahead(), Err(ErrorReinjection::ClosedItem));
-        Ok(())
+    /// The reinjector ends by itself when its source goes.
+    fn check_withdrawal_source(name: &str, mut source: Published, codes: &[u16]) -> Outcome<()> {
+        let mut route = Route::new(&format!("{name}-retiro"), &source, codes, &[])?;
+        route.press(&mut source)?;
+        source.keyboard.release_resource()?;
+        let gone = ErrorReinjection::Reading(ErrorReadingInput::Platform(Errno::NODEV));
+        assert_eq!(route.reinjector.move_ahead(), Err(gone));
+        route.ends.check_closed()?;
+        let closed = route.reinjector.move_ahead();
+        assert_eq!(closed, Err(ErrorReinjection::ClosedItem));
+        wait_removal(&source.path)
     }
 }
 
@@ -272,6 +230,5 @@ mod linux {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     linux::execute()
 }
-
 #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
 fn main() {}

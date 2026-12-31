@@ -152,7 +152,15 @@ fn a_link_that_leads_nowhere_is_not_utc() {
 // A footer with a part out of range, or with more after it, does not replace the table.
 #[test]
 fn a_footer_is_taken_whole_or_not_at_all() {
-    for footer in ["UTC0:90", "UTC1:00:00:7", "UTC1:00:60", "UTC1:+5"] {
+    for footer in [
+        "UTC0:90",
+        "UTC1:00:00:7",
+        "UTC1:00:60",
+        "UTC1:+5",
+        "3",
+        "<>3",
+        "Z3",
+    ] {
         let bytes = zone(b'2', &[], &[(0, 0)], footer);
         assert_eq!(offset_of(&bytes, 0), Some(0), "{footer}");
     }

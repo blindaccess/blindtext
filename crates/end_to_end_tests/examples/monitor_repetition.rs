@@ -1,8 +1,9 @@
 //! Characterizes real repetitions: the driver holds keys, the probe does not synthesize them.
+//! Without `BLINDTEXT_REPETICION_LOCAL=1` it only tells whether the compositor repeats by itself:
+//! GNOME 48 and `KWin` 6.3 do not, so there the probe fails.
 #![forbid(unsafe_code)]
 #[cfg(target_os = "linux")]
 #[path = "keyboard_common/mod.rs"]
-#[allow(dead_code)]
 mod keyboard_common;
 #[cfg(target_os = "linux")]
 #[global_allocator]
@@ -10,7 +11,7 @@ static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::keyboard_common;
+    use super::keyboard_common::{self, require, say, without_reserving};
     use application_layer::reader_keys::{
         AssociationShortcut, EventResolved, ProcessorShortcuts, ProfileKeyboard, TableShortcuts,
         prepare_modifiers_reader,
@@ -18,12 +19,11 @@ mod linux {
     use domain::{KeyEvent, OperatingMode, PolicyCutoffKeyboard, ReaderCommand};
     use infrastructure_wayland::repetition::ConfigurationRepetition;
     use infrastructure_wayland::{
-        ClientInput, ConfigurationMonitor, ConfigurationServiceInput, ReasonEndInput, ThreadInput,
-        start_service_input_with_repetition, start_service_input_with_shortcuts_exact,
+        ClientInput, ConfigurationMonitor, ConfigurationServiceInput, ThreadInput,
+        start_service_input_with_repetition, start_service_input_with_shortcuts,
     };
     use std::convert::Infallible;
     use std::error::Error;
-    use std::io::Write;
     use std::time::{Duration, Instant};
 
     type Outcome<T> = Result<T, Box<dyn Error>>;
@@ -37,9 +37,26 @@ mod linux {
         }
     }
 
+    /// The service, the processor of its events and how long they may take.
+    struct Probe<'a> {
+        client: Client,
+        processor: ProcessorShortcuts<'a>,
+        wait: ffi_linux::WaitEpoll,
+        limit: Instant,
+    }
+
+    /// A letter kept down: its virtual modifiers, its command and the stages of its test.
+    struct Held {
+        symbol: u32,
+        modifiers: u32,
+        command: Option<ReaderCommand>,
+        stages: [&'static str; 3],
+        must_repeat: bool,
+    }
+
     pub(super) fn execute() -> Outcome<()> {
         let runtime = keyboard_common::validate_session_private()?;
-        let direction_value = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
+        let address = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
         let associations = [AssociationShortcut {
             operation_mode: OperatingMode::Focus,
             symbol: 97,
@@ -47,71 +64,17 @@ mod linux {
             state_xkb: 0,
             reader_command: ReaderCommand::GoToTheCharacterNext,
         }];
-        let mut processor = ProcessorShortcuts::new(
+        let processor = ProcessorShortcuts::new(
             TableShortcuts::new(&associations)?,
             prepare_modifiers_reader(ProfileKeyboard::Desktop, false, &[])?,
             OperatingMode::Focus,
         );
-        let local =
-            std::env::var("BLINDTEXT_REPETICION_LOCAL").is_ok_and(|input_value| input_value == "1");
-        let (threadlet, mut client) =
-            open_service(&direction_value, processor.symbols_captured(), local)?;
-        let mut wait_period = ffi_linux::WaitEpoll::new()?;
-        wait_period.add_to_end(client.descriptor_notice(), 1, false)?;
-        keyboard_common::control_positive();
-        indicator("preparado")?;
-        let upper_bound = Instant::now() + Duration::from_secs(20);
-        let insert = following(&mut client, &mut processor, &mut wait_period, upper_bound)?;
-        validate_value(&insert, 0xff63, false, 1, None)?;
-        indicator("insert abajo")?;
-        sustained(
-            &mut client,
-            &mut processor,
-            &mut wait_period,
-            upper_bound,
-            true,
-            true,
-        )?;
-        let discharge = following(&mut client, &mut processor, &mut wait_period, upper_bound)?;
-        validate_value(&discharge, 0xff63, true, 0, None)?;
-        if discharge.input_event.input_event
-            != (KeyEvent {
-                released_resource: true,
-                ..insert.input_event.input_event
-            })
-        {
-            return Err(keyboard_common::failure("teclado.repeticion.insert_no_coincide").into());
-        }
-        indicator("insert arriba")?;
-        sustained(
-            &mut client,
-            &mut processor,
-            &mut wait_period,
-            upper_bound,
-            false,
-            !local,
-        )?;
-        keyboard_common::wait_marker(&runtime, "permitir-cierre")?;
-        threadlet.request_stop()?;
-        let end_point = threadlet.wait_until_ready()?;
-        if end_point.reason_code != ReasonEndInput::Stop
-            || end_point.error_shutdown.is_some()
-            || end_point.request_shutdown.0.is_some()
-            || end_point.request_shutdown.1.is_some()
-            || end_point.error_notice_final.is_some()
-            || end_point.crash.is_some()
-            || end_point.event_no_published.is_some()
-            || end_point.detail.is_some()
-        {
-            return Err(keyboard_common::failure("teclado.repeticion.cierre_servicio").into());
-        }
-        drop(end_point);
-        drop(client);
-        processor.restart_service();
-        if processor.current_items() != 0 {
-            return Err(keyboard_common::failure("teclado.repeticion.no_reiniciado").into());
-        }
-        indicator("repeticion cerrada")
+        let local = std::env::var("BLINDTEXT_REPETICION_LOCAL").is_ok_and(|value| value == "1");
+        let (service, client) = open_service(&address, processor.symbols_captured(), local)?;
+        let mut probe = Probe::new(client, processor)?;
+        probe.check_repetitions(local)?;
+        keyboard_common::close_service(service, &mut probe.processor, &runtime)?;
+        Ok(say("repeticion cerrada")?)
     }
 
     fn open_service(direction_value: &str, symbols: &[u32], local: bool) -> Outcome<Service> {
@@ -125,8 +88,7 @@ mod linux {
         let service = if local {
             start_service_input_with_repetition(
                 configuration,
-                symbols,
-                &[],
+                infrastructure_wayland::shortcuts::Shortcuts::exact(symbols, &[]),
                 ConfigurationRepetition {
                     wait_delay: Duration::from_millis(500),
                     interval: Duration::from_millis(40),
@@ -137,10 +99,9 @@ mod linux {
                 ControlNull,
             )?
         } else {
-            start_service_input_with_shortcuts_exact(
+            start_service_input_with_shortcuts(
                 configuration,
-                symbols,
-                &[],
+                infrastructure_wayland::shortcuts::Shortcuts::exact(symbols, &[]),
                 ControlNull,
                 ControlNull,
             )?
@@ -148,65 +109,131 @@ mod linux {
         Ok(service)
     }
 
-    fn sustained(
-        client: &mut Client,
-        processor: &mut ProcessorShortcuts<'_>,
-        wait_period: &mut ffi_linux::WaitEpoll,
-        upper_bound: Instant,
-        captured_item: bool,
-        require_repetitions: bool,
-    ) -> Outcome<()> {
-        let (symbol, virtual_devices, reader_command, marks) = if captured_item {
-            (
-                97,
-                1,
-                Some(ReaderCommand::GoToTheCharacterNext),
-                ["a inicial", "repeticion capturada", "a arriba"],
-            )
-        } else {
-            (98, 0, None, ["b inicial", "repeticion libre", "b libre"])
-        };
-        let starting = following(client, processor, wait_period, upper_bound)?;
-        validate_value(&starting, symbol, false, virtual_devices, reader_command)?;
-        indicator(marks[0])?;
-        if !require_repetitions {
-            indicator("b libre preparada")?;
+    impl<'a> Probe<'a> {
+        fn new(client: Client, processor: ProcessorShortcuts<'a>) -> Outcome<Self> {
+            let wait = ffi_linux::WaitEpoll::new()?;
+            wait.add_to_end(client.descriptor_notice(), 1, false)?;
+            keyboard_common::control_positive();
+            say("preparado")?;
+            Ok(Self {
+                client,
+                processor,
+                wait,
+                limit: Instant::now() + Duration::from_secs(20),
+            })
         }
-        let mut repetitions = 0_u32;
-        loop {
-            let delivered_value = following(client, processor, wait_period, upper_bound)?;
-            let original = delivered_value.input_event.input_event;
-            validate_value(
-                &delivered_value,
-                symbol,
-                original.released_resource,
-                virtual_devices,
-                if original.released_resource {
-                    None
-                } else {
-                    reader_command
-                },
-            )?;
-            if original
-                != (KeyEvent {
-                    released_resource: original.released_resource,
-                    ..starting.input_event.input_event
-                })
-            {
-                return Err(
-                    keyboard_common::failure("teclado.repeticion.pareja_no_coincide").into(),
-                );
+
+        /// The letter repeats with the reader key held and, unless the reader repeats, without it.
+        fn check_repetitions(&mut self, local: bool) -> Outcome<()> {
+            let insert = self.following()?;
+            validate_value(&insert, 0xff63, false, 1, None)?;
+            say("insert abajo")?;
+            self.sustained(&Held {
+                symbol: 97,
+                modifiers: 1,
+                command: Some(ReaderCommand::GoToTheCharacterNext),
+                stages: ["a inicial", "repeticion capturada", "a arriba"],
+                must_repeat: true,
+            })?;
+            let release = self.following()?;
+            validate_value(&release, 0xff63, true, 0, None)?;
+            let is_pair = original(&release) == released(original(&insert));
+            require(is_pair, "teclado.repeticion.insert_no_coincide")?;
+            say("insert arriba")?;
+            self.sustained(&Held {
+                symbol: 98,
+                modifiers: 0,
+                command: None,
+                stages: ["b inicial", "repeticion libre", "b libre"],
+                must_repeat: !local,
+            })
+        }
+
+        /// From the press of a letter to its release, with at least three repetitions if it must.
+        fn sustained(&mut self, held: &Held) -> Outcome<()> {
+            let press = self.following()?;
+            validate_value(&press, held.symbol, false, held.modifiers, held.command)?;
+            say(held.stages[0])?;
+            if !held.must_repeat {
+                say("b libre preparada")?;
             }
-            if original.released_resource {
-                if require_repetitions && repetitions < 3 {
-                    return Err(keyboard_common::failure("teclado.repeticion.insuficientes").into());
+            let repetitions = self.count_repetitions(held, original(&press))?;
+            let is_enough = !held.must_repeat || repetitions >= 3;
+            require(is_enough, "teclado.repeticion.insuficientes")?;
+            Ok(say(held.stages[2])?)
+        }
+
+        /// How many times the letter repeats until its release; the third time is told.
+        fn count_repetitions(&mut self, held: &Held, press: KeyEvent) -> Outcome<u32> {
+            let mut repetitions = 0_u32;
+            while self.repeats(held, press)? {
+                repetitions = repetitions.saturating_add(1);
+                if held.must_repeat && repetitions == 3 {
+                    say(held.stages[1])?;
                 }
-                return indicator(marks[2]);
             }
-            repetitions = repetitions.saturating_add(1);
-            if require_repetitions && repetitions == 3 {
-                indicator(marks[1])?;
+            Ok(repetitions)
+        }
+
+        /// The next event of a held letter: true for one more repetition, false for its release.
+        fn repeats(&mut self, held: &Held, press: KeyEvent) -> Outcome<bool> {
+            let event = self.following()?;
+            let is_release = original(&event).released_resource;
+            let command = held.command.filter(|_| !is_release);
+            validate_value(&event, held.symbol, is_release, held.modifiers, command)?;
+            let expected = if is_release { released(press) } else { press };
+            let is_same = original(&event) == expected;
+            require(is_same, "teclado.repeticion.pareja_no_coincide")?;
+            Ok(!is_release)
+        }
+
+        fn following(&mut self) -> Outcome<EventResolved> {
+            loop {
+                let left = self
+                    .limit
+                    .checked_duration_since(Instant::now())
+                    .ok_or_else(|| {
+                        keyboard_common::failure("teclado.repeticion.secuencia_vencida")
+                    })?;
+                self.client.consume_notice()?;
+                if let Some(event) = self.next_resolved()? {
+                    return Ok(event);
+                }
+                self.wait.wait_until_ready(Some(left))?;
             }
+        }
+
+        /// The next event, once checked its cut and resolved, without reserving in either step.
+        fn next_resolved(&mut self) -> Outcome<Option<EventResolved>> {
+            let client = &mut self.client;
+            let event = without_reserving("teclado.repeticion.getter_reservo", || {
+                std::hint::black_box(client.next_event())
+            })??;
+            let Some(event) = event else {
+                return Ok(None);
+            };
+            let received = event.input_event;
+            let was_cut = event.result_cutoff.transpose()?.is_some();
+            let is_expected = was_cut != received.released_resource && received.source_code != 0;
+            require(is_expected, "teclado.repeticion.corte_o_codigo")?;
+            let processor = &mut self.processor;
+            let resolved = without_reserving("teclado.repeticion.procesador_reservo", || {
+                processor.execute_processing(std::hint::black_box(received))
+            })??;
+            let is_same = original(&resolved) == received;
+            require(is_same, "teclado.repeticion.evento_alterado")?;
+            Ok(Some(resolved))
+        }
+    }
+
+    const fn original(event: &EventResolved) -> KeyEvent {
+        event.input_event.input_event
+    }
+
+    const fn released(press: KeyEvent) -> KeyEvent {
+        KeyEvent {
+            released_resource: true,
+            ..press
         }
     }
 
@@ -230,50 +257,6 @@ mod linux {
             eprintln!("evento incorrecto: {delivered_value:?}");
             return Err(keyboard_common::failure("teclado.repeticion.evento_incorrecto").into());
         }
-        Ok(())
-    }
-
-    fn following(
-        client: &mut Client,
-        processor: &mut ProcessorShortcuts<'_>,
-        wait_period: &mut ffi_linux::WaitEpoll,
-        upper_bound: Instant,
-    ) -> Outcome<EventResolved> {
-        loop {
-            let remaining = upper_bound
-                .checked_duration_since(Instant::now())
-                .ok_or_else(|| keyboard_common::failure("teclado.repeticion.secuencia_vencida"))?;
-            client.consume_notice()?;
-            let (delivered_value, reservations_getter) =
-                ffi_linux::count_reservations(|| std::hint::black_box(client.next_event()));
-            assert_eq!(reservations_getter, 0, "el getter reservó memoria");
-            if let Some(delivered_value) = delivered_value? {
-                let original = delivered_value.input_event;
-                let there_was_cutoff = delivered_value.result_cutoff.transpose()?.is_some();
-                if there_was_cutoff == original.released_resource || original.source_code == 0 {
-                    return Err(
-                        keyboard_common::failure("teclado.repeticion.corte_o_codigo").into(),
-                    );
-                }
-                let (solved_state, reservations) = ffi_linux::count_reservations(|| {
-                    processor.execute_processing(std::hint::black_box(original))
-                });
-                assert_eq!(reservations, 0, "el procesador reservó memoria");
-                let solved_state = solved_state?;
-                if solved_state.input_event.input_event != original {
-                    return Err(
-                        keyboard_common::failure("teclado.repeticion.evento_alterado").into(),
-                    );
-                }
-                return Ok(solved_state);
-            }
-            wait_period.wait_until_ready(Some(remaining))?;
-        }
-    }
-
-    fn indicator(spoken_text: &str) -> Outcome<()> {
-        println!("{spoken_text}");
-        std::io::stdout().flush()?;
         Ok(())
     }
 }

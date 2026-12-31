@@ -18,61 +18,62 @@ mod linux {
     const TERM: &CStr = c"hola";
     const SENTENCE: &CStr = c"esta es una oración de prueba para las voces neuronales.";
 
+    /// The time and the bytes of the word and of the sentence.
+    type Pair = [(u64, usize); 2];
+
     struct Capture {
-        first_items: [(u64, usize); 2],
-        samples: Vec<[(u64, usize); 2]>,
+        first: Pair,
+        samples: Vec<Pair>,
     }
 
     pub fn execute() -> Result<(), Box<dyn Error>> {
-        let file_path = PathBuf::from(std::env::args_os().nth(1).ok_or("falta ruta csv")?);
-        if !file_path.is_absolute() {
+        let path = PathBuf::from(std::env::args_os().nth(1).ok_or("falta ruta csv")?);
+        if !path.is_absolute() {
             return Err("la ruta csv debe ser absoluta".into());
         }
-        let file_item = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(file_path)?;
+        let file = std::fs::File::create_new(path)?;
         let preparation = PreparationEspeak::new()?;
-        let threadlet = std::thread::Builder::new()
+        let capture = std::thread::Builder::new()
             .name("hilo_fonemas_medir".into())
-            .spawn(move || capture_record(&mut preparation.adopt()))?;
-        let capture = threadlet
+            .spawn(move || capture_record(&mut preparation.adopt()))?
             .join()
             .map_err(|_| std::io::Error::other("fonemas.hilo_fallido"))??;
-        let mut output_result = std::io::BufWriter::new(file_item);
+        write_csv(file, &capture)?;
+        tell(&capture)
+    }
+
+    fn write_csv(file: std::fs::File, capture: &Capture) -> Result<(), std::io::Error> {
+        let mut output = std::io::BufWriter::new(file);
         writeln!(
-            output_result,
+            output,
             "etapa,indice,palabra_ns,palabra_bytes,oracion_ns,oracion_bytes"
         )?;
-        writeln!(
-            output_result,
-            "primera,0,{},{},{},{}",
-            capture.first_items[0].0,
-            capture.first_items[0].1,
-            capture.first_items[1].0,
-            capture.first_items[1].1
-        )?;
-        for (item_index, demonstration) in capture.samples.iter().enumerate() {
+        let first = std::iter::once(("primera", 0, &capture.first));
+        let warm = capture.samples.iter().zip(0..);
+        let warm = warm.map(|(pair, index)| ("caliente", index, pair));
+        for (stage, index, [word, sentence]) in first.chain(warm) {
             writeln!(
-                output_result,
-                "caliente,{item_index},{},{},{},{}",
-                demonstration[0].0, demonstration[0].1, demonstration[1].0, demonstration[1].1
+                output,
+                "{stage},{index},{},{},{},{}",
+                word.0, word.1, sentence.0, sentence.1
             )?;
         }
-        output_result.flush()?;
-        for (item_index, object_name) in ["palabra", "oracion"].into_iter().enumerate() {
-            let mut timing_values: Vec<_> =
-                capture.samples.iter().map(|m| m[item_index].0).collect();
-            timing_values.sort_unstable();
-            let p50 = super::percentile(&timing_values, 50).ok_or("sin p50")?;
-            let p95 = super::percentile(&timing_values, 95).ok_or("sin p95")?;
-            let p99 = super::percentile(&timing_values, 99).ok_or("sin p99")?;
+        output.flush()
+    }
+
+    fn tell(capture: &Capture) -> Result<(), Box<dyn Error>> {
+        for (index, name) in ["palabra", "oracion"].into_iter().enumerate() {
+            let mut times: Vec<_> = capture.samples.iter().map(|pair| pair[index].0).collect();
+            times.sort_unstable();
+            let at = |percent| super::percentile(&times, percent).ok_or("sin percentil");
+            let (first, bytes) = capture.first[index];
             println!(
-                "fonemas {object_name} repeticiones {REPETITIONS} calentamiento {WARMUP} p50_ns {p50} p95_ns {p95} p99_ns {p99} min_ns {} max_ns {} primera_ns {} bytes {}",
-                timing_values[0],
-                timing_values[timing_values.len() - 1],
-                capture.first_items[item_index].0,
-                capture.first_items[item_index].1
+                "fonemas {name} repeticiones {REPETITIONS} calentamiento {WARMUP} p50_ns {} p95_ns {} p99_ns {} min_ns {} max_ns {} primera_ns {first} bytes {bytes}",
+                at(50)?,
+                at(95)?,
+                at(99)?,
+                times[0],
+                times[times.len() - 1]
             );
         }
         Ok(())
@@ -80,35 +81,34 @@ mod linux {
 
     fn capture_record(engine: &mut EngineEspeak) -> Result<Capture, std::io::Error> {
         let mut destination = [0; 16_384];
-        let first_items = [
-            measure(engine, TERM, &mut destination)?,
-            measure(engine, SENTENCE, &mut destination)?,
-        ];
+        let first = measure_pair(engine, &mut destination, false)?;
         for _ in 0..WARMUP {
-            measure(engine, TERM, &mut destination)?;
-            measure(engine, SENTENCE, &mut destination)?;
+            measure_pair(engine, &mut destination, false)?;
         }
         let mut samples = Vec::with_capacity(REPETITIONS);
-        for item_index in 0..REPETITIONS {
+        for index in 0..REPETITIONS {
             // Alternates the order so as not to always favor the same position in the pair.
-            let couple = if item_index.is_multiple_of(2) {
-                [
-                    measure(engine, TERM, &mut destination)?,
-                    measure(engine, SENTENCE, &mut destination)?,
-                ]
-            } else {
-                let sentence = measure(engine, SENTENCE, &mut destination)?;
-                [measure(engine, TERM, &mut destination)?, sentence]
-            };
-            if couple[0].1 != first_items[0].1 || couple[1].1 != first_items[1].1 {
+            let pair = measure_pair(engine, &mut destination, !index.is_multiple_of(2))?;
+            if pair.map(|one| one.1) != first.map(|one| one.1) {
                 return Err(std::io::Error::other("fonemas.longitud_inestable"));
             }
-            samples.push(couple);
+            samples.push(pair);
         }
-        Ok(Capture {
-            first_items,
-            samples,
-        })
+        Ok(Capture { first, samples })
+    }
+
+    /// Measures both texts, in either order.
+    fn measure_pair(
+        engine: &mut EngineEspeak,
+        destination: &mut [u8],
+        sentence_first: bool,
+    ) -> Result<Pair, std::io::Error> {
+        if sentence_first {
+            let sentence = measure(engine, SENTENCE, destination)?;
+            return Ok([measure(engine, TERM, destination)?, sentence]);
+        }
+        let word = measure(engine, TERM, destination)?;
+        Ok([word, measure(engine, SENTENCE, destination)?])
     }
 
     fn measure(

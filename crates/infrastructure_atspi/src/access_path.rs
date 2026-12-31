@@ -32,7 +32,7 @@ use crate::generated::properties::{
 use crate::registration_events::{
     SIGNATURE_UNREGISTER_EVENT, register_event, write_unregister_event,
 };
-use crate::session::{ErrorSession, SessionBus};
+use crate::session::{Call, ErrorSession, SessionBus};
 
 mod activation;
 mod applications;
@@ -160,11 +160,13 @@ where
 /// The call fails or the reply brings an empty address.
 pub fn get_direction(session: &mut SessionBus) -> Result<String, ErrorSession> {
     let direction_value = session.invoke(
-        DESTINATION_BUS_ACCESSIBILITY,
-        PATH_BUS_ACCESSIBILITY,
-        INTERFACE_BUS_ACCESSIBILITY,
-        MEMBER_GET_DIRECTION,
-        b"",
+        Call {
+            destination: Some(DESTINATION_BUS_ACCESSIBILITY),
+            file_path: PATH_BUS_ACCESSIBILITY,
+            interface: INTERFACE_BUS_ACCESSIBILITY,
+            member: MEMBER_GET_DIRECTION,
+            signature: b"",
+        },
         |_| Ok(()),
         |correspondence| Ok(decode_response_direction(correspondence)?.to_owned()),
     )?;
@@ -210,11 +212,13 @@ fn property_application(
         return None;
     }
     let response = accessibility.invoke(
-        &application_layer.sender,
-        application_layer.file_path.as_bytes(),
-        INTERFACE_PROPERTIES,
-        "Get",
-        b"ss",
+        Call {
+            destination: Some(&application_layer.sender),
+            file_path: application_layer.file_path.as_bytes(),
+            interface: INTERFACE_PROPERTIES,
+            member: "Get",
+            signature: b"ss",
+        },
         author,
         |correspondence| {
             let mut message_body = correspondence.message_body();
@@ -325,11 +329,13 @@ pub fn register_events_in_record(accessibility: &mut SessionBus) -> Result<(), E
 /// One `DeregisterEvent` for one event, for all applications.
 fn unregister_event(accessibility: &mut SessionBus, input_event: &str) -> Result<(), ErrorSession> {
     accessibility.invoke(
-        RECORD_DESTINATION,
-        RECORD_PATH,
-        INTERFACE_ORG_A11Y_ATSPI_REGISTRY,
-        METHOD_ORG_A11Y_ATSPI_REGISTRY_DEREGISTER_EVENT,
-        SIGNATURE_UNREGISTER_EVENT.as_bytes(),
+        Call {
+            destination: Some(RECORD_DESTINATION),
+            file_path: RECORD_PATH,
+            interface: INTERFACE_ORG_A11Y_ATSPI_REGISTRY,
+            member: METHOD_ORG_A11Y_ATSPI_REGISTRY_DEREGISTER_EVENT,
+            signature: SIGNATURE_UNREGISTER_EVENT.as_bytes(),
+        },
         |output_writer| write_unregister_event(output_writer, input_event),
         |correspondence| Ok(decode_response_empties(correspondence)?),
     )

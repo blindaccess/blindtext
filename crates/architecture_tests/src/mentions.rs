@@ -55,55 +55,61 @@ fn is_segment_intermediate(tokens: &[Token], i: usize) -> bool {
     }
 }
 
+/// the `use` that is being read: for each open group, whether crate names start in it.
+#[derive(Default)]
+struct UseItem {
+    groups: Vec<bool>,
+}
+
+impl UseItem {
+    /// reads one token. returns whether it names a crate.
+    fn names_crate(&mut self, tokens: &[Token], i: usize) -> bool {
+        match &tokens[i].element {
+            Element::Symbol('{') => {
+                let root = starts_name_in_use(tokens, i, &self.groups);
+                self.groups.push(root);
+                false
+            }
+            Element::Symbol('}') => {
+                self.groups.pop();
+                false
+            }
+            Element::Word(_) => starts_name_in_use(tokens, i, &self.groups),
+            Element::Symbol(_) | Element::TwoPoints => false,
+        }
+    }
+}
+
+/// `true` if the word at `tokens[i]`, outside a `use`, is the start of a path or an `extern crate`.
+fn names_crate_in_path(tokens: &[Token], i: usize) -> bool {
+    let previous = token(tokens, i.checked_sub(1));
+    let is_field_or_method = previous.is_some_and(|t| t.is_symbol('.'));
+    let continues_path = token(tokens, Some(i + 1)).is_some_and(Token::is_two_points);
+    let is_extern_crate = previous.is_some_and(|t| t.is_keyword("crate"))
+        && token(tokens, i.checked_sub(2)).is_some_and(|t| t.is_keyword("extern"));
+    !is_field_or_method
+        && !is_segment_intermediate(tokens, i)
+        && (continues_path || is_extern_crate)
+}
+
 /// searches for the crate names that `is_candidate` accepts, in the forms `use x`, `use x::...`,
 /// `use { x, ... }`, `extern crate x` and the path `x::...`. It receives tokens of already clean
 /// code.
 pub fn mentions_of_crates(tokens: &[Token], is_candidate: impl Fn(&str) -> bool) -> Vec<Mention> {
     let mut mentions = Vec::new();
-    let mut in_use = false;
-    let mut groups: Vec<bool> = Vec::new();
+    let mut open_use: Option<UseItem> = None;
     for (i, current_item) in tokens.iter().enumerate() {
-        if in_use {
-            match &current_item.element {
-                Element::Symbol(';') => in_use = false,
-                Element::Symbol('{') => {
-                    let root = starts_name_in_use(tokens, i, &groups);
-                    groups.push(root);
-                }
-                Element::Symbol('}') => {
-                    groups.pop();
-                }
-                Element::Word(object_name)
-                    if is_candidate(object_name) && starts_name_in_use(tokens, i, &groups) =>
-                {
-                    mentions.push(Mention {
-                        text_line: current_item.text_line,
-                        object_name: object_name.clone(),
-                    });
-                }
-                _ => {}
-            }
-            continue;
-        }
-        let Element::Word(object_name) = &current_item.element else {
-            continue;
+        let names_crate = match &mut open_use {
+            Some(item) => item.names_crate(tokens, i),
+            None => names_crate_in_path(tokens, i),
         };
-        if current_item.is_keyword("use") {
-            in_use = true;
-            groups.clear();
-            continue;
-        }
-        if !is_candidate(object_name) {
-            continue;
-        }
-        let previous = token(tokens, i.checked_sub(1));
-        let is_field_or_method = previous.is_some_and(|t| t.is_symbol('.'));
-        let continues_path = token(tokens, Some(i + 1)).is_some_and(Token::is_two_points);
-        let is_extern_crate = previous.is_some_and(|t| t.is_keyword("crate"))
-            && token(tokens, i.checked_sub(2)).is_some_and(|t| t.is_keyword("extern"));
-        if !is_field_or_method
-            && !is_segment_intermediate(tokens, i)
-            && (continues_path || is_extern_crate)
+        if open_use.is_none() && current_item.is_keyword("use") {
+            open_use = Some(UseItem::default());
+        } else if current_item.is_symbol(';') {
+            open_use = None;
+        } else if let Element::Word(object_name) = &current_item.element
+            && names_crate
+            && is_candidate(object_name)
         {
             mentions.push(Mention {
                 text_line: current_item.text_line,

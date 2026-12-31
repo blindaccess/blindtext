@@ -2,7 +2,7 @@ use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_COMPONENT, METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_SIZE,
 };
 use crate::generated::responses::read_response_org_a11y_atspi_component_get_size;
-use crate::session::{ErrorSession, SessionBus};
+use crate::session::{Call, ErrorSession, SessionBus};
 use domain::ReferenceObject;
 
 mod space;
@@ -24,11 +24,13 @@ pub fn read_size_component(
     accessible_object: ReferenceObject<'_>,
 ) -> Result<SizeComponent, ErrorSession> {
     session.invoke(
-        accessible_object.sender,
-        accessible_object.path.as_bytes(),
-        INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
-        METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_SIZE,
-        b"",
+        Call {
+            destination: Some(accessible_object.sender),
+            file_path: accessible_object.path.as_bytes(),
+            interface: INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
+            member: METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_SIZE,
+            signature: b"",
+        },
         |_| Ok(()),
         |correspondence| {
             let type_incorrect = || ErrorSession::TypeUnexpected("GetSize");

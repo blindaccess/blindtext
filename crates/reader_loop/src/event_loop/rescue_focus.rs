@@ -176,7 +176,12 @@ impl ReaderLoop {
         rescue.confirm(service, object, moment);
     }
 
-    pub(super) fn handle_rescue_of_focus(&mut self, delivered_value: u64, change_of_focus: bool) {
+    /// Tells whether the recovered focus has a name that does not fit, so nobody can ask about it.
+    pub(super) fn handle_rescue_of_focus(
+        &mut self,
+        delivered_value: u64,
+        change_of_focus: bool,
+    ) -> bool {
         let previous = self.announcement.rescue_focus.confirmation.candidate();
         let there_was_handoff = previous.is_some_and(|(object, moment)| {
             self.events
@@ -191,16 +196,25 @@ impl ReaderLoop {
                 self.confirm_reply_focus(delivered_value);
             }
             self.note_lost_events();
-            return;
+            return false;
         };
         let was_taken = self.events.handoff_focus_after(accessible_object, time_bus);
         // the focus before may have lost its events too, and it goes on if this one is not real
         self.note_lost_events();
         let Some((accessible_object, _)) = self.events.rescued_focus() else {
-            return;
+            return false;
         };
         if was_taken {
-            return;
+            return false;
+        }
+        if ObjectAddress::from_reference(accessible_object).is_none() {
+            // the place of before is not the one of the user any more
+            self.desk.bus.clear();
+            let _ = self.desk.bus.write_str(accessible_object.sender);
+            self.desk.path.clear();
+            let _ = self.desk.path.write_str(accessible_object.path);
+            self.discard_rescue_of_focus();
+            return true;
         }
         let moment = FocusMoment {
             delivered_ns: delivered_value,
@@ -208,6 +222,7 @@ impl ReaderLoop {
         };
         let rescue = &mut self.announcement.rescue_focus;
         rescue.confirm(self.desk.live.service(), accessible_object, moment);
+        false
     }
 
     pub(super) fn advance_rescue_of_focus(&mut self) -> Result<(), LoopError> {

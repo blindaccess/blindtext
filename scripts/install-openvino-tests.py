@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from lib.script_tests import with_deadline
@@ -20,7 +21,7 @@ RUNTIME = b"runtime"
 
 
 class InstallOpenvinoTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="openvino-tests.")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -30,7 +31,7 @@ class InstallOpenvinoTests(unittest.TestCase):
         (self.libraries / "libonnxruntime.so").write_bytes(RUNTIME)
 
     # Build a wheel with the given members and pin its identity.
-    def install(self, members):
+    def install(self, members: list[Any]) -> tuple[Any, Any]:
         with zipfile.ZipFile(self.wheel, "w") as wheel:
             for name in members:
                 member = zipfile.ZipInfo(name)
@@ -50,10 +51,10 @@ class InstallOpenvinoTests(unittest.TestCase):
             code = MAIN([str(self.wheel), "--libraries", str(self.libraries)])
         return code, output.getvalue()
 
-    def check_nothing_installed(self):
+    def check_nothing_installed(self) -> None:
         self.assertFalse((self.libraries / "openvino").exists())
 
-    def test_installs_only_the_chosen_files(self):
+    def test_installs_only_the_chosen_files(self) -> None:
         code, output = self.install([*SETTINGS["FILES"], "../escape", "onnxruntime_ep_openvino/x"])
         self.assertEqual(code, 0, output)
         installed = {path.name for path in (self.libraries / "openvino").iterdir()}
@@ -104,7 +105,7 @@ class InstallOpenvinoTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(draft.read_text(), "mine")
 
-    def test_rejects_another_runtime_version(self):
+    def test_rejects_another_runtime_version(self) -> None:
         (self.libraries / "libonnxruntime.so").write_bytes(b"other")
         code, output = self.install(SETTINGS["FILES"])
         self.assertEqual(code, 1)
@@ -113,7 +114,7 @@ class InstallOpenvinoTests(unittest.TestCase):
 
     # A pipe that nobody writes is refused at once.
     @with_deadline(20)
-    def test_a_pipe_does_not_hold_the_installer(self):
+    def test_a_pipe_does_not_hold_the_installer(self) -> None:
         runtime = self.libraries / "libonnxruntime.so"
         runtime.unlink()
         os.mkfifo(runtime)
@@ -122,14 +123,14 @@ class InstallOpenvinoTests(unittest.TestCase):
         self.assertIn("otra versión", output)
         self.check_nothing_installed()
 
-    def test_rejects_a_missing_runtime(self):
+    def test_rejects_a_missing_runtime(self) -> None:
         (self.libraries / "libonnxruntime.so").unlink()
         code, output = self.install(SETTINGS["FILES"])
         self.assertEqual(code, 1)
         self.assertIn("Falta ONNX Runtime", output)
         self.check_nothing_installed()
 
-    def test_rejects_an_incomplete_wheel(self):
+    def test_rejects_an_incomplete_wheel(self) -> None:
         code, output = self.install(SETTINGS["FILES"][:-1])
         self.assertEqual(code, 1)
         self.assertIn(SETTINGS["FILES"][-1], output)

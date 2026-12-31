@@ -86,32 +86,15 @@ pub fn receive_descriptors<Fd: AsFd>(
     .map_err(ErrorReception::Platform)?;
 
     // The kernel already installed the descriptors, so they are always collected.
-    let mut descriptors: [Option<OwnedFd>; MAX_DESCRIPTORS_RECEIVED] =
-        std::array::from_fn(|_| None);
-    let mut quantity = 0;
-    let mut overage = false;
-    for correspondence in control.drain() {
-        if let RecvAncillaryMessage::ScmRights(incoming) = correspondence {
-            for descriptor in incoming {
-                if let Some(slot_index) = descriptors.get_mut(quantity) {
-                    *slot_index = Some(descriptor);
-                    quantity = quantity.saturating_add(1);
-                } else {
-                    // Beyond the limit: when released, it is closed.
-                    overage = true;
-                }
-            }
-        }
-    }
-
+    let mut incoming = Incoming::collect(&mut control);
     if delivered_value.flags.contains(ReturnFlags::TRUNC) {
         return Err(ErrorReception::DataTruncated);
     }
 
     let available_items = output_result.iter().filter(|slot| slot.is_none()).count();
-    let lost_items = overage
+    let lost_items = incoming.overage
         || delivered_value.flags.contains(ReturnFlags::CTRUNC)
-        || quantity > available_items;
+        || incoming.quantity > available_items;
     if lost_items {
         return Ok(ResultReception {
             bytes: delivered_value.bytes,
@@ -120,18 +103,52 @@ pub fn receive_descriptors<Fd: AsFd>(
         });
     }
 
-    let mut available = output_result.iter_mut().filter(|slot| slot.is_none());
-    for descriptor in descriptors.iter_mut().take(quantity) {
-        if let Some(slot) = available.next() {
-            *slot = descriptor.take();
-        }
+    let received = incoming.descriptors.iter_mut().take(incoming.quantity);
+    let available = output_result.iter_mut().filter(|slot| slot.is_none());
+    for (descriptor, slot) in received.zip(available) {
+        *slot = descriptor.take();
     }
 
     Ok(ResultReception {
         bytes: delivered_value.bytes,
-        descriptors: quantity,
+        descriptors: incoming.quantity,
         descriptors_lost: false,
     })
+}
+
+/// The descriptors of one reception, before they are delivered.
+struct Incoming {
+    descriptors: [Option<OwnedFd>; MAX_DESCRIPTORS_RECEIVED],
+    quantity: usize,
+    /// More arrived than the limit; those are already closed.
+    overage: bool,
+}
+
+impl Incoming {
+    /// Takes all the descriptors that the control brought.
+    fn collect(control: &mut RecvAncillaryBuffer<'_>) -> Self {
+        let mut incoming = Self {
+            descriptors: std::array::from_fn(|_| None),
+            quantity: 0,
+            overage: false,
+        };
+        for message in control.drain() {
+            if let RecvAncillaryMessage::ScmRights(received) = message {
+                received.for_each(|descriptor| incoming.keep(descriptor));
+            }
+        }
+        incoming
+    }
+
+    /// Keeps one descriptor, or closes it if there is no room.
+    fn keep(&mut self, descriptor: OwnedFd) {
+        if let Some(slot) = self.descriptors.get_mut(self.quantity) {
+            *slot = Some(descriptor);
+            self.quantity = self.quantity.saturating_add(1);
+        } else {
+            self.overage = true;
+        }
+    }
 }
 
 #[cfg(test)]

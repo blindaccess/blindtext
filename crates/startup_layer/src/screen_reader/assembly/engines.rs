@@ -204,7 +204,11 @@ fn find_daniela(config: &ReaderConfig) -> ModelsDaniela {
     voice
         .and_then(|source| models_installed(config, source))
         .filter(|(models, _)| speaks_her_phonemes(models))
-        .map_or(models, |(models, _)| models)
+        // she speaks with the device that was chosen for her, wherever her files are
+        .map_or(models, |(found, _)| ModelsDaniela {
+            accelerator: accelerator(config.daniela_device),
+            ..found
+        })
 }
 
 // Whether the card of a copy asks for the phonemes that Daniela is given. Somebody may have replaced it.

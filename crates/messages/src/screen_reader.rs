@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use domain::{TextFixed, VoiceName, whole_words};
 
 use crate::language::SessionLanguage;
+use crate::speak_focus::write_name;
 
 /// Describe the reader handoff option.
 pub const HELP_REPLACE: &str = "Reemplaza el lector BlindText que está activo en esta sesión.";
@@ -309,7 +310,8 @@ pub fn write_summary_load(
         .map(str::trim)
         .filter(|window_title| !window_title.is_empty())
     {
-        write!(destination, ", {window_title}")?;
+        destination.write_str(", ")?;
+        write_name(destination, window_title, language)?;
     }
     Ok(())
 }
@@ -583,9 +585,22 @@ fn write_header(
 mod tests {
     use super::{
         DynamicHeadersNotice, TextFixed, write_dynamic_headers, write_link_selected,
-        write_table_headers,
+        write_summary_load, write_table_headers,
     };
     use crate::language::SessionLanguage;
+
+    // A page whose title does not fit says so, and leaves room for its summary.
+    #[test]
+    fn a_long_title_of_a_page_is_cut_by_words() {
+        let mut text = TextFixed::<256>::new();
+        let title = "title ".repeat(50);
+        write_summary_load(&mut text, Some(&title), SessionLanguage::English).unwrap();
+        assert!(!text.trimmed());
+        assert!(
+            text.as_str().ends_with("title, there is more text"),
+            "{text:?}"
+        );
+    }
 
     // What happened to a link is said however long its name is.
     #[test]

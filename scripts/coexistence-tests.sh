@@ -226,7 +226,7 @@ if [ -n "$released_ns" ]; then
     -v released="$released_ns" '$1 < released && $1 > released - 3e9 { early++ } END { print early + 0 }')
   echo "bloques con sonido justo antes de soltar: $early" | tee -a "$registration"
   greeted=$(python3 "$directory_script/correlate-phrase.py" "$output_result.pcm" "Lector activo." \
-    --desde-ns "$started_ns" --hasta-ns "$released_ns" --umbral 0.4)
+    --desde-ns "$started_ns" --hasta-ns "$released_ns" --umbral 0.4 --completa)
   echo "saludo antes de soltar: $greeted" | tee -a "$registration"
   case "$early $greeted" in "0 sin_correlacion "*) ;; *) outcome=falla ;; esac
 fi

@@ -17,7 +17,18 @@ from sample_statistics import percentile_range_nearest
 
 ROOT = Path(__file__).resolve().parents[1]
 LINE_BASE = ROOT / "docs/mediciones/linea-base-normalizacion.toml"
-HEADER = "tipo,ronda,posicion,caso,nombre,entrada,opciones,ns,bytes,fnv1a64".split(",")
+HEADER = [
+    "tipo",
+    "ronda",
+    "posicion",
+    "caso",
+    "nombre",
+    "entrada",
+    "opciones",
+    "ns",
+    "bytes",
+    "fnv1a64",
+]
 PROCESSES = 3
 ROUNDS = 1000
 CASES_HISTORICAL = 3
@@ -147,15 +158,33 @@ def verify_corpus(rows: Rows, cases: tuple[Case, ...]) -> tuple[tuple[str, str],
         require_row(
             rows,
             [
-                "configuracion", "", "", str(item_index), use_case.object_name,
-                use_case.input_entry, use_case.options, "", "", "",
+                "configuracion",
+                "",
+                "",
+                str(item_index),
+                use_case.object_name,
+                use_case.input_entry,
+                use_case.options,
+                "",
+                "",
+                "",
             ],
         )
     fingerprints = tuple(fingerprint_output(use_case.output_result) for use_case in cases)
     for item_index, (use_case, fingerprint) in enumerate(zip(cases, fingerprints, strict=True)):
         require_row(
             rows,
-            ["resultado", "", "", str(item_index), "", use_case.output_result, "", "", *fingerprint],
+            [
+                "resultado",
+                "",
+                "",
+                str(item_index),
+                "",
+                use_case.output_result,
+                "",
+                "",
+                *fingerprint,
+            ],
         )
     return fingerprints
 
@@ -176,7 +205,17 @@ def read_ns(rows: Rows, name_prefix: list[str], fingerprint: tuple[str, str]) ->
 def read_control(rows: Rows) -> list[int]:
     return [
         read_ns(
-            rows, ["control_intervalo_vacio", str(processing_round), str(processing_round), "", "", "", ""], ("0", "0")
+            rows,
+            [
+                "control_intervalo_vacio",
+                str(processing_round),
+                str(processing_round),
+                "",
+                "",
+                "",
+                "",
+            ],
+            ("0", "0"),
         )
         for processing_round in range(ROUNDS)
     ]
@@ -189,7 +228,15 @@ def read_hot(rows: Rows, fingerprints: tuple[tuple[str, str], ...]) -> list[list
         for item_position in range(quantity):
             # Reproduces the rotation of the historical example: 0, 1, 2; 2, 0, 1; 1, 2, 0.
             item_index = (item_position - processing_round) % quantity
-            name_prefix = ["caliente", str(processing_round), str(item_position), str(item_index), "", "", ""]
+            name_prefix = [
+                "caliente",
+                str(processing_round),
+                str(item_position),
+                str(item_index),
+                "",
+                "",
+                "",
+            ]
             samples[item_index].append(read_ns(rows, name_prefix, fingerprints[item_index]))
     extra = next(rows, None)
     if extra is not None:
@@ -250,7 +297,8 @@ def inform_percentile(
     middle_value = statistics.median(input_values)
     upper_bound = None if base is None else base + margin
     detail = (
-        f"{object_name}: mediana {middle_value} ns, procesos {', '.join(map(str, input_values))} ns, "
+        f"{object_name}: mediana {middle_value} ns, procesos "
+        f"{', '.join(map(str, input_values))} ns, "
         f"tope E4 {LIMIT_E4_NS} ns"
     )
     if upper_bound is None:
@@ -273,15 +321,20 @@ def inform_case(
     values_p95 = [metric.p95_ns for metric in summary_statistics]
     values_p99 = [metric.p99_ns for metric in summary_statistics]
     return [
-        inform_percentile(f"{use_case.object_name}, p95", values_p95, use_case.p95_ns, margin, only_e4),
-        inform_percentile(f"{use_case.object_name}, p99", values_p99, use_case.p99_ns, margin, only_e4),
+        inform_percentile(
+            f"{use_case.object_name}, p95", values_p95, use_case.p95_ns, margin, only_e4
+        ),
+        inform_percentile(
+            f"{use_case.object_name}, p99", values_p99, use_case.p99_ns, margin, only_e4
+        ),
     ]
 
 
 def inform_run(number: int, run_instance: Run) -> str:
     control = run_instance.control
     return (
-        f"Proceso {number}, {run_instance.file_path.name}: primera llamada {run_instance.first_time_ns} ns. "
+        f"Proceso {number}, {run_instance.file_path.name}: primera llamada "
+        f"{run_instance.first_time_ns} ns. "
         f"Control vacío sin restar: p50 {control.p50_ns} ns, p95 {control.p95_ns} ns, "
         f"p99 {control.p99_ns} ns."
     )
@@ -312,10 +365,17 @@ def main(call_arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     orders = parser.add_subparsers(dest="order", required=True)
     reader_command = orders.add_parser("comparar")
-    reader_command.add_argument("--linea-base", type=Path, default=LINE_BASE, dest='line_base')
-    reader_command.add_argument("--extended", action="store_true", help="acepta CSV de cinco frases", dest='widened')
-    reader_command.add_argument("--solo-e4", action="store_true", help="informa desvíos históricos sin fallar", dest='only_e4')
-    reader_command.add_argument("run_instances", type=Path, nargs="+", metavar='corridas')
+    reader_command.add_argument("--linea-base", type=Path, default=LINE_BASE, dest="line_base")
+    reader_command.add_argument(
+        "--extended", action="store_true", help="acepta CSV de cinco frases", dest="widened"
+    )
+    reader_command.add_argument(
+        "--solo-e4",
+        action="store_true",
+        help="informa desvíos históricos sin fallar",
+        dest="only_e4",
+    )
+    reader_command.add_argument("run_instances", type=Path, nargs="+", metavar="corridas")
     options = parser.parse_args(call_arguments)
     try:
         line_base = read_line_base(options.line_base, options.widened)

@@ -23,8 +23,22 @@ HEADER = (
     "copiadas",
 )
 # CSV column of the measurement mapped to its record field.
-FIELDS = dict(zip(HEADER, ("sequence_chain", "phase", "start_ns", "first_pcm_ns", "delta_ns",
-                           "frequency_hz", "synthesized", "accepted_items", "copied_items")))
+FIELDS = dict(
+    zip(
+        HEADER,
+        (
+            "sequence_chain",
+            "phase",
+            "start_ns",
+            "first_pcm_ns",
+            "delta_ns",
+            "frequency_hz",
+            "synthesized",
+            "accepted_items",
+            "copied_items",
+        ),
+    )
+)
 
 
 @dataclass(frozen=True)
@@ -54,7 +68,7 @@ class Summary:
     maximum_ns: int
 
 
-def integer(spoken_text):
+def integer(spoken_text: str) -> int:
     if (
         not isinstance(spoken_text, str)
         or not spoken_text.isascii()
@@ -97,24 +111,20 @@ def analyze(spoken_text: str) -> tuple[Record, ...]:
     return tuple(records)
 
 
-def validate_value(r: Record, expected_item: int, previous: Record | None):
+def validate_value(r: Record, expected_item: int, previous: Record | None) -> None:
     phase = (
         "inicial" if expected_item == 1 else "calentamiento" if expected_item <= 5 else "medicion"
     )
     if r.sequence_chain != expected_item or r.phase != phase:
         raise ValueError("secuencia o fase inválida")
-    if (
-        not 0 < r.delta_ns <= 15_000_000_000
-        or r.first_pcm_ns - r.start_ns != r.delta_ns
-    ):
+    if not 0 < r.delta_ns <= 15_000_000_000 or r.first_pcm_ns - r.start_ns != r.delta_ns:
         raise ValueError("tiempo inválido o relojes incoherentes")
     if not 8000 <= r.frequency_hz <= 192000:
         raise ValueError("frecuencia inválida")
     if not 0 < r.synthesized == r.accepted_items == r.copied_items:
         raise ValueError("PCM incompleto")
     if previous and (
-        r.start_ns <= previous.first_pcm_ns
-        or r.frequency_hz != previous.frequency_hz
+        r.start_ns <= previous.first_pcm_ns or r.frequency_hz != previous.frequency_hz
     ):
         raise ValueError("pedidos superpuestos o frecuencia cambiante")
 
@@ -143,7 +153,7 @@ def read_from(file_path: Path) -> tuple[Record, ...]:
     return analyze(data.decode("utf-8"))
 
 
-def main():
+def main() -> None:
     if len(sys.argv) != 3:
         raise SystemExit("uso: first_pcm.py serie-1.csv serie-2.csv")
     series = [read_from(Path(p)) for p in sys.argv[1:]]

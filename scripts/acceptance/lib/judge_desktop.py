@@ -70,6 +70,9 @@ def notification(session: Session) -> None:
     require(delay >= 0, "the notice was said before it was sent")
     require(delay < 4 * SECOND, "the notice came late")
     require(any("El regreso tarda cuatro horas." in text for text in session.texts()), "the end")
+    # what waits in the queue of a mute device is not being read yet
+    before = session.heard(first[0].at, notices[0].at)
+    require(before > SECOND // 10, f"only {before / SECOND:.2f} s were heard before the notice")
     # the first line alone takes about eight seconds, and the notice comes at its beginning
     after = session.heard(notices[0].at, notices[0].at + 30 * SECOND)
     require(after > 8 * SECOND, f"only {after / SECOND:.1f} s were heard after the notice")
@@ -104,8 +107,14 @@ def windows_switch(session: Session) -> None:
 
 # The letters of the plain entry are said. In the protected one nothing is, however long it is.
 def password_gtk(session: Session) -> None:
-    letters = [text.strip() for text in session.texts() if len(text.strip()) == 1]
-    require(letters == ["x", "y", "z"], f"the letters that were said are {letters}")
+    def letters(said: list[str]) -> list[str]:
+        return [text.strip() for text in said if len(text.strip()) == 1]
+
+    spelled = letters(session.texts())
+    require(spelled == ["x", "y", "z"], f"the letters that were said are {spelled}")
+    for letter in "xyz":
+        said = letters(session.during(f"plain-{letter}"))
+        require(said == [letter], f"the key {letter} said {said}")
     entered = session.during("to-password")
     require(any("Clave, campo de contraseña" in text for text in entered), f"the focus: {entered}")
     for step in ("secret-a", "secret-b", "secret-c", "secret-backspace"):

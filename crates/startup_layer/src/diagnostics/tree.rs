@@ -10,8 +10,14 @@ mod accessible_object;
 mod batch_line;
 #[cfg(target_os = "linux")]
 mod effects;
+#[cfg(target_os = "linux")]
+mod live;
+#[cfg(target_os = "linux")]
+mod requests;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod samples;
+#[cfg(target_os = "linux")]
+mod totals;
 #[cfg(target_os = "linux")]
 mod watch;
 
@@ -56,86 +62,115 @@ fn percentiles(mut micros: Vec<u64>) -> Option<[u64; 4]> {
 
 #[cfg(target_os = "linux")]
 mod linux {
+    use std::error::Error;
     use std::time::Duration;
 
     use accessible_mirror::LimitsMirror;
-    use std::collections::HashSet;
 
-    use domain::{Role, allows_simular_focus};
     use infrastructure_atspi::access_path::{BusEnvironment, TIMEOUT_DEREGISTRATION};
-    use infrastructure_atspi::service::{
-        AtspiServiceConfig, ServiceMirror, StateDirect, SummaryApplication,
-    };
+    use infrastructure_atspi::service::{AtspiServiceConfig, StateDirect, SummaryApplication};
     use infrastructure_atspi::service_reconnectable::{
         OptionsReconnectable, PolicyReconnection, ServiceReconnectable,
     };
     use infrastructure_atspi::straight::VARIABLE_DISABLE_DIRECT;
-    use infrastructure_atspi::traversal_live::{
-        EndTraversal, LimitsTraversal, NodeLive, Traversal, traverse_application,
-    };
-    use messages::text_role;
 
-    use super::{
-        Outcome, accessible_object::fields_object, effects::Effects, percentiles,
-        samples::require_samples, watch::Watch,
-    };
-    use crate::diagnostics::output_result::{
-        Output, names_of_states, number, write_deregistration,
-    };
+    use super::live::dump_live;
+    use super::requests::{measure_round_trips, simular_focus};
+    use super::totals::dump_contents;
+    use super::{Outcome, effects::Effects, watch::Watch};
+    use crate::diagnostics::output_result::{Output, number, write_deregistration};
     use crate::diagnostics::text_line::{Data, Format};
     use crate::diagnostics::texts;
     use crate::order::TreeOptions;
 
     /// deadline of each preparation request.
-    const TIMEOUT_REQUEST: Duration = Duration::from_secs(5);
+    pub(super) const TIMEOUT_REQUEST: Duration = Duration::from_secs(5);
     /// events waiting in the ring while the main thread works.
     const SLOTS_EVENTS: usize = 4096;
     /// applications that fit in the mirror.
     const APPLICATIONS: usize = 64;
-    /// total time spent on an application's live tree.
-    const TIMEOUT_TRAVERSAL: Duration = Duration::from_secs(30);
 
     /// The service with its channel, its reconnection and the bus of the environment.
     pub(super) type Live = ServiceReconnectable<fn() -> BusEnvironment>;
 
     pub(super) fn execute(options: &TreeOptions) -> Outcome {
         let standard_form = std::io::stdout();
-        let mut output_result = Output::new(
-            standard_form.lock(),
-            if options.json {
-                Format::Json
-            } else {
-                Format::TextContent
-            },
-        );
+        let format = if options.json {
+            Format::Json
+        } else {
+            Format::TextContent
+        };
+        let mut output_result = Output::new(standard_form.lock(), format);
+        let mut live = open_service(options)?;
+        let summaries = live.service().discover()?;
+        summaries
+            .iter()
+            .try_for_each(|summary| print_application(&mut output_result, summary))?;
+        measure_requests(&mut output_result, &mut live, &summaries, options)?;
+        let effects = follow_events(&mut output_result, &mut live, &summaries, options)?;
+        dump_result(&mut output_result, &mut live, options, &effects)?;
+        // normal end: the registry is notified, without anything depending on it answering.
+        let unregistration = live.close_unregistering(TIMEOUT_DEREGISTRATION)?;
+        write_deregistration(&mut output_result, unregistration)?;
+        Ok(())
+    }
+
+    /// The live trees, if they were asked for, and what the mirror holds.
+    fn dump_result(
+        output_result: &mut Output<'_>,
+        live: &mut Live,
+        options: &TreeOptions,
+        effects: &Effects,
+    ) -> Outcome {
+        if options.live {
+            dump_live(output_result, live.service(), options)?;
+        }
+        dump_contents(output_result, live.service_ref(), options.greatest, effects)
+    }
+
+    fn measure_requests(
+        output_result: &mut Output<'_>,
+        live: &mut Live,
+        summaries: &[SummaryApplication],
+        options: &TreeOptions,
+    ) -> Outcome {
+        options.round_trips.map_or(Ok(()), |quantity| {
+            measure_round_trips(output_result, live.service(), summaries, quantity)
+        })
+    }
+
+    /// The service with the limits and the connections that the command asks for.
+    fn open_service(options: &TreeOptions) -> Result<Live, Box<dyn Error>> {
         let disable = if options.without_direct {
             Some("1".to_owned())
         } else {
             std::env::var(VARIABLE_DISABLE_DIRECT).ok()
         };
-        let limits = LimitsMirror {
-            applications: APPLICATIONS,
-            objects_per_application: options.limit_objects,
-            bytes_arena: options.limit_arena,
-        };
-        let mut live = ServiceReconnectable::open_resource(
+        let live = ServiceReconnectable::open_resource(
             BusEnvironment::of_process as fn() -> BusEnvironment,
             OptionsReconnectable {
                 slots_channel: SLOTS_EVENTS,
                 timeout_connection: TIMEOUT_REQUEST,
-                limits,
+                limits: LimitsMirror {
+                    applications: APPLICATIONS,
+                    objects_per_application: options.limit_objects,
+                    bytes_arena: options.limit_arena,
+                },
                 configuration: AtspiServiceConfig::with_environment(disable.as_deref()),
                 policy: PolicyReconnection::default(),
                 require_record: true,
             },
         )?;
-        let summaries = live.service().discover()?;
-        for summary in &summaries {
-            print_application(&mut output_result, summary)?;
-        }
-        if let Some(quantity) = options.round_trips {
-            measure_round_trips(&mut output_result, live.service(), &summaries, quantity)?;
-        }
+        Ok(live)
+    }
+
+    /// Watches the events for the time asked for, with the simulated focus in the middle.
+    fn follow_events(
+        output_result: &mut Output<'_>,
+        live: &mut Live,
+        summaries: &[SummaryApplication],
+        options: &TreeOptions,
+    ) -> Result<Effects, Box<dyn Error>> {
         let mut effects = Effects::default();
         let mut unknowns = options.batch_unknowns;
         if options.simular_focus > 0 {
@@ -144,12 +179,12 @@ mod linux {
                     seconds: options.delay_focus,
                     focus: false,
                 };
-                before.apply(&mut output_result, &mut live, &mut unknowns, &mut effects)?;
+                before.apply(output_result, live, &mut unknowns, &mut effects)?;
             }
             simular_focus(
-                &mut output_result,
+                output_result,
                 live.service(),
-                &summaries,
+                summaries,
                 options.simular_focus,
             )?;
         }
@@ -157,162 +192,8 @@ mod linux {
             seconds: options.seconds,
             focus: options.navigation_target,
         };
-        watch.apply(&mut output_result, &mut live, &mut unknowns, &mut effects)?;
-        if options.live {
-            dump_live(&mut output_result, live.service(), options)?;
-        }
-        dump_contents(
-            &mut output_result,
-            live.service_ref(),
-            options.greatest,
-            &effects,
-        )?;
-        // normal end: the registry is notified, without anything depending on it answering.
-        let unregistration = live.close_unregistering(TIMEOUT_DEREGISTRATION)?;
-        write_deregistration(&mut output_result, unregistration)?;
-        Ok(())
-    }
-
-    /// Compares the live tree of each application with the mirror.
-    fn dump_live(
-        output_result: &mut Output<'_>,
-        service: &mut ServiceMirror,
-        options: &TreeOptions,
-    ) -> Outcome {
-        let buses: Vec<String> = service
-            .mirror()
-            .applications()
-            .map(|(_, bus)| bus.to_owned())
-            .collect();
-        let limits = LimitsTraversal {
-            depth: options.depth,
-            limit_nodes: options.limit_nodes,
-            timeout_total: TIMEOUT_TRAVERSAL,
-        };
-        for bus in buses {
-            let traversal = traverse_application(service, &bus, limits, TIMEOUT_REQUEST);
-            print_traversal(output_result, service, &bus, &traversal)?;
-        }
-        Ok(())
-    }
-
-    /// first the summary and the comparison with the mirror, then one node per line.
-    fn print_traversal(
-        output_result: &mut Output<'_>,
-        service: &ServiceMirror,
-        bus: &str,
-        traversal: &Traversal,
-    ) -> Outcome {
-        output_result.text_line(
-            texts::TYPE_TRAVERSAL,
-            &[
-                ("bus", bus.into()),
-                ("fin", traversal.end_point.lexical_item().into()),
-                ("nodos", number(traversal.nodes.len())),
-                ("podados", number(traversal.pruned)),
-                ("repetidos", number(traversal.reiterated_items)),
-                ("externos", number(traversal.external)),
-                ("sin_leer", number(traversal.unread)),
-            ],
-        )?;
-        if traversal.end_point != EndTraversal::Omitted {
-            print_comparison(output_result, service, bus, traversal)?;
-        }
-        for node in &traversal.nodes {
-            output_result.text_line(texts::TYPE_NODE, &fields_node(node))?;
-        }
-        Ok(())
-    }
-
-    /// counts the live tree's objects against the mirror's. the difference is only valid as a test
-    /// if the walk was complete (`valid_state`): a truncated one always sees fewer.
-    fn print_comparison(
-        output_result: &mut Output<'_>,
-        service: &ServiceMirror,
-        bus: &str,
-        traversal: &Traversal,
-    ) -> Outcome {
-        let mirror = service.mirror();
-        let living: HashSet<(&str, &str)> = traversal
-            .nodes
-            .iter()
-            .map(|n| (n.reference.bus.as_str(), n.reference.file_path.as_str()))
-            .collect();
-        let only_live = living
-            .iter()
-            .filter(|(b, r)| mirror.id_of(b, r).is_none())
-            .count();
-        let (in_mirror, only_mirror) =
-            mirror
-                .application_layer(bus)
-                .map_or((0, 0), |application_layer| {
-                    let total = mirror
-                        .usage(application_layer)
-                        .map_or(0, |usage| usage.objects);
-                    let only = mirror
-                        .objects_of(application_layer)
-                        .filter(|view| {
-                            mirror
-                                .reference(view.id)
-                                .is_some_and(|reference| !living.contains(&reference))
-                        })
-                        .count();
-                    (total, only)
-                });
-        let difference = i64::try_from(traversal.nodes.len()).unwrap_or(i64::MAX)
-            - i64::try_from(in_mirror).unwrap_or(i64::MAX);
-        output_result.text_line(
-            texts::TYPE_COMPARISON,
-            &[
-                ("bus", bus.into()),
-                ("vivos", number(traversal.nodes.len())),
-                ("espejo", number(in_mirror)),
-                ("diferencia", difference.into()),
-                ("solo_vivo", number(only_live)),
-                ("solo_espejo", number(only_mirror)),
-                (
-                    "valido",
-                    (traversal.end_point == EndTraversal::CompleteItem).into(),
-                ),
-            ],
-        )?;
-        Ok(())
-    }
-
-    fn fields_node(node: &NodeLive) -> Vec<(&'static str, Data)> {
-        let index_card = &node.index_card;
-        let role = index_card.role.map_or_else(String::new, |input_value| {
-            text_role(Role::from_value(input_value)).to_owned()
-        });
-        let states = index_card
-            .states
-            .map_or_else(String::new, |e| names_of_states(e).join(","));
-        vec![
-            ("nivel", number(node.tier)),
-            ("rol", role.into()),
-            (
-                "nombre",
-                index_card.object_name.clone().unwrap_or_default().into(),
-            ),
-            (
-                "hijos",
-                index_card.children_declared.map_or(-1, i64::from).into(),
-            ),
-            (
-                "listados",
-                index_card
-                    .children
-                    .as_ref()
-                    .map_or(-1, |h| i64::try_from(h.len()).unwrap_or(i64::MAX))
-                    .into(),
-            ),
-            ("estados", states.into()),
-            ("error", index_card.with_error.into()),
-            (
-                "objeto",
-                format!("{}{}", node.reference.bus, node.reference.file_path).into(),
-            ),
-        ]
+        watch.apply(output_result, live, &mut unknowns, &mut effects)?;
+        Ok(effects)
     }
 
     fn print_application(output_result: &mut Output<'_>, summary: &SummaryApplication) -> Outcome {
@@ -365,216 +246,9 @@ mod linux {
         Ok(())
     }
 
-    fn measure_round_trips(
-        output_result: &mut Output<'_>,
-        service: &mut ServiceMirror,
-        summaries: &[SummaryApplication],
-        quantity: usize,
-    ) -> Outcome {
-        const ROOT: &str = "/org/a11y/atspi/accessible/root";
-        let mut measured = 0;
-        for summary in summaries.iter().filter(|r| r.loading.is_ok()) {
-            let mut paths = vec![("bus", false)];
-            if service.has_direct(&summary.bus) {
-                paths.push(("directa", true));
-            }
-            for (object_name, per_direct) in paths {
-                // a warm-up round trip: the first call pays the application's startup
-                let _ = service.measure_round_trips(&summary.bus, ROOT, 1, per_direct);
-                let durations =
-                    service.measure_round_trips(&summary.bus, ROOT, quantity, per_direct)?;
-                let micros = durations
-                    .iter()
-                    .map(|d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX))
-                    .collect();
-                let [minimum, middle_value, p99, greatest] =
-                    percentiles(micros).unwrap_or_default();
-                output_result.text_line(
-                    texts::TYPE_ROUND_TRIPS,
-                    &[
-                        ("bus", summary.bus.as_str().into()),
-                        ("camino", object_name.into()),
-                        ("viajes", number(quantity)),
-                        ("minimo_us", microseconds(minimum)),
-                        ("mediana_us", microseconds(middle_value)),
-                        ("p99_us", microseconds(p99)),
-                        ("maximo_us", microseconds(greatest)),
-                    ],
-                )?;
-                measured += 1;
-            }
-        }
-        require_samples(measured, &format!("{}: 0", texts::TYPE_ROUND_TRIPS))
-    }
-
-    fn microseconds(figure: u64) -> Data {
-        Data::Number(i64::try_from(figure).unwrap_or(i64::MAX))
-    }
-
-    /// the focus batch of the first focusable objects available on screen, twice each.
-    fn simular_focus(
-        output_result: &mut Output<'_>,
-        service: &mut ServiceMirror,
-        summaries: &[SummaryApplication],
-        quantity: usize,
-    ) -> Outcome {
-        let mut sampled = 0;
-        for summary in summaries.iter().filter(|r| r.loading.is_ok()) {
-            let objectives: Vec<String> = {
-                let mirror = service.mirror();
-                let Some(application_layer) = mirror.application_layer(&summary.bus) else {
-                    continue;
-                };
-                mirror
-                    .objects_of(application_layer)
-                    .filter(|view| allows_simular_focus(view.states))
-                    .filter_map(|view| {
-                        mirror
-                            .reference(view.id)
-                            .map(|(_, file_path)| file_path.to_owned())
-                    })
-                    .take(quantity)
-                    .collect()
-            };
-            for file_path in objectives {
-                for repetition in 1..=2 {
-                    sampled += usize::from(super::batch_line::print_batch(
-                        output_result,
-                        service,
-                        (&summary.bus, &file_path),
-                        repetition,
-                    )?);
-                }
-            }
-        }
-        require_samples(sampled, texts::NO_BATCH_ANSWERED)
-    }
-
-    fn dump_contents(
-        output_result: &mut Output<'_>,
-        service: &ServiceMirror,
-        greatest: usize,
-        effects: &Effects,
-    ) -> Outcome {
-        let mirror = service.mirror();
-        for (application_layer, bus) in mirror.applications() {
-            let Some(usage) = mirror.usage(application_layer) else {
-                continue;
-            };
-            output_result.text_line(
-                texts::TYPE_MIRROR_APPLICATION,
-                &[
-                    ("bus", bus.into()),
-                    ("objetos", number(usage.objects)),
-                    ("capacidad", number(usage.capacity)),
-                    ("arena_vivos", number(usage.living_text)),
-                    ("arena_ocupados", number(usage.written_text)),
-                    ("arena_tope", number(usage.text_limit)),
-                    ("expulsiones", integer(usage.evictions)),
-                    ("compactaciones", integer(usage.compactions)),
-                    ("directa", service.has_direct(bus).into()),
-                ],
-            )?;
-            for view in mirror.objects_of(application_layer).take(greatest) {
-                let (_, file_path) = mirror.reference(view.id).unwrap_or(("", ""));
-                output_result
-                    .text_line(texts::TYPE_OBJECT, &fields_object(&view, bus, file_path))?;
-            }
-        }
-        dump_totals(output_result, service, effects)
-    }
-
-    /// resident memory and peak of the process in KiB, from `/proc/self/status`; zero if not read.
-    fn memory_of_process() -> (u64, u64) {
-        let current_status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-        let kib = |keycode: &str| {
-            current_status
-                .lines()
-                .find_map(|text_line| text_line.strip_prefix(keycode))
-                .and_then(|remainder| remainder.split_whitespace().next())
-                .and_then(|number| number.parse::<u64>().ok())
-                .unwrap_or(0)
-        };
-        (kib("VmRSS:"), kib("VmHWM:"))
-    }
-
-    fn integer(input_value: u64) -> Data {
-        Data::Number(i64::try_from(input_value).unwrap_or(i64::MAX))
-    }
-
     /// A duration in whole microseconds.
     pub(super) fn micros(duration: Duration) -> Data {
         Data::Number(i64::try_from(duration.as_micros()).unwrap_or(i64::MAX))
-    }
-
-    fn dump_totals(
-        output_result: &mut Output<'_>,
-        service: &ServiceMirror,
-        effects: &Effects,
-    ) -> Outcome {
-        effects.dump_contents(output_result, service.mirror())?;
-        let e = service.summary_statistics();
-        super::effects::dump_times(output_result, &e.timing_values)?;
-        output_result.text_line(
-            texts::TYPE_SERVICE,
-            &[
-                ("cargas", i64::from(e.load_counts).into()),
-                ("excedidas", i64::from(e.exceeded_limits).into()),
-                ("items_maximo", number(e.items_maximum)),
-                ("lotes", i64::from(e.lots).into()),
-                ("viajes", i64::from(e.round_trips).into()),
-                ("directas_abiertas", i64::from(e.direct_open).into()),
-                ("directas_cerradas", i64::from(e.direct_closed).into()),
-                (
-                    "aplicaciones_retiradas",
-                    i64::from(e.applications_removed).into(),
-                ),
-                ("eventos_filtrados", i64::from(e.events_filtered).into()),
-                ("altas_escritorio", i64::from(e.additions_desktop).into()),
-                ("registro_disponible", i64::from(e.record_available).into()),
-                ("reregistros", i64::from(e.repeated_registrations).into()),
-                (
-                    "reregistros_fallidos",
-                    i64::from(e.registrations_failed).into(),
-                ),
-                ("bajas_escritorio", i64::from(e.removals_desktop).into()),
-                ("bajas_dueno", i64::from(e.removals_owner).into()),
-                ("sin_cache", number(service.without_cache().len())),
-                (
-                    "marcadas_sin_respuesta",
-                    i64::from(e.marked_without_response).into(),
-                ),
-                ("recuperadas", i64::from(e.restored_items).into()),
-                ("bus_perdidos", i64::from(e.lost_buses).into()),
-                ("bus_reconectados", i64::from(e.reconnected_buses).into()),
-                (
-                    "reconexiones_fallidas",
-                    i64::from(e.reconnections_failed).into(),
-                ),
-                ("omitidas", number(service.applications_omitted().count())),
-            ],
-        )?;
-        let (rss, peak) = memory_of_process();
-        output_result.text_line(
-            texts::TYPE_PROCESS,
-            &[("rss_kib", integer(rss)), ("pico_kib", integer(peak))],
-        )?;
-        for slow_response in service.applications_slow() {
-            output_result.text_line(
-                texts::TYPE_SLOW,
-                &[
-                    ("bus", slow_response.bus.as_str().into()),
-                    ("lotes", i64::from(slow_response.lots).into()),
-                    ("lentos", i64::from(slow_response.sluggish_items).into()),
-                    ("vencidos", i64::from(slow_response.expired_items).into()),
-                    ("salteados", i64::from(slow_response.skipped_cases).into()),
-                    ("sin_respuesta", slow_response.without_response().into()),
-                    ("recuperaciones", i64::from(slow_response.recoveries).into()),
-                    ("peor_us", micros(slow_response.worse)),
-                ],
-            )?;
-        }
-        Ok(())
     }
 }
 

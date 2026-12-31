@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check the races and the failures of the recorder, the probes, the bench and the VM copy."""
 
+from __future__ import annotations
+
 import os
 import re
 import runpy
@@ -10,6 +12,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from lib.script_tests import ROOT, SCRIPTS, SLEEP, ScriptTests
@@ -49,7 +52,15 @@ class RecorderFailureTests(ScriptTests):
 class PendingCallTests(unittest.TestCase):
     # A call that the child sent before it left is counted, although it is dispatched late.
     def test_a_late_call_of_the_child_is_rejected(self) -> None:
-        answers = {"ListNames": [[":1.1"], []], "GetConnectionUnixProcessID": [77]}
+        late = RuntimeError("late")
+        for processes in ([77], [late, 77]):
+            with self.subTest(processes=processes):
+                names = [[":1.1"]] * (2 * len(processes) - 1)
+                self.reject_late_call(
+                    {"ListNames": [*names, []], "GetConnectionUnixProcessID": processes}
+                )
+
+    def reject_late_call(self, answers: dict[str, list[Any]]) -> None:
         repository = types.ModuleType("gi.repository")
         repository.Gio = types.SimpleNamespace(
             DBusCallFlags=types.SimpleNamespace(NONE=0),
@@ -67,6 +78,8 @@ class PendingCallTests(unittest.TestCase):
 
         def call_sync(*arguments: object) -> object:
             value = answers[arguments[3]].pop(0)
+            if isinstance(value, Exception):
+                raise value
             return types.SimpleNamespace(unpack=lambda: (value,))
 
         probe.connection = types.SimpleNamespace(call_sync=call_sync)
@@ -250,8 +263,22 @@ while [ "$#" -gt 1 ]; do cp "${1#*:}" "${last#*:}" || exit 1; shift; done""",
             with self.subTest(number=number):
                 self.assertIn("The gate passed", self.machine("gate", evidence, status=0))
                 self.assertEqual(evidence.read_text(), "{}\n")
+        # an evidence of before is not the one of this run, and half of one is not an evidence
+        evidence = self.folder / "1/same.json"
+        self.machine("gate", evidence, status=1)
+        self.assertEqual(evidence.read_text(), "{}\n")
+        copier = shutil.which("scp", path=str(self.programs))
+        whole = Path(copier).read_text()
+        self.program(
+            "scp",
+            'case "$*" in *evidence.json*) for f; do :; done; printf x >"$f"; exit 1 ;; esac\n'
+            + whole.split("\n", 1)[1],
+        )
+        cut = self.folder / "cut.json"
+        self.machine("gate", cut, status=1)
+        self.assertEqual(list(self.folder.glob("cut.json*")), [])
         self.assertEqual(list(self.remote.glob("same.*")), [])
-        self.assertEqual(len(list(self.remote.glob("vm-runs/*/gate.log"))), 2)
+        self.assertEqual(len(list(self.remote.glob("vm-runs/*/gate.log"))), 3)
 
 
 if __name__ == "__main__":

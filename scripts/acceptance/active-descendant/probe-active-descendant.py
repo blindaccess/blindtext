@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 
 import gi
@@ -7,15 +9,20 @@ from gi.repository import Atspi, GLib
 
 
 # Records the descendant announced as a list or focus change.
-def observe(event):
+def observe(event: Atspi.Event) -> None:
     try:
         child = event.any_data if event.type == "object:active-descendant-changed" else event.source
         if not isinstance(child, Atspi.Accessible):
             return
         parent = child.get_parent()
         if parent is not None and parent.get_name() == "Materiales del taller":
-            print(json.dumps({"event": event.type, "child": child.get_name(),
-                              "detail": event.detail1}, ensure_ascii=False), flush=True)
+            print(
+                json.dumps(
+                    {"event": event.type, "child": child.get_name(), "detail": event.detail1},
+                    ensure_ascii=False,
+                ),
+                flush=True,
+            )
     except GLib.Error as error:
         print(f"probe: {error}", flush=True)
 

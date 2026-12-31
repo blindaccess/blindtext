@@ -69,10 +69,15 @@ if [ "$internal" -eq 0 ]; then
   fi
   # dconf-service is activated by the bus and inherits this environment: without XDG_CONFIG_HOME
   # here, gsettings would write to the user's real dconf (fixed 2026-11-06).
+  # An option goes only when it is asked for.
+  set --
+  [ "$preactivate" -ne 1 ] || set -- "$@" --preactivar
+  [ "$option_toolkit" -ne 1 ] || set -- "$@" --opcion-toolkit
+  [ -z "$reregister" ] || set -- "$@" --reregistrar "$reregister"
   env -u DISPLAY -u AT_SPI_BUS_ADDRESS XDG_RUNTIME_DIR="$base/runtime" XDG_CONFIG_HOME="$base/runtime/config" \
     XDG_CACHE_HOME="$base/runtime/cache" GSETTINGS_BACKEND=dconf \
     timeout $((seconds + 60)) dbus-run-session -- "$0" --interno --segundos "$seconds" \
-    --salida "$output_absolute" --binario "$binary_absolute" $([ "$preactivate" -eq 1 ] && echo --preactivar) $([ "$option_toolkit" -eq 1 ] && echo --opcion-toolkit) $([ -n "$reregister" ] && echo --reregistrar "$reregister")
+    --salida "$output_absolute" --binario "$binary_absolute" "$@"
   current_status=$?
   rm -rf "$base"
   echo "salida guardada en $output_absolute (código $current_status)"
@@ -122,7 +127,10 @@ sleep 3
   done
 } >>"$output_result.notas"
 
-setsid timeout $((seconds + 10)) "$binary" diagnostico eventos --segundos "$seconds" ${reregister:+--reregistrar "$reregister"} $([ "$option_toolkit" -eq 1 ] && echo --activar-toolkit) >"$output_result" 2>&1 &
+# An option goes only when it is asked for.
+set --
+[ "$option_toolkit" -ne 1 ] || set -- "$@" --activar-toolkit
+setsid timeout $((seconds + 10)) "$binary" diagnostico eventos --segundos "$seconds" ${reregister:+--reregistrar "$reregister"} "$@" >"$output_result" 2>&1 &
 diagnostics=$!
 groups="$groups $diagnostics"
 sleep 3

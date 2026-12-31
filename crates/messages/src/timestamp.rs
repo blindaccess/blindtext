@@ -55,20 +55,25 @@ fn write_cardinal_nominal(quantity: u8, woman: bool, destination: &mut impl Writ
     }
 }
 
+const MONTHS: [&str; 12] = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+];
+
+/// Name of a month from 1 to 12; empty outside of that.
 const fn name_month(month: u8) -> &'static str {
     match month {
-        1 => "enero",
-        2 => "febrero",
-        3 => "marzo",
-        4 => "abril",
-        5 => "mayo",
-        6 => "junio",
-        7 => "julio",
-        8 => "agosto",
-        9 => "septiembre",
-        10 => "octubre",
-        11 => "noviembre",
-        12 => "diciembre",
+        1..=12 => MONTHS[month as usize - 1],
         _ => "",
     }
 }

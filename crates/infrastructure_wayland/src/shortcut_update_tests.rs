@@ -4,10 +4,28 @@
 
 #![allow(clippy::unwrap_used, clippy::result_large_err)] // failures of the setup have to fail the test.
 
+use super::control::{ControlRecord, OperationControlKeyboard};
+use super::guard::{CAPTURE_EXPIRED, GuardCapture};
+use super::owner_names::NameUniqueInline;
+use super::signals::{StateMonitor, process_signal};
 use super::*;
+use crate::capture::StateCaptureKeyboard;
+use crate::identity::ErrorIdentityCompositor;
+use crate::keyboard;
+use crate::shortcuts::{MasksLock, Shortcuts};
+use crate::state_snapshot::ErrorCapacityShortcuts;
+use concurrency::create_ring;
 use infrastructure_dbus::{Amount, Flags, StateReception, StringValue, TypeMessage, TypeUnique};
+use infrastructure_dbus::{
+    ConfigurationLoop, ConnectionUnix, DataFields, DirectoryPath, ErrorResponse, InputConnection,
+    LoopDbus, MessageText, MethodSignature, OrderBytes, Reception, WriterMessage,
+};
 use std::io::{Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixListener;
+use std::sync::atomic::Ordering;
+
+use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -16,18 +34,20 @@ fn excess_variants_do_not_change_pending_window_or_capture() {
     let (mut monitor, mut peer) = scenario();
     let startup_state = Instant::now();
     monitor
-        .schedule_shortcuts(&[], &[(0xffc1, 0)], None, startup_state)
+        .schedule_shortcuts(Shortcuts::exact(&[], &[(0xffc1, 0)]), startup_state)
         .unwrap();
-    let upper_bound = monitor.pane.upper_bound();
+    let upper_bound = monitor.control.pane.upper_bound();
     let capture = monitor.state_control().capture;
     let error = monitor
         .schedule_shortcuts(
-            &[],
-            &[(0xffc1, 0); 123],
-            Some(MasksLock {
-                capital_letters: 0x20,
-                numeric: 0x10,
-            }),
+            Shortcuts::with_locks(
+                &[],
+                &[(0xffc1, 0); 123],
+                MasksLock {
+                    capital_letters: 0x20,
+                    numeric: 0x10,
+                },
+            ),
             startup_state + Duration::from_millis(1),
         )
         .unwrap_err();
@@ -40,8 +60,8 @@ fn excess_variants_do_not_change_pending_window_or_capture() {
             bytes_destination: 5,
         })
     ));
-    assert_eq!(monitor.pane.upper_bound(), upper_bound);
-    assert_eq!(monitor.pending.keystrokes(), [(0xffc1, 0)]);
+    assert_eq!(monitor.control.pane.upper_bound(), upper_bound);
+    assert_eq!(monitor.control.pending.keystrokes(), [(0xffc1, 0)]);
     assert_eq!(monitor.state_control().capture, capture);
     require_without_sending(&mut peer);
     monitor
@@ -133,17 +153,20 @@ fn couple() -> (ConnectionUnix, UnixStream) {
     (connection, peer)
 }
 
+fn state_with_owner() -> StateMonitor {
+    let state = StateMonitor::default();
+    let owner = NameUniqueInline::new(":1.42").unwrap();
+    state.asset_owner.set(owner).unwrap();
+    state
+}
+
 fn scenario() -> (MonitorKeyboard, UnixStream) {
     let (connection, peer) = couple();
     let close_out = Arc::new(UnixStream::from(
         connection.as_fd().try_clone_to_owned().unwrap(),
     ));
     let shutdown_monitor = Arc::downgrade(&close_out);
-    let current_status = Arc::new(StateMonitor::default());
-    current_status
-        .asset_owner
-        .set(NameUniqueInline::new(":1.42").unwrap())
-        .unwrap();
+    let current_status = Arc::new(state_with_owner());
     let state_callback = Arc::clone(&current_status);
     let guard = Arc::new(GuardCapture::new());
     let guard_loop = Arc::clone(&guard);
@@ -179,17 +202,8 @@ fn scenario() -> (MonitorKeyboard, UnixStream) {
         unsuccessful: false,
         context: 8,
         close_out: shutdown_monitor,
-        pending: SnapshotShortcuts::default(),
-        pane: WindowShortcuts::default(),
-        control_in_flight: None,
-        capture: CaptureTotal::default(),
         guard,
-        control_sent: 0,
-        control_confirmed: 0,
-        sent_items: 0,
-        confirmed_items: 0,
-        confirmed_at: 0,
-        failure_update: None,
+        control: ControlRecord::default(),
     };
     (monitor, peer)
 }
@@ -338,62 +352,88 @@ fn wait_error_per_getter(monitor: &mut MonitorKeyboard) -> ErrorMonitorKeyboard 
     }
 }
 
+/// The compositor accepts the table that is in flight.
+fn accept_table(monitor: &mut MonitorKeyboard, peer: &mut UnixStream, serial: u32, order: u64) {
+    respond(peer, serial, Response::Empties);
+    confirm_per_getter(monitor, order);
+}
+
+/// Takes the whole keyboard, as the first operation of the monitor.
+fn capture_everything(monitor: &mut MonitorKeyboard, peer: &mut UnixStream, currently: Instant) {
+    monitor.schedule_capture_total(true).unwrap();
+    monitor.handle_control(currently, TIMEOUT).unwrap();
+    let serial = read_capture(peer, true);
+    respond_and_confirm_control(monitor, peer, serial, 1);
+}
+
+/// Asks for a single key without modifiers.
+fn schedule_key(monitor: &mut MonitorKeyboard, symbol: u32, currently: Instant) {
+    monitor
+        .schedule_shortcuts(Shortcuts::exact(&[], &[(symbol, 0)]), currently)
+        .unwrap();
+}
+
+/// Attends control some milliseconds after the start.
+fn attend(monitor: &mut MonitorKeyboard, base: Instant, millis: u64) -> StateControlKeyboard {
+    monitor
+        .handle_control(base + Duration::from_millis(millis), TIMEOUT)
+        .unwrap()
+}
+
+/// What is known of the total capture: whether it was confirmed, what is wanted and if it goes.
+const fn capture_state(confirmed_item: bool, goal: bool, in_flight: bool) -> StateCaptureKeyboard {
+    StateCaptureKeyboard {
+        confirmed_item,
+        goal,
+        in_flight,
+    }
+}
+
 fn require_eof(peer: &mut UnixStream) {
     assert_eq!(peer.read(&mut [0_u8; 1]).unwrap(), 0);
+}
+
+#[test]
+fn changes_close_together_go_in_one_table() {
+    let (mut monitor, mut peer) = scenario();
+    let base = Instant::now();
+    schedule_key(&mut monitor, 97, base);
+    schedule_key(&mut monitor, 98, base + Duration::from_millis(5));
+    assert_eq!(attend(&mut monitor, base, 9).shortcuts.sent_items, 0);
+    require_without_sending(&mut peer);
+    attend(&mut monitor, base, 10);
+    assert_eq!(read_record(&mut peer).1, [(98, 0)]);
+    monitor.shut().unwrap();
 }
 
 #[test]
 fn getter_confirms_without_sending_and_keeps_last_table_in_flight() {
     let (mut monitor, mut peer) = scenario();
     let base = Instant::now();
-    monitor
-        .schedule_shortcuts(&[], &[(97, 0)], None, base)
-        .unwrap();
-    monitor
-        .schedule_shortcuts(&[], &[(98, 0)], None, base + Duration::from_millis(5))
-        .unwrap();
-    let current_status = monitor
-        .handle_shortcuts(base + Duration::from_millis(9), TIMEOUT)
-        .unwrap();
-    assert_eq!(current_status.sent_items, 0);
-    require_without_sending(&mut peer);
-    monitor
-        .handle_shortcuts(base + Duration::from_millis(10), TIMEOUT)
-        .unwrap();
+    schedule_key(&mut monitor, 98, base);
+    attend(&mut monitor, base, 10);
     let (serial, pairs) = read_record(&mut peer);
     assert_eq!(pairs, [(98, 0)]);
 
     // Do not reply yet: the next configuration must stay pending and be replaced.
-    monitor
-        .schedule_shortcuts(&[], &[(99, 0)], None, base + Duration::from_millis(11))
-        .unwrap();
-    monitor
-        .schedule_shortcuts(&[], &[(100, 0)], None, base + Duration::from_millis(19))
-        .unwrap();
-    let current_status = monitor
-        .handle_shortcuts(base + Duration::from_millis(30), TIMEOUT)
-        .unwrap();
-    assert_eq!(current_status.sent_items, 1);
+    schedule_key(&mut monitor, 99, base + Duration::from_millis(11));
+    schedule_key(&mut monitor, 100, base + Duration::from_millis(19));
+    let current_status = attend(&mut monitor, base, 30).shortcuts;
     assert!(current_status.in_flight);
+    assert_eq!(current_status.sent_items, 1);
     require_without_sending(&mut peer);
-    respond(&mut peer, serial, Response::Empties);
-    confirm_per_getter(&mut monitor, 1);
+    accept_table(&mut monitor, &mut peer, serial, 1);
     let current_status = monitor.state_shortcuts();
     assert!(!current_status.in_flight);
     assert_eq!(current_status.sent_items, 1);
-    assert_eq!(
-        current_status.limit_pending,
-        Some(base + Duration::from_millis(21))
-    );
+    let expected_limit = base + Duration::from_millis(21);
+    assert_eq!(current_status.limit_pending, Some(expected_limit));
     require_without_sending(&mut peer);
 
-    monitor
-        .handle_shortcuts(base + Duration::from_millis(30), TIMEOUT)
-        .unwrap();
+    attend(&mut monitor, base, 30);
     let (serial, pairs) = read_record(&mut peer);
     assert_eq!(pairs, [(100, 0)]);
-    respond(&mut peer, serial, Response::Empties);
-    confirm_per_getter(&mut monitor, 2);
+    accept_table(&mut monitor, &mut peer, serial, 2);
     assert_eq!(monitor.state_shortcuts().sent_items, 2);
     assert_eq!(monitor.state_shortcuts().limit_pending, None);
     monitor.shut().unwrap();
@@ -405,7 +445,7 @@ fn rejected_reply_invalid_reply_and_timeout_close_before_returning_error() {
         let (mut monitor, mut peer) = scenario();
         let base = Instant::now();
         monitor
-            .schedule_shortcuts(&[], &[(97, 0)], None, base)
+            .schedule_shortcuts(Shortcuts::exact(&[], &[(97, 0)]), base)
             .unwrap();
         let deadline = if response.is_none() {
             Duration::from_millis(250)
@@ -456,7 +496,7 @@ fn exhausted_context_is_not_reused_or_sent_and_requests_close() {
     monitor.context = u64::MAX;
     let base = Instant::now();
     monitor
-        .schedule_shortcuts(&[], &[(97, 0)], None, base)
+        .schedule_shortcuts(Shortcuts::exact(&[], &[(97, 0)]), base)
         .unwrap();
     let error = monitor
         .handle_shortcuts(base + Duration::from_millis(10), TIMEOUT)
@@ -508,7 +548,7 @@ fn only_owner_confirms_and_bus_can_only_reject() {
         let (mut monitor, mut peer) = scenario();
         let startup_state = Instant::now();
         monitor
-            .schedule_shortcuts(&[], &[(97, 0)], None, startup_state)
+            .schedule_shortcuts(Shortcuts::exact(&[], &[(97, 0)]), startup_state)
             .unwrap();
         monitor
             .handle_shortcuts(startup_state + Duration::from_millis(10), TIMEOUT)
@@ -587,12 +627,10 @@ fn priority_capture_preserves_shortcuts_and_opposite_target_in_flight() {
     let (mut monitor, mut peer) = scenario();
     let base = Instant::now();
     monitor
-        .schedule_shortcuts(&[], &[(97, 0)], None, base)
+        .schedule_shortcuts(Shortcuts::exact(&[], &[(97, 0)]), base)
         .unwrap();
     monitor.schedule_capture_total(true).unwrap();
-    let current_status = monitor
-        .handle_control(base + Duration::from_millis(20), TIMEOUT)
-        .unwrap();
+    let current_status = attend(&mut monitor, base, 20);
     assert_eq!(
         current_status.in_flight,
         Some(OperationControlKeyboard::CaptureTotal(true))
@@ -604,74 +642,57 @@ fn priority_capture_preserves_shortcuts_and_opposite_target_in_flight() {
 
     monitor.schedule_capture_total(false).unwrap();
     monitor
-        .schedule_shortcuts(&[], &[(98, 0)], None, base + Duration::from_millis(21))
+        .schedule_shortcuts(
+            Shortcuts::exact(&[], &[(98, 0)]),
+            base + Duration::from_millis(21),
+        )
         .unwrap();
-    let current_status = monitor
-        .handle_control(base + Duration::from_millis(30), TIMEOUT)
-        .unwrap();
+    let current_status = attend(&mut monitor, base, 30);
     assert_eq!(current_status.sent_items, 1);
-    assert_eq!(
-        current_status.capture,
-        StateCaptureKeyboard {
-            confirmed_item: false,
-            goal: false,
-            in_flight: true,
-        }
-    );
+    assert_eq!(current_status.capture, capture_state(false, false, true));
     require_without_sending(&mut peer);
     respond_and_confirm_control(&mut monitor, &mut peer, serial, 1);
     assert_eq!(
         monitor.state_control().capture,
-        StateCaptureKeyboard {
-            confirmed_item: true,
-            goal: false,
-            in_flight: false,
-        }
+        capture_state(true, false, false)
     );
 
-    monitor
-        .handle_control(base + Duration::from_millis(30), TIMEOUT)
-        .unwrap();
+    attend(&mut monitor, base, 30);
     let serial = read_capture(&mut peer, false);
     respond_and_confirm_control(&mut monitor, &mut peer, serial, 2);
     assert_eq!(
         monitor.state_control().capture,
-        StateCaptureKeyboard {
-            confirmed_item: false,
-            goal: false,
-            in_flight: false,
-        }
+        capture_state(false, false, false)
     );
     assert_eq!(monitor.state_shortcuts().sent_items, 0);
-    monitor
-        .handle_control(base + Duration::from_millis(30), TIMEOUT)
-        .unwrap();
-    let (serial, pairs) = read_record(&mut peer);
+    attend(&mut monitor, base, 30);
+    assert_waits_for_the_table(&mut monitor, &mut peer, base);
+    monitor.shut().unwrap();
+}
+
+/// A capture asked for while a table is in flight goes only after its answer.
+fn assert_waits_for_the_table(monitor: &mut MonitorKeyboard, peer: &mut UnixStream, base: Instant) {
+    let (serial, pairs) = read_record(peer);
     assert_eq!(pairs, [(98, 0)]);
     monitor.schedule_capture_total(true).unwrap();
-    let current_status = monitor
-        .handle_control(base + Duration::from_millis(40), TIMEOUT)
-        .unwrap();
+    let current_status = attend(monitor, base, 40);
     assert_eq!(current_status.sent_items, 3);
     assert_eq!(
         current_status.in_flight,
         Some(OperationControlKeyboard::Shortcuts)
     );
-    require_without_sending(&mut peer);
-    respond_and_confirm_control(&mut monitor, &mut peer, serial, 3);
+    require_without_sending(peer);
+    respond_and_confirm_control(monitor, peer, serial, 3);
     assert_eq!(monitor.state_shortcuts().confirmed_items, 1);
     assert!(monitor.state_control().capture.goal);
     assert!(!monitor.state_control().capture.confirmed_item);
 
-    monitor
-        .handle_control(base + Duration::from_millis(40), TIMEOUT)
-        .unwrap();
-    let serial = read_capture(&mut peer, true);
-    respond_and_confirm_control(&mut monitor, &mut peer, serial, 4);
+    attend(monitor, base, 40);
+    let serial = read_capture(peer, true);
+    respond_and_confirm_control(monitor, peer, serial, 4);
     assert!(monitor.state_control().capture.confirmed_item);
     assert_eq!(monitor.state_shortcuts().sent_items, 1);
     assert_eq!(monitor.state_shortcuts().confirmed_items, 1);
-    monitor.shut().unwrap();
 }
 
 #[test]
@@ -689,23 +710,12 @@ fn releasing_in_flight_preserves_recapture_request() {
     monitor.schedule_capture_total(true).unwrap();
     let current_status = monitor.handle_control(currently, TIMEOUT).unwrap();
     assert_eq!(current_status.sent_items, 2);
-    assert_eq!(
-        current_status.capture,
-        StateCaptureKeyboard {
-            confirmed_item: true,
-            goal: true,
-            in_flight: true,
-        }
-    );
+    assert_eq!(current_status.capture, capture_state(true, true, true));
     require_without_sending(&mut peer);
     respond_and_confirm_control(&mut monitor, &mut peer, serial, 2);
     assert_eq!(
         monitor.state_control().capture,
-        StateCaptureKeyboard {
-            confirmed_item: false,
-            goal: true,
-            in_flight: false,
-        }
+        capture_state(false, true, false)
     );
     monitor.handle_control(currently, TIMEOUT).unwrap();
     let serial = read_capture(&mut peer, true);
@@ -747,6 +757,40 @@ enum FailureCapture {
     Originator,
 }
 
+impl FailureCapture {
+    /// Answers as this failure does, or not at all.
+    fn answer(self, peer: &mut UnixStream, serial: u32) {
+        match self {
+            FailureCapture::Remote => respond(peer, serial, Response::Distant),
+            FailureCapture::Body => respond(peer, serial, Response::WithBody),
+            FailureCapture::Deadline => {}
+            FailureCapture::Originator => {
+                respond_from(peer, serial, Response::Empties, Some(":1.43"));
+            }
+        }
+    }
+
+    /// Checks that the monitor tells this same failure.
+    fn assert_told(self, failure: &ErrorUpdateShortcuts) {
+        match self {
+            FailureCapture::Remote => {
+                let ErrorUpdateShortcuts::Remote(remote) = failure else {
+                    panic!("se esperaba conservar el error remoto");
+                };
+                assert_eq!(remote.object_name(), "org.blindtext.RejectedError");
+            }
+            FailureCapture::Body => assert!(matches!(
+                failure,
+                ErrorUpdateShortcuts::Response(ErrorResponse::SignatureUnexpected { .. })
+            )),
+            FailureCapture::Deadline => assert_eq!(*failure, ErrorUpdateShortcuts::Deadline),
+            FailureCapture::Originator => {
+                assert_eq!(*failure, ErrorUpdateShortcuts::SenderUnexpected);
+            }
+        }
+    }
+}
+
 #[test]
 fn capture_or_release_failure_closes_without_confirming_failed_target() {
     // One variant per cause from the shared validator, exercising activate and release.
@@ -759,10 +803,7 @@ fn capture_or_release_failure_closes_without_confirming_failed_target() {
         let (mut monitor, mut peer) = scenario();
         let currently = Instant::now();
         if !activate {
-            monitor.schedule_capture_total(true).unwrap();
-            monitor.handle_control(currently, TIMEOUT).unwrap();
-            let serial = read_capture(&mut peer, true);
-            respond_and_confirm_control(&mut monitor, &mut peer, serial, 1);
+            capture_everything(&mut monitor, &mut peer, currently);
         }
         let previous = monitor.state_control();
         monitor.schedule_capture_total(activate).unwrap();
@@ -773,42 +814,18 @@ fn capture_or_release_failure_closes_without_confirming_failed_target() {
         };
         monitor.handle_control(currently, deadline).unwrap();
         let serial = read_capture(&mut peer, activate);
-        match cause {
-            FailureCapture::Remote => respond(&mut peer, serial, Response::Distant),
-            FailureCapture::Body => respond(&mut peer, serial, Response::WithBody),
-            FailureCapture::Deadline => {}
-            FailureCapture::Originator => {
-                respond_from(&mut peer, serial, Response::Empties, Some(":1.43"));
-            }
-        }
+        cause.answer(&mut peer, serial);
         let ErrorMonitorKeyboard::Update { failure, close_out } =
             wait_error_per_getter(&mut monitor)
         else {
             panic!("se esperaba el fallo terminal del control de captura");
         };
         assert_eq!(close_out, None);
-        match cause {
-            FailureCapture::Remote => {
-                let ErrorUpdateShortcuts::Remote(remote) = failure else {
-                    panic!("se esperaba conservar el error remoto");
-                };
-                assert_eq!(remote.object_name(), "org.blindtext.RejectedError");
-            }
-            FailureCapture::Body => assert!(matches!(
-                failure,
-                ErrorUpdateShortcuts::Response(ErrorResponse::SignatureUnexpected { .. })
-            )),
-            FailureCapture::Deadline => assert_eq!(failure, ErrorUpdateShortcuts::Deadline),
-            FailureCapture::Originator => {
-                assert_eq!(failure, ErrorUpdateShortcuts::SenderUnexpected);
-            }
-        }
+        cause.assert_told(&failure);
+        let after = monitor.state_control();
+        assert_eq!(after.confirmed_items, previous.confirmed_items);
         assert_eq!(
-            monitor.state_control().confirmed_items,
-            previous.confirmed_items
-        );
-        assert_eq!(
-            monitor.state_control().capture.confirmed_item,
+            after.capture.confirmed_item,
             previous.capture.confirmed_item
         );
         assert_eq!(monitor.state_shortcuts().confirmed_items, 0);
@@ -1028,7 +1045,7 @@ fn a_key_knows_whether_its_table_had_been_confirmed() {
         let (mut monitor, mut peer) = scenario();
         let base = Instant::now();
         monitor
-            .schedule_shortcuts(&[], &[(97, 0)], None, base)
+            .schedule_shortcuts(Shortcuts::exact(&[], &[(97, 0)]), base)
             .unwrap();
         monitor
             .handle_shortcuts(base + Duration::from_millis(10), TIMEOUT)

@@ -1,17 +1,18 @@
 import argparse
+import os
+import subprocess
+import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-import os
 from pathlib import Path
-import subprocess
 from threading import Thread
-import time
 from urllib.parse import quote
 
 
 # Opens the browser with a throwaway profile and the bus probe.
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("page", type=Path)
     args = parser.parse_args()
@@ -34,23 +35,30 @@ def main():
     if os.environ.get("LIVE_REGION_HTTP") == "1":
         with serve_fixture(args.page) as address:
             return subprocess.run([*command, address], check=False).returncode
-    os.execvp(command[0], [*command, args.page.as_uri()])
+    os.execvp(command[0], [*command, args.page.as_uri()])  # noqa: S606 # this program becomes the other one
 
 
 # Keep browser preferences identical across fixture transports.
-def browser_command(profile):
+def browser_command(profile: Path) -> list[str]:
     if os.environ["LIVE_BROWSER"] == "chromium":
-        return ["chromium", "--force-renderer-accessibility=complete", "--kiosk",
-                "--ozone-platform=wayland", "--disable-gpu", "--no-first-run",
-                "--no-default-browser-check", "--disable-background-networking",
-                "--user-data-dir=" + str(profile)]
+        return [
+            "chromium",
+            "--force-renderer-accessibility=complete",
+            "--kiosk",
+            "--ozone-platform=wayland",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--user-data-dir=" + str(profile),
+        ]
     os.environ["MOZ_ENABLE_WAYLAND"] = "1"
     return ["firefox-esr", "--no-remote", "--profile", str(profile), "--kiosk"]
 
 
 # Serve the fixture and its sibling pages on an ephemeral loopback port.
 @contextmanager
-def serve_fixture(page):
+def serve_fixture(page: Path) -> Iterator[str]:
     page = page.resolve(strict=True)
     handler = partial(SimpleHTTPRequestHandler, directory=page.parent)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
@@ -64,19 +72,35 @@ def serve_fixture(page):
 
 
 # Captures the accessibility signals if the rehearsal asks for a probe.
-def start_probe(probe):
+def start_probe(probe: str) -> None:
     subprocess.Popen(["/usr/bin/python3", probe])
     address = subprocess.check_output(
-        ["gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
-         "--method", "org.a11y.Bus.GetAddress"], encoding="utf-8",
+        [
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            "org.a11y.Bus",
+            "--object-path",
+            "/org/a11y/bus",
+            "--method",
+            "org.a11y.Bus.GetAddress",
+        ],
+        encoding="utf-8",
     ).split("'")[1]
     raw = Path(os.environ["PASO_ARCHIVO"]).with_suffix(".raw-events")
     with raw.open("w", encoding="utf-8") as output:
-        subprocess.Popen(["dbus-monitor", "--address", address,
-                          "type='signal',interface='org.a11y.atspi.Event.Object',member='TextChanged'",
-                          "type='signal',interface='org.a11y.atspi.Event.Object',member='ChildrenChanged'",
-                          "type='signal',interface='org.a11y.atspi.Event.Object',member='Announcement'"],
-                         stdout=output)
+        subprocess.Popen(
+            [
+                "dbus-monitor",
+                "--address",
+                address,
+                "type='signal',interface='org.a11y.atspi.Event.Object',member='TextChanged'",
+                "type='signal',interface='org.a11y.atspi.Event.Object',member='ChildrenChanged'",
+                "type='signal',interface='org.a11y.atspi.Event.Object',member='Announcement'",
+            ],
+            stdout=output,
+        )
 
 
 if __name__ == "__main__":

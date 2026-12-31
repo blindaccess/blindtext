@@ -51,7 +51,7 @@ release=$(package_release) || {
 }
 
 voice_sums=
-[ -z "$voice_support" ] || voice_sums=$(cat -- "$voice_support/$voice_list" 2>/dev/null)
+[ ! -f "$voice_support/$voice_list" ] || voice_sums=$(cat -- "$voice_support/$voice_list" 2>/dev/null)
 if [ -n "$voice_support" ] && ! check_voice_files "$voice_support" "$voice_sums"; then
   echo "error: $voice_support falta o no está completa; armala con scripts/prepare-voice-libraries.sh o usá --sin-voces" >&2
   exit 2

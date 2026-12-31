@@ -15,6 +15,13 @@ use crate::string::DirectoryPath;
 
 const INTERFACE_PROPS: &str = "org.freedesktop.DBus.Properties";
 
+/// A property to change, with the type of its value.
+#[derive(Clone, Copy, Debug)]
+pub struct TypedProperty<'a> {
+    pub name: &'a str,
+    pub value_type: TypeUnique<'a>,
+}
+
 /// Destination and object whose properties are queried or modified.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DestinationProperties<'a> {
@@ -73,15 +80,14 @@ impl DestinationProperties<'_> {
         buffer_data: &'a mut [u8],
         order: OrderBytes,
         serial: u32,
-        property: &str,
-        value_type: TypeUnique<'_>,
+        property: TypedProperty<'_>,
         write_value: impl FnOnce(&mut Writer<'_>) -> Result<(), ErrorCable>,
     ) -> Result<&'a [u8], ErrorCable> {
         let mut correspondence = self.launch(buffer_data, order, serial, "Set", b"ssv")?;
         let message_body = correspondence.message_body();
         message_body.write_string(self.interface)?;
-        message_body.write_string(property)?;
-        message_body.open_variant(value_type)?;
+        message_body.write_string(property.name)?;
+        message_body.open_variant(property.value_type)?;
         write_value(message_body)?;
         message_body.close_variant();
         let bytes = correspondence.complete()?;
@@ -150,6 +156,7 @@ pub fn decode_response_get_all<'a>(
 
 #[cfg(test)]
 mod test_suite {
+    use super::TypedProperty;
     use crate::faults::ErrorCable;
     use crate::input_value::Amount;
     use crate::masthead::{MessageText, TypeMessage};
@@ -244,8 +251,10 @@ mod test_suite {
                 &mut buffer_data,
                 OrderBytes::Small,
                 42,
-                "Visible",
-                TypeUnique::new(b"b").unwrap(),
+                TypedProperty {
+                    name: "Visible",
+                    value_type: TypeUnique::new(b"b").unwrap(),
+                },
                 |output_writer| output_writer.write_boolean(true),
             )
             .unwrap();
@@ -274,8 +283,10 @@ mod test_suite {
                 &mut buffer_data,
                 OrderBytes::Large,
                 42,
-                "Nombre",
-                TypeUnique::new(b"s").unwrap(),
+                TypedProperty {
+                    name: "Nombre",
+                    value_type: TypeUnique::new(b"s").unwrap(),
+                },
                 |output_writer| output_writer.write_string("ejemplo"),
             )
             .unwrap();
@@ -318,8 +329,10 @@ mod test_suite {
                 &mut buffer_data,
                 OrderBytes::Small,
                 42,
-                "Propiedad",
-                TypeUnique::new(value_type).unwrap(),
+                TypedProperty {
+                    name: "Propiedad",
+                    value_type: TypeUnique::new(value_type).unwrap(),
+                },
                 author,
             )
             .map(|_| ())

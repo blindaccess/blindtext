@@ -35,7 +35,8 @@ done
 [ "$(uname -s)" = Linux ] || { echo "aviso: el corte por tecla solo se prueba en linux; se saltea" >&2; exit 2; }
 case "$series" in '' | *[!0-9]*) echo "error: --series pide un entero" >&2; exit 2 ;; esac
 [ "$series" -ge 1 ] || { echo "error: hace falta al menos una serie" >&2; exit 2; }
-case "$pause_ms" in '' | *[!0-9]*) echo "error: --pausa-ms pide un entero" >&2; exit 2 ;; esac
+case "$pause_ms" in '' | *[!0-9]*) pause_ms=0 ;; esac
+[ "$pause_ms" -gt 0 ] || { echo "error: --pausa-ms pide un entero mayor que cero" >&2; exit 2; }
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
 
 if [ -z "$directory" ]; then
@@ -59,6 +60,29 @@ if len(stages) != 1:
 if stages[0]["p99_ns"] > int(sys.argv[2]):
     sys.exit("error: tecla a generación subida tardó %d ns en p99 y el objetivo es %s" % (stages[0]["p99_ns"], sys.argv[2]))
 ' "$1" "$GOAL_NS"
+}
+
+# A key and its cut have to be inside the pause: any other key was cut with the core awake.
+check_pause() { # SERIES
+  python3 -c '
+import re, sys
+from collections import defaultdict
+
+errors = open(sys.argv[1] + ".errores", encoding="utf-8", errors="replace").read()
+start = re.search(r"^pausa_nucleo: .*desde_ns=(\d+)", errors, re.MULTILINE)
+end = re.search(r"^pausa_nucleo_fin: hasta_ns=(\d+)", errors, re.MULTILINE)
+if not start or not end:
+    sys.exit("error: no se sabe cuándo estuvo detenido el núcleo")
+start, end = int(start[1]), int(end[1])
+marks = defaultdict(dict)
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    if line.startswith("marca: "):
+        fields = dict(re.findall(r"(\w+)=(\S+)", line))
+        marks[fields["causa"]][fields["nombre"]] = int(fields["nanos"])
+if not any(start <= m.get("tecla_llegada", 0) <= m.get("generacion_subida", 0) <= end
+           for m in marks.values()):
+    sys.exit("error: ninguna tecla se cortó con el núcleo detenido")
+' "$1"
 }
 
 number=1
@@ -88,6 +112,7 @@ while [ "$number" -le "$series" ]; do
     exit 1
   }
   [ "$first_frame" -ge 1 ] || { echo "error: la serie $number no marcó el primer cuadro tras el corte" >&2; exit 1; }
+  check_pause "$output_result" || exit 1
   echo "--- percentiles del corte, serie $number"
   "$binary" diagnostico latencia --json "$output_result" >"$directory/serie-$number.json" || {
     echo "error: la serie $number no tiene latencia calculable" >&2

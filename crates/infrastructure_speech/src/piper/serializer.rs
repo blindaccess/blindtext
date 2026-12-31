@@ -156,6 +156,11 @@ impl<'model> EncoderPiper<'model> {
         Ok((order, cancel))
     }
 
+    /// A sound that the voice of this encoder knows.
+    pub(super) fn trial_sound(&self) -> Option<&str> {
+        self.configuration.trial_sound()
+    }
+
     /// Encodes eSpeak phonemes and lends the caller's area until the latent is released.
     ///
     /// # Errors

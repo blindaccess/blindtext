@@ -82,6 +82,7 @@ CONFIG
 # test-protocol bindings; all artifacts stay in disposable runtime.
 wayland-scanner client-header "$directory_script/support/fake-input.xml" "$XDG_RUNTIME_DIR/fake-input-client-protocol.h" || exit 1
 wayland-scanner private-code "$directory_script/support/fake-input.xml" "$XDG_RUNTIME_DIR/fake-input-protocol.c" || exit 1
+# shellcheck disable=SC2046 # pkg-config gives several options
 cc -std=c11 -Wall -Wextra -Werror -I"$XDG_RUNTIME_DIR" "$directory_script/support/inject-kwin.c" "$XDG_RUNTIME_DIR/fake-input-protocol.c" $(pkg-config --cflags --libs wayland-client) -o "$XDG_RUNTIME_DIR/inyectar-kwin" || exit 1
 # These options belong only to the disposable compositor. no_new_privs prevents acquiring
 # cap_sys_nice from the executable and allows validating its identity in procfs. The installed

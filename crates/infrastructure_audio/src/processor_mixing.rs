@@ -1,5 +1,8 @@
 //! Mixes, in a mono or stereo callback, two independent streams that are already bounded.
 
+#[cfg(target_os = "linux")]
+mod callback;
+
 use std::collections::TryReserveError;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,11 +68,9 @@ impl<const N: usize> ProcessorMix<N> {
         channel_sounds: ChannelMix,
     ) -> Result<Self, ErrorProcessorMix> {
         Self::make(
-            voice,
-            sounds,
+            [voice, sounds],
             greatest,
-            channel_speech,
-            channel_sounds,
+            [channel_speech, channel_sounds],
             false,
         )
     }
@@ -86,21 +87,17 @@ impl<const N: usize> ProcessorMix<N> {
         channel_sounds: ChannelMix,
     ) -> Result<Self, ErrorProcessorMix> {
         Self::make(
-            voice,
-            sounds,
+            [voice, sounds],
             maximum_frames,
-            channel_speech,
-            channel_sounds,
+            [channel_speech, channel_sounds],
             true,
         )
     }
 
     fn make(
-        voice: ProcessorAudio<N>,
-        sounds: ProcessorAudio<N>,
+        [voice, sounds]: [ProcessorAudio<N>; 2],
         greatest: usize,
-        channel_speech: ChannelMix,
-        channel_sounds: ChannelMix,
+        [channel_speech, channel_sounds]: [ChannelMix; 2],
         stereo: bool,
     ) -> Result<Self, ErrorProcessorMix> {
         if !(1..=8192).contains(&greatest) {
@@ -212,8 +209,7 @@ impl<const N: usize> ProcessorMix<N> {
                 &self.samples_speech[..pictures],
                 &self.samples_sounds[..pictures],
                 output_result,
-                self.channel_speech,
-                self.channel_sounds,
+                [self.channel_speech, self.channel_sounds],
                 &mut fade,
             )?;
         } else {
@@ -229,25 +225,6 @@ impl<const N: usize> ProcessorMix<N> {
             voice: summary_speech,
             sounds: summary_sounds,
         })
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl<const N: usize> ffi_pipewire::ProcessAudio for ProcessorMix<N> {
-    fn execute_processing(&mut self, output_result: &mut [f32]) {
-        let _summary = self.process_callback(output_result);
-    }
-
-    fn channels(&self) -> u8 {
-        if self.stereo { 2 } else { 1 }
-    }
-
-    fn maximum_frames(&self) -> usize {
-        ProcessorMix::maximum_frames(self)
-    }
-
-    fn counter_errors_callback(&self) -> Option<Arc<AtomicU64>> {
-        Some(Arc::clone(&self.errors_callback))
     }
 }
 
@@ -299,15 +276,8 @@ mod test_suite {
                 create_stream_audio::<2>(2).unwrap();
             prepare(&control_speech, &mut producer_speech, &[0.5, 0.5]);
             prepare(&control_sounds, &mut producer_sounds, &[0.25, 0.25]);
-            let mut mix = ProcessorMix::make(
-                voice,
-                sounds,
-                2,
-                audio_channel(1.0, 0.0),
-                audio_channel(1.0, 0.0),
-                stereo,
-            )
-            .unwrap();
+            let channels = [audio_channel(1.0, 0.0); 2];
+            let mut mix = ProcessorMix::make([voice, sounds], 2, channels, stereo).unwrap();
             let mut output_result = vec![9.0; if stereo { 4 } else { 2 }];
             ffi_pipewire::ProcessAudio::execute_processing(&mut mix, &mut output_result);
             // Current linear balance: zero panning keeps gain one per side.
@@ -479,46 +449,27 @@ mod test_suite {
     }
 
     #[test]
-    fn validates_pan_and_limit_before_reserving_then_updates_both_or_neither() {
-        let (_, _, voice) = create_stream_audio::<2>(1).unwrap();
-        let (_, _, sounds) = create_stream_audio::<2>(1).unwrap();
+    fn validates_pan_and_limit_before_reserving() {
+        let centered = audio_channel(1.0, 0.0);
+        let create = |greatest, channel_speech| {
+            let (_, _, voice) = create_stream_audio::<2>(1).unwrap();
+            let (_, _, sounds) = create_stream_audio::<2>(1).unwrap();
+            ProcessorMix::new(voice, sounds, greatest, channel_speech, centered).map(|_| ())
+        };
+        for greatest in [0, 8193] {
+            assert!(matches!(
+                create(greatest, centered),
+                Err(ErrorProcessorMix::Configuration)
+            ));
+        }
         assert!(matches!(
-            ProcessorMix::new(
-                voice,
-                sounds,
-                0,
-                audio_channel(1.0, 0.0),
-                audio_channel(1.0, 0.0)
-            ),
-            Err(ErrorProcessorMix::Configuration)
-        ));
-
-        let (_, _, voice) = create_stream_audio::<2>(1).unwrap();
-        let (_, _, sounds) = create_stream_audio::<2>(1).unwrap();
-        assert!(matches!(
-            ProcessorMix::new(
-                voice,
-                sounds,
-                8193,
-                audio_channel(1.0, 0.0),
-                audio_channel(1.0, 0.0)
-            ),
-            Err(ErrorProcessorMix::Configuration)
-        ));
-
-        let (_, _, voice) = create_stream_audio::<2>(1).unwrap();
-        let (_, _, sounds) = create_stream_audio::<2>(1).unwrap();
-        assert!(matches!(
-            ProcessorMix::new(
-                voice,
-                sounds,
-                2,
-                audio_channel(1.0, 0.5),
-                audio_channel(1.0, 0.0)
-            ),
+            create(2, audio_channel(1.0, 0.5)),
             Err(ErrorProcessorMix::Mix(ErrorMix::PanningNoMono))
         ));
+    }
 
+    #[test]
+    fn updates_both_channels_or_neither() {
         let (control_speech, mut producer_speech, voice) = create_stream_audio::<2>(1).unwrap();
         let (control_sounds, mut producer_sounds, sounds) = create_stream_audio::<2>(1).unwrap();
         prepare(&control_speech, &mut producer_speech, &[0.5]);

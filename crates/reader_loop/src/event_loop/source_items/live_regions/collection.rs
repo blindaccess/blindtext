@@ -71,8 +71,8 @@ impl LiveRegions {
         }
     }
 
-    // Keep the texts that came with a new object that has them inside, if there is room. The object may
-    // not be able to say them, and they are left out when it does.
+    // Keep the texts and the objects that came with another change that has them inside, if there is room.
+    // It may not be able to say them, and they are left out when it does.
     fn collect_covered(
         &mut self,
         service: &mut Service,
@@ -83,7 +83,7 @@ impl LiveRegions {
         for &change in changes {
             let mirror = service.mirror();
             let (emitter, kind, content) = change;
-            if kind != LiveChange::Text
+            if kind == LiveChange::Removal
                 || !may_announce(mirror, emitter, (kind, content))
                 || !is_told_by_another(mirror, changes, change)
             {

@@ -41,9 +41,13 @@ fn mirror_loaded() -> Mirror {
     mirror
 }
 
-#[test]
-fn applying_known_events_does_not_reserve() {
-    let mut mirror = mirror_loaded();
+/// One event of each kind that the mirror treats in its own way.
+fn known_events() -> [Vec<u8>; 14] {
+    let plain = |object, kind, detail| {
+        armed::input_event(&EventTest::accessible_object(
+            object, "Object", kind, detail,
+        ))
+    };
     let current_status = |detail, active_state: i32| {
         armed::input_event(
             &EventTest::accessible_object("/boton", "Object", "StateChanged", detail)
@@ -62,7 +66,7 @@ fn applying_known_events_does_not_reserve() {
                 .with(0, ValueEvent::Reference(BUS, "/boton")),
         )
     };
-    let messages_of_test = [
+    [
         current_status("focused", 1),
         current_status("focused", 0),
         current_status("defunct", 0),
@@ -73,26 +77,17 @@ fn applying_known_events_does_not_reserve() {
         property("accessible-parent", ValueEvent::Reference(BUS, "/marco")),
         property("accessible-name", ValueEvent::Integer(1)),
         children("add"),
-        armed::input_event(&EventTest::accessible_object(
-            "/boton",
-            "Object",
-            "AttributesChanged",
-            "",
-        )),
-        armed::input_event(&EventTest::accessible_object(
-            "/boton",
-            "Object",
-            "TextChanged",
-            "insert",
-        )),
-        armed::input_event(&EventTest::accessible_object(
-            "/desconocido",
-            "Object",
-            "StateChanged",
-            "focused",
-        )),
+        plain("/boton", "AttributesChanged", ""),
+        plain("/boton", "TextChanged", "insert"),
+        plain("/desconocido", "StateChanged", "focused"),
         armed::listing(BUS),
-    ];
+    ]
+}
+
+#[test]
+fn applying_known_events_does_not_reserve() {
+    let mut mirror = mirror_loaded();
+    let messages_of_test = known_events();
     let (effects, reservations) = count_reservations(|| {
         let mut effects = [Effect::Ignored; 14];
         for (effect, bytes) in effects.iter_mut().zip(&messages_of_test) {

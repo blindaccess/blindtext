@@ -26,6 +26,48 @@ impl fmt::Write for Destination {
     }
 }
 
+impl Destination {
+    const fn new() -> Self {
+        Self {
+            project_data: [0; 2048],
+            used: 0,
+        }
+    }
+
+    /// Whether a text is said, from the beginning of the space.
+    fn takes(&mut self, text: &str, options: NormalizationOptions<'_>) -> bool {
+        self.used = 0;
+        normalize(black_box(text), options, self).is_ok()
+    }
+
+    fn holds(&self, expected: &str) -> bool {
+        &self.project_data[..self.used] == expected.as_bytes()
+    }
+}
+
+// Texts of which only matters that they fit.
+const MIXED: [&str; 3] = [
+    "Dr. gómez llega el 02/11/2026 a las 21:31.",
+    "-9223372036854775808 orca aaa?b obtenerNombre_usuario2",
+    "1.00.83 999999999999999999999999 31/02/2026 á🦀",
+];
+
+const SAID: [(&str, &str); 7] = [
+    ("231000 casas", "doscientas treinta y una mil casas"),
+    ("1000000 casas", "un millón de casas"),
+    ("-31 casas", "menos treinta y una casas"),
+    (
+        "USD21,50",
+        "veintiún dólares estadounidenses con cincuenta centavos",
+    ),
+    (
+        "1ª casa 3.ª 21ª 3.º",
+        "primera casa tercera vigésima primera tercero",
+    ),
+    ("ARS1,!0", "ARS1,!0"),
+    ("a!!!b", "a!!!b"),
+];
+
 #[test]
 fn normalization_does_not_reserve_and_propagates_capacity_errors() {
     let (_, positive_values) = count_reservations(|| black_box(vec![0_u8; 4096]));
@@ -41,57 +83,21 @@ fn normalization_does_not_reserve_and_propagates_capacity_errors() {
         dictionary_application: &dictionary,
         ..NormalizationOptions::default()
     };
-    let mut destination = Destination {
-        project_data: [0; 2048],
-        used: 0,
+    let of_path = NormalizationOptions {
+        contents_value: ContentKind::DirectoryPath,
+        ..options
     };
+    let mut destination = Destination::new();
     let (correct, reservations) = count_reservations(|| {
-        let mut correct = true;
-        for input_entry in [
-            "Dr. gómez llega el 02/11/2026 a las 21:31.",
-            "-9223372036854775808 orca aaa?b obtenerNombre_usuario2",
-            "1.00.83 999999999999999999999999 31/02/2026 á🦀",
-        ] {
-            destination.used = 0;
-            correct &= normalize(black_box(input_entry), options, &mut destination).is_ok();
+        let mut correct = MIXED.iter().all(|text| destination.takes(text, options));
+        for (text, expected) in SAID {
+            correct &= destination.takes(text, options) && destination.holds(expected);
         }
-        for (input_entry, anticipated) in [
-            ("231000 casas", "doscientas treinta y una mil casas"),
-            ("1000000 casas", "un millón de casas"),
-            ("-31 casas", "menos treinta y una casas"),
-        ] {
-            destination.used = 0;
-            correct &= normalize(black_box(input_entry), options, &mut destination).is_ok();
-            correct &= &destination.project_data[..destination.used] == anticipated.as_bytes();
-        }
-        destination.used = 0;
-        correct &= normalize("USD21,50", options, &mut destination).is_ok();
-        correct &= &destination.project_data[..destination.used]
-            == "veintiún dólares estadounidenses con cincuenta centavos".as_bytes();
-        destination.used = 0;
-        correct &= normalize("1ª casa 3.ª 21ª 3.º", options, &mut destination).is_ok();
-        correct &= &destination.project_data[..destination.used]
-            == "primera casa tercera vigésima primera tercero".as_bytes();
-        destination.used = 0;
-        correct &= normalize("ARS1,!0", options, &mut destination).is_ok();
-        correct &= &destination.project_data[..destination.used] == b"ARS1,!0";
-        destination.used = 0;
-        correct &= normalize("a!!!b", options, &mut destination).is_ok();
-        correct &= &destination.project_data[..destination.used] == b"a!!!b";
-        destination.used = 0;
-        correct &= normalize(
-            "/home/usuario/a.txt",
-            NormalizationOptions {
-                contents_value: ContentKind::DirectoryPath,
-                ..options
-            },
-            &mut destination,
-        )
-        .is_ok();
+        correct &= destination.takes("/home/usuario/a.txt", of_path);
         destination.used = destination.project_data.len();
-        correct &= normalize("no cabe", options, &mut destination).is_err();
-        correct &= normalize("USD21,50", options, &mut destination).is_err();
-        correct
+        let rejected =
+            ["no cabe", "USD21,50"].map(|text| normalize(text, options, &mut destination));
+        correct && rejected.iter().all(Result::is_err)
     });
     assert!(correct);
     assert_eq!(reservations, 0);
@@ -100,10 +106,7 @@ fn normalization_does_not_reserve_and_propagates_capacity_errors() {
 #[test]
 fn apocopated_ordinals_and_rejections_normalize_without_reservations() {
     let options = NormalizationOptions::default();
-    let mut destination = Destination {
-        project_data: [0; 2048],
-        used: 0,
-    };
+    let mut destination = Destination::new();
     let input_entry = "1.er piso 3.er informe 1.er casa 1.er2 piso";
     let anticipated = b"primer piso tercer informe 1.er casa 1.er2 piso";
     let (outcome, reservations) =
@@ -176,10 +179,7 @@ fn loaded_dictionary_preserves_duplicate_silences_and_does_not_reserve_on_speech
         dictionary_global: &dictionary,
         ..NormalizationOptions::default()
     };
-    let mut destination = Destination {
-        project_data: [0; 2048],
-        used: 0,
-    };
+    let mut destination = Destination::new();
     let (_, positive_values) = count_reservations(|| black_box(vec![0_u8; 4096]));
     assert!(positive_values > 0);
     let (correct, reservations) = count_reservations(|| {

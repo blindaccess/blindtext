@@ -172,10 +172,18 @@ fn a_paste_does_not_confirm_the_deletion_of_the_selection() {
 // An empty clipboard pastes nothing, and the next letter is only a letter.
 #[test]
 fn a_letter_typed_later_is_not_what_was_pasted() {
-    for (text, hour, expected) in [("x", 30, false), ("x", 10, true), ("hello", 30, true)] {
+    for (text, hour, expected) in [
+        ("g", 30, false),
+        ("g", 10, true),
+        ("hello", 30, true),
+        // the address bar puts its proposal together with the letter
+        ("gmail.com", 30, false),
+        ("Gmail.com", 30, false),
+        ("gmail.com", 10, true),
+    ] {
         let mut edits = TextEdits::default();
         edits.save_key(key(EditionConfirmed::Stuck, 5, 1));
-        edits.note_typing(20);
+        edits.note_typing('g', 20);
         edits.save_piece(Author::Known, piece(hour, ChangeText::Insertion, text));
         assert_eq!(edits.take_next(40).is_some(), expected, "{text} {hour}");
     }

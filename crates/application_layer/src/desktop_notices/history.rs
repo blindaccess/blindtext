@@ -32,6 +32,8 @@ pub struct NotificationHistory {
     /// Each notice with the turn in which it came.
     entries: VecDeque<(u64, NotificationText)>,
     selected: Option<usize>,
+    /// The one that the user read has left, so the place is before the first one.
+    is_before_first: bool,
     list_open: bool,
 }
 
@@ -41,6 +43,7 @@ impl Default for NotificationHistory {
         Self {
             entries: VecDeque::with_capacity(MAXIMUM_NOTIFICATIONS),
             selected: None,
+            is_before_first: false,
             list_open: false,
         }
     }
@@ -56,6 +59,9 @@ impl NotificationHistory {
                 return;
             }
             self.entries.pop_front();
+            if self.selected == Some(0) {
+                self.is_before_first = true;
+            }
             self.selected = self.selected.and_then(|index| index.checked_sub(1));
         }
         let place = self
@@ -90,6 +96,20 @@ impl NotificationHistory {
         self.list_open
     }
 
+    // The place where a movement goes, or the end that it finds.
+    fn place_after(&self, movement: HistoryMove, latest: usize) -> Result<usize, HistoryBoundary> {
+        match (movement, self.selected) {
+            (HistoryMove::Previous, None) if self.is_before_first => Err(HistoryBoundary::First),
+            (HistoryMove::Next, None) if self.is_before_first => Ok(0),
+            (HistoryMove::Latest, _) | (_, None) => Ok(latest),
+            (HistoryMove::Previous, Some(index)) => {
+                index.checked_sub(1).ok_or(HistoryBoundary::First)
+            }
+            (HistoryMove::Next, Some(index)) if index < latest => Ok(index + 1),
+            (HistoryMove::Next, Some(_)) => Err(HistoryBoundary::Last),
+        }
+    }
+
     /// Moves the cursor without jumping to the other end.
     ///
     /// # Errors
@@ -104,15 +124,9 @@ impl NotificationHistory {
             .len()
             .checked_sub(1)
             .ok_or(HistoryBoundary::Empty)?;
-        let index = match (movement, self.selected) {
-            (HistoryMove::Latest, _) | (_, None) => latest,
-            (HistoryMove::Previous, Some(index)) => {
-                index.checked_sub(1).ok_or(HistoryBoundary::First)?
-            }
-            (HistoryMove::Next, Some(index)) if index < latest => index + 1,
-            (HistoryMove::Next, Some(_)) => return Err(HistoryBoundary::Last),
-        };
+        let index = self.place_after(movement, latest)?;
         self.selected = Some(index);
+        self.is_before_first = false;
         let (_, text) = self.entries.get(index).ok_or(HistoryBoundary::Empty)?;
         Ok(NotificationEntry {
             text: text.as_str(),
@@ -207,6 +221,21 @@ mod test_suite {
             history.read(HistoryMove::Next).map(|entry| entry.text),
             Ok("20")
         );
+    }
+
+    // A notice that pushes out the one that was read does not send the user to the other end.
+    #[test]
+    fn the_place_of_a_notice_that_left_is_before_the_first() {
+        let mut history = NotificationHistory::default();
+        for index in 1..=MAXIMUM_NOTIFICATIONS {
+            push(&mut history, &index.to_string());
+        }
+        while history.read(HistoryMove::Previous).is_ok() {}
+        push(&mut history, "21");
+        let mut read = |movement| history.read(movement).map(|entry| entry.text.to_owned());
+        assert_eq!(read(HistoryMove::Previous), Err(HistoryBoundary::First));
+        assert_eq!(read(HistoryMove::Next).as_deref(), Ok("2"));
+        assert_eq!(read(HistoryMove::Next).as_deref(), Ok("3"));
     }
 
     // The second notice was answered before the first one, which was being read.

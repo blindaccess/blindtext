@@ -43,6 +43,12 @@ pub struct DocumentContext {
     cell: Option<WebCell>,
 }
 
+// What is above an object, and whether everything of it is of now.
+struct Chain {
+    context: DocumentContext,
+    is_certain: bool,
+}
+
 /// Remembers the chain of containers that the web cursor already announced.
 #[derive(Debug, Default)]
 pub struct WebContext {
@@ -70,7 +76,7 @@ impl WebContext {
         Ok(())
     }
 
-    /// Writes what a move would say without moving; `None` when the cursor stays in place.
+    /// Writes what a move would say without moving; `None` when nothing new is known of the place.
     ///
     /// # Errors
     ///
@@ -82,10 +88,12 @@ impl WebContext {
         origin: WebContextOrigin,
         language: SessionLanguage,
     ) -> Result<Option<DocumentContext>, fmt::Error> {
-        if self.origin == Some(origin) {
+        let chain = chain(mirror, origin);
+        // the same object may have another place by now, but not while part of it is unknown
+        if self.origin == Some(origin) && !chain.is_certain {
             return Ok(None);
         }
-        let current = chain(mirror, origin);
+        let current = chain.context;
         let previous = &self.context;
         let common = previous
             .containers
@@ -143,17 +151,22 @@ fn kind_of(mirror: &Mirror, view: ViewObject<'_>) -> Option<WebContainer> {
 }
 
 // Goes up through current parents to the queried web root.
-fn chain(mirror: &Mirror, origin: WebContextOrigin) -> DocumentContext {
+fn chain(mirror: &Mirror, origin: WebContextOrigin) -> Chain {
     let mut context = DocumentContext::default();
+    let mut is_certain = true;
     let mut current = origin.object;
     for _ in 0..HEIGHT_MAXIMUM {
         if current == origin.document {
             context.containers.reverse();
-            return context;
+            return Chain {
+                context,
+                is_certain,
+            };
         }
         let Some(view) = mirror.accessible_object(current) else {
             break;
         };
+        is_certain &= is_current(view) && !view.obsolete(option_flags::OBSOLETE_ATTRIBUTES);
         context.visit(mirror, view);
         let Some(parent) = view
             .as_domain()
@@ -164,7 +177,10 @@ fn chain(mirror: &Mirror, origin: WebContextOrigin) -> DocumentContext {
         };
         current = parent;
     }
-    DocumentContext::default()
+    Chain {
+        context: DocumentContext::default(),
+        is_certain: false,
+    }
 }
 
 impl DocumentContext {
@@ -223,7 +239,7 @@ fn attribute<'a>(mirror: &'a Mirror, view: ViewObject<'_>, key: &str) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use accessible_mirror::test_objects::mirror_with;
+    use accessible_mirror::{attributes::add_attribute, test_objects::mirror_with};
 
     const SENDER: &str = ":1.7";
 
@@ -271,5 +287,41 @@ mod tests {
             let said = leave(role);
             assert!(!said.is_empty() && !said.contains("hunter2"), "{said}");
         }
+    }
+
+    // The table gives the same cell to another row, and its new place is told once.
+    #[test]
+    fn a_cell_that_changes_its_row_is_told_again() {
+        let mut mirror = mirror_with(SENDER, "/page", "", Role::DocumentWeb);
+        let place = |mirror: &mut Mirror, row: &str| {
+            let mut object = mirror.edit(SENDER, "/cell").unwrap();
+            object.index_card("", "", 0, Some((SENDER, "/page")));
+            object.role(Role::SpreadsheetCell.number());
+            object.states(domain::StateSet::default());
+            object.interfaces(accessible_mirror::interfaces::Interfaces::default());
+            let mut bundle = Vec::new();
+            for (key, value) in [("rowindex", row), ("colindex", "3")] {
+                assert!(add_attribute(&mut bundle, key, value));
+            }
+            object.attributes(&bundle);
+        };
+        place(&mut mirror, "2");
+        let origin = WebContextOrigin {
+            document: mirror.id_of(SENDER, "/page").unwrap(),
+            object: mirror.id_of(SENDER, "/cell").unwrap(),
+        };
+        let mut context = WebContext::default();
+        let mut read = |mirror: &Mirror| {
+            let mut said = String::new();
+            context
+                .write_transition(&mut said, mirror, origin, SessionLanguage::English)
+                .unwrap();
+            said
+        };
+        assert!(read(&mirror).contains('2'));
+        assert_eq!(read(&mirror), "");
+        place(&mut mirror, "5");
+        assert!(read(&mirror).contains('5'));
+        assert_eq!(read(&mirror), "");
     }
 }

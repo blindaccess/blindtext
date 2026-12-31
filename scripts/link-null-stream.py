@@ -7,12 +7,14 @@ reutiliza `enlazar` de measure-first-pcm.py: configura los puertos del stream pr
 sumidero y crea los enlaces con pw-link, porque el pipewire privado no tiene session manager.
 Espera hasta diez segundos. Termina con 0 y escribe `enlazado` si ambos enlaces quedan activos.
 """
+
 from __future__ import annotations
 
 import importlib.util
 import os
 import sys
 from pathlib import Path
+from types import ModuleType
 
 
 class Process:
@@ -21,7 +23,7 @@ class Process:
     def __init__(self, pid: int) -> None:
         self.pid = pid
 
-    def poll(self):
+    def poll(self) -> int | None:
         try:
             os.kill(self.pid, 0)
         except ProcessLookupError:
@@ -29,7 +31,7 @@ class Process:
         return None
 
 
-def load_meter():
+def load_meter() -> ModuleType:
     file_path = Path(__file__).resolve().with_name("measure-first-pcm.py")
     sys.path.insert(0, str(file_path.parent))
     specification = importlib.util.spec_from_file_location("medir_primer_pcm", file_path)

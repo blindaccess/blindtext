@@ -29,8 +29,9 @@ The user service runs the same reader and lifecycle policy as the
 archive, using the system-installed executable. If startup fails,
 the live entry stops the restart attempt and starts Orca. The image
 includes Speech Dispatcher and its eSpeak NG module for that fallback.
-The GDM greeter retains its native Orca configuration until BlindText's
-authenticated-session integration is verified.
+The GDM greeter is another account, with an entry of its own: it starts BlindText first, and Orca only if
+BlindText fails. To check an image, look at which reader has the keyboard in the greeter after a normal
+start, and again after making the reader fail.
 
 The live entry submits one start job and waits for the reader to end.
 A clean exit returns to GNOME. The image gives a start job 20 seconds

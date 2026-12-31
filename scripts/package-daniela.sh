@@ -34,7 +34,7 @@ done
 [ "$(uname -m)" = x86_64 ] || { echo "The Daniela archive requires x86_64." >&2; exit 2; }
 for file_item in "$ort/libonnxruntime.so.1.31.1" "$ort/LICENSE" "$ort/ThirdPartyNotices.txt" \
   "$voice/es_AR-daniela-high.onnx.json" "$voice/transmision/es_AR-daniela-high.encoder.onnx" \
-  "$voice/transmision/es_AR-daniela-high.decoder.onnx"; do
+  "${flat_decoder:-$voice/transmision/es_AR-daniela-high.decoder.onnx}"; do
   [ -f "$file_item" ] || { echo "error: falta $file_item" >&2; exit 1; }
 done
 # Build the portable benchmark in its own target, under the package build lock.
@@ -65,7 +65,7 @@ BUILD
   ) || exit 1
   benchmark_binary="$benchmark_scratch/piper_benchmark"
 fi
-[ -x "$benchmark_binary" ] || { echo "Missing benchmark executable." >&2; exit 1; }
+[ -f "$benchmark_binary" ] && [ -x "$benchmark_binary" ] || { echo "Missing benchmark executable." >&2; exit 1; }
 object_name=blindtext-daniela-es_AR-high-debian13-x86_64
 destination="$output_result/$object_name"
 # Everything is prepared apart, so a failure leaves the package that was there.

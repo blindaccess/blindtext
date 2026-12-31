@@ -6,13 +6,20 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from hardware_profile import format_hardware_profile, is_identifier, read_hardware_metadata
 from sample_statistics import percentile_range_nearest
 
 BENCHMARK_FIELDS = [
-    "perfil", "repeticion", "fonemas", "frecuencia_hz", "muestras",
-    "primer_pcm_ns", "hueco_ns", "total_ns",
+    "perfil",
+    "repeticion",
+    "fonemas",
+    "frecuencia_hz",
+    "muestras",
+    "primer_pcm_ns",
+    "hueco_ns",
+    "total_ns",
 ]
 BENCHMARK_PROFILES = ("corto", "medio", "largo")
 # The long one has three sentences: it is read, not navigated.
@@ -35,7 +42,7 @@ class Observation:
 
 
 # Accept only the expected warm or idle CSV layout and complete corpus.
-def read_benchmark(path, idle):
+def read_benchmark(path: Path, idle: bool) -> list[Any]:
     fields = BENCHMARK_FIELDS + (["reposo_ns"] if idle else [])
     with path.open(encoding="utf-8", newline="") as stream:
         reader = csv.reader(stream, strict=True)
@@ -58,27 +65,33 @@ def read_benchmark(path, idle):
 
 
 # Reject invalid timestamps, sample counts and prematurely ended idle waits.
-def read_observation(row, idle):
+def read_observation(row: list[str], idle: bool) -> Observation:
     if len(row) != len(BENCHMARK_FIELDS) + idle:
         raise ValueError("invalid benchmark row width")
     profile, *values = row
     if not all(re.fullmatch(r"0|[1-9][0-9]{0,18}", value) for value in values):
         raise ValueError("invalid numeric measurement")
-    repetition, phonemes, frequency_hz, samples, first_pcm_ns, gap_ns, total_ns, *wait = map(int, values)
+    repetition, phonemes, frequency_hz, samples, first_pcm_ns, gap_ns, total_ns, *wait = map(
+        int, values
+    )
     if not all((repetition, phonemes, frequency_hz, samples, first_pcm_ns, total_ns)):
         raise ValueError("invalid numeric measurement")
-    if first_pcm_ns + gap_ns > total_ns or (idle and wait[0] < IDLE_SECONDS * NANOSECONDS_PER_SECOND):
+    if first_pcm_ns + gap_ns > total_ns or (
+        idle and wait[0] < IDLE_SECONDS * NANOSECONDS_PER_SECOND
+    ):
         raise ValueError("inconsistent benchmark time")
     return Observation(profile, repetition, phonemes, frequency_hz, samples, first_pcm_ns, total_ns)
 
 
 # Preserve percentile order when converting positive nanoseconds to microseconds.
-def first_pcm_p99(observations):
+def first_pcm_p99(observations: list[Any]) -> int:
     return (percentile_range_nearest([o.first_pcm_ns for o in observations], 99) + 999) // 1000
 
 
 # Compare all candidates on the same corpus and sample rate.
-def measure_candidate(candidate, reference=None):
+def measure_candidate(
+    candidate: tuple[str, Path, Path], reference: list[tuple[Any, Any]] | None = None
+) -> tuple[Any, dict[str, Any]]:
     candidate_id, warm_path, idle_path = candidate
     warm = read_benchmark(Path(warm_path), idle=False)
     idle = read_benchmark(Path(idle_path), idle=True)
@@ -101,20 +114,22 @@ def measure_candidate(candidate, reference=None):
         "warm_p99_us": first_pcm_p99(warm),
         "idle_p99_us": first_pcm_p99(idle),
         "combined_p99_us": first_pcm_p99(observations),
-        "navigation_p99_us": first_pcm_p99([o for o in observations if o.profile in NAVIGATION_PROFILES]),
+        "navigation_p99_us": first_pcm_p99(
+            [o for o in observations if o.profile in NAVIGATION_PROFILES]
+        ),
         "rtf_ppm": (rtf_numerator + rtf_denominator - 1) // rtf_denominator,
     }
 
 
 # Apply D12 and preserve input order on a tie.
-def choose_candidate(candidates, max_rtf_ppm):
+def choose_candidate(candidates: list[Any], max_rtf_ppm: int) -> str | None:
     eligible = (row for row in candidates if row["rtf_ppm"] <= max_rtf_ppm)
     winner = min(eligible, key=lambda row: row["combined_p99_us"], default=None)
     return None if winner is None else winner["id"]
 
 
 # Retain the measurements even if no candidate qualifies for installation.
-def publish_comparison(args, report):
+def publish_comparison(args: argparse.Namespace, report: dict[str, Any]) -> None:
     comparison = json.dumps(report, indent=2)
     if args.profile_metadata is None:
         output = comparison
@@ -131,15 +146,26 @@ def publish_comparison(args, report):
 
 
 # Print the measured fields for a hardware profile without installing it.
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--max-rtf-ppm", type=int, required=True)
-    parser.add_argument("--candidate", nargs=3, action="append", required=True,
-                        metavar=("ID", "WARM_CSV", "IDLE_CSV"))
-    parser.add_argument("--profile-metadata", type=Path,
-                        help="print version-one TOML using identities from this TOML file")
-    parser.add_argument("--repetitions", type=int,
-                        help="require exactly this many repetitions of the complete corpus")
+    parser.add_argument(
+        "--candidate",
+        nargs=3,
+        action="append",
+        required=True,
+        metavar=("ID", "WARM_CSV", "IDLE_CSV"),
+    )
+    parser.add_argument(
+        "--profile-metadata",
+        type=Path,
+        help="print version-one TOML using identities from this TOML file",
+    )
+    parser.add_argument(
+        "--repetitions",
+        type=int,
+        help="require exactly this many repetitions of the complete corpus",
+    )
     parser.add_argument("--report", type=Path, help="save the comparison as a new JSON file")
     args = parser.parse_args()
     if not 0 < args.max_rtf_ppm < 1_000_000:

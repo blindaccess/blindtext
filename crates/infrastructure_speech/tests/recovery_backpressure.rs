@@ -19,6 +19,32 @@ fn wait_for_drop(engine: &Espeak) {
     }
 }
 
+// Read until the end of the phrase: how many samples, and whether any of them sounds. The discard of
+// the first phrase may be told once.
+fn read_phrase(engine: &mut Espeak, discard_told: &mut bool, time: Duration) -> (usize, bool) {
+    let limit = Instant::now() + time;
+    let mut samples = [0.0_f32; 257];
+    let mut total = 0;
+    let mut no_null = false;
+    loop {
+        assert!(Instant::now() < limit, "la frase no termino a tiempo");
+        match engine.synthesize(&mut samples) {
+            Ok(chunk) => {
+                total += chunk.samples;
+                no_null |= samples[..chunk.samples].iter().any(|sample| *sample != 0.0);
+                if chunk.completed_record {
+                    return (total, no_null);
+                }
+            }
+            Err(ErrorEngineSpeech::AnnouncementDiscarded { id: 1 }) if !*discard_told => {
+                *discard_told = true;
+            }
+            Err(error) => panic!("error terminal o aviso repetido: {error}"),
+        }
+        thread::park_timeout(Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn worker_survives_full_pcm_ring_and_accepts_new_phrase() {
     let preparation = PreparationEspeak::new().unwrap();
@@ -42,65 +68,15 @@ fn worker_survives_full_pcm_ring_and_accepts_new_phrase() {
     // It must still be possible to order a cut from the control thread.
     control.cut_off().unwrap();
 
-    // Drain until the end of the invalidated phrase; admit a single transient notification from the
-    // discarded announcement while the worker publishes its state.
-    let limit_draining = Instant::now() + Duration::from_secs(3);
-    let mut samples = [0.0_f32; 257];
-    let mut notice_temporary = false;
-    loop {
-        assert!(
-            Instant::now() < limit_draining,
-            "no termino el drenaje tras el corte"
-        );
-        match engine.synthesize(&mut samples) {
-            Ok(audio_chunk) => {
-                assert_eq!(
-                    audio_chunk.samples, 0,
-                    "se devolvio pcm de la frase cortada"
-                );
-                if audio_chunk.completed_record {
-                    break;
-                }
-            }
-            Err(ErrorEngineSpeech::AnnouncementDiscarded { id: 1 }) if !notice_temporary => {
-                notice_temporary = true;
-            }
-            Err(error) => panic!("error terminal o aviso repetido al drenar: {error}"),
-        }
-        thread::park_timeout(Duration::from_millis(1));
-    }
+    // Drain until the end of the invalidated phrase; the worker may still tell its discard.
+    let mut discard_told = false;
+    let cut = read_phrase(&mut engine, &mut discard_told, Duration::from_secs(3));
+    assert_eq!(cut, (0, false), "se devolvio pcm de la frase cortada");
 
     engine.launch("voz recuperada", Priority::Enqueue).unwrap();
-    let limit_new = Instant::now() + Duration::from_secs(5);
-    let mut total = 0;
-    let mut no_null = false;
-    loop {
-        assert!(
-            Instant::now() < limit_new,
-            "la nueva frase no termino a tiempo"
-        );
-        match engine.synthesize(&mut samples) {
-            Ok(audio_chunk) => {
-                total += audio_chunk.samples;
-                no_null |= samples[..audio_chunk.samples]
-                    .iter()
-                    .any(|demonstration| *demonstration != 0.0);
-                if audio_chunk.completed_record {
-                    assert!(total > 0, "la nueva frase termino sin pcm");
-                    assert!(no_null, "el pcm de la nueva frase fue todo cero");
-                    break;
-                }
-            }
-            Err(ErrorEngineSpeech::AnnouncementDiscarded { id: 1 }) if !notice_temporary => {
-                notice_temporary = true;
-            }
-            Err(error) => panic!("el trabajador no se recupero: {error}"),
-        }
-        thread::park_timeout(Duration::from_millis(1));
-    }
+    let (total, no_null) = read_phrase(&mut engine, &mut discard_told, Duration::from_secs(5));
+    assert!(total > 0, "la nueva frase termino sin pcm");
+    assert!(no_null, "el pcm de la nueva frase fue todo cero");
     // a busy computer may tell it with the new phrase
-    assert!(
-        notice_temporary,
-        "no se comprobo el descarte por contrapresion"
-    );
+    assert!(discard_told, "no se comprobo el descarte por contrapresion");
 }

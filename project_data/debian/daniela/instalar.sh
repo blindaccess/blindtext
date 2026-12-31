@@ -39,7 +39,11 @@ if [ "$measurement_status" -ne 0 ]; then
   echo "Los registros de la medición están en $measurement_run"
   exit 1
 fi
-units="$HOME/.config/systemd/user"
+# The same folder of units as the installer of the reader.
+case "${XDG_CONFIG_HOME:-}" in
+  /*) units=$XDG_CONFIG_HOME/systemd/user ;;
+  *) units=$HOME/.config/systemd/user ;;
+esac
 # Activate the measured files, their tools and the voice preference together, or none of them.
 python3 -Es -B "$here/benchmark/install-voice-files.py" "$here" "$library" "$voices" \
   "$state_directory" "$measurement_run/results/hardware_profile.toml" "$units" "$blindtext" || exit 1

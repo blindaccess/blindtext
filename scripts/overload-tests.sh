@@ -34,6 +34,7 @@ done
 [ "$(uname -s)" = Linux ] || { echo "aviso: la prueba de sobrecarga solo corre en linux; se saltea" >&2; exit 2; }
 case "$loading" in '' | *[!0-9]*) echo "error: --carga pide un entero" >&2; exit 2 ;; esac
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes (cargo build -p arranque)" >&2; exit 2; }
+signals=$(mktemp -d "${TMPDIR:-/tmp}/sobrecarga-avisos.XXXXXX") || exit 2
 erase=
 if [ -z "$directory" ]; then
   directory=$(mktemp -d "${TMPDIR:-/tmp}/sobrecarga.XXXXXX") || exit 2
@@ -43,6 +44,7 @@ clean_up() {
   # shellcheck disable=SC2086 # several processes
   [ -z "$pids" ] || kill $pids 2>/dev/null
   [ -z "$erase" ] || rm -rf "$erase"
+  rm -rf -- "$signals"
 }
 trap clean_up 0
 trap 'exit 143' HUP INT TERM
@@ -59,6 +61,8 @@ fail_operation() { echo "error: $1" >&2; exit 1; }
 test_operation() {
   accessible_label=$1; scenario=$2; events=$3; pause=$4; options=$5
   output_result="$directory/$accessible_label.txt"
+  # a new file: what had that name may be another name of the reader
+  rm -f -- "$directory/$accessible_label.log" || exit 1
   "$directory_script/synthetic-benchmark.sh" --salida "$output_result" --binario "$binary" \
     --eventos "$events" --pausa-ms "$pause" --jitter-ms 0 --escenario "$scenario" \
     --opciones "$options" >"$directory/$accessible_label.log" 2>&1 || {
@@ -104,6 +108,8 @@ test_operation sin-carga frio 40 100 ""
 [ "$R_DISCARDED" = 0 ] || fail_operation "sin sobrecarga hubo $R_DISCARDED descartes"
 [ "$R_REPLACED" = 0 ] || fail_operation "sin sobrecarga se reemplazaron $R_REPLACED focos"
 [ "$R_SAYINGS" = "$R_FOCUSES" ] || fail_operation "sin sobrecarga $R_SAYINGS dichos de $R_FOCUSES focos"
+sed -n 's/^dicho: causa=\([1-9][0-9]*\).*/\1/p' "$directory/sin-carga.txt" | awk '$1 != NR { exit 1 }' ||
+  fail_operation "sin sobrecarga algún foco no se dijo, o se dijo fuera de su lugar"
 
 # 2. Core stopped for 400 ms with the first stage having text (hot mirror): the second stage of the
 #    lagged focus is discarded and counted, and the last focus is spoken.
@@ -124,8 +130,7 @@ if [ "$loading" -gt 0 ]; then
   taskset -c "$cpu_core" true 2>/dev/null || fail_operation "no se puede usar el procesador $cpu_core para la carga"
   i=0
   while [ "$i" -lt "$loading" ]; do
-    rm -f -- "$directory/carga-$i"
-    taskset -c "$cpu_core" sh -c ': >"$1"; while :; do :; done' carga "$directory/carga-$i" &
+    taskset -c "$cpu_core" sh -c ': >"$1"; while :; do :; done' carga "$signals/$i" &
     pids="$pids $!"
     i=$((i + 1))
   done
@@ -133,7 +138,7 @@ if [ "$loading" -gt 0 ]; then
   i=0
   waited=0
   while [ "$i" -lt "$loading" ]; do
-    if [ -e "$directory/carga-$i" ]; then i=$((i + 1)); continue; fi
+    if [ -e "$signals/$i" ]; then i=$((i + 1)); continue; fi
     [ "$waited" -lt 100 ] || fail_operation "la carga $i no arrancó"
     sleep 0.1
     waited=$((waited + 1))

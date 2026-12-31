@@ -126,8 +126,10 @@ impl CursorMoves {
         self.alone = None;
     }
 
-    /// Takes any place as new, because the cursor is in another text now.
-    pub const fn forget_offset(&mut self) {
+    /// Takes any place as new, because the cursor is in another text now. The place that waited for a
+    /// reply was of the text before.
+    pub const fn leave_text(&mut self) {
+        self.next = None;
         self.keys.forget_offset();
     }
 }

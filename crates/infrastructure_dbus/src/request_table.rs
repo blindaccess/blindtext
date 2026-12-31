@@ -79,6 +79,14 @@ fn validate_capacity(buffer_capacity: usize) -> Result<(u32, u32), ErrorRequests
     Ok((buffer_capacity, generations))
 }
 
+/// Serial of a slot in one of its generations; `None` if it does not fit.
+fn compose(slot: u32, generation: u32, buffer_capacity: u32) -> Option<u32> {
+    generation
+        .checked_mul(buffer_capacity)?
+        .checked_add(slot)?
+        .checked_add(1)
+}
+
 /// Slot and generation encoded in a serial.
 fn decompose(serial: u32, buffer_capacity: u32) -> Option<(usize, u32)> {
     let item_position = serial.checked_sub(1)?;
@@ -120,13 +128,10 @@ impl EmitterSerials {
     /// in flight.
     pub fn record(&mut self) -> Option<(usize, IdentifierRequest)> {
         let item_position = self.amount_free.checked_sub(1)?;
-        let item_index = usize::try_from(*self.available.get(item_position)?).ok()?;
+        let slot = *self.available.get(item_position)?;
+        let item_index = usize::try_from(slot).ok()?;
         let generation = *self.generations.get(item_index)?;
-        let serial = u64::from(generation)
-            .checked_mul(u64::from(self.buffer_capacity))?
-            .checked_add(u64::try_from(item_index).ok()?)?
-            .checked_add(1)?;
-        let serial = u32::try_from(serial).ok()?;
+        let serial = compose(slot, generation, self.buffer_capacity)?;
         *self.occupied_items.get_mut(item_index)? = true;
         self.amount_free = item_position;
         Some((item_index, IdentifierRequest(serial)))

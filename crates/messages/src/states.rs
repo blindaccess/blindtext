@@ -114,86 +114,107 @@ pub(crate) const fn unknown_progress(
     }
 }
 
+/// The states whose adjective changes with a feminine role.
+const FEMININE_STATE_NAMES: [Option<&str>; STATE_COUNT] = {
+    let mut labels = [None; STATE_COUNT];
+    labels[State::Busy.item_index() as usize] = Some("ocupada");
+    labels[State::Marked.item_index() as usize] = Some("marcada");
+    labels[State::Collapsed.item_index() as usize] = Some("contraída");
+    labels[State::ExpandedState.item_index() as usize] = Some("expandida");
+    labels[State::Minimized.item_index() as usize] = Some("minimizada");
+    labels[State::Pressed.item_index() as usize] = Some("presionada");
+    labels[State::Picked.item_index() as usize] = Some("seleccionada");
+    labels[State::Indeterminate.item_index() as usize] = Some("parcialmente marcada");
+    labels[State::Mandatory.item_index() as usize] = Some("obligatoria");
+    labels[State::Truncated.item_index() as usize] = Some("truncada");
+    labels[State::Defaulted.item_index() as usize] = Some("predeterminada");
+    labels[State::Visited.item_index() as usize] = Some("visitada");
+    labels
+};
+
 /// adapts the variable adjectives to the gender of the role; unknown roles use the base form.
 #[must_use]
 pub const fn text_state_for_role(current_status: State, role: Role) -> Option<&'static str> {
-    let Some(spoken_text) = text_state(current_status) else {
-        return None;
-    };
-    if !role_is_feminine(role) {
-        return Some(spoken_text);
+    let number = current_status.item_index() as usize;
+    if role_is_feminine(role)
+        && number < STATE_COUNT
+        && let Some(label) = FEMININE_STATE_NAMES[number]
+    {
+        return Some(label);
     }
-
-    Some(match current_status {
-        State::Busy => "ocupada",
-        State::Marked => "marcada",
-        State::Collapsed => "contraída",
-        State::ExpandedState => "expandida",
-        State::Minimized => "minimizada",
-        State::Pressed => "presionada",
-        State::Picked => "seleccionada",
-        State::Indeterminate => "parcialmente marcada",
-        State::Mandatory => "obligatoria",
-        State::Truncated => "truncada",
-        State::Defaulted => "predeterminada",
-        State::Visited => "visitada",
-        _ => spoken_text,
-    })
+    text_state(current_status)
 }
 
-/// recognizes only roles with an explicit feminine gender in their Spanish name.
+/// Roles with an explicit feminine gender in their Spanish name.
+const FEMININE_ROLES: [Role; 48] = [
+    Role::LabelOfShortcut,
+    Role::Alert,
+    Role::Animation,
+    Role::Arrow,
+    Role::AreaOfDrawing,
+    Role::CheckboxOfVerification,
+    Role::Pane,
+    Role::View,
+    Role::WindowInternal,
+    Role::AccessibleImage,
+    Role::Caption,
+    Role::List,
+    Role::BarOfMenus,
+    Role::Tab,
+    Role::ListOfTabs,
+    Role::BarOfProgress,
+    Role::BarOfDisplacement,
+    Role::BarOfState,
+    Role::Grid,
+    Role::SpreadsheetCell,
+    Role::BarOfTools,
+    Role::WindowOfApplication,
+    Role::ApplicationInstance,
+    Role::BarOfEdition,
+    Role::Page,
+    Role::Section,
+    Role::WindowOfMethodOfInput,
+    Role::Row,
+    Role::Spreadsheet,
+    Role::Presentation,
+    Role::TableInTree,
+    Role::Notification,
+    Role::BarOfInformation,
+    Role::BarOfLevel,
+    Role::BarOfTitle,
+    Role::Quote,
+    Role::Definition,
+    Role::Legend,
+    Role::Rule,
+    Role::Marquee,
+    Role::Mathematics,
+    Role::Rating,
+    Role::Fraction,
+    Role::Root,
+    Role::ListOfDescriptions,
+    Role::Description,
+    Role::NoteToTheFoot,
+    Role::Suggestion,
+];
+
+/// Roles that at-spi defines today.
+const ROLE_COUNT: usize = Role::Switch.number() as usize + 1;
+
+/// Whether each role number is feminine.
+const IS_FEMININE: [bool; ROLE_COUNT] = {
+    let mut feminine = [false; ROLE_COUNT];
+    let mut entry = 0;
+    while entry < FEMININE_ROLES.len() {
+        feminine[FEMININE_ROLES[entry].number() as usize] = true;
+        entry += 1;
+    }
+    feminine
+};
+
+/// Whether the Spanish name of the role is feminine; an unknown role is not.
 const fn role_is_feminine(role: Role) -> bool {
-    matches!(
-        role,
-        Role::LabelOfShortcut
-            | Role::Alert
-            | Role::Animation
-            | Role::Arrow
-            | Role::AreaOfDrawing
-            | Role::CheckboxOfVerification
-            | Role::Pane
-            | Role::View
-            | Role::WindowInternal
-            | Role::AccessibleImage
-            | Role::Caption
-            | Role::List
-            | Role::BarOfMenus
-            | Role::Tab
-            | Role::ListOfTabs
-            | Role::BarOfProgress
-            | Role::BarOfDisplacement
-            | Role::BarOfState
-            | Role::Grid
-            | Role::SpreadsheetCell
-            | Role::BarOfTools
-            | Role::WindowOfApplication
-            | Role::ApplicationInstance
-            | Role::BarOfEdition
-            | Role::Page
-            | Role::Section
-            | Role::WindowOfMethodOfInput
-            | Role::Row
-            | Role::Spreadsheet
-            | Role::Presentation
-            | Role::TableInTree
-            | Role::Notification
-            | Role::BarOfInformation
-            | Role::BarOfLevel
-            | Role::BarOfTitle
-            | Role::Quote
-            | Role::Definition
-            | Role::Legend
-            | Role::Rule
-            | Role::Marquee
-            | Role::Mathematics
-            | Role::Rating
-            | Role::Fraction
-            | Role::Root
-            | Role::ListOfDescriptions
-            | Role::Description
-            | Role::NoteToTheFoot
-            | Role::Suggestion
-    )
+    let number = role.number() as usize;
+    number < ROLE_COUNT && IS_FEMININE[number]
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ use domain::{
 
 use super::super::ReaderLoop;
 use application_layer::{
+    cursor_moves::Insistence,
     known_objects::{ancestry::ancestor_check, privacy::allows_provider_text},
     queries::{CardQueries, QueryRefusal, StateBatchFocus},
     typed_letters::Author,
@@ -156,8 +157,10 @@ impl ReaderLoop {
         if self.cursor_text.inner.place.as_ref() != source {
             self.cancel_text_card();
             self.cursor_text.inner.place = source.copied();
-            // The same column of another paragraph has not been read.
-            self.cursor_text.moves.forget_offset();
+            // The same column of another paragraph has not been read, and the place that waits to be
+            // asked again is of the paragraph before.
+            self.cursor_text.moves.leave_text();
+            self.cursor_text.insistence = Insistence::default();
         }
     }
 

@@ -41,13 +41,15 @@ impl PageLoad {
         &mut self,
         changes: impl Iterator<Item = (ReferenceObject<'a>, LoadChange)>,
         focused: Option<(&str, &str)>,
+        is_page: impl Fn(ReferenceObject<'_>) -> bool,
         now: Instant,
     ) {
         self.deferred.expire(now);
         for (origin, change) in changes {
             let has_ended =
                 change == LoadChange::Ended && focused != Some((origin.sender, origin.path));
-            self.deferred.note(origin, has_ended, now);
+            let is_frame = has_ended && !is_page(origin);
+            self.deferred.note(origin, (has_ended, is_frame), now);
         }
     }
 
@@ -201,7 +203,7 @@ mod test_suite {
         let mut load = PageLoad::default();
         for (focused, waits) in [(Some(place), false), (None, true)] {
             let changes = std::iter::once((origin, LoadChange::Ended));
-            load.defer_others(changes, focused, now);
+            load.defer_others(changes, focused, |_| true, now);
             assert_eq!(load.has_deferred(now), waits);
         }
         assert!(load.meet_page(page, place, now));

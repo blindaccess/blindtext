@@ -99,16 +99,15 @@ impl Hour {
     #[must_use]
     pub fn parse_input(spoken_text: &str) -> Option<Self> {
         let bytes = spoken_text.as_bytes();
-        let (hour, minute, second_item) = match bytes.len() {
-            5 if bytes[2] == b':' => (two_digits(bytes, 0)?, two_digits(bytes, 3)?, None),
-            8 if bytes[2] == b':' && bytes[5] == b':' => (
-                two_digits(bytes, 0)?,
-                two_digits(bytes, 3)?,
-                Some(two_digits(bytes, 6)?),
-            ),
+        let second_item = match bytes.len() {
+            5 => None,
+            8 if bytes[5] == b':' => Some(two_digits(bytes, 6)?),
             _ => return None,
         };
-        Self::new(hour, minute, second_item)
+        if bytes[2] != b':' {
+            return None;
+        }
+        Self::new(two_digits(bytes, 0)?, two_digits(bytes, 3)?, second_item)
     }
 
     /// returns the hour, from 0 to 23.

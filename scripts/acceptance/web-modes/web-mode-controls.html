@@ -14,6 +14,9 @@
   const editor = document.getElementById("editor");
   const result = document.getElementById("result");
   const arrows = new Map();
+  const second = document.getElementById("second");
+  let secondFocused = 0;
+  let secondWaited = 0;
   let nextTarget = 0;
 
   // Cambia el foco real para recorrer enlaces y edición con una sola tecla.
@@ -21,14 +24,22 @@
     const target = targets[nextTarget++];
     if (!target) return;
     target.focus();
+    if (target === second) secondFocused = performance.now();
     if (target === editor) window.getSelection().collapse(editor.firstChild, editor.textContent.length);
   }
 
   // Publica lo que escribió y las flechas que llegaron al navegador.
   function report() {
     const counts = targets.map(target => arrows.get(target) || 0);
-    result.textContent = "Texto " + editor.textContent + ". Flechas de la página " + counts.join(", ") + ".";
+    result.textContent = "Texto " + editor.textContent + ". Flechas de la página " + counts.join(", ") + "." + secondMode();
     result.focus();
+  }
+
+  // El segundo enlace recibe dos flechas del teclado: una enseguida, con la navegación fijada, y otra
+  // varios segundos después, con el foco fijado. Solo la segunda tiene que llegar a la página.
+  function secondMode() {
+    if (!secondWaited) return "";
+    return secondWaited > 4500 ? " Con foco fijado." : " Con navegación fijada.";
   }
 
   // Deja pasar la flecha izquierda para comprobar el movimiento del cursor de edición.
@@ -39,6 +50,7 @@
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
       arrows.set(event.target, (arrows.get(event.target) || 0) + 1);
+      if (event.target === second) secondWaited = performance.now() - secondFocused;
     }
   });
 </script>

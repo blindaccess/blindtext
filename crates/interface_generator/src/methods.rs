@@ -1,7 +1,7 @@
 //! Generation of one function per method, which writes the request into a buffer.
 
 use crate::constants::name_constant;
-use crate::model::{Direction, Interface, Method};
+use crate::model::{Argument, Direction, Interface, Method};
 use crate::types::{Mapping, map_values};
 use std::fmt::Write;
 
@@ -47,6 +47,34 @@ fn request(output_result: &mut String, interface: &Interface, method: &Method) {
             type_parameter(&argument.signature)
         );
     }
+    document(output_result, interface, method, &entries);
+    // With no input arguments, the writer is not used.
+    let output_writer = if entries.is_empty() {
+        "_writer"
+    } else {
+        "output_writer"
+    };
+    let _ = writeln!(
+        output_result,
+        "pub fn write_request_{identifier}({output_writer}: &mut Writer<'_>{parameters}) -> Result<(), ErrorCable> {{"
+    );
+    for (item_index, argument) in entries.iter().enumerate() {
+        let _ = writeln!(
+            output_result,
+            "    {}",
+            write_operation(&argument.signature, item_index)
+        );
+    }
+    output_result.push_str("    Ok(())\n}\n");
+}
+
+/// Writes the comment of a request, with one line per argument.
+fn document(
+    output_result: &mut String,
+    interface: &Interface,
+    method: &Method,
+    entries: &[&Argument],
+) {
     // Writing to a String never fails.
     let _ = writeln!(
         output_result,
@@ -67,24 +95,6 @@ fn request(output_result: &mut String, interface: &Interface, method: &Method) {
             argument.signature
         );
     }
-    // With no input arguments, the writer is not used.
-    let output_writer = if entries.is_empty() {
-        "_writer"
-    } else {
-        "output_writer"
-    };
-    let _ = writeln!(
-        output_result,
-        "pub fn write_request_{identifier}({output_writer}: &mut Writer<'_>{parameters}) -> Result<(), ErrorCable> {{"
-    );
-    for (item_index, argument) in entries.iter().enumerate() {
-        let _ = writeln!(
-            output_result,
-            "    {}",
-            write_operation(&argument.signature, item_index)
-        );
-    }
-    output_result.push_str("    Ok(())\n}\n");
 }
 
 /// Generates the Rust text with one write function per method.

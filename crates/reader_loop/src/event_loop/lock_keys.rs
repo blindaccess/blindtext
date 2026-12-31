@@ -24,7 +24,11 @@ impl ReaderLoop {
             return Ok(());
         }
         let locks = self.current_locks();
-        match self.commands.lock_keys.compare(locks.caps_lock) {
+        match self
+            .commands
+            .lock_keys
+            .compare(locks.caps_lock, Instant::now())
+        {
             Some(on) => self.say_lock(LockKey::Caps, on),
             None => Ok(()),
         }

@@ -60,11 +60,13 @@ driver = import_module("drive-text")
 
 
 # Refresh the same review without reloading the page.
-def steps(fifo, output, _interval_ms):
+def steps(fifo, steps_file, _interval_ms):
     driver.wait_until_ready(9000)
     driver.with_reader(fifo, ord(" "))
     driver.wait_until_ready(2500)
-    for key in (driver.DOWN, driver.UP, 0xFFC5, driver.DOWN, driver.DOWN, driver.TABULATOR):
+    for name, key in (("line-before", driver.DOWN), ("back", driver.UP), ("burst", 0xFFC5),
+                      ("route", driver.DOWN), ("stop", driver.DOWN), ("focus", driver.TABULATOR)):
+        driver.note(steps_file, name)
         driver.transmit_message(fifo, f"tecla {key:X}")
         driver.wait_until_ready(1500)
     driver.with_reader(fifo, driver.KEY_Q)
@@ -77,9 +79,5 @@ timeout -k 10s 100s "$lab/measure-text.sh" --modo pasos --tecla-lector "$3" \
     --binario "${READER:-$root/target/debug/blindtext}" --salida "$output/burst" >"$output/burst.log" 2>&1
 grep -Fxq 0 "$output/burst.estado"
 
-# Require both final values and the next focus in order.
-awk '/Old route/ { initial=NR }
-     /Forest route/ && initial { route=NR }
-     /Lake station/ && route { stop=NR }
-     /Confirm trip, botón/ && stop { focus=NR }
-     END { exit !(initial < route && route < stop && stop < focus) }' "$BLINDTEXT_REGISTRAR_DICHOS"
+# Require both final values and the next focus, each one with its own key.
+python3 -I "$root/scripts/acceptance/lib/judge.py" chromium-burst "$BLINDTEXT_REGISTRAR_DICHOS" "$output/burst"

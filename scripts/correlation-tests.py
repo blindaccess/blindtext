@@ -8,6 +8,7 @@ posición exacta del patrón, que no depende del volumen ni del nivel medio, que
 patrón ausente y que encuentra el arranque cuando la señal anterior no deja silencio. Termina con
 código 1 si alguna comprobación falla. Necesita numpy.
 """
+
 from __future__ import annotations
 
 import sys
@@ -28,7 +29,10 @@ def tone(randomness: np.random.Generator, milliseconds: float) -> np.ndarray:
     length = max(1, round(milliseconds * FREQUENCY_GRAPH / 1000))
     time_elapsed = np.arange(length) / FREQUENCY_GRAPH
     modulation = 0.5 + 0.5 * np.sin(2 * np.pi * 7.0 * time_elapsed)
-    return 0.6 * modulation * np.sin(2 * np.pi * 220.0 * time_elapsed) + noise(randomness, length) * 0.1
+    return (
+        0.6 * modulation * np.sin(2 * np.pi * 220.0 * time_elapsed)
+        + noise(randomness, length) * 0.1
+    )
 
 
 def locate(template: np.ndarray, pane: np.ndarray) -> tuple[int, float]:
@@ -59,9 +63,13 @@ def test_phrases_of_arrow() -> bool:
     file_path = Path(__file__).resolve().parent / "analyze-external-measurement.py"
     spec = importlib.util.spec_from_file_location("analizador", file_path)
     analyzer = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = analyzer
     spec.loader.exec_module(analyzer)
     rows = [
-        "prueba blindtext gtk4, ventana. lista. Elemento 1 de la lista de prueba, elemento de lista",
+        (
+            "prueba blindtext gtk4, ventana. lista. Elemento 1 de la lista de prueba, elemento "
+            "de lista"
+        ),
         "lista. Elemento 2 de la lista de prueba, elemento de lista",
         "Elemento 3 de la lista de prueba, elemento de lista",
     ]
@@ -69,9 +77,9 @@ def test_phrases_of_arrow() -> bool:
     for cause, phrase in enumerate(rows, start=1):
         base = cause * 10_000_000
         line_count += [
-            'dicho: causa=%d frase="%s"' % (cause, phrase),
-            "marca: etapa=101 nombre=tecla_llegada causa=%d nanos=%d" % (cause, base),
-            "marca: etapa=1 nombre=evento_recibido causa=%d nanos=%d" % (cause, base + 1_000_000),
+            f'dicho: causa={cause} frase="{phrase}"',
+            f"marca: etapa=101 nombre=tecla_llegada causa={cause} nanos={base}",
+            f"marca: etapa=1 nombre=evento_recibido causa={cause} nanos={base + 1_000_000}",
         ]
     with tempfile.TemporaryDirectory() as directory:
         internal = Path(directory) / "serie.interno"
@@ -82,7 +90,7 @@ def test_phrases_of_arrow() -> bool:
     return inspect_state(
         "frases de flecha desde la bitácora",
         condition,
-        "dichas: %r" % (stated_values,),
+        f"dichas: {stated_values!r}",
     )
 
 
@@ -93,15 +101,21 @@ def main() -> int:
     item_position = 200_000
     # 1. Exact copy within noise: the maximum must fall on the pattern's sample.
     pane = noise(randomness, SAMPLES)
-    pane[item_position:item_position + template.size] += template
+    pane[item_position : item_position + template.size] += template
     matched_item, ncc = locate(template, pane)
-    ok &= inspect_state("copia exacta", matched_item == item_position and ncc > 0.95,
-                    f"posición {matched_item} (esperada {item_position}), ncc {ncc:.3f}")
+    ok &= inspect_state(
+        "copia exacta",
+        matched_item == item_position and ncc > 0.95,
+        f"posición {matched_item} (esperada {item_position}), ncc {ncc:.3f}",
+    )
     # 2. The volume and average level do not change the position or the height.
     another_item = pane * 0.05 + 0.3
     matched_item, ncc = locate(template, another_item)
-    ok &= inspect_state("volumen y nivel medio", matched_item == item_position and ncc > 0.95,
-                    f"posición {matched_item}, ncc {ncc:.3f}")
+    ok &= inspect_state(
+        "volumen y nivel medio",
+        matched_item == item_position and ncc > 0.95,
+        f"posición {matched_item}, ncc {ncc:.3f}",
+    )
     # 3. Without the pattern, the correlation does not reach the measurement threshold.
     matched_item, ncc = locate(template, noise(randomness, SAMPLES))
     ok &= inspect_state("patrón ausente", ncc < 0.4, f"ncc máximo {ncc:.3f}")
@@ -109,15 +123,21 @@ def main() -> int:
     #    away.
     background = np.resize(tone(randomness, 200), SAMPLES)
     pane = noise(randomness, SAMPLES) + 0.7 * background
-    pane[item_position:item_position + template.size] += template
+    pane[item_position : item_position + template.size] += template
     matched_item, ncc = locate(template, pane)
     # With the tonal background on top, the best fit shifts by up to half a millisecond.
-    ok &= inspect_state("arranque sin silencio previo", abs(matched_item - item_position) <= 24 and ncc > 0.8,
-                    f"posición {matched_item} (esperada {item_position}), ncc {ncc:.3f}")
+    ok &= inspect_state(
+        "arranque sin silencio previo",
+        abs(matched_item - item_position) <= 24 and ncc > 0.8,
+        f"posición {matched_item} (esperada {item_position}), ncc {ncc:.3f}",
+    )
     # 5. A template longer than the window does not invent a position.
     matched_item, ncc = locate(tone(randomness, 6000), pane)
-    ok &= inspect_state("plantilla más larga que la ventana", matched_item == -1,
-                    f"posición {matched_item}, ncc {ncc:.3f}")
+    ok &= inspect_state(
+        "plantilla más larga que la ventana",
+        matched_item == -1,
+        f"posición {matched_item}, ncc {ncc:.3f}",
+    )
     # 6. An arrow's template is the announced phrase, with its ancestor if it had one.
     ok &= test_phrases_of_arrow()
     return 0 if ok else 1

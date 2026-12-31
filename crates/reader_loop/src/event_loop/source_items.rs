@@ -37,6 +37,8 @@ impl ReaderLoop {
                 self.discard_changes_table();
                 self.discard_echo_pending();
                 self.writing.edits.clear();
+                // a phrase that the voice refused is of the session that ended
+                self.retry.take();
                 self.discard_selection_text();
                 self.announcement.descendant = DescendantActive::default();
                 self.announcement.last_focus.take_left_window();

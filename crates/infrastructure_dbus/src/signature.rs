@@ -241,6 +241,21 @@ impl Stack {
         self.frames.get_mut(self.limit.checked_sub(1)?)
     }
 
+    /// Takes the next code of the signature. Returns `true` if it ended a type of the top level.
+    fn enter(&mut self, source_code: u8) -> Result<bool, ErrorCable> {
+        let border = match source_code {
+            b')' | b'}' => return self.close_container(source_code),
+            b'v' => return self.complete_type(false),
+            basic if is_basic(basic) => return self.complete_type(true),
+            b'a' => Border::List,
+            b'(' => Border::Structure { data_fields: 0 },
+            b'{' if matches!(self.top(), Some(Border::List)) => Border::Input { data_fields: 0 },
+            b'{' => return Err(ErrorCable::InputOutsideOfList),
+            source_code => return Err(ErrorCable::CodeTypeInvalid { source_code }),
+        };
+        self.stack_items(border).map(|()| false)
+    }
+
     fn close_container(&mut self, close_out: u8) -> Result<bool, ErrorCable> {
         match (close_out, self.top()) {
             (b')', Some(Border::Structure { data_fields: 0 })) => Err(ErrorCable::StructureEmpties),
@@ -288,32 +303,7 @@ fn count_types(bytes: &[u8]) -> Result<usize, ErrorCable> {
     let mut stack_frame = Stack::new();
     let mut quantity = 0_usize;
     for &source_code in bytes {
-        let first_level = match source_code {
-            b'a' => {
-                stack_frame.stack_items(Border::List)?;
-                false
-            }
-            b'(' => {
-                stack_frame.stack_items(Border::Structure { data_fields: 0 })?;
-                false
-            }
-            b'{' => {
-                if !matches!(stack_frame.top(), Some(Border::List)) {
-                    return Err(ErrorCable::InputOutsideOfList);
-                }
-                stack_frame.stack_items(Border::Input { data_fields: 0 })?;
-                false
-            }
-            b')' | b'}' => stack_frame.close_container(source_code)?,
-            b'v' => stack_frame.complete_type(false)?,
-            basic if is_basic(basic) => stack_frame.complete_type(true)?,
-            other_item => {
-                return Err(ErrorCable::CodeTypeInvalid {
-                    source_code: other_item,
-                });
-            }
-        };
-        if first_level {
+        if stack_frame.enter(source_code)? {
             quantity = quantity.saturating_add(1);
         }
     }
@@ -536,44 +526,51 @@ mod test_suite {
         assert!(TypeUnique::new(b"i").unwrap().data_fields().is_none());
     }
 
+    /// Containers around a type, in all and of each kind.
+    #[derive(Clone, Copy, Default)]
+    struct Depth {
+        lists: u8,
+        structures: u8,
+        total: u8,
+    }
+
     /// Simple recursive oracle: returns what remains after a complete type.
-    fn oracle_type(signature: &[u8], lists: u8, structures: u8, total: u8) -> Option<&[u8]> {
-        if total > 64 {
+    fn oracle_type(signature: &[u8], depth: Depth) -> Option<&[u8]> {
+        if depth.total > 64 {
             return None;
         }
         let (source_code, remainder) = signature.split_first()?;
         match source_code {
             b'y' | b'b' | b'n' | b'q' | b'i' | b'u' | b'x' | b't' | b'd' | b'h' | b's' | b'o'
             | b'g' | b'v' => Some(remainder),
-            b'a' => {
-                if lists >= 32 {
-                    return None;
-                }
-                if let Some(interior) = remainder.strip_prefix(b"{") {
-                    let (keycode, interior) = interior.split_first()?;
-                    if !is_basic(*keycode) {
-                        return None;
-                    }
-                    if total.saturating_add(2) > 64 {
-                        return None;
-                    }
-                    let after_value = oracle_type(interior, lists + 1, structures, total + 2)?;
-                    return after_value.strip_prefix(b"}");
-                }
-                oracle_type(remainder, lists + 1, structures, total + 1)
-            }
-            b'(' => {
-                if structures >= 32 {
-                    return None;
-                }
-                let mut current_item = oracle_type(remainder, lists, structures + 1, total + 1)?;
-                while !current_item.starts_with(b")") {
-                    current_item = oracle_type(current_item, lists, structures + 1, total + 1)?;
-                }
-                current_item.strip_prefix(b")")
-            }
+            b'a' if depth.lists < 32 => oracle_list(remainder, depth),
+            b'(' if depth.structures < 32 => oracle_structure(remainder, depth),
             _ => None,
         }
+    }
+
+    fn oracle_list(remainder: &[u8], mut depth: Depth) -> Option<&[u8]> {
+        depth.lists += 1;
+        depth.total += 1;
+        let Some(interior) = remainder.strip_prefix(b"{") else {
+            return oracle_type(remainder, depth);
+        };
+        let (keycode, interior) = interior.split_first()?;
+        depth.total += 1;
+        if !is_basic(*keycode) || depth.total > 64 {
+            return None;
+        }
+        oracle_type(interior, depth)?.strip_prefix(b"}")
+    }
+
+    fn oracle_structure(remainder: &[u8], mut depth: Depth) -> Option<&[u8]> {
+        depth.structures += 1;
+        depth.total += 1;
+        let mut current_item = oracle_type(remainder, depth)?;
+        while !current_item.starts_with(b")") {
+            current_item = oracle_type(current_item, depth)?;
+        }
+        current_item.strip_prefix(b")")
     }
 
     fn oracle(signature: &[u8]) -> bool {
@@ -582,7 +579,7 @@ mod test_suite {
         }
         let mut current_item = signature;
         while !current_item.is_empty() {
-            match oracle_type(current_item, 0, 0, 0) {
+            match oracle_type(current_item, Depth::default()) {
                 Some(remainder) => current_item = remainder,
                 None => return false,
             }

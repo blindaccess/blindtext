@@ -1,5 +1,7 @@
 //! Optional local repetition of held grabs, with no timer or reservations of its own.
 
+#[cfg(target_os = "linux")]
+use crate::shortcuts::Shortcuts;
 use application_layer::reader_keys::{AssignmentModifier, ErrorModifiersVirtual, ModifiersVirtual};
 use std::time::{Duration, Instant};
 
@@ -82,6 +84,33 @@ struct RepetitionActive {
 /// Nobody holds a key so long: its release is lost, and each repetition would cut the voice.
 const LONGEST_REPETITION: Duration = Duration::from_secs(20);
 
+// Refuses what cannot be repeated, before anything is copied.
+fn check_configuration(
+    modifiers: &[u32],
+    configuration: &ConfigurationRepetition<'_>,
+) -> Result<(), ErrorRepetition> {
+    if modifiers.is_empty() {
+        return Err(ErrorRepetition::WithoutModifiers);
+    }
+    if modifiers.len() > MAXIMUM_KEYS {
+        return Err(ErrorModifiersVirtual::CapacityAssignments {
+            quantity: modifiers.len(),
+            greatest: MAXIMUM_KEYS,
+        }
+        .into());
+    }
+    if configuration.wait_delay.is_zero() {
+        return Err(ErrorRepetition::DelayZero);
+    }
+    if configuration.interval.is_zero() {
+        return Err(ErrorRepetition::IntervalZero);
+    }
+    let currently = Instant::now();
+    add_timeout(currently, configuration.wait_delay)?;
+    add_timeout(currently, configuration.interval)?;
+    Ok(())
+}
+
 /// Keeps up to 32 configured presses and a single active repetition. Any event from another key
 /// cancels that repetition until a new physical press.
 #[derive(Debug)]
@@ -107,25 +136,7 @@ impl Repeater {
         modifiers: &[u32],
         configuration: ConfigurationRepetition<'_>,
     ) -> Result<Self, ErrorRepetition> {
-        if modifiers.is_empty() {
-            return Err(ErrorRepetition::WithoutModifiers);
-        }
-        if modifiers.len() > MAXIMUM_KEYS {
-            return Err(ErrorModifiersVirtual::CapacityAssignments {
-                quantity: modifiers.len(),
-                greatest: MAXIMUM_KEYS,
-            }
-            .into());
-        }
-        if configuration.wait_delay.is_zero() {
-            return Err(ErrorRepetition::DelayZero);
-        }
-        if configuration.interval.is_zero() {
-            return Err(ErrorRepetition::IntervalZero);
-        }
-        let currently = Instant::now();
-        add_timeout(currently, configuration.wait_delay)?;
-        add_timeout(currently, configuration.interval)?;
+        check_configuration(modifiers, &configuration)?;
         let mut assignments = [AssignmentModifier { symbol: 0, mask: 1 }; MAXIMUM_KEYS];
         for (assignment, symbol) in assignments.iter_mut().zip(modifiers) {
             assignment.symbol = *symbol;
@@ -152,11 +163,11 @@ impl Repeater {
     /// Those of `prepare`.
     #[cfg(target_os = "linux")]
     pub(crate) fn prepare_every(
-        modifiers: &[u32],
-        keystrokes: &[(u32, u32)],
+        shortcuts: Shortcuts<'_>,
         configuration: ConfigurationRepetition<'_>,
     ) -> Result<Self, ErrorRepetition> {
-        Self::prepare(&every_reader_key(modifiers, keystrokes), configuration)
+        let reader_keys = every_reader_key(shortcuts.modifiers, shortcuts.keystrokes);
+        Self::prepare(&reader_keys, configuration)
     }
 
     /// Processes before the physical cut; false omits only a native press already handled.
@@ -169,36 +180,61 @@ impl Repeater {
         input_event: KeyEvent,
         currently: Instant,
     ) -> Result<bool, ErrorRepetition> {
-        if self.active.is_some_and(|active| {
-            input_event.released_resource
-                || active.input_event.source_code != input_event.source_code
-        }) {
-            self.active = None;
-        }
+        self.stop_with_another(input_event);
         self.modifiers.execute_processing(input_event)?;
         // with a reader key down it is another command, which may answer only once
         self.alone &= self.modifiers.current_items() == 0;
         let is_modifier =
             self.symbols_modifiers[..self.amount_modifiers].contains(&input_event.symbol);
         let is_repeatable = self.repeats(input_event.symbol);
-        if input_event.source_code == 0 && (is_modifier || self.is_listed(input_event.symbol)) {
-            return Err(ErrorRepetition::CodeAbsent);
+        if input_event.source_code == 0 {
+            self.check_without_code(input_event.symbol, is_modifier)?;
         }
         self.drop_overdue(currently);
-        let item_index = self.presses.iter().position(|pressure| {
-            pressure.is_some_and(|pressure| pressure.source_code == input_event.source_code)
-        });
         if input_event.released_resource {
             self.forget_press(input_event.source_code);
             return Ok(true);
         }
-        if let Some(item_index) = item_index {
-            return Ok(self.presses[item_index].is_none_or(|pressure| !pressure.local));
+        let known = self
+            .presses
+            .iter()
+            .flatten()
+            .find(|pressure| pressure.source_code == input_event.source_code);
+        match known {
+            Some(pressure) => Ok(!pressure.local),
+            None if is_modifier || is_repeatable => {
+                self.note_press(input_event, is_repeatable && self.is_taken(), currently)
+            }
+            None => Ok(true),
         }
-        if !is_modifier && !is_repeatable {
-            return Ok(true);
+    }
+
+    // The release of a key without a code cannot be paired, so only the ones that nobody follows pass.
+    fn check_without_code(&self, symbol: u32, is_modifier: bool) -> Result<(), ErrorRepetition> {
+        if is_modifier || self.is_listed(symbol) {
+            Err(ErrorRepetition::CodeAbsent)
+        } else {
+            Ok(())
         }
-        let local = is_repeatable && self.is_taken();
+    }
+
+    // A release or another key ends the repetition.
+    fn stop_with_another(&mut self, input_event: KeyEvent) {
+        if self.active.is_some_and(|active| {
+            input_event.released_resource
+                || active.input_event.source_code != input_event.source_code
+        }) {
+            self.active = None;
+        }
+    }
+
+    // Keeps a new press. A local one is repeated from here on, and any other stops the repetition.
+    fn note_press(
+        &mut self,
+        input_event: KeyEvent,
+        local: bool,
+        currently: Instant,
+    ) -> Result<bool, ErrorRepetition> {
         let active = if local {
             Some(RepetitionActive {
                 input_event,
@@ -208,12 +244,14 @@ impl Repeater {
         } else {
             None
         };
-        let Some(pressure) = self.presses.iter_mut().find(|pressure| pressure.is_none()) else {
-            return Err(ErrorRepetition::CapacityPressures {
+        let slot = self
+            .presses
+            .iter_mut()
+            .find(|pressure| pressure.is_none())
+            .ok_or(ErrorRepetition::CapacityPressures {
                 greatest: MAXIMUM_KEYS,
-            });
-        };
-        *pressure = Some(Pressure::new(input_event.source_code, local, currently));
+            })?;
+        *slot = Some(Pressure::new(input_event.source_code, local, currently));
         self.active = active;
         Ok(true)
     }

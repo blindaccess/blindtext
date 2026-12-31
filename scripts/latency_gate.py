@@ -15,12 +15,14 @@ uso:
 códigos de salida: 0 todo bien, 1 una etapa empeoró más que el margen o la corrida no sirve, 2 falta
 un archivo o el uso es incorrecto.
 """
+
 import argparse
 import json
 import math
 import statistics
 import sys
 from pathlib import Path
+from typing import Any
 
 PERCENTILES = ("p50_ns", "p95_ns", "p99_ns")
 # percentiles the gate watches; p50 is only stored to read the baseline.
@@ -34,15 +36,31 @@ class ErrorGate(Exception):
     """la corrida o la línea base no sirven para comparar."""
 
 
-def read_run(spoken_text):
+def check_amounts(name: str, record: dict[str, Any], fields: tuple[str, ...]) -> None:
+    """cada campo es un entero que no baja de cero; un verdadero o falso no es una cantidad."""
+    for field in fields:
+        if type(record.get(field)) is not int or record[field] < 0:
+            raise ErrorGate(f"{name}: {field} no es una cantidad: {record.get(field)!r}")
+
+
+def read_percentiles(name: str, record: dict[str, Any]) -> dict[str, int]:
+    """las cifras de una etapa, que van de menor a mayor."""
+    check_amounts(name, record, PERCENTILES)
+    figures = [record[k] for k in PERCENTILES]
+    if figures != sorted(figures):
+        raise ErrorGate(f"{name}: los percentiles no van de menor a mayor: {figures}")
+    return dict(zip(PERCENTILES, figures, strict=True))
+
+
+def read_run(spoken_text: str) -> dict[str, Any]:
     """de las líneas json de `diagnostico latencia` saca el resumen y las cifras por etapa."""
     summary = None
     stages = {}
 
-    def keep(object_name, data_record):
+    def keep(object_name: str, data_record: dict[str, Any]) -> None:
         if object_name in stages:
             raise ErrorGate(f"la corrida trae dos veces {object_name}")
-        stages[object_name] = {k: data_record[k] for k in PERCENTILES}
+        stages[object_name] = read_percentiles(object_name, data_record)
 
     for text_line in spoken_text.splitlines():
         text_line = text_line.strip()
@@ -53,6 +71,7 @@ def read_run(spoken_text):
         if value_type == "latencia":
             if summary is not None:
                 raise ErrorGate("la corrida trae dos resúmenes de latencia")
+            check_amounts("resumen", data_record, ("completas", "marcas_perdidas"))
             summary = data_record
         elif value_type == "etapa":
             keep(f"{data_record['desde']}->{data_record['hasta']}", data_record)
@@ -63,7 +82,7 @@ def read_run(spoken_text):
     return {"resumen": summary, "etapas": stages}
 
 
-def read_files(routes):
+def read_files(routes: list[str]) -> list[Any]:
     run_instances = []
     for file_path in routes:
         try:
@@ -75,23 +94,25 @@ def read_files(routes):
     return run_instances
 
 
-def median_of_runs(run_instances):
+def median_of_runs(run_instances: list[Any]) -> dict[Any, Any]:
     """cada cifra de cada etapa es la mediana entre corridas; las etapas son las de todas."""
     outcome = {}
     for object_name in dict.fromkeys(name for run in run_instances for name in run["etapas"]):
-        present_items = [c["etapas"][object_name] for c in run_instances if object_name in c["etapas"]]
+        present_items = [
+            c["etapas"][object_name] for c in run_instances if object_name in c["etapas"]
+        ]
         outcome[object_name] = {
             k: int(statistics.median(p[k] for p in present_items)) for k in PERCENTILES
         }
     return outcome
 
 
-def limit(base_ns, margin):
+def limit(base_ns: float, margin: dict[str, Any]) -> float:
     """lo más que puede valer una cifra con su línea base: margen relativo más margen absoluto."""
     return base_ns * (1 + margin["relativo"]) + margin["absoluto_ns"]
 
 
-def ms(nanos):
+def ms(nanos: int) -> str:
     """lo bajo un milisegundo se dice en microsegundos: ahí vive casi toda la ruta del lector."""
     if nanos < 1_000_000:
         return f"{nanos / 1000:.0f} µs"
@@ -101,7 +122,7 @@ def ms(nanos):
 # --- baseline: a minimal subset of TOML (tables, arrays of tables and simple values)
 
 
-def parse_value(spoken_text):
+def parse_value(spoken_text: str) -> str | int | float:
     spoken_text = spoken_text.strip()
     if spoken_text.startswith('"') and spoken_text.endswith('"'):
         return spoken_text[1:-1]
@@ -111,7 +132,7 @@ def parse_value(spoken_text):
         return float(spoken_text)
 
 
-def read_toml(spoken_text):
+def read_toml(spoken_text: str) -> dict[str, Any]:
     data = {"meta": {}, "etapa": []}
     current_item = None
     for raw_bytes in spoken_text.splitlines():
@@ -136,11 +157,12 @@ def validate_margins(relative: float, absolute_ns: float, minimum: int) -> None:
     values = (relative, absolute_ns, minimum)
     numbers = all(type(value) in (int, float) and math.isfinite(value) for value in values)
     if not numbers or relative < 0 or absolute_ns < 0 or minimum < 1:
-        raise ErrorGate("los márgenes tienen que ser finitos y no negativos, "
-                        "y el mínimo de causas positivo")
+        raise ErrorGate(
+            "los márgenes tienen que ser finitos y no negativos, y el mínimo de causas positivo"
+        )
 
 
-def read_line_base(file_path):
+def read_line_base(file_path: str | Path) -> dict[str, Any]:
     try:
         data = read_toml(Path(file_path).read_text(encoding="utf-8"))
     except OSError as error:
@@ -158,8 +180,11 @@ def read_line_base(file_path):
 # --- comparar
 
 
-def validate_run(run_instances, minimum_values, stages):
-    """una corrida con marcas perdidas, con pocas causas completas o sin una etapa no es confiable."""
+def validate_run(
+    run_instances: list[Any], minimum_values: int, stages: list[Any] | dict[Any, Any]
+) -> list[Any]:
+    """una corrida con marcas perdidas, con pocas causas completas o sin una etapa no es
+    confiable."""
     problems = []
     for number, run_instance in enumerate(run_instances, start=1):
         summary = run_instance["resumen"]
@@ -170,12 +195,15 @@ def validate_run(run_instances, minimum_values, stages):
                 f"la corrida {number} tiene {summary['completas']} causas completas "
                 f"y hacen falta {minimum_values}"
             )
-        problems.extend(f"falta la etapa {stage} en la corrida {number}"
-                        for stage in stages if stage not in run_instance["etapas"])
+        problems.extend(
+            f"falta la etapa {stage} en la corrida {number}"
+            for stage in stages
+            if stage not in run_instance["etapas"]
+        )
     return problems
 
 
-def compare(run_instances, line_base):
+def compare(run_instances: list[Any], line_base: dict[str, Any]) -> tuple[Any, int]:
     """devuelve (lineas de informe, cantidad de fallas)."""
     meta = line_base["meta"]
     margin = {"relativo": meta["margen_relativo"], "absoluto_ns": meta["margen_absoluto_ns"]}
@@ -189,28 +217,44 @@ def compare(run_instances, line_base):
         if object_name not in current_items:
             continue
         for percentile in MONITORED:
-            report.append(report_percentile(object_name, percentile, base, current_items, margin, issues))
+            measured = current_items[object_name][percentile]
+            passes, line = report_percentile(percentile, base, measured, margin)
+            report.append(line)
+            if not passes:
+                issues.append(f"{object_name} {percentile.removesuffix('_ns')}")
     return report, len(issues)
 
 
-def report_percentile(object_name, percentile, base, current_items, margin, issues):
-    current_item = current_items[object_name][percentile]
+def report_percentile(
+    percentile: str, base: dict[str, Any], current_item: float, margin: dict[str, Any]
+) -> tuple[bool, str]:
+    """si una cifra entra en el tope, y la línea del informe que lo dice."""
     upper_bound = limit(base[percentile], margin)
     accessible_label = percentile.removesuffix("_ns")
-    digits = f"{accessible_label} {ms(current_item)} contra {ms(base[percentile])} de la línea, tope {ms(int(upper_bound))}"
-    if current_item > upper_bound:
-        issues.append(f"{object_name} {accessible_label}")
-        return f"falla: {object_name}: {digits}"
-    return f"bien: {object_name}: {digits}"
+    digits = (
+        f"{accessible_label} {ms(current_item)} contra {ms(base[percentile])} de la "
+        f"línea, tope {ms(int(upper_bound))}"
+    )
+    passes = current_item <= upper_bound
+    return passes, f"{'bien' if passes else 'falla'}: {base['nombre']}: {digits}"
 
 
 # --- baseline and spread
 
 
-def write_line(run_instances, margin_relative, margin_absolute_ns, causes_minimum, details):
+def write_line(
+    run_instances: list[Any],
+    margin_relative: float,
+    margin_absolute_ns: float,
+    causes_minimum: int,
+    details: str,
+) -> str:
     medians = median_of_runs(run_instances)
     line_count = [
-        "# línea base de latencia del banco sintético (f01.031). la compuerta falla si el p95 o el p99",
+        (
+            "# línea base de latencia del banco sintético (f01.031). la compuerta falla si el "
+            "p95 o el p99"
+        ),
         "# de una etapa pasan de la cifra de acá más el margen. se regenera con",
         "# `scripts/latency-benchmark.sh --escribir-linea` y se explica en",
         "# `docs/mediciones/2026-11-16-banco-sintetico.md`.",
@@ -234,14 +278,20 @@ def line_of(scenario: str, *figures: object) -> str:
     return line.replace("\ncorridas = ", f'\nescenario = "{scenario}"\ncorridas = ', 1)
 
 
-def dispersion(run_instances):
+def dispersion(run_instances: list[Any]) -> list[Any]:
     """por etapa y percentil vigilado: mínimo, mediana, máximo y la separación relativa."""
     line_count = []
     for object_name in run_instances[0]["etapas"]:
         for percentile in MONITORED:
-            input_values = [c["etapas"][object_name][percentile] for c in run_instances if object_name in c["etapas"]]
+            input_values = [
+                c["etapas"][object_name][percentile]
+                for c in run_instances
+                if object_name in c["etapas"]
+            ]
             middle_value = statistics.median(input_values)
-            separation = (max(input_values) - min(input_values)) / middle_value if middle_value else 0.0
+            separation = (
+                (max(input_values) - min(input_values)) / middle_value if middle_value else 0.0
+            )
             line_count.append(
                 f"{object_name} {percentile.removesuffix('_ns')}: mínimo {ms(min(input_values))}, "
                 f"mediana {ms(int(middle_value))}, máximo {ms(max(input_values))}, "
@@ -251,36 +301,45 @@ def dispersion(run_instances):
     return line_count
 
 
-def read_arguments(call_arguments):
+def read_arguments(call_arguments: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", maxsplit=1)[0])
     orders = parser.add_subparsers(dest="order", required=True)
     comparing = orders.add_parser("comparar")
-    comparing.add_argument("--linea-base", required=True, dest='line_base')
+    comparing.add_argument("--linea-base", required=True, dest="line_base")
     writing_text = orders.add_parser("linea")
-    writing_text.add_argument("--margen-relativo", type=float, required=True, dest='margin_relative')
-    writing_text.add_argument("--margen-absoluto-ns", type=int, required=True, dest='margin_absolute_ns')
-    writing_text.add_argument("--causas-minimas", type=int, required=True, dest='causes_minimum')
-    writing_text.add_argument("--descripcion", dest='details')
-    writing_text.add_argument("--anterior", dest='previous', help="línea cuyas etapas tienen que seguir")
+    writing_text.add_argument(
+        "--margen-relativo", type=float, required=True, dest="margin_relative"
+    )
+    writing_text.add_argument(
+        "--margen-absoluto-ns", type=int, required=True, dest="margin_absolute_ns"
+    )
+    writing_text.add_argument("--causas-minimas", type=int, required=True, dest="causes_minimum")
+    writing_text.add_argument("--descripcion", dest="details")
+    writing_text.add_argument(
+        "--anterior", dest="previous", help="línea cuyas etapas tienen que seguir"
+    )
     orders.add_parser("dispersion")
     for order in (comparing, writing_text):
-        order.add_argument("--escenario", default=USUAL_SCENARIO, dest='scenario')
+        order.add_argument("--escenario", default=USUAL_SCENARIO, dest="scenario")
     for sub in orders.choices.values():
-        sub.add_argument("run_instances", nargs="+", metavar='corridas')
+        sub.add_argument("run_instances", nargs="+", metavar="corridas")
     return parser.parse_args(call_arguments)
 
 
-def execute(options):
+def execute(options: argparse.Namespace) -> int:
     run_instances = read_files(options.run_instances)
     if options.order == "dispersion":
         print("\n".join(dispersion(run_instances)))
         return 0
     if options.order == "linea":
-        validate_margins(options.margin_relative, options.margin_absolute_ns,
-                         options.causes_minimum)
+        validate_margins(
+            options.margin_relative, options.margin_absolute_ns, options.causes_minimum
+        )
         stages = dict.fromkeys(stage for run in run_instances for stage in run["etapas"])
         if options.previous:
-            stages |= dict.fromkeys(base["nombre"] for base in read_line_base(options.previous)["etapa"])
+            stages |= dict.fromkeys(
+                base["nombre"] for base in read_line_base(options.previous)["etapa"]
+            )
         problems = validate_run(run_instances, options.causes_minimum, stages)
         if problems:
             print("\n".join(f"falla: {problem}" for problem in problems), file=sys.stderr)
@@ -300,15 +359,18 @@ def execute(options):
     line_base = read_line_base(options.line_base)
     measured = line_base["meta"].get("escenario", USUAL_SCENARIO)
     if measured != options.scenario:
-        raise ErrorGate(f"la línea base es del escenario {measured} y las corridas, "
-                        f"de {options.scenario}")
+        raise ErrorGate(
+            f"la línea base es del escenario {measured} y las corridas, de {options.scenario}"
+        )
     report, issues = compare(run_instances, line_base)
     print("\n".join(report))
-    print(f"resultado: {issues} fallas" if issues else "resultado: la latencia está dentro del margen")
+    print(
+        f"resultado: {issues} fallas" if issues else "resultado: la latencia está dentro del margen"
+    )
     return 1 if issues else 0
 
 
-def main(call_arguments):
+def main(call_arguments: list[str]) -> int:
     try:
         return execute(read_arguments(call_arguments))
     except ErrorGate as error:

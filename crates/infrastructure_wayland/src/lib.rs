@@ -46,7 +46,7 @@ mod state_snapshot;
 pub use service::{
     ClientInput, ConfigurationServiceInput, DetailEndInput, EndServiceInput, ErrorStartInput,
     ErrorThreadInput, ReasonEndInput, StateInput, ThreadInput, start_service_input,
-    start_service_input_with_repetition, start_service_input_with_shortcuts_exact,
+    start_service_input_with_repetition, start_service_input_with_shortcuts,
 };
 #[cfg(target_os = "linux")]
 mod pane;

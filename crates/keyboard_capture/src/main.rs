@@ -24,6 +24,7 @@ fn main() -> ExitCode {
     }
 }
 
+/// Reads the flag, the path of the channel and the session, and nothing else.
 fn call_arguments(
     mut call_arguments: impl Iterator<Item = OsString>,
 ) -> Option<(PathBuf, [u8; 16])> {
@@ -32,14 +33,16 @@ fn call_arguments(
         return None;
     }
     let file_path = call_arguments.next()?;
-    if file_path.is_empty() {
-        return None;
-    }
     let session = call_arguments.next()?;
-    if call_arguments.next().is_some() {
+    if file_path.is_empty() || call_arguments.next().is_some() {
         return None;
     }
-    let hex = session.to_str()?.as_bytes();
+    Some((PathBuf::from(file_path), session_bytes(session.to_str()?)?))
+}
+
+/// Reads the sixteen bytes of a session, written with two digits each.
+fn session_bytes(session: &str) -> Option<[u8; 16]> {
+    let hex = session.as_bytes();
     if hex.len() != 32 {
         return None;
     }
@@ -48,7 +51,7 @@ fn call_arguments(
     for (destination, couple) in bytes.iter_mut().zip(pairs) {
         *destination = digit_hex(couple[0])? * 16 + digit_hex(couple[1])?;
     }
-    Some((PathBuf::from(file_path), bytes))
+    Some(bytes)
 }
 
 fn digit_hex(byte: u8) -> Option<u8> {
@@ -103,47 +106,43 @@ mod linux {
     // Connect before lowering the descriptor ceiling.
     pub fn inspect_state(file_path: &Path, session: [u8; 16]) -> Result<(), u8> {
         let upper_bound = Instant::now() + Duration::from_secs(3);
-        let mut socket = SocketUnix::establish_connection(file_path, upper_bound)
-            .and_then(restrict_channel)
-            .map_err(|_| 3)?;
-        while !socket.is_connected() {
-            if Instant::now() >= upper_bound
-                || wait_socket(socket.as_fd(), InterestSocket::Writing, upper_bound).is_err()
-            {
-                return Err(3);
-            }
-            if socket.confirm_connection().is_err() {
-                return Err(3);
-            }
-        }
+        let socket = connect(file_path, upper_bound)?;
         let mut audio_channel = Channel::new(SocketDiagnostic(socket));
         audio_channel
             .enqueue(WireFrame::GreetingHello(session))
             .map_err(code_error)?;
-        loop {
-            if Instant::now() >= upper_bound {
-                return Err(3);
-            }
-            match audio_channel.transmit() {
-                Ok(true) => break,
-                Ok(false) => {
-                    wait_until_ready(&audio_channel, InterestSocket::Writing, upper_bound)?;
-                }
-                Err(error) => return Err(code_error(error)),
-            }
+        while !audio_channel.transmit().map_err(code_error)? {
+            wait_until_ready(&audio_channel, InterestSocket::Writing, upper_bound)?;
         }
-        loop {
+        wait_for_ready_session(&mut audio_channel, session, upper_bound)
+    }
+
+    // Open the restricted socket and wait until the other end takes it.
+    fn connect(file_path: &Path, upper_bound: Instant) -> Result<SocketUnix, u8> {
+        let mut socket = SocketUnix::establish_connection(file_path, upper_bound)
+            .and_then(restrict_channel)
+            .map_err(|_| 3)?;
+        while !socket.is_connected() {
             if Instant::now() >= upper_bound {
                 return Err(3);
             }
-            match audio_channel.receive() {
-                // Ready only correlates the session; it neither authorizes nor starts the capture.
-                Ok(Some(WireFrame::Ready(received_message))) if received_message == session => {
-                    return Ok(());
-                }
-                Ok(Some(_)) => return Err(4),
-                Ok(None) => wait_until_ready(&audio_channel, InterestSocket::Reading, upper_bound)?,
-                Err(error) => return Err(code_error(error)),
+            wait_socket(socket.as_fd(), InterestSocket::Writing, upper_bound).map_err(|_| 3)?;
+            socket.confirm_connection().map_err(|_| 3)?;
+        }
+        Ok(socket)
+    }
+
+    // Ready only correlates the session; it neither authorizes nor starts the capture.
+    fn wait_for_ready_session(
+        audio_channel: &mut Channel<SocketDiagnostic>,
+        session: [u8; 16],
+        upper_bound: Instant,
+    ) -> Result<(), u8> {
+        loop {
+            match audio_channel.receive().map_err(code_error)? {
+                Some(WireFrame::Ready(received)) if received == session => return Ok(()),
+                Some(_) => return Err(4),
+                None => wait_until_ready(audio_channel, InterestSocket::Reading, upper_bound)?,
             }
         }
     }

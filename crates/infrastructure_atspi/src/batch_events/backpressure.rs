@@ -73,8 +73,9 @@ fn one_hundred_thousand_events_low_invalidate_only_to_and_preserve_the_focus_of_
     .unwrap();
     let object_to = prepare(&mut mirror, A);
     let object_b = prepare(&mut mirror, B);
-    let low = input_event("Object", A, OBJECT, "RowInserted", "", 0, None);
-    let navigation_target = input_event("Object", B, OBJECT, "StateChanged", "focused", 1, None);
+    let low = input_event(["Object", "RowInserted"], [A, OBJECT], "", 0, None);
+    let navigation_target =
+        input_event(["Object", "StateChanged"], [B, OBJECT], "focused", 1, None);
     let (mut emitter, mut receiver) = create_channel_events(4096).unwrap();
     let low = MessageText::decode_message(&low).unwrap();
     for _ in 0..100_000 {
@@ -101,7 +102,8 @@ fn one_hundred_thousand_events_low_invalidate_only_to_and_preserve_the_focus_of_
 #[test]
 fn general_losses_interleave_and_drain_on_close() {
     let (mut emitter, mut receiver) = create_channel_events(2).unwrap();
-    let navigation_target = input_event("Object", B, OBJECT, "StateChanged", "focused", 1, None);
+    let navigation_target =
+        input_event(["Object", "StateChanged"], [B, OBJECT], "focused", 1, None);
     let navigation_target = MessageText::decode_message(&navigation_target).unwrap();
     let registration = crate::event_list::RECORD_DESTINATION;
     let notice = socket_available(A, registration);
@@ -140,20 +142,16 @@ fn a_lost_registry_restart_is_told_with_the_loss() {
     let (mut emitter, mut receiver) = create_channel_events(2).unwrap();
     let decode = |bytes: &[u8]| MessageText::decode_message(bytes).unwrap().bytes().to_vec();
     let focus = decode(&input_event(
-        "Object",
-        B,
-        OBJECT,
-        "StateChanged",
+        ["Object", "StateChanged"],
+        [B, OBJECT],
         "focused",
         1,
         None,
     ));
     let restart = decode(&socket_available(A, crate::event_list::RECORD_DESTINATION));
     let unnamed = decode(&input_event(
-        "Object",
-        "org.a11y.atspi.Registry",
-        OBJECT,
-        "RowInserted",
+        ["Object", "RowInserted"],
+        ["org.a11y.atspi.Registry", OBJECT],
         "",
         0,
         None,
@@ -175,9 +173,10 @@ fn a_lost_registry_restart_is_told_with_the_loss() {
 #[test]
 fn window_changes_do_not_use_last_focus_reservation() {
     let (mut emitter, mut receiver) = create_channel_events(32).unwrap();
-    let pane = input_event("Window", A, OBJECT, "Activate", "", 0, None);
+    let pane = input_event(["Window", "Activate"], [A, OBJECT], "", 0, None);
     let pane = MessageText::decode_message(&pane).unwrap();
-    let navigation_target = input_event("Object", B, OBJECT, "StateChanged", "focused", 1, None);
+    let navigation_target =
+        input_event(["Object", "StateChanged"], [B, OBJECT], "focused", 1, None);
     for _ in 0..100 {
         emitter.publish_value(&pane);
     }
@@ -197,8 +196,8 @@ fn window_changes_do_not_use_last_focus_reservation() {
 #[test]
 fn one_hundred_thousand_focuses_saturated_preserve_the_last_for_confirm() {
     let (mut emitter, mut receiver) = create_channel_events(4).unwrap();
-    let focus_to = input_event("Object", A, OBJECT, "StateChanged", "focused", 1, None);
-    let focus_b = input_event("Object", B, OBJECT, "StateChanged", "focused", 1, None);
+    let focus_to = input_event(["Object", "StateChanged"], [A, OBJECT], "focused", 1, None);
+    let focus_b = input_event(["Object", "StateChanged"], [B, OBJECT], "focused", 1, None);
     let focus_to = MessageText::decode_message(&focus_to).unwrap();
     for _ in 0..100_000 {
         emitter.publish_value(&focus_to);
@@ -237,7 +236,7 @@ fn a_false_notice_does_not_take_the_data_of_another_application() {
     let (mut emitter, mut receiver) = create_channel_events(1).unwrap();
     let root = "/org/a11y/atspi/accessible/root";
     let child = Some((B, root));
-    let notice = input_event("Object", A, root, "ChildrenChanged", "add", 0, child);
+    let notice = input_event(["Object", "ChildrenChanged"], [A, root], "add", 0, child);
     let notice = MessageText::decode_message(&notice).unwrap();
     for (registry, lost) in [(A, B), (":1.1", A)] {
         for _ in 0..8 {
@@ -260,7 +259,7 @@ fn a_false_notice_about_a_service_is_only_of_who_sent_it() {
     let (mut emitter, mut receiver) = create_channel_events(1).unwrap();
     let root = "/org/a11y/atspi/accessible/root";
     let child = Some(("org.example.Service", root));
-    let notice = input_event("Object", A, root, "ChildrenChanged", "add", 0, child);
+    let notice = input_event(["Object", "ChildrenChanged"], [A, root], "add", 0, child);
     let notice = MessageText::decode_message(&notice).unwrap();
     for (registry, lost) in [(":1.1", Some(A)), (A, None)] {
         for _ in 0..8 {
@@ -280,8 +279,8 @@ fn a_false_notice_about_a_service_is_only_of_who_sent_it() {
 #[test]
 fn later_normal_focus_cancels_rescue_before_presentation() {
     let (mut emitter, mut receiver) = create_channel_events(1).unwrap();
-    let focus_to = input_event("Object", A, OBJECT, "StateChanged", "focused", 1, None);
-    let focus_b = input_event("Object", B, OBJECT, "StateChanged", "focused", 1, None);
+    let focus_to = input_event(["Object", "StateChanged"], [A, OBJECT], "focused", 1, None);
+    let focus_b = input_event(["Object", "StateChanged"], [B, OBJECT], "focused", 1, None);
     let focus_to = MessageText::decode_message(&focus_to).unwrap();
     emitter.publish_value(&focus_to);
     emitter.publish_value(&focus_to);
@@ -300,7 +299,7 @@ fn later_normal_focus_cancels_rescue_before_presentation() {
 #[test]
 fn losses_are_reported_for_their_emitter() {
     let (mut emitter, mut receiver) = create_channel_events(1).unwrap();
-    let low = input_event("Object", A, OBJECT, "RowInserted", "", 0, None);
+    let low = input_event(["Object", "RowInserted"], [A, OBJECT], "", 0, None);
     let low = MessageText::decode_message(&low).unwrap();
     for _ in 0..3 {
         emitter.publish_value(&low);
@@ -328,10 +327,8 @@ fn parent_notice_of_unknown_object_keeps_the_document_revision() {
     let revision = mirror.collection_revision(document).unwrap();
     for (path, changed) in [("/nuevo", false), (OBJECT, true)] {
         let notice = input_event(
-            "Object",
-            A,
-            path,
-            "PropertyChange",
+            ["Object", "PropertyChange"],
+            [A, path],
             "accessible-parent",
             0,
             None,

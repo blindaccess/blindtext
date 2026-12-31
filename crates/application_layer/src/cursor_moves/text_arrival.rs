@@ -142,8 +142,17 @@ impl TextArrival {
 
     // Tell whether the cursor moved inside one text, also when an arrow brought it, and note the window
     // of its new paragraph.
-    fn moved_inside(&mut self, moves: &CursorMoves, window: Option<ObjectId>, now_ns: u64) -> bool {
+    fn moved_inside(
+        &mut self,
+        moves: &mut CursorMoves,
+        window: Option<ObjectId>,
+        now_ns: u64,
+    ) -> bool {
         let before = std::mem::replace(&mut self.window, window);
+        // no arrow goes from the text of a window to the one of another, so it asked nothing of this one
+        if window.is_some() && before.is_some() && before != window {
+            moves.keys.clear();
+        }
         window.is_some() && (before == window || moves.keys.waits(now_ns))
     }
 

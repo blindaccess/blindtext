@@ -322,10 +322,8 @@ mod test_suite {
 
     fn current_status(file_path: &str, detail: &str, data1: i32) -> EventRaw {
         raw_bytes(&input_event(
-            "Object",
-            ":1.7",
-            file_path,
-            "StateChanged",
+            ["Object", "StateChanged"],
+            [":1.7", file_path],
             detail,
             data1,
             None,
@@ -334,10 +332,8 @@ mod test_suite {
 
     fn spoken_text(file_path: &str) -> EventRaw {
         raw_bytes(&input_event(
-            "Object",
-            ":1.7",
-            file_path,
-            "TextChanged",
+            ["Object", "TextChanged"],
+            [":1.7", file_path],
             "insert",
             0,
             None,
@@ -495,10 +491,8 @@ mod test_suite {
         let mut verification_batch = BatchEvents::new();
         for file_path in [OBJECT, OBJECT, OTHER, OBJECT] {
             let change_event = input_event(
-                "Object",
-                ":1.7",
-                file_path,
-                "TextAttributesChanged",
+                ["Object", "TextAttributesChanged"],
+                [":1.7", file_path],
                 "",
                 0,
                 None,
@@ -536,7 +530,8 @@ mod test_suite {
             (OBJECT, "Minimize"),
             (OBJECT, "Restore"),
         ] {
-            let change_event = input_event("Window", ":1.7", file_path, value_type, "", 0, None);
+            let change_event =
+                input_event(["Window", value_type], [":1.7", file_path], "", 0, None);
             verification_batch
                 .add_to_end(raw_bytes(&change_event))
                 .ok()
@@ -561,7 +556,13 @@ mod test_suite {
             .add_to_end(spoken_text(OTHER))
             .ok()
             .unwrap();
-        let bytes = input_event("Object", ":1.7", OBJECT, "StateChanged", "focused", 1, None);
+        let bytes = input_event(
+            ["Object", "StateChanged"],
+            [":1.7", OBJECT],
+            "focused",
+            1,
+            None,
+        );
         emitter.publish_value(&MessageText::decode_message(&bytes).unwrap());
         assert_eq!(verification_batch.populate(&mut receiver), 1);
         verification_batch.sort_items(|_| true);

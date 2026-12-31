@@ -9,7 +9,7 @@ live_files="$root/project_data/live"
 
 # Require a portable Debian executable and its matching user service.
 [ "$(cat "$package/package-release.txt")" = debian13 ] || exit 2
-[ -x "$package/blindtext-generico" ] || exit 2
+[ -f "$package/blindtext-generico" ] && [ -x "$package/blindtext-generico" ] || exit 2
 [ -f "$package/blindtext.service" ] || exit 2
 [ "$(grep -c '^ExecStart=' "$package/blindtext.service")" -eq 1 ] || exit 2
 grep -q '^ExecStart=%h/\.local/bin/blindtext ' "$package/blindtext.service" || exit 2
@@ -17,9 +17,15 @@ grep -q '^ExecStart=%h/\.local/bin/blindtext ' "$package/blindtext.service" || e
 # Keep the image folders closed to group writes, or the reader distrusts the desktop.
 umask 022
 
-# Create a new live-build workspace without changing any existing installation.
+# Everything is prepared apart, so a failure leaves the name free for the next attempt.
+[ ! -e "$destination" ] && [ ! -L "$destination" ] || { echo "Already there: $destination" >&2; exit 1; }
+parent=$(CDPATH='' cd -- "$(dirname -- "$destination")" && pwd)
+finished="$parent/$(basename -- "$destination")"
+staging=$(mktemp -d "$parent/.live-image.XXXXXX")
+trap 'rm -rf -- "$staging"' EXIT
+trap 'exit 143' HUP INT TERM
+destination="$staging/image"
 mkdir -- "$destination"
-destination=$(CDPATH='' cd -- "$destination" && pwd)
 config="$destination/config"
 image_root="$config/includes.chroot"
 autostart="$image_root/etc/skel/.config/autostart"
@@ -58,5 +64,8 @@ install -m 644 "$live_files/reader-settings.gschema.override" \
 install -m 755 "$live_files/compile-reader-settings.hook.chroot" \
   "$config/hooks/normal/0100-blindtext-settings.hook.chroot"
 install -m 755 "$live_files/build-live-image.sh" "$destination/build-live-image.sh"
-printf '%s\n' "Live image configuration prepared in $destination" \
+# This fails, and replaces nothing, if somebody took the name in between.
+mkdir -- "$finished"
+mv -- "$destination"/* "$finished/"
+printf '%s\n' "Live image configuration prepared in $finished" \
   "Run its build-live-image.sh on Debian 13 to produce the ISO."

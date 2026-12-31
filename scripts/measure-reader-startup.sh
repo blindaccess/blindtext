@@ -50,6 +50,8 @@ done
 [ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
 [ -n "$output_result" ] || { echo "error: falta --salida PREFIJO" >&2; exit 2; }
 case "$event_signal" in TERM | INT) ;; *) echo "error: --senal pide TERM o INT" >&2; exit 2 ;; esac
+case "$repetitions" in '' | *[!0-9]*) repetitions=0 ;; esac
+[ "$repetitions" -gt 0 ] || { echo "error: --repeticiones pide un entero mayor que cero" >&2; exit 2; }
 if [ -z "$binary" ]; then
   binary="$directory_script/../target/release/blindtext"
 fi

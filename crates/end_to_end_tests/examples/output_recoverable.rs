@@ -18,6 +18,8 @@ mod linux {
 
     // Half of each phase is played, so the other half waits when the server goes, however late.
     const FRAMES_PLAYED: u64 = 8_192;
+    // The amplitudes of the voice and of the sounds in each phase.
+    const PHASES: [(f32, f32); 3] = [(0.0625, 0.125), (0.25, 0.375), (0.5, 0.625)];
 
     #[derive(Default)]
     struct Counters {
@@ -191,142 +193,139 @@ mod linux {
         assert!(control.contains(&expected));
     }
 
-    fn drive_commands(
-        output_result: &mut OutputRecoverable<Recipient>,
-        voice: &mut SourceState,
-        sounds: &mut SourceState,
-        counters: &Counters,
-    ) -> Result<(), Box<dyn Error>> {
-        let mut phase_next = 1;
-        let mut resets_previous = 0;
-        println!("preparada pid {}", std::process::id());
-        std::io::stdout().flush()?;
-        let stdin = std::io::stdin();
-        let mut input_entry = stdin.lock();
-        loop {
-            let mut text_line = String::new();
-            input_entry.by_ref().take(32).read_line(&mut text_line)?;
-            match text_line.as_str() {
-                "sondear\n" => {
-                    let update_revision = output_result.refresh_configuration(Instant::now());
-                    let error = update_revision
-                        .error
-                        .as_ref()
-                        .map_or("ninguno".to_owned(), ToString::to_string);
-                    println!(
-                        "sondeo estado {} error {} resets {} callbacks {}",
-                        label_of(update_revision.current_status),
-                        error,
-                        counters.restorations.load(Ordering::Acquire),
-                        counters.callbacks.load(Ordering::Acquire)
-                    );
-                }
-                "fase1\n" | "fase2\n" | "fase3\n" => {
-                    let phase = match text_line.as_str() {
-                        "fase1\n" => 1,
-                        "fase2\n" => 2,
-                        _ => 3,
-                    };
-                    if phase != phase_next
-                        || output_result.current_status() != StateRecovery::AvailableStatus
-                    {
-                        return Err(std::io::Error::other(
-                            "audio.fase_fuera_de_orden_o_no_disponible",
-                        )
-                        .into());
-                    }
-                    let resets = counters.restorations.load(Ordering::Acquire);
-                    let stale_item = phase > 1 && resets > resets_previous;
-                    let (left, right) = match phase {
-                        1 => (0.0625, 0.125),
-                        2 => (0.25, 0.375),
-                        _ => (0.5, 0.625),
-                    };
-                    counters.enabled.store(false, Ordering::Release);
-                    voice.author(left, stale_item)?;
-                    sounds.author(right, stale_item)?;
-                    counters.start_phase();
-                    resets_previous = resets;
-                    phase_next += 1;
-                    println!(
-                        "fase {phase} muestras 16384 obsoletas {} resets {resets}",
-                        u8::from(stale_item)
-                    );
-                }
-                "cerrar\n" => break,
-                _ => return Err(std::io::Error::other("audio.orden_invalida").into()),
-            }
-            if counters.error_dsp.load(Ordering::Acquire) {
-                return Err(std::io::Error::other("audio.error_dsp").into());
-            }
-            std::io::stdout().flush()?;
-        }
-        Ok(())
+    /// The output and its sources, as the orders of the script move them.
+    struct Session {
+        output: OutputRecoverable<Recipient>,
+        voice: SourceState,
+        sounds: SourceState,
+        counters: Arc<Counters>,
+        phase_next: usize,
+        resets_previous: u64,
     }
 
-    pub fn execute() -> Result<(), Box<dyn Error>> {
-        let library = LibraryPipewire::load_data()?;
-        let (control_speech, producer_speech, voice) = create_stream_audio::<64>(4096)?;
-        let (control_sounds, producer_sounds, sounds) = create_stream_audio::<64>(4096)?;
-        let mix = ProcessorMix::new_stereo(
-            voice,
-            sounds,
-            4096,
-            ChannelMix::new(1.0, -1.0).map_err(ErrorProcessorMix::from)?,
-            ChannelMix::new(1.0, 1.0).map_err(ErrorProcessorMix::from)?,
-        )?;
-        let counters = Arc::new(Counters::default());
-        let receiver = Recipient {
-            mix,
-            counters: Arc::clone(&counters),
-            thread_control: thread::current().id(),
-        };
-        let config = ConfigurationOutput::stereo(48_000, 128, 4096)?;
+    impl Session {
+        /// Obeys the script until it closes.
+        fn follow_orders(&mut self) -> Result<(), Box<dyn Error>> {
+            let mut input = std::io::stdin().lock();
+            loop {
+                let mut line = String::new();
+                input.by_ref().take(32).read_line(&mut line)?;
+                match line.as_str() {
+                    "sondear\n" => self.poll(),
+                    "cerrar\n" => return Ok(()),
+                    other => self.start_phase(read_phase(other)?)?,
+                }
+                if self.counters.error_dsp.load(Ordering::Acquire) {
+                    return Err(std::io::Error::other("audio.error_dsp").into());
+                }
+                std::io::stdout().flush()?;
+            }
+        }
+
+        /// Moves the recovery one step and tells its state.
+        fn poll(&mut self) {
+            let update = self.output.refresh_configuration(Instant::now());
+            let error = update
+                .error
+                .as_ref()
+                .map_or("ninguno".to_owned(), ToString::to_string);
+            println!(
+                "sondeo estado {} error {error} resets {} callbacks {}",
+                label_of(update.current_status),
+                self.counters.restorations.load(Ordering::Acquire),
+                self.counters.callbacks.load(Ordering::Acquire)
+            );
+        }
+
+        /// Fills both sources with the amplitudes of the phase. After a loss, what was prepared
+        /// before is obsolete.
+        fn start_phase(&mut self, phase: usize) -> Result<(), Box<dyn Error>> {
+            let is_available = self.output.current_status() == StateRecovery::AvailableStatus;
+            if phase != self.phase_next || !is_available {
+                let code = "audio.fase_fuera_de_orden_o_no_disponible";
+                return Err(std::io::Error::other(code).into());
+            }
+            let resets = self.counters.restorations.load(Ordering::Acquire);
+            let is_stale = phase > 1 && resets > self.resets_previous;
+            let (left, right) = PHASES[phase - 1];
+            self.counters.enabled.store(false, Ordering::Release);
+            self.voice.author(left, is_stale)?;
+            self.sounds.author(right, is_stale)?;
+            self.counters.start_phase();
+            self.resets_previous = resets;
+            self.phase_next += 1;
+            println!(
+                "fase {phase} muestras 16384 obsoletas {} resets {resets}",
+                u8::from(is_stale)
+            );
+            Ok(())
+        }
+    }
+
+    fn read_phase(order: &str) -> Result<usize, std::io::Error> {
+        match order {
+            "fase1\n" => Ok(1),
+            "fase2\n" => Ok(2),
+            "fase3\n" => Ok(3),
+            _ => Err(std::io::Error::other("audio.orden_invalida")),
+        }
+    }
+
+    /// How often and how long the output tries to come back.
+    fn read_policy() -> Result<PolicyRecovery, Box<dyn Error>> {
         let greatest = match std::env::var("BLINDTEXT_RECUPERACION_MAX_INTENTOS") {
             Err(std::env::VarError::NotPresent) => 300,
-            Ok(input_value) => input_value.parse::<u32>()?,
-            Err(error) => return Err(error.into()),
+            value => value?.parse::<u32>()?,
         };
         if !(1..=300).contains(&greatest) {
             return Err(std::io::Error::other("audio.maximo_intentos_invalido").into());
         }
-        let policy = PolicyRecovery::new(
+        Ok(PolicyRecovery::new(
             Duration::from_millis(250),
             Duration::from_secs(120),
             Duration::from_secs(5),
             greatest,
-        )?;
-        let mut output_result =
-            OutputRecoverable::new(library, config, policy, receiver, to_the_lose);
-        let mut voice = SourceState {
-            control: control_speech,
-            producer: producer_speech,
+        )?)
+    }
+
+    /// An output that has not connected yet, and its two sources without samples.
+    fn prepare() -> Result<Session, Box<dyn Error>> {
+        let library = LibraryPipewire::load_data()?;
+        let (control_speech, producer_speech, voice) = create_stream_audio::<64>(4096)?;
+        let (control_sounds, producer_sounds, sounds) = create_stream_audio::<64>(4096)?;
+        let of_voice = ChannelMix::new(1.0, -1.0).map_err(ErrorProcessorMix::from)?;
+        let of_sounds = ChannelMix::new(1.0, 1.0).map_err(ErrorProcessorMix::from)?;
+        let counters = Arc::new(Counters::default());
+        let receiver = Recipient {
+            mix: ProcessorMix::new_stereo(voice, sounds, 4096, of_voice, of_sounds)?,
+            counters: Arc::clone(&counters),
+            thread_control: thread::current().id(),
         };
-        let mut sounds = SourceState {
-            control: control_sounds,
-            producer: producer_sounds,
-        };
-        drive_commands(&mut output_result, &mut voice, &mut sounds, &counters)?;
-        let receiver = output_result
-            .close_and_recover()?
-            .ok_or_else(|| std::io::Error::other("audio.procesador_no_recuperado"))?;
-        if !Arc::ptr_eq(&receiver.counters, &counters)
-            || output_result.close_and_recover()?.is_some()
-        {
-            return Err(std::io::Error::other("audio.identidad_o_cierre_invalido").into());
-        }
-        let callbacks_closed = counters.callbacks.load(Ordering::Acquire);
-        thread::sleep(Duration::from_millis(20));
-        if counters.callbacks.load(Ordering::Acquire) != callbacks_closed {
-            return Err(std::io::Error::other("audio.callback_despues_del_cierre").into());
-        }
-        drop(receiver);
-        if counters.destructions.load(Ordering::Acquire) != 1
-            || counters.destructor_other_thread.load(Ordering::Acquire)
-            || counters.failed()
-        {
-            return Err(std::io::Error::other("audio.destruccion_o_dsp_invalido").into());
-        }
+        let config = ConfigurationOutput::stereo(48_000, 128, 4096)?;
+        let policy = read_policy()?;
+        Ok(Session {
+            output: OutputRecoverable::new(library, config, policy, receiver, to_the_lose),
+            voice: SourceState {
+                control: control_speech,
+                producer: producer_speech,
+            },
+            sounds: SourceState {
+                control: control_sounds,
+                producer: producer_sounds,
+            },
+            counters,
+            phase_next: 1,
+            resets_previous: 0,
+        })
+    }
+
+    pub fn execute() -> Result<(), Box<dyn Error>> {
+        let mut session = prepare()?;
+        println!("preparada pid {}", std::process::id());
+        std::io::stdout().flush()?;
+        session.follow_orders()?;
+        let counters = session.counters;
+        close(session.output, &counters)?;
         println!(
             "cerrada resets {} callbacks {} voz {} sonidos {} silencios {} descartadas {} error_dsp 0 destrucciones 1",
             counters.restorations.load(Ordering::Acquire),
@@ -337,6 +336,32 @@ mod linux {
             counters.dropped_items.load(Ordering::Acquire)
         );
         std::io::stdout().flush()?;
+        Ok(())
+    }
+
+    /// The output gives back its own processor, once, and no callback comes after it.
+    fn close(
+        mut output: OutputRecoverable<Recipient>,
+        counters: &Arc<Counters>,
+    ) -> Result<(), Box<dyn Error>> {
+        let receiver = output
+            .close_and_recover()?
+            .ok_or_else(|| std::io::Error::other("audio.procesador_no_recuperado"))?;
+        let is_own = Arc::ptr_eq(&receiver.counters, counters);
+        if !is_own || output.close_and_recover()?.is_some() {
+            return Err(std::io::Error::other("audio.identidad_o_cierre_invalido").into());
+        }
+        let callbacks = counters.callbacks.load(Ordering::Acquire);
+        thread::sleep(Duration::from_millis(20));
+        if counters.callbacks.load(Ordering::Acquire) != callbacks {
+            return Err(std::io::Error::other("audio.callback_despues_del_cierre").into());
+        }
+        drop(receiver);
+        let destroyed_here = counters.destructions.load(Ordering::Acquire) == 1
+            && !counters.destructor_other_thread.load(Ordering::Acquire);
+        if !destroyed_here || counters.failed() {
+            return Err(std::io::Error::other("audio.destruccion_o_dsp_invalido").into());
+        }
         Ok(())
     }
 }

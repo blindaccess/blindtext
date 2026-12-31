@@ -7,6 +7,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 from unittest import mock
 
 ACCEPTANCE = Path(__file__).resolve().parent / "acceptance"
@@ -27,6 +28,7 @@ def load(path: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(source.stem.replace("-", "_"), source)
     module = importlib.util.module_from_spec(spec)
     sys.path.insert(0, str(source.parent))
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -47,10 +49,14 @@ def session(
 
 
 class JudgeTests(unittest.TestCase):
-    def passes(self, name: str, *steps: tuple[str, list[str]], **options: object) -> None:
+    def passes(
+        self, name: str, *steps: tuple[str, list[str]], **options: list[tuple[float, float]]
+    ) -> None:
         CHECKS[name](session(*steps, **options))
 
-    def fails(self, name: str, *steps: tuple[str, list[str]], **options: object) -> None:
+    def fails(
+        self, name: str, *steps: tuple[str, list[str]], **options: list[tuple[float, float]]
+    ) -> None:
         with self.assertRaises(Wrong):
             CHECKS[name](session(*steps, **options))
 
@@ -125,6 +131,8 @@ class JudgeTests(unittest.TestCase):
             ("notify", ["x"] * 9 + [notice]),
             sounds=[(11, 24)],
         )
+        # the lines wait in the queue of a device that is mute until the notice
+        self.fails("notification", *steps, sounds=[(11, 24)])
         # one that was said before it was sent is of something else
         early = (("say-all", [*reading, notice]), ("notify", []))
         self.fails("notification", *early, sounds=[(0, 9), (11, 24)])
@@ -152,6 +160,12 @@ class JudgeTests(unittest.TestCase):
         field = "Clave, campo de contraseña"
         end = [("back-to-plain", ["Nombre, texto"]), ("plain-z", ["z", CLOSED])]
         self.passes("password-gtk", *plain, ("to-password", [field]), *silent, *end)
+        # each letter comes with its own key
+        entrance = ("to-password", [field])
+        early = [("plain-x", ["x", "y"]), ("plain-y", [])]
+        self.fails("password-gtk", *early, entrance, *silent, *end)
+        late = [("back-to-plain", ["Nombre, texto", "z"]), ("plain-z", [CLOSED])]
+        self.fails("password-gtk", *plain, entrance, *silent, *late)
         told = ((f"{field}, abc", "z"), (f"{field}. abc.", "z"), (field, "abc"), (field, "a-b-c"))
         for entered, after in (*told, ("Otro campo", "z")):
             with self.subTest(entered=entered, after=after):
@@ -300,6 +314,18 @@ class JudgeTests(unittest.TestCase):
         self.fails("voice-key", *presses("Lector activo.", *real[1:]))
         self.fails("voice-key", *presses("Voz eSpeak.", "Voz eSpeak.", "Voz eSpeak."))
 
+    # The last name of each button is heard once: with the focus, or after its first name.
+    def test_a_button_ends_with_its_last_name(self) -> None:
+        def buttons(third: list[str]) -> list[tuple[str, list[str]]]:
+            steps = [(f"button-{n}", [f"Entrega {n}, botón"]) for n in range(1, 13)]
+            steps[2] = ("button-3", third)
+            return [*steps, ("close", [CLOSED])]
+
+        self.passes("renamed-focus", *buttons(["Pedido 3, botón", "Entrega 3"]))
+        self.fails("renamed-focus", *buttons(["Pedido 3, botón"]))
+        self.fails("renamed-focus", *buttons(["Entrega 3, botón", "Entrega 3"]))
+        self.fails("renamed-focus", *buttons([]))
+
     # Each answer belongs to its key: the same phrases, all of them before, are a silent reader.
     def test_each_step_has_its_own_answer(self) -> None:
         help_text = "Usá el código del recibo"
@@ -407,6 +433,45 @@ class JudgeTests(unittest.TestCase):
         for wrong in (turns([0, 2, *[1] * 8]), turns([1] * 10, late=9), turns([1] * 9)):
             with self.assertRaises(Wrong):
                 CHECKS["late-cursor"](wrong)
+
+    # The cursor that comes after the answer is of another question.
+    def test_a_cursor_after_the_answer_does_not_count(self) -> None:
+        steps = [(f"select-{place}", ["Seleccionado, hola mundo"]) for place in range(10)]
+        made = session(*steps, ("close", [CLOSED]))
+        answers = [phrase.at for phrase in made.phrases if phrase.text != CLOSED]
+        made.steps.extend(Phrase(at + 1, "late-cursor") for at in answers)
+        made.steps.sort(key=lambda step: step.at)
+        with self.assertRaises(Wrong):
+            CHECKS["late-cursor"](made)
+
+    # What was said before a key is not its answer, although the phrases have the same order.
+    def test_each_arrow_after_a_burst_has_its_line(self) -> None:
+        def steps(
+            burst: list[str], route: list[str], stop: list[str]
+        ) -> list[tuple[str, list[str]]]:
+            before = [("line-before", ["Old route"]), ("back", ["Departure"]), ("burst", burst)]
+            return [*before, ("route", route), ("stop", stop), ("focus", ["Confirm trip, botón"])]
+
+        self.passes("chromium-burst", *steps([], ["Forest route"], ["Lake station"]))
+        self.fails("chromium-burst", *steps(["Forest route", "Lake station"], [], []))
+        self.fails("chromium-burst", *steps([], ["Old route", "Forest route"], ["Lake station"]))
+
+    def test_each_key_of_the_history_answers(self) -> None:
+        added, replaced = "Llegó una ficha nueva.", "Este reemplazo no se añade."
+        notice = "Aviso explícito del documento."
+        first = [
+            ("polite", ["Entrega confirmada."]),
+            ("duplicate", ["Pago recibido."]),
+            ("urgent", ["Atención inmediata."]),
+            ("atomic", ["Saldo disponible: cinco pesos"]),
+            ("off", []),
+            ("replacement", ["Ficha pendiente."]),
+            ("removal", [replaced]),
+            ("addition", [added]),
+        ]
+        end = [("previous", [replaced]), ("next", [added, CLOSED])]
+        self.passes("live-regions", *first, ("notice", [notice]), ("last", [added]), *end)
+        self.fails("live-regions", *first, ("notice", [notice, added]), ("last", []), *end)
 
     # A value is said in its own step, and the number of a cause or the next value do not count.
     def test_each_value_of_the_slider(self) -> None:
@@ -530,13 +595,19 @@ class JudgeTests(unittest.TestCase):
         tens = [f"{ten}{unit}" for ten in ("treinta", "cuarenta", "cincuenta") for unit in units]
         names = [*NUMBERS, *teens, "veinte", *twenties, *tens, "sesenta"]
         lines = [f"Renglón {name}." for name in names]
-        self.passes("page-reading", ("start", ["Renglón uno.", "Documento cargado, Lista", *lines]))
-        self.fails("page-reading", ("start", ["Documento cargado, Lista", *lines[:1]]))
-        self.fails("page-reading", ("start", ["Documento cargado", *lines[:5], *lines[4:]]))
+        self.passes(
+            "page-reading",
+            ("start", ["Documento cargado"]),
+            ("reload", ["Renglón uno.", "Documento cargado, Lista", *lines]),
+        )
+        # F5 did nothing, and the first load was read whole
+        self.fails("page-reading", ("start", ["Documento cargado", *lines]), ("reload", []))
+        self.fails("page-reading", ("reload", ["Documento cargado, Lista", *lines[:1]]))
+        self.fails("page-reading", ("reload", ["Documento cargado", *lines[:5], *lines[4:]]))
         swapped = [lines[0], lines[2], lines[1], *lines[3:]]
         invented = [*lines[:10], "Renglón inventado.", *lines[11:]]
         for wrong in (swapped, invented):
-            self.fails("page-reading", ("start", ["Documento cargado", *wrong]))
+            self.fails("page-reading", ("reload", ["Documento cargado", *wrong]))
 
     def test_the_second_control_goes_on(self) -> None:
         steps = (
@@ -582,15 +653,53 @@ class JudgeTests(unittest.TestCase):
         river, harbor = "The river rises on Tuesday.", "The harbor reopens on Friday."
         start, end = "Entrada a marco, River forecast.", "Salida de marco, River forecast."
         before, after = "Before the embedded document.", "After the embedded document."
-        self.passes(
-            "web-frame", ("s", [before, f"{start} {river}", harbor, f"{end} {after}", CLOSED])
-        )
+        steps = [[before], [f"{start} {river}"], [harbor], [f"{end} {after}", CLOSED]]
+
+        def lines(*said: list[str]) -> list[tuple[str, list[str]]]:
+            return [(f"frame-line-{number}", texts) for number, texts in enumerate(said)]
+
+        self.passes("web-frame", *lines(*steps))
+        together = [f"{start} {harbor} {river}"]
+        self.fails("web-frame", *lines(steps[0], together, [], steps[3]))
+        # both lines with one key, and none with the next
+        at_once = [f"{start} {river}", harbor]
+        self.fails("web-frame", *lines(steps[0], at_once, [], steps[3]))
+        backwards = [f"{end} {river} {river}"]
+        self.fails("web-frame", *lines(steps[0], backwards, [harbor], [f"{start} {after}", CLOSED]))
+
+    # What was said with the key before is not the answer to this one.
+    def test_each_jump_has_its_own_answer(self) -> None:
+        def category(name: str, *listed: str) -> list[tuple[str, list[str]]]:
+            first, second = listed[-2:]
+            places = [f"{text}, {place} de {len(listed)}" for place, text in enumerate(listed, 1)]
+            jumps = [("next-1", first), ("next-2", second), ("previous", first)]
+            moves = [("list", places[0]), *((f"down-{n}", p) for n, p in enumerate(places[1:], 1))]
+            end = [("close", "Lista del documento cerrada.")]
+            return [(f"{name}-{step}", [text]) for step, text in (*jumps, *moves, *end)]
+
+        steps = [
+            *category("heading", "First heading, título", "Second heading, título"),
+            *category("link", "First link, enlace", "Second link, enlace"),
+            *category(
+                "form",
+                "Start category review, botón",
+                "First field, campo de texto",
+                "Second field, campo de texto",
+            ),
+            *category("table", "First timetable, tabla", "Second timetable, tabla"),
+            ("end", [CLOSED]),
+        ]
+        self.passes("web-categories", *steps)
+        early = [(steps[0][0], steps[0][1] + steps[1][1]), (steps[1][0], []), *steps[2:]]
+        self.fails("web-categories", *early)
+
+    # The option was already read with the page, so only what comes with its focus counts.
+    def test_the_option_is_said_with_its_focus(self) -> None:
+        reading, focus = ("line", ["Valle virtual"]), "Valle virtual, elemento de lista"
+        self.passes("web-context", reading, ("virtual-option", [focus, "veintitrés de noventa"]))
+        self.fails("web-context", reading, ("virtual-option", ["veintitrés de noventa"]))
         self.fails(
-            "web-frame", ("s", [before, f"{start} {harbor} {river}", f"{end} {after}", CLOSED])
-        )
-        self.fails(
-            "web-frame",
-            ("s", [before, f"{end} {river} {river}", harbor, f"{start} {after}", CLOSED]),
+            "web-context", ("line", [focus, "veintitrés de noventa"]), ("virtual-option", [])
         )
 
 
@@ -598,9 +707,19 @@ class ProgramTests(unittest.TestCase):
     def test_only_the_capitals_have_a_tone(self) -> None:
         judge = load("capitals/judge-capitals.py").judge
         presses = [SECOND * 5 * place for place in range(4)]
-        self.assertIsNone(judge(list("BcDe"), presses, [presses[0] + 9, presses[2] + 9]))
-        for said, tones in (("BcDe", []), ("Bc", [presses[0], presses[2]]), ("BcDe", presses)):
-            self.assertTrue(judge(list(said), presses, tones))
+        said = [(press + 5, letter) for press, letter in zip(presses, "BcDe", strict=True)]
+        right = [presses[0] + 9, presses[2] + 9]
+        self.assertIsNone(judge(said, presses, right))
+        at_once = [(presses[0] + 5, letter) for letter in "BcDe"]
+        extra = [*right, presses[3] + 2 * SECOND]
+        for letters, tones in (
+            (said, []),
+            (said[:2], right),
+            (said, presses),
+            (at_once, right),
+            (said, extra),
+        ):
+            self.assertTrue(judge(letters, presses, tones))
 
     # Without a tone there is no evidence of it.
     def test_no_tone_is_invented(self) -> None:
@@ -617,6 +736,9 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(
             [found["ns"] for found in tones.match(heard, keys)], [at for _, at in heard]
         )
+        # the tone of the other mode beside the right one says nothing
+        with self.assertRaises(SystemExit):
+            tones.match([*heard, (1500 - heard[0][0], heard[0][1] + 5)], keys)
 
     # Eight phrases before the first step are not the answers of the steps.
     def test_each_step_of_cinnamon_has_its_answer(self) -> None:
@@ -695,7 +817,9 @@ class ProgramTests(unittest.TestCase):
         late = [f"{trace}{letters}" for letters in ("9\tl\n9\ti\n9\tv\n9\te\n", "9\te\n")]
         crossed = trace.replace("0\tCheck after", "1\tl\n1\ti\n0\tCheck after")
         apart = [f"{trace}9\tl i v e\n", f"{trace}9\tCampo, l-i-v-e.\n", f"{trace}9\tdice «live»\n"]
-        for said in (letters, word, f"{trace}9\tlive\n", *late, crossed, *apart):
+        around = [f"{trace}" + "".join(f"9\tletra {letter}\n" for letter in "live")]
+        around.append("0\tCheck before lock\n0\tCheck after unlock\n")
+        for said in (letters, word, f"{trace}9\tlive\n", *late, crossed, *apart, *around):
             with self.subTest(said=said), self.assertRaises(SystemExit):
                 profile(said)
 
@@ -786,7 +910,7 @@ class SetupTests(unittest.TestCase):
 
 
 # Take some functions of a program that needs a virtual machine to be loaded whole.
-def load_functions(path: str, *names: str) -> dict[str, object]:
+def load_functions(path: str, *names: str) -> dict[str, Any]:
     import ast
 
     tree = ast.parse((ACCEPTANCE / path).read_text(encoding="utf-8"))
@@ -797,7 +921,7 @@ def load_functions(path: str, *names: str) -> dict[str, object]:
         or (isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) in names)
     ]
     space: dict[str, object] = {"re": __import__("re")}
-    exec(compile(tree, path, "exec"), space)  # noqa: S102
+    exec(compile(tree, path, "exec"), space)  # noqa: S102 # a file of this repository
     return space
 
 

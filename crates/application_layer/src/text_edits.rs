@@ -11,6 +11,8 @@ use domain::{ChangeText, EditionConfirmed, ObjectAddress, TextFixed};
 use crate::typed_letters::{Author, VALIDITY, WrittenChange};
 
 const CAPACITY: usize = 8;
+/// The letters after an edition that are remembered.
+const TYPED_CAPACITY: usize = 32;
 const TEXT_BYTES: usize = 256;
 /// How long a key waits for what it changes, as the echo does.
 pub const VALIDITY_NS: u64 = VALIDITY.as_secs() * 1_000_000_000;
@@ -27,12 +29,11 @@ pub struct EditKey {
     pub arrival_ns: u64,
 }
 
-/// A key that waits for its change.
+/// A letter that was typed while an edition waited for its change.
 #[derive(Clone, Copy)]
-struct WaitingKey {
-    key: EditKey,
-    /// When the first letter after it was typed.
-    typed_ns: Option<u64>,
+struct TypedLetter {
+    letter: char,
+    hour: u64,
 }
 
 /// What an application changed in a text. The words are missing if they may not be the ones of the key.
@@ -69,18 +70,27 @@ impl EditedPiece {
     }
 
     // Tell whether a key may have made this change.
-    fn confirms(&self, waiting: WaitingKey) -> bool {
-        let arrival = waiting.key.arrival_ns;
-        self.is_insertion == (waiting.key.edition == EditionConfirmed::Stuck)
+    fn confirms(&self, key: EditKey, typed: &VecDeque<TypedLetter>) -> bool {
+        let arrival = key.arrival_ns;
+        self.is_insertion == (key.edition == EditionConfirmed::Stuck)
             && self.hour >= arrival
             && self.hour - arrival <= VALIDITY_NS
-            && !(self.is_insertion && self.may_be_typed(waiting.typed_ns))
+            && !(self.is_insertion && self.may_be_typed(arrival, typed))
     }
 
-    // Tell whether an insertion may be a letter typed after a paste that brought nothing.
-    fn may_be_typed(&self, typed_ns: Option<u64>) -> bool {
-        let is_one_letter = self.words.as_str().chars().nth(1).is_none();
-        is_one_letter && typed_ns.is_some_and(|typed| self.hour >= typed)
+    // Tell whether an insertion may be a letter typed after a paste that brought nothing, alone or with
+    // the word that the application proposes for it.
+    fn may_be_typed(&self, arrival: u64, typed: &VecDeque<TypedLetter>) -> bool {
+        let words = self.words.as_str();
+        let is_one_letter = words.chars().nth(1).is_none();
+        let begins = |letter: char| {
+            let first = words.chars().next();
+            first.is_some_and(|first| first.to_lowercase().eq(letter.to_lowercase()))
+        };
+        typed
+            .iter()
+            .filter(|typed| (arrival..=self.hour).contains(&typed.hour))
+            .any(|typed| is_one_letter || begins(typed.letter))
     }
 }
 
@@ -104,7 +114,9 @@ enum Match {
 
 /// The keys that wait for their change, and the changes that wait for their key.
 pub struct TextEdits {
-    keys: VecDeque<WaitingKey>,
+    keys: VecDeque<EditKey>,
+    /// The letters that came after them.
+    typed: VecDeque<TypedLetter>,
     /// What changed, and who wrote it.
     pieces: VecDeque<(Author, EditedPiece)>,
 }
@@ -114,6 +126,7 @@ impl Default for TextEdits {
     fn default() -> Self {
         Self {
             keys: VecDeque::with_capacity(CAPACITY),
+            typed: VecDeque::with_capacity(TYPED_CAPACITY),
             pieces: VecDeque::with_capacity(CAPACITY),
         }
     }
@@ -125,17 +138,18 @@ impl TextEdits {
         if self.keys.len() == CAPACITY {
             self.keys.pop_front();
         }
-        self.keys.push_back(WaitingKey {
-            key,
-            typed_ns: None,
-        });
+        self.keys.push_back(key);
     }
 
     /// Notes that a letter was typed after the keys that still wait for their change.
-    pub fn note_typing(&mut self, hour: u64) {
-        for waiting in &mut self.keys {
-            waiting.typed_ns.get_or_insert(hour);
+    pub fn note_typing(&mut self, letter: char, hour: u64) {
+        if self.keys.is_empty() {
+            return;
         }
+        if self.typed.len() == TYPED_CAPACITY {
+            self.typed.pop_front();
+        }
+        self.typed.push_back(TypedLetter { letter, hour });
     }
 
     /// Keeps a change until it is known which key made it.
@@ -161,7 +175,9 @@ impl TextEdits {
     /// Takes the next change that has its key. What came before it is left.
     pub fn take_next(&mut self, now: u64) -> Option<(EditKey, EditedPiece)> {
         self.keys
-            .retain(|waiting| now.saturating_sub(waiting.key.arrival_ns) <= VALIDITY_NS);
+            .retain(|key| now.saturating_sub(key.arrival_ns) <= VALIDITY_NS);
+        self.typed
+            .retain(|typed| now.saturating_sub(typed.hour) <= VALIDITY_NS);
         self.pieces
             .retain(|(_, piece)| now.saturating_sub(piece.hour) <= VALIDITY_NS);
         let known = (0..self.pieces.len()).filter(|&index| self.pieces[index].0 == Author::Known);
@@ -172,12 +188,13 @@ impl TextEdits {
         };
         drop(self.pieces.drain(..piece));
         drop(self.keys.drain(..key));
-        Some((self.keys.pop_front()?.key, self.pieces.pop_front()?.1))
+        Some((self.keys.pop_front()?, self.pieces.pop_front()?.1))
     }
 
     /// Leaves everything, when the field is not the one of now.
     pub fn clear(&mut self) {
         self.keys.clear();
+        self.typed.clear();
         self.pieces.clear();
     }
 
@@ -196,7 +213,7 @@ impl TextEdits {
     // key is the one that waits for it.
     fn key_of(&self, index: usize, now: u64) -> Match {
         let piece = &self.pieces[index].1;
-        let fits = |&(_, &waiting): &(usize, &WaitingKey)| piece.confirms(waiting);
+        let fits = |&(_, &key): &(usize, &EditKey)| piece.confirms(key, &self.typed);
         let mut fitting = self.keys.iter().enumerate().filter(fits);
         let Some((first, first_key)) = fitting.next() else {
             return Match::Nobody;
@@ -205,8 +222,8 @@ impl TextEdits {
             .clone()
             .next_back()
             .map_or(first_key, |(_, last)| last);
-        let kind = last_key.key.edition;
-        if first_key.key.edition == kind {
+        let kind = last_key.edition;
+        if first_key.edition == kind {
             return Match::Key(first);
         }
         let keys = fitting.clone().count() + 1;
@@ -219,7 +236,7 @@ impl TextEdits {
             return Match::Doubt;
         }
         fitting
-            .find(|(_, waiting)| waiting.key.edition == kind)
+            .find(|(_, key)| key.edition == kind)
             .map_or(Match::Nobody, |(place, _)| Match::Key(place))
     }
 }

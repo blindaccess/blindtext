@@ -152,6 +152,7 @@ timeout -k 15s 150s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile
 grep -Fxq 0 "$output/objects.estado"
 python3 - "$output" "$scenario" <<'PY'
 from pathlib import Path
+import re
 import sys
 
 output, scenario = Path(sys.argv[1]), sys.argv[2]
@@ -194,7 +195,8 @@ elif scenario == "tables":
         "Navegación de tablas desactivada.",
     ]
 else:
-    assert "clic Cuatro" in screen, screen
+    clicks = [line for line in screen.splitlines() if "clic" in line]
+    assert clicks == ["clic Cuatro"], screen
     expected = [
         "Dos, botón",
         "Tres, botón",
@@ -207,6 +209,9 @@ else:
         "relleno",
     ]
 tail = spoken[1:]
-assert [line for line in tail if line in expected] == expected, spoken
+# a cell or a button that nobody expected counts too
+is_place = re.compile(r"[^,.]+, (?:celda|botón)").fullmatch
+heard = [line for line in tail if line in expected or is_place(line)]
+assert heard == expected, spoken
 print("\n".join(expected))
 PY

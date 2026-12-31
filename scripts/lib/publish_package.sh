@@ -1,4 +1,9 @@
 # shellcheck shell=sh
+# Tell whether a name is taken, also by a link that leads nowhere.
+is_taken() {
+  [ -e "$1" ] || [ -L "$1" ]
+}
+
 # Put a finished package in the place of the one before, or leave that one as it was.
 # STAGING is a folder of OUTPUT with the unpacked files and their archive, both called NAME.
 publish_package() { # STAGING NAME OUTPUT
@@ -12,7 +17,7 @@ publish_package() { # STAGING NAME OUTPUT
     exec 9<"$3" && flock 9 || return 1
   fi
   package_is_intact=1
-  if [ -e "$3/$2" ]; then
+  if is_taken "$3/$2"; then
     is_unpacked_archive "$1" "$2" "$3" || package_is_intact=0
     mv -- "$3/$2" "$1/previous" || {
       echo "error: no se pudo publicar el paquete; quedó el anterior" >&2
@@ -32,9 +37,9 @@ publish_package() { # STAGING NAME OUTPUT
     mv -- "$3/$2" "$1/$2"
   fi
   # What could not be taken away again is not mixed with the package from before.
-  if [ -e "$3/$2" ]; then
+  if is_taken "$3/$2"; then
     echo "error: no se pudo publicar el paquete; el nuevo quedó sin su archivo" >&2
-  elif [ ! -e "$1/previous" ] || mv -- "$1/previous" "$3/$2"; then
+  elif ! is_taken "$1/previous" || mv -- "$1/previous" "$3/$2"; then
     echo "error: no se pudo publicar el paquete; quedó el anterior" >&2
   else
     echo "error: no se pudo publicar el paquete" >&2
@@ -61,13 +66,13 @@ is_unpacked_archive() { # STAGING NAME OUTPUT
 # Somebody changed that folder, so it stays with a name of its own.
 keep_changed_folder() { # FOLDER PLACE
   number=1
-  while [ -e "$2.$number" ]; do number=$((number + 1)); done
+  while is_taken "$2.$number"; do number=$((number + 1)); done
   mv -- "$1" "$2.$number" && echo "aviso: la carpeta anterior tenía cambios; quedó en $2.$number" >&2
 }
 
 # Remove what was prepared, unless it has the only copy of the package that was there.
 discard_staging() { # STAGING
-  if [ -e "$1/previous" ]; then
+  if is_taken "$1/previous"; then
     echo "error: el paquete anterior quedó en $1/previous" >&2
   else
     rm -rf -- "$1"

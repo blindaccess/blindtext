@@ -105,3 +105,5 @@ assert said[start:] == expected, said
 assert not any("silencio" in phrase for phrase in said), said
 print("\n".join(said))
 PYCODE
+# The same phrases in other steps would say that some key had no answer.
+python3 -I "$code/scripts/acceptance/lib/judge.py" live-regions "$BLINDTEXT_REGISTRAR_DICHOS" "$output/live"

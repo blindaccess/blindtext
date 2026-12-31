@@ -295,7 +295,7 @@ mod test_suite {
         child: Option<(&str, &str)>,
         expected: Option<Change<'_>>,
     ) {
-        let bytes = input_event(class, BUS, "/object", kind, detail, 1, child);
+        let bytes = input_event([class, kind], [BUS, "/object"], detail, 1, child);
         let message = MessageText::decode_message(&bytes).unwrap();
         let event = decode_event(&message).unwrap();
         assert_eq!(change_of(&event), expected, "{class} {kind} {detail}");

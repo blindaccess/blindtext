@@ -19,27 +19,57 @@ pub enum Mapping {
     Raw,
 }
 
-const fn scale_up(rust: &'static str, read_from: &'static str, author: &'static str) -> Mapping {
-    Mapping::ScaleUp {
+/// A type that is copied: its signature, how it is read and written, and its variant.
+struct Scalar {
+    signature: &'static str,
+    rust: &'static str,
+    read_from: &'static str,
+    author: &'static str,
+    variant: &'static str,
+}
+
+const fn scalar(
+    signature: &'static str,
+    rust: &'static str,
+    [read_from, author]: [&'static str; 2],
+    variant: &'static str,
+) -> Scalar {
+    Scalar {
+        signature,
         rust,
         read_from,
         author,
+        variant,
     }
+}
+
+const SCALARS: [Scalar; 9] = [
+    scalar("y", "u8", ["read_byte", "write_byte"], "Byte"),
+    scalar("b", "bool", ["read_boolean", "write_boolean"], "Boolean"),
+    scalar("n", "i16", ["read_i16", "write_i16"], "I16"),
+    scalar("q", "u16", ["read_u16", "write_u16"], "U16"),
+    scalar("i", "i32", ["read_i32", "write_i32"], "I32"),
+    scalar("u", "u32", ["read_u32", "write_u32"], "U32"),
+    scalar("x", "i64", ["read_i64", "write_i64"], "I64"),
+    scalar("t", "u64", ["read_u64", "write_u64"], "U64"),
+    scalar("d", "f64", ["read_double", "write_double"], "Double"),
+];
+
+fn find_scalar(signature: &str) -> Option<&'static Scalar> {
+    SCALARS.iter().find(|scalar| scalar.signature == signature)
 }
 
 /// Chooses the mapping of a single-type signature.
 #[must_use]
 pub fn map_values(signature: &str) -> Mapping {
+    if let Some(scalar) = find_scalar(signature) {
+        return Mapping::ScaleUp {
+            rust: scalar.rust,
+            read_from: scalar.read_from,
+            author: scalar.author,
+        };
+    }
     match signature {
-        "y" => scale_up("u8", "read_byte", "write_byte"),
-        "b" => scale_up("bool", "read_boolean", "write_boolean"),
-        "n" => scale_up("i16", "read_i16", "write_i16"),
-        "q" => scale_up("u16", "read_u16", "write_u16"),
-        "i" => scale_up("i32", "read_i32", "write_i32"),
-        "u" => scale_up("u32", "read_u32", "write_u32"),
-        "x" => scale_up("i64", "read_i64", "write_i64"),
-        "t" => scale_up("u64", "read_u64", "write_u64"),
-        "d" => scale_up("f64", "read_double", "write_double"),
         "s" => Mapping::StringValue,
         "o" => Mapping::DirectoryPath,
         "g" => Mapping::MethodSignature,
@@ -50,21 +80,15 @@ pub fn map_values(signature: &str) -> Mapping {
 /// The `Amount` variant that the reader produces for a simple signature.
 #[must_use]
 pub fn variant_value(signature: &str) -> Option<&'static str> {
-    Some(match signature {
-        "y" => "Byte",
-        "b" => "Boolean",
-        "n" => "I16",
-        "q" => "U16",
-        "i" => "I32",
-        "u" => "U32",
-        "x" => "I64",
-        "t" => "U64",
-        "d" => "Double",
-        "s" => "StringValue",
-        "o" => "DirectoryPath",
-        "g" => "MethodSignature",
-        _ => return None,
-    })
+    if let Some(scalar) = find_scalar(signature) {
+        return Some(scalar.variant);
+    }
+    match signature {
+        "s" => Some("StringValue"),
+        "o" => Some("DirectoryPath"),
+        "g" => Some("MethodSignature"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

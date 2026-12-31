@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """Genera un Loop ONNX finito que cambia el signo de un escalar en cada vuelta."""
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
-from generar_identidad import integer, correspondence
+from generar_identidad import correspondence, integer
 
 
-def scale_up(object_name, value_type):
+def scale_up(object_name: bytes, value_type: int) -> bytes:
     tensor = integer(1, value_type) + correspondence(2, b"")
     return correspondence(1, object_name) + correspondence(2, correspondence(1, tensor))
 
 
-def node(operation, entries, output_result):
+def node(operation: bytes, entries: list[bytes], output_result: bytes) -> bytes:
     payload = b"".join(correspondence(1, input_entry) for input_entry in entries)
     return payload + correspondence(2, output_result) + correspondence(4, operation)
 
 
-def model_loop():
+def model_loop() -> bytes:
     message_body = correspondence(1, node(b"Identity", [b"seguir"], b"siguiente"))
     message_body += correspondence(1, node(b"Neg", [b"valor"], b"negado"))
     message_body += correspondence(2, b"paso")

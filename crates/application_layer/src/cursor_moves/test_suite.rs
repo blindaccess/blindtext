@@ -123,6 +123,30 @@ fn only_the_same_window_goes_on_in_the_text() {
     assert!(!kept.unwrap().same_text());
 }
 
+// A click in the text of another window asks for its line, whatever the last arrow was.
+#[test]
+fn an_arrow_does_not_go_to_the_text_of_another_window() {
+    let now = Instant::now();
+    for (window, unit) in [(1, TextGranularity::Character), (2, TextGranularity::Line)] {
+        for is_known in [true, false] {
+            let mut cursor = Cursor::default();
+            let kept = cursor.keep(Some(true), Some(1));
+            cursor.enter(kept.unwrap(), true, now);
+            cursor.moves.note(movement(0));
+            cursor.take_place(false);
+            assert!(cursor.press(RIGHT, KEY_NS));
+            let window = Some(window);
+            let kept = cursor.keep(is_known.then_some(true), window.filter(|_| is_known));
+            cursor.enter(kept.unwrap(), true, now);
+            let place = (true, window.and_then(ObjectId::new));
+            cursor.text.meet(&mut cursor.moves, place, (now, MOVED_NS));
+            cursor.moves.note(movement(0));
+            let place = cursor.take_place(false).unwrap();
+            assert_eq!(place.navigation.granularity, unit, "{window:?} {is_known}");
+        }
+    }
+}
+
 // The arrow that brought the cursor still gets its letter when the object is known at last.
 #[test]
 fn an_unknown_text_keeps_its_arrow_until_it_is_known() {

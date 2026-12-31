@@ -381,6 +381,36 @@ mod linux {
         assert!(omitted || expiry.elapsed() >= PAUSE * 2);
     }
 
+    // Another application, while the first is omitted: neither its addition, nor its batch, nor its
+    // events wait.
+    fn assert_another_does_not_wait(service: &mut ServiceMirror, hung: &str) {
+        let living_instance = ":1.9999";
+        process_without_asking(service, &addition_of_desktop(living_instance));
+        let batch_live = service.batch_focus(living_instance, OBJECT).unwrap();
+        assert!(!batch_live.deadline_elapsed, "{batch_live:?}");
+        process_without_asking(service, &event_of(living_instance));
+        assert!(!service.omitted_item(living_instance));
+        let omitted_items: Vec<&str> = service
+            .applications_omitted()
+            .map(|l| l.bus.as_str())
+            .collect();
+        assert_eq!(omitted_items, [hung]);
+    }
+
+    // It answers again, so it is tried without waiting for the pause.
+    fn assert_tried_after_an_event(service: &mut ServiceMirror, hung: &str) {
+        execute_processing(service, &event_of(hung));
+        assert!(!service.omitted_item(hung));
+        assert_eq!(service.summary_statistics().restored_items, 1);
+        let (batch, wait_period) = time_elapsed(|| service.batch_focus(hung, OBJECT).unwrap());
+        assert!(
+            batch.deadline_elapsed && batch.round_trips == 1,
+            "{batch:?}"
+        );
+        assert!(wait_period >= MINIMUM_BATCH, "{wait_period:?}");
+        assert_eq!(service.summary_statistics().marked_without_response, 2);
+    }
+
     #[test]
     fn hung_application_costs_one_timeout_without_delaying_others() {
         let bus = BusPrivate::new();
@@ -388,7 +418,6 @@ mod linux {
         let mute_state =
             SessionBus::open_resource(&bus.direction_value, TIMEOUT_OPEN, |_| {}).unwrap();
         let hung = mute_state.name_unique().to_owned();
-        let living_instance = ":1.9999";
 
         // the addition of a hung one: the first property expires (one deadline) and the other three
         // and `GetItems` are not retried
@@ -408,18 +437,7 @@ mod linux {
             "{batch:?}"
         );
 
-        // another application, while the first is omitted: neither its addition, nor its batch, nor
-        // its events wait
-        process_without_asking(&mut service, &addition_of_desktop(living_instance));
-        let batch_live = service.batch_focus(living_instance, OBJECT).unwrap();
-        assert!(!batch_live.deadline_elapsed, "{batch_live:?}");
-        process_without_asking(&mut service, &event_of(living_instance));
-        assert!(!service.omitted_item(living_instance));
-        let omitted_items: Vec<&str> = service
-            .applications_omitted()
-            .map(|l| l.bus.as_str())
-            .collect();
-        assert_eq!(omitted_items, [hung.as_str()]);
+        assert_another_does_not_wait(&mut service, &hung);
 
         // after the pause it is tested once: it costs the batch deadline and the pause doubles
         assert!(!is_omitted_after_a_pause(&service, &hung));
@@ -436,17 +454,7 @@ mod linux {
         assert!(latency.without_response());
 
         assert_doubled_pause(&service, &hung, second_expiry);
-        // It answers again, so it is tried without waiting for the pause.
-        execute_processing(&mut service, &event_of(&hung));
-        assert!(!service.omitted_item(&hung));
-        assert_eq!(service.summary_statistics().restored_items, 1);
-        let (batch, wait_period) = time_elapsed(|| service.batch_focus(&hung, OBJECT).unwrap());
-        assert!(
-            batch.deadline_elapsed && batch.round_trips == 1,
-            "{batch:?}"
-        );
-        assert!(wait_period >= MINIMUM_BATCH, "{wait_period:?}");
-        assert_eq!(service.summary_statistics().marked_without_response, 2);
+        assert_tried_after_an_event(&mut service, &hung);
 
         mute_state.shut().unwrap();
         service.shut().unwrap();

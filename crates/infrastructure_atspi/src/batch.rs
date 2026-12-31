@@ -274,6 +274,16 @@ pub fn apply_response(
     if apply_property(search_query, &input_value, editor)? {
         return Ok(());
     }
+    apply_value(search_query, input_value, editor, draft)
+}
+
+/// Saves a reply that is not one of the properties of the record.
+fn apply_value(
+    search_query: Query,
+    input_value: Amount<'_>,
+    editor: &mut EditorObject<'_>,
+    draft: &mut Vec<u8>,
+) -> Result<(), ErrorBatch> {
     match (search_query, input_value) {
         (Query::Role, Amount::U32(role)) => editor.role(role),
         (Query::TableIndex, Amount::I32(item_index)) => editor.item_index(item_index),
@@ -283,12 +293,12 @@ pub fn apply_response(
         (Query::Interfaces, Amount::List(listing)) => {
             editor.interfaces(read_interfaces(listing)?);
         }
-        (Query::EntryRecord, Amount::Dictionary(entries)) => apply_token(entries, editor)?,
+        (Query::EntryRecord, Amount::Dictionary(entries)) => return apply_token(entries, editor),
         (Query::Attributes, Amount::Dictionary(entries)) => {
-            apply_attributes(&entries, editor, draft)?;
+            return apply_attributes(&entries, editor, draft);
         }
         (Query::Relations, Amount::List(relations)) => {
-            apply_relations(relations, editor, draft)?;
+            return apply_relations(relations, editor, draft);
         }
         _ => return Err(ErrorBatch::TypeUnexpected),
     }

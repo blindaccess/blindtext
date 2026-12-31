@@ -1,5 +1,8 @@
 //! Texts for `blindtext diagnostics latency`: percentiles per stage from the raw marks.
 
+/// line type for the marks of the voice that belong to no cause.
+pub const TYPE_UNATTRIBUTED: &str = "marcas_sin_causa";
+
 /// Output line types: the cause summary, a span between stages, and the total.
 pub const TYPE_LATENCY: &str = "latencia";
 pub const TYPE_LATENCY_STAGE: &str = "etapa";

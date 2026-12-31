@@ -1,6 +1,5 @@
 //! Reads the destination of the focus link.
 
-use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::applications::RequestUri;
@@ -10,7 +9,6 @@ use application_layer::queries::{AddressQueries, Reply};
 use domain::{ObjectAddress, ObjectId, ReferenceObject, Role, TextFixed};
 use messages::command_notice::CommandNotice;
 use messages::link_destination::{KnownLink, write_link_destination};
-use messages::speak_focus::MAXIMUM_BYTES_NAME;
 
 use super::super::desk::{Answer, Desk};
 
@@ -21,8 +19,7 @@ const DEEPEST: usize = 64;
 pub(in super::super) struct LinkRequest {
     request: RequestUri,
     uri: TextFixed<1024>,
-    object_name: TextFixed<MAXIMUM_BYTES_NAME>,
-    /// The mark of the whole name, which may not fit in the other one.
+    /// The mark of the whole name, to know it again.
     name_mark: u64,
     /// The focus and the link whose address was asked.
     asked: Option<(ObjectId, ObjectId)>,
@@ -36,7 +33,6 @@ impl LinkRequest {
         Self {
             request: RequestUri::default(),
             uri: TextFixed::new(),
-            object_name: TextFixed::new(),
             name_mark: 0,
             asked: None,
             is_retry: false,
@@ -89,21 +85,16 @@ fn link_around(mirror: &Mirror, focus: ObjectId) -> Around {
     Around::Unknown
 }
 
-// The name of a link as it is said.
-fn name_of(mirror: &Mirror, link: ObjectId) -> TextFixed<MAXIMUM_BYTES_NAME> {
-    let mut name = TextFixed::new();
-    let view = mirror.accessible_object(link);
-    let current = view.and_then(|view| view.as_domain().object_name);
-    let _ = name.write_str(current.unwrap_or_default());
-    name
+// The whole name of a link. Who says it cuts it, and tells that there is more.
+fn name_of(mirror: &Mirror, link: ObjectId) -> Option<&str> {
+    let view = mirror.accessible_object(link)?;
+    view.as_domain().object_name
 }
 
 // The mark of the whole name of a link.
 fn mark_of(mirror: &Mirror, link: ObjectId) -> u64 {
     let mut hasher = DefaultHasher::new();
-    let view = mirror.accessible_object(link);
-    view.and_then(|view| view.as_domain().object_name)
-        .hash(&mut hasher);
+    name_of(mirror, link).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -130,7 +121,6 @@ impl LinkRequest {
         };
         let service = desk.live.service();
         let mirror = service.mirror();
-        self.object_name = name_of(mirror, link);
         self.name_mark = mark_of(mirror, link);
         // The beginning of a path that does not fit would be another object.
         let source = mirror.reference(link).and_then(|(sender, file_path)| {
@@ -192,8 +182,9 @@ impl LinkRequest {
             return self.ask_link_destination(desk, cause);
         }
         desk.phrase.clear();
+        let mirror = desk.live.service_ref().mirror();
         let link = Some(KnownLink {
-            name: Some(self.object_name.as_str()),
+            name: asked.and_then(|(_, link)| name_of(mirror, link)),
             uri: Some(uri),
             shortened: self.uri.trimmed(),
         });
@@ -267,10 +258,10 @@ mod test_suite {
             let name = "x".repeat(400) + end;
             let mut object = mirror.edit(BUS, "/link").unwrap();
             object.index_card(&name, "", 0, Some((BUS, "/page")));
-            (mark_of(&mirror, link), name_of(&mirror, link))
+            assert_eq!(name_of(&mirror, link), Some(name.as_str()));
+            mark_of(&mirror, link)
         });
-        assert_eq!(marks[0].1.as_str(), marks[1].1.as_str());
-        assert_ne!(marks[0].0, marks[1].0);
+        assert_ne!(marks[0], marks[1]);
     }
 
     // However deep the text is, the answer is the link or that there is none, never a guess.

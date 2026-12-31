@@ -6,6 +6,7 @@ import subprocess
 import sys
 from hashlib import file_digest
 from pathlib import Path
+from typing import Any
 
 from normalization_gate import PROCESSES
 from normalization_gate import main as compare
@@ -13,21 +14,26 @@ from normalization_gate import main as compare
 TIMEOUT_SECONDS = 30
 
 
-def measure_process(binary, csv, widened):
+def measure_process(binary: Path, csv: Path, widened: bool) -> None:
     path_record = csv.with_suffix(".log")
     call_arguments = [str(binary), str(csv)]
     if widened:
         call_arguments.append("--extended")
     with path_record.open("xb") as registration:
         output_result = subprocess.run(
-            call_arguments, cwd=csv.parent, stdin=subprocess.DEVNULL, stdout=registration,
-            stderr=subprocess.STDOUT, timeout=TIMEOUT_SECONDS, check=False,
+            call_arguments,
+            cwd=csv.parent,
+            stdin=subprocess.DEVNULL,
+            stdout=registration,
+            stderr=subprocess.STDOUT,
+            timeout=TIMEOUT_SECONDS,
+            check=False,
         )
     if output_result.returncode:
         raise RuntimeError(f"falló el proceso {csv.stem}. Registro en {path_record}")
 
 
-def measure(binary, destination, widened):
+def measure(binary: Path, destination: Path, widened: bool) -> list[Any]:
     destination.mkdir()
     with binary.open("rb") as file_item:
         fingerprint = file_digest(file_item, "sha256").hexdigest()
@@ -38,12 +44,24 @@ def measure(binary, destination, widened):
     return routes
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, metavar='binario')
-    parser.add_argument("destination", type=Path, help="directorio nuevo bajo un padre existente", metavar='destino')
-    parser.add_argument("--historico", action="store_true", help="mide solo las tres frases originales", dest='historic')
-    parser.add_argument("--solo-e4", action="store_true", help="informa desvíos históricos sin fallar", dest='only_e4')
+    parser.add_argument("binary", type=Path, metavar="binario")
+    parser.add_argument(
+        "destination", type=Path, help="directorio nuevo bajo un padre existente", metavar="destino"
+    )
+    parser.add_argument(
+        "--historico",
+        action="store_true",
+        help="mide solo las tres frases originales",
+        dest="historic",
+    )
+    parser.add_argument(
+        "--solo-e4",
+        action="store_true",
+        help="informa desvíos históricos sin fallar",
+        dest="only_e4",
+    )
     options = parser.parse_args()
     try:
         binary = options.binary.resolve(strict=True)

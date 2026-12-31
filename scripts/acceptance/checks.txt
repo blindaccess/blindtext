@@ -22,6 +22,8 @@ web-categories-chromium|web-categories/test-structural-categories.sh|insert chro
 web-frame|web-frame/test-frame-review.sh|insert firefox
 chromium-burst|chromium-burst/test-burst.sh|insert
 pass-through|pass-through/test-pass-through.sh|insert firefox
+renamed-focus-firefox|renamed-focus/test-renamed-focus.sh|insert firefox
+renamed-focus-chromium|renamed-focus/test-renamed-focus.sh|insert chromium
 password-web|web-password/capture.sh|insert firefox
 notification|notification/run-gtk3-notification.sh|banner
 objects-gtk3|flat-review/test-objects-tables-gtk3.sh|insert objects

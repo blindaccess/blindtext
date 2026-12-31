@@ -123,7 +123,7 @@ fn manage(
             if current_status.closed_item.load(Ordering::Acquire) {
                 return RunEnd::Closed;
             }
-            if let Some(hint) = hints.latest() {
+            if let Some(hint) = hints.latest(orders) {
                 // A failed hint costs nothing: the real order reports its own failure.
                 let _ = workspace.synthesize(
                     session,
@@ -213,6 +213,7 @@ impl TradedValue {
                 Hints {
                     orders: &mut self.hint_orders,
                     generations: &self.hints,
+                    waiting: None,
                 },
             ),
             &mut current_status,

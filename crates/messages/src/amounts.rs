@@ -233,13 +233,18 @@ fn write_amount_analyzed(
         plural
     })?;
 
-    if let Cents::Available(cents) = monetary_amount.cents {
-        destination.write_str(" con ")?;
-        write_amount_masculine(u64::from(cents), destination)?;
-        destination.write_char(' ')?;
-        destination.write_str(name_fraction(monetary_amount.coin, cents))?;
+    match monetary_amount.cents {
+        Cents::Available(cents) => write_cents(monetary_amount.coin, cents, destination),
+        Cents::Missing => Ok(()),
     }
-    Ok(())
+}
+
+/// Writes the cents that go after the whole amount.
+fn write_cents(coin: Coin, cents: u8, destination: &mut impl Write) -> fmt::Result {
+    destination.write_str(" con ")?;
+    write_amount_masculine(u64::from(cents), destination)?;
+    destination.write_char(' ')?;
+    destination.write_str(name_fraction(coin, cents))
 }
 
 fn name_coin(coin: Coin) -> (&'static str, &'static str) {

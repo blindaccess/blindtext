@@ -24,6 +24,7 @@ SCRIPTS = Path(__file__).resolve().parent
 def load(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name.replace("-", "_"), SCRIPTS / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -77,7 +78,7 @@ class MeasurementGuardTests(unittest.TestCase):
     # A pause between words is not a cut if the voice is still there when the focus changes.
     def test_a_voice_that_goes_on_was_not_cut(self) -> None:
         measure = load("analyze-external-measurement").measure_cutoff_segments
-        blocks = [(first * MS, 1) for first in range(80, 660, 10)]
+        blocks = [(first * MS,) * 3 for first in range(80, 660, 10)]
         cut = [(80 * MS, 120 * MS)]
         for spans, end in (
             (cut, 120 * MS),
@@ -201,6 +202,42 @@ class MeasurementGuardTests(unittest.TestCase):
         arrow = load("analyze-external-measurement").arrow_internal
         self.assertEqual(arrow(str(prefix)), ([20], 1))
         self.assertEqual(arrow(str(prefix), 1), ([], 1))
+        # the comparison with the outside and the templates follow the same rule
+        internal = Path(f"{prefix}.interno")
+        with internal.open("a") as output:
+            output.write('dicho: causa=3 frase="Elemento 3"\n')
+        tool = load("analyze-external-measurement")
+        self.assertEqual(list(tool.read_internal_arrow(str(internal)).values()), [(20, 40)])
+        self.assertEqual(tool.phrases_per_arrow(str(internal)), ["Elemento 3"])
+        with internal.open("a") as output:
+            for cause, name, nanos in ((4, "tecla_llegada", 1), (5, "evento_recibido", 2)):
+                output.write(f"marca: causa={cause} nombre={name} nanos={nanos}\n")
+            output.write('dicho: causa=5 frase="Elemento 1"\n')
+        phrases = tool.phrases_per_arrow(str(internal))
+        self.assertEqual(phrases, ["Elemento 1", None, "Elemento 3"])
+
+    # A block that starts before the event may have its first sound after it, which is the answer.
+    def test_the_answer_is_not_an_earlier_sound(self) -> None:
+        tool = load("analyze-external-measurement")
+        event = 1000 * MS
+        start = event - 5 * MS
+        for first_frame, sounding, is_earlier in ((480, event + 5 * MS, False), (100, None, True)):
+            path = self.folder / "series.bloques"
+            path.write_text(f"bloque ns={start} cuadros=1024 primera={first_frame} ultima=1023\n")
+            blocks, _ = tool.read_blocks(str(path))
+            [(_, audible, was_earlier)] = tool.measure_first([{"ns": event}], blocks)
+            with self.subTest(first_frame=first_frame):
+                self.assertEqual((audible, was_earlier), (sounding, is_earlier))
+
+    # The hour of a doubtful sound is nobody's answer.
+    def test_a_doubtful_sound_is_left_out(self) -> None:
+        path = self.folder / "series.tramos"
+        path.write_text(
+            "tramo ns_inicio=1 ns_fin=5\ntramo ns_inicio=9 ns_fin=7\n"
+            "tramo ns_inicio=11 ns_fin=15 dudoso=1\n"
+        )
+        read = load("analyze-external-measurement").read_segments
+        self.assertEqual(read(str(path)), [(1, 5)])
 
     # The end of the recording is not the end of the voice.
     def test_the_end_of_the_recording_is_not_a_cut(self) -> None:
@@ -265,9 +302,28 @@ class MeasurementGuardTests(unittest.TestCase):
             subprocess.Popen(["sh", "-c", command], stdout=subprocess.PIPE, text=True)
             for _ in range(2)
         ]
-        given = {Path(run.communicate()[0].strip()).name for run in runs}
+        try:
+            given = {Path(run.communicate(timeout=20)[0].strip()).name for run in runs}
+        finally:
+            for run in runs:
+                run.kill()
+                run.wait()
         self.assertEqual(given, {"orca-2", "orca-4"})
         self.assertEqual((self.folder / "orca-3.bloques").read_text(), "kept")
+
+    # A rule is a small file: neither a pipe that nobody writes to nor a huge file is read whole.
+    def test_only_a_small_file_is_a_rule(self) -> None:
+        read_rule = load("udev-rule-tests").read_rule
+        with tempfile.TemporaryDirectory() as folder:
+            rule, pipe, huge = (Path(folder) / name for name in ("rule", "pipe", "huge"))
+            rule.write_bytes(b"x" * 65536)
+            self.assertEqual(read_rule(rule), rule.read_bytes())
+            os.mkfifo(pipe)
+            with huge.open("wb") as output:
+                output.truncate(1 << 32)
+            for wrong in (pipe, huge):
+                with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
+                    read_rule(wrong)
 
     # A later rule that corrects the candidate does not make it right.
     def test_a_rule_answers_for_its_own_permissions(self) -> None:
@@ -295,10 +351,10 @@ class MeasurementGuardTests(unittest.TestCase):
             ]
             with self.subTest(mode=mode, others=others):
                 if is_right:
-                    analyze(properties, "\n".join(trace), case, candidate, True, 77)
+                    analyze((properties, "\n".join(trace)), case, candidate, 77)
                 else:
                     with self.assertRaisesRegex(Exception, "propia MODE"):
-                        analyze(properties, "\n".join(trace), case, candidate, True, 77)
+                        analyze((properties, "\n".join(trace)), case, candidate, 77)
 
 
 if __name__ == "__main__":

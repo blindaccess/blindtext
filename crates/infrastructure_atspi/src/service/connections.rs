@@ -10,7 +10,7 @@ use crate::generated::constants::{
     METHOD_ORG_A11Y_ATSPI_APPLICATION_GET_APPLICATION_BUS_ADDRESS,
 };
 use crate::generated::responses::read_response_org_a11y_atspi_application_get_application_bus_address;
-use crate::session::{ErrorSession, OptionsSession, SessionBus};
+use crate::session::{Call, ErrorSession, OptionsSession, SessionBus};
 use crate::straight::decide_direct;
 
 use super::{ErrorAtspi, ReasonWithoutDirect, ServiceMirror, StateDirect};
@@ -92,11 +92,13 @@ impl ServiceMirror {
     // Ask an application for the address of its own connection, and note whether it answers.
     fn ask_address(&mut self, bus: &str) -> Result<String, ErrorSession> {
         let address = self.bus.invoke(
-            bus,
-            PATH_ROOT.as_bytes(),
-            INTERFACE_ORG_A11Y_ATSPI_APPLICATION,
-            METHOD_ORG_A11Y_ATSPI_APPLICATION_GET_APPLICATION_BUS_ADDRESS,
-            b"",
+            Call {
+                destination: Some(bus),
+                file_path: PATH_ROOT.as_bytes(),
+                interface: INTERFACE_ORG_A11Y_ATSPI_APPLICATION,
+                member: METHOD_ORG_A11Y_ATSPI_APPLICATION_GET_APPLICATION_BUS_ADDRESS,
+                signature: b"",
+            },
             |_| Ok(()),
             |correspondence| {
                 let (direction_value,) =

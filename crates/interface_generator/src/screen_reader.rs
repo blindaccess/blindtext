@@ -19,55 +19,76 @@ impl Caption {
     }
 }
 
+/// What was read so far of a document.
+#[derive(Default)]
+struct Document {
+    interfaces: Vec<Interface>,
+    /// Names of the elements still open.
+    open_elements: Vec<String>,
+    /// Comment that describes the element that comes next.
+    pending: Option<String>,
+}
+
+impl Document {
+    /// Reads the mark at the start of the text and returns what follows it.
+    fn read_mark<'a>(&mut self, text: &'a str) -> Result<&'a str, ErrorReader> {
+        if let Some(rest) = text.strip_prefix("<!--") {
+            let (comment, following) = rest
+                .split_once("-->")
+                .ok_or(ErrorReader::EndUnexpected("un comentario"))?;
+            self.pending = first_paragraph(comment);
+            Ok(following)
+        } else if let Some(rest) = text.strip_prefix("<?") {
+            bypass(rest, "?>", "la declaracion")
+        } else if let Some(rest) = text.strip_prefix("<!") {
+            skip_doctype(rest)
+        } else if let Some(rest) = text.strip_prefix("</") {
+            self.close_element(rest)
+        } else {
+            self.open_element(&text[1..])
+        }
+    }
+
+    /// Closes the last open element, which has to be the one named.
+    fn close_element<'a>(&mut self, text: &'a str) -> Result<&'a str, ErrorReader> {
+        let (name, following) = text
+            .split_once('>')
+            .ok_or(ErrorReader::EndUnexpected("una etiqueta de cierre"))?;
+        let name = name.trim();
+        if self.open_elements.pop().as_deref() == Some(name) {
+            Ok(following)
+        } else {
+            Err(ErrorReader::ShutdownUnexpected(name.to_string()))
+        }
+    }
+
+    /// Adds an element with the description that preceded it.
+    fn open_element<'a>(&mut self, text: &'a str) -> Result<&'a str, ErrorReader> {
+        let (label, following) = read_label(text)?;
+        let details = self.pending.take();
+        apply(&label, &self.open_elements, &mut self.interfaces)?;
+        let parent = self.open_elements.last().map(String::as_str);
+        assign_description(&label, parent, &mut self.interfaces, details);
+        if !label.shutdown_own {
+            self.open_elements.push(label.object_name);
+        }
+        Ok(following)
+    }
+}
+
 /// Reads all interfaces of a document.
 ///
 /// # Errors
 /// Returns `ErrorReader` if the XML is malformed or a required datum is missing.
 pub fn read_interfaces(spoken_text: &str) -> Result<Vec<Interface>, ErrorReader> {
-    let mut interfaces = Vec::new();
-    let mut stack_frame: Vec<String> = Vec::new();
-    let mut pending: Option<String> = None;
+    let mut document = Document::default();
     let mut remainder = spoken_text;
-    while let Some(item_position) = remainder.find('<') {
-        remainder = &remainder[item_position..];
-        if let Some(tras) = remainder.strip_prefix("<!--") {
-            let (message_body, following) = tras
-                .split_once("-->")
-                .ok_or(ErrorReader::EndUnexpected("un comentario"))?;
-            pending = first_paragraph(message_body);
-            remainder = following;
-        } else if let Some(tras) = remainder.strip_prefix("<?") {
-            remainder = bypass(tras, "?>", "la declaracion")?;
-        } else if remainder.starts_with("<!") {
-            remainder = skip_doctype(&remainder[2..])?;
-        } else if let Some(tras) = remainder.strip_prefix("</") {
-            let (object_name, following) = tras
-                .split_once('>')
-                .ok_or(ErrorReader::EndUnexpected("una etiqueta de cierre"))?;
-            let object_name = object_name.trim();
-            if stack_frame.pop().as_deref() != Some(object_name) {
-                return Err(ErrorReader::ShutdownUnexpected(object_name.to_string()));
-            }
-            remainder = following;
-        } else {
-            let (accessible_label, following) = read_label(&remainder[1..])?;
-            remainder = following;
-            let details = pending.take();
-            apply(&accessible_label, &stack_frame, &mut interfaces)?;
-            assign_description(
-                &accessible_label,
-                stack_frame.last().map(String::as_str),
-                &mut interfaces,
-                details,
-            );
-            if !accessible_label.shutdown_own {
-                stack_frame.push(accessible_label.object_name);
-            }
-        }
+    while let Some(position) = remainder.find('<') {
+        remainder = document.read_mark(&remainder[position..])?;
     }
-    match stack_frame.pop() {
-        Some(object_name) => Err(ErrorReader::WithoutClose(object_name)),
-        None => Ok(interfaces),
+    match document.open_elements.pop() {
+        Some(name) => Err(ErrorReader::WithoutClose(name)),
+        None => Ok(document.interfaces),
     }
 }
 
@@ -252,23 +273,20 @@ fn apply(
     interfaces: &mut Vec<Interface>,
 ) -> Result<(), ErrorReader> {
     let parent_node = stack_frame.last().map(String::as_str);
+    let current = interfaces
+        .last_mut()
+        .ok_or_else(|| outside_of_place(accessible_label));
     match accessible_label.object_name.as_str() {
-        "interface" => interfaces.push(open_interface(accessible_label, stack_frame)?),
+        "interface" => open_interface(accessible_label, stack_frame)
+            .map(|interface| interfaces.push(interface)),
         "method" | "signal" | "property" if parent_node == Some("interface") => {
-            let interface = interfaces
-                .last_mut()
-                .ok_or_else(|| outside_of_place(accessible_label))?;
-            add_member(accessible_label, interface)?;
+            add_member(accessible_label, current?)
         }
         "arg" if matches!(parent_node, Some("method" | "signal")) => {
-            let interface = interfaces
-                .last_mut()
-                .ok_or_else(|| outside_of_place(accessible_label))?;
-            append_argument(accessible_label, parent_node == Some("method"), interface)?;
+            append_argument(accessible_label, parent_node == Some("method"), current?)
         }
-        other => return ignore(other).map_err(|()| outside_of_place(accessible_label)),
+        other => ignore(other).map_err(|()| outside_of_place(accessible_label)),
     }
-    Ok(())
 }
 
 fn add_member(accessible_label: &Caption, interface: &mut Interface) -> Result<(), ErrorReader> {

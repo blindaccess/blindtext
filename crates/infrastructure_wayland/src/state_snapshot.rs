@@ -2,8 +2,7 @@
 
 use crate::chords::chords;
 use crate::shortcuts::{
-    MasksLock, variants_with_locks, write_set_key_grabs, write_set_key_grabs_from,
-    write_set_key_grabs_with_locks,
+    MasksLock, Shortcuts, variants_with_locks, write_set_key_grabs, write_set_key_grabs_from,
 };
 use infrastructure_dbus::{ErrorCable, OrderBytes};
 use thiserror::Error;
@@ -62,10 +61,13 @@ impl SnapshotShortcuts {
     /// Fails without changing the snapshot if either list exceeds 256 entries.
     pub(crate) fn copy_from(
         &mut self,
-        modifiers: &[u32],
-        keystrokes: &[(u32, u32)],
-        masks: Option<MasksLock>,
+        shortcuts: Shortcuts<'_>,
     ) -> Result<(), ErrorCapacityShortcuts> {
+        let Shortcuts {
+            modifiers,
+            keystrokes,
+            masks,
+        } = shortcuts;
         if modifiers.len() > MAXIMUM_ENTRIES || keystrokes.len() > MAXIMUM_ENTRIES {
             return Err(ErrorCapacityShortcuts::CapacityExceeded {
                 amount_modifiers: modifiers.len(),
@@ -118,44 +120,28 @@ impl SnapshotShortcuts {
         serial: u32,
         destination: &str,
     ) -> Result<usize, ErrorCable> {
-        let bytes = match self.masks() {
-            Some(masks) if self.explicit_chords => write_set_key_grabs_from(
-                buffer_data,
-                OrderBytes::Small,
-                serial,
-                destination,
-                self.modifiers(),
-                variants_with_locks(self.keystrokes(), masks).chain(chords(self.modifiers())),
-            )?,
-            Some(masks) => write_set_key_grabs_with_locks(
-                buffer_data,
-                OrderBytes::Small,
-                serial,
-                destination,
-                self.modifiers(),
-                self.keystrokes(),
-                masks,
-            )?,
-            None if self.explicit_chords => write_set_key_grabs_from(
-                buffer_data,
-                OrderBytes::Small,
-                serial,
-                destination,
-                self.modifiers(),
-                self.keystrokes()
-                    .iter()
-                    .copied()
-                    .chain(chords(self.modifiers())),
-            )?,
-            None => write_set_key_grabs(
-                buffer_data,
-                OrderBytes::Small,
-                serial,
-                destination,
-                self.modifiers(),
-                self.keystrokes(),
-            )?,
+        let shortcuts = Shortcuts {
+            modifiers: self.modifiers(),
+            keystrokes: self.keystrokes(),
+            masks: self.masks(),
         };
+        if !self.explicit_chords {
+            return write_set_key_grabs(
+                buffer_data,
+                OrderBytes::Small,
+                serial,
+                destination,
+                shortcuts,
+            )
+            .map(<[u8]>::len);
+        }
+        let start = (OrderBytes::Small, serial);
+        let modifiers = shortcuts.modifiers;
+        // Without masks, a set of zeros leaves each pair with a single variant.
+        let masks = shortcuts.masks.unwrap_or_default();
+        let keystrokes = variants_with_locks(shortcuts.keystrokes, masks).chain(chords(modifiers));
+        let bytes =
+            write_set_key_grabs_from(buffer_data, start, destination, modifiers, keystrokes)?;
         Ok(bytes.len())
     }
 }
@@ -222,7 +208,7 @@ mod test_suite {
         let mut keystrokes = [(97, 1), (98, 2), (99, 3)];
 
         state_snapshot
-            .copy_from(&modifiers, &keystrokes, Some(masks))
+            .copy_from(Shortcuts::with_locks(&modifiers, &keystrokes, masks))
             .unwrap();
         modifiers.fill(0);
         keystrokes.fill((0, 0));
@@ -231,7 +217,7 @@ mod test_suite {
         assert_eq!(state_snapshot.masks(), Some(masks));
 
         state_snapshot
-            .copy_from(&[0xFFE3], &[(65, 4)], None)
+            .copy_from(Shortcuts::exact(&[0xFFE3], &[(65, 4)]))
             .unwrap();
         assert_eq!(state_snapshot.modifiers(), &[0xFFE3]);
         assert_eq!(state_snapshot.keystrokes(), &[(65, 4)]);
@@ -246,14 +232,14 @@ mod test_suite {
         };
         let mut state_snapshot = SnapshotShortcuts::default();
         state_snapshot
-            .copy_from(&[1, 2], &[(97, 3)], Some(masks))
+            .copy_from(Shortcuts::with_locks(&[1, 2], &[(97, 3)], masks))
             .unwrap();
         let saved_modifiers = state_snapshot.modifiers().to_vec();
         let keystrokes_saved = state_snapshot.keystrokes().to_vec();
 
         let too_many_modifiers = [7_u32; MAXIMUM_ENTRIES + 1];
         assert_eq!(
-            state_snapshot.copy_from(&too_many_modifiers, &[(98, 4)], None),
+            state_snapshot.copy_from(Shortcuts::exact(&too_many_modifiers, &[(98, 4)])),
             Err(ErrorCapacityShortcuts::CapacityExceeded {
                 amount_modifiers: MAXIMUM_ENTRIES + 1,
                 amount_keystrokes: 1,
@@ -266,7 +252,7 @@ mod test_suite {
 
         let too_many_keystrokes = [(65_u32, 5_u32); MAXIMUM_ENTRIES + 1];
         assert_eq!(
-            state_snapshot.copy_from(&[9], &too_many_keystrokes, None),
+            state_snapshot.copy_from(Shortcuts::exact(&[9], &too_many_keystrokes)),
             Err(ErrorCapacityShortcuts::CapacityExceeded {
                 amount_modifiers: 1,
                 amount_keystrokes: MAXIMUM_ENTRIES + 1,
@@ -282,7 +268,7 @@ mod test_suite {
     fn write_without_masks_decodes_copied_content() {
         let mut state_snapshot = SnapshotShortcuts::default();
         state_snapshot
-            .copy_from(&[0xFFE1], &[(97, 0), (65, 1)], None)
+            .copy_from(Shortcuts::exact(&[0xFFE1], &[(97, 0), (65, 1)]))
             .unwrap();
         let mut buffer_data = [0_u8; 2048];
         let length = state_snapshot
@@ -302,7 +288,7 @@ mod test_suite {
         };
         let mut state_snapshot = SnapshotShortcuts::default();
         state_snapshot
-            .copy_from(&[], &[(97, 0), (65, 0)], Some(masks))
+            .copy_from(Shortcuts::with_locks(&[], &[(97, 0), (65, 0)], masks))
             .unwrap();
         let mut buffer_data = [0_u8; 2048];
         let length = state_snapshot

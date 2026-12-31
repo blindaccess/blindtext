@@ -35,8 +35,7 @@ fn control_detects_allocation_while_mechanisms_do_not_allocate() {
                 &voice,
                 &sounds,
                 &mut output_result,
-                audio_channel,
-                audio_channel,
+                [audio_channel, audio_channel],
                 &mut fade,
             )
             .is_ok();

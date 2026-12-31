@@ -1,4 +1,0 @@
-espera
-etapas
-latencia
-marcas

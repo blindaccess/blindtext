@@ -1,6 +1,6 @@
 //! reading and decoding the output of `cargo metadata --format-version 1`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::model::{GraphCrates, TypeDependency};
+use crate::model::{GraphCrates, NodeCrate, TypeDependency};
 
 /// everything that can go wrong when obtaining or decoding `cargo metadata`.
 #[derive(Debug)]
@@ -173,10 +173,21 @@ pub fn decode_metadata(text_json: &str) -> Result<GraphCrates, ErrorCargoMetadat
                 .ok_or_else(|| field_invalid("workspace_members[]"))
         })
         .collect::<Result<_, _>>()?;
-
     let mut object_graph = GraphCrates::new();
-    let mut names_per_id = std::collections::BTreeMap::new();
-    for (item_index, bundle) in listing(&root, "packages", "")?.iter().enumerate() {
+    let names_per_id = read_packages(&root, &participants, &mut object_graph)?;
+    read_resolved(&root, &names_per_id, &mut object_graph)?;
+    read_declared(&root, &participants, &mut object_graph)?;
+    Ok(object_graph)
+}
+
+/// adds the crates, and returns the name of each package id.
+fn read_packages<'a>(
+    root: &'a Value,
+    participants: &BTreeSet<&str>,
+    object_graph: &mut GraphCrates,
+) -> Result<BTreeMap<&'a str, &'a str>, ErrorCargoMetadata> {
+    let mut names_per_id = BTreeMap::new();
+    for (item_index, bundle) in listing(root, "packages", "")?.iter().enumerate() {
         let file_path = format!("packages[{item_index}].");
         let id = spoken_text(bundle, "id", &file_path)?;
         let object_name = spoken_text(bundle, "name", &file_path)?;
@@ -184,70 +195,117 @@ pub fn decode_metadata(text_json: &str) -> Result<GraphCrates, ErrorCargoMetadat
         let own = participants.contains(id);
         let node = object_graph.add_crate(object_name, own);
         if own {
-            let manifest = PathBuf::from(spoken_text(bundle, "manifest_path", &file_path)?);
-            node.directory = manifest.parent().map(Path::to_path_buf);
-            for goal in listing(bundle, "targets", &file_path)? {
-                if is_goal_of_code(goal) {
-                    node.roots
-                        .push(PathBuf::from(spoken_text(goal, "src_path", &file_path)?));
-                } else {
-                    node.sources_additional
-                        .push(PathBuf::from(spoken_text(goal, "src_path", &file_path)?));
-                }
-            }
+            read_targets(bundle, &file_path, node)?;
         }
     }
+    Ok(names_per_id)
+}
 
-    let resolve = match root.get("resolve") {
-        None | Some(Value::Null) => return Err(ErrorCargoMetadata::Unresolved),
-        Some(resolve) => resolve,
-    };
+/// notes the folder of an own crate and the root file of each of its targets.
+fn read_targets(
+    bundle: &Value,
+    file_path: &str,
+    node: &mut NodeCrate,
+) -> Result<(), ErrorCargoMetadata> {
+    let manifest = PathBuf::from(spoken_text(bundle, "manifest_path", file_path)?);
+    node.directory = manifest.parent().map(Path::to_path_buf);
+    for goal in listing(bundle, "targets", file_path)? {
+        let source = PathBuf::from(spoken_text(goal, "src_path", file_path)?);
+        if is_goal_of_code(goal) {
+            node.roots.push(source);
+        } else {
+            node.sources_additional.push(source);
+        }
+    }
+    Ok(())
+}
+
+/// adds the arrows that cargo resolved, transitive ones included.
+fn read_resolved(
+    root: &Value,
+    names_per_id: &BTreeMap<&str, &str>,
+    object_graph: &mut GraphCrates,
+) -> Result<(), ErrorCargoMetadata> {
+    let resolve = root
+        .get("resolve")
+        .filter(|resolve| !resolve.is_null())
+        .ok_or(ErrorCargoMetadata::Unresolved)?;
     for (item_index, node) in listing(resolve, "nodes", "resolve.")?.iter().enumerate() {
         let file_path = format!("resolve.nodes[{item_index}].");
-        let id = spoken_text(node, "id", &file_path)?;
-        let origin_state = *names_per_id
-            .get(id)
-            .ok_or_else(|| ErrorCargoMetadata::PackageUnknown(id.to_owned()))?;
+        let origin_state = name_of(names_per_id, node, "id", &file_path)?;
         for dependency in listing(node, "deps", &file_path)? {
-            let id_destination = spoken_text(dependency, "pkg", &format!("{file_path}deps[]."))?;
-            let destination = *names_per_id
-                .get(id_destination)
-                .ok_or_else(|| ErrorCargoMetadata::PackageUnknown(id_destination.to_owned()))?;
             let path_types = format!("{file_path}deps[].");
-            let classes = listing(dependency, "dep_kinds", &path_types)?;
-            if classes.is_empty() {
-                return Err(field_invalid(&format!("{path_types}dep_kinds")));
-            }
-            for class_kind in classes {
-                let value_type =
-                    type_of_dependency(class_kind, &format!("{path_types}dep_kinds[]."))?;
+            let destination = name_of(names_per_id, dependency, "pkg", &path_types)?;
+            for value_type in kinds_of(dependency, &path_types)? {
                 object_graph.add_dependency(origin_state, destination, value_type);
             }
         }
     }
-    // own manifests also declare optional dependencies not present in resolve. Taking their names
-    // and kinds avoids losing an arrow even if it is not enabled.
-    for (item_index, bundle) in listing(&root, "packages", "")?.iter().enumerate() {
+    Ok(())
+}
+
+/// the name of the package whose id is in a field.
+fn name_of<'a>(
+    names_per_id: &BTreeMap<&str, &'a str>,
+    input_value: &Value,
+    data_field: &str,
+    file_path: &str,
+) -> Result<&'a str, ErrorCargoMetadata> {
+    let id = spoken_text(input_value, data_field, file_path)?;
+    names_per_id
+        .get(id)
+        .copied()
+        .ok_or_else(|| ErrorCargoMetadata::PackageUnknown(id.to_owned()))
+}
+
+/// the kinds of a resolved dependency, which has at least one.
+fn kinds_of(
+    dependency: &Value,
+    file_path: &str,
+) -> Result<Vec<TypeDependency>, ErrorCargoMetadata> {
+    let classes = listing(dependency, "dep_kinds", file_path)?;
+    if classes.is_empty() {
+        return Err(field_invalid(&format!("{file_path}dep_kinds")));
+    }
+    let file_path = format!("{file_path}dep_kinds[].");
+    classes
+        .iter()
+        .map(|class_kind| type_of_dependency(class_kind, &file_path))
+        .collect()
+}
+
+/// adds the arrows of the own manifests. they also declare optional dependencies not present in
+/// resolve: taking them avoids losing an arrow even if it is not enabled.
+fn read_declared(
+    root: &Value,
+    participants: &BTreeSet<&str>,
+    object_graph: &mut GraphCrates,
+) -> Result<(), ErrorCargoMetadata> {
+    for (item_index, bundle) in listing(root, "packages", "")?.iter().enumerate() {
         let file_path = format!("packages[{item_index}].");
-        let id = spoken_text(bundle, "id", &file_path)?;
-        if !participants.contains(id) {
+        let is_own = participants.contains(spoken_text(bundle, "id", &file_path)?);
+        if !is_own || bundle.get("dependencies").is_none() {
             continue;
         }
-        let origin_state = spoken_text(bundle, "name", &file_path)?;
-        if let Some(requirements) = bundle.get("dependencies") {
-            let requirements = requirements
-                .as_array()
-                .ok_or_else(|| field_invalid(&format!("{file_path}dependencies")))?;
-            for dependency in requirements {
-                let destination =
-                    spoken_text(dependency, "name", &format!("{file_path}dependencies[]."))?;
-                let value_type =
-                    type_of_dependency(dependency, &format!("{file_path}dependencies[]."))?;
-                object_graph.add_dependency(origin_state, destination, value_type);
-            }
-        }
+        read_manifest(bundle, &file_path, object_graph)?;
     }
-    Ok(object_graph)
+    Ok(())
+}
+
+/// adds the arrows that one manifest declares.
+fn read_manifest(
+    bundle: &Value,
+    file_path: &str,
+    object_graph: &mut GraphCrates,
+) -> Result<(), ErrorCargoMetadata> {
+    let origin_state = spoken_text(bundle, "name", file_path)?;
+    let path_types = format!("{file_path}dependencies[].");
+    for dependency in listing(bundle, "dependencies", file_path)? {
+        let destination = spoken_text(dependency, "name", &path_types)?;
+        let value_type = type_of_dependency(dependency, &path_types)?;
+        object_graph.add_dependency(origin_state, destination, value_type);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

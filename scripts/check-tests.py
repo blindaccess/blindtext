@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Resume resultados de libtest sin convertir omisiones en aprobación."""
+
 import argparse
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 PATTERN = re.compile(r"test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;")
 
 
-def summary(spoken_text):
+def summary(spoken_text: str) -> dict[str, Any]:
     groups = PATTERN.findall(spoken_text)
     if not groups:
         raise ValueError("No se encontró ningún resultado de pruebas")
@@ -19,9 +21,9 @@ def summary(spoken_text):
     }
 
 
-def execute():
+def execute() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("registration", type=Path, metavar='registro')
+    parser.add_argument("registration", type=Path, metavar="registro")
     call_arguments = parser.parse_args()
     try:
         data = summary(call_arguments.registration.read_text())

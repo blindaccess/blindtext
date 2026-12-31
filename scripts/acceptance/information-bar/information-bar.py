@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 import time
 from pathlib import Path
@@ -24,7 +26,7 @@ window.add(content)
 
 
 # Toggle the banner and report whether the entry kept focus.
-def toggle(_window, key):
+def toggle(_window: Gtk.Window, key: Gdk.EventKey) -> bool:
     if key.keyval != Gdk.KEY_F8:
         return False
     visible = not banner.get_visible()

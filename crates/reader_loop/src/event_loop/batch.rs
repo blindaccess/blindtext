@@ -193,7 +193,7 @@ impl ReaderLoop {
         let waits = |first: Pending| first.cause() == pending.cause;
         pending.declared_value.annotated |= self.retry.pending().is_some_and(waits);
         if !pending.only_error && self.announcement.index_card.without_changes() {
-            self.remember_token_of_focus();
+            self.confirm_token_of_focus(pending.declared_value.parts.name);
         }
         if self.details.turns.second_time(pending.cause) {
             self.say_second_time(&pending)?;

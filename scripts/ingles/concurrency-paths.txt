@@ -1,4 +1,0 @@
-anillo
-generacion
-cierre_anillo
-propiedades_anillo

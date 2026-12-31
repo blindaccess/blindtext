@@ -9,91 +9,49 @@ mod keyboard_common;
 static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
 #[cfg(target_os = "linux")]
-#[allow(clippy::result_large_err)] // keeps the errors of the adapter inline.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use infrastructure_wayland::{
-        ConfigurationMonitor, ErrorMonitorKeyboard, ErrorReceptionMonitor, MonitorKeyboard,
-    };
-    use std::io::Write;
-    use std::time::{Duration, Instant};
-
-    let runtime = keyboard_common::validate_session_private()?;
-    let operation_mode = std::env::var("BLINDTEXT_PRUEBA_CAPTURA")?;
-    let overflow = match operation_mode.as_str() {
-        "cierre" | "matar" => false,
-        "desbordar" => true,
-        _ => return Err(keyboard_common::failure("teclado.modo_captura_invalido").into()),
-    };
-    let direction_value = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
-    let configuration = if overflow {
-        ConfigurationMonitor::with_capacity(1)
-    } else {
-        ConfigurationMonitor::default()
-    };
-    let keystrokes = [(97_u32, 0_u32)];
-    let mut monitor = MonitorKeyboard::open_with_shortcuts_exact(
-        &direction_value,
-        configuration,
-        &[],
-        &keystrokes,
-        Instant::now() + Duration::from_secs(5),
-    )?;
-
-    keyboard_common::control_positive();
-    println!("preparado");
-    std::io::stdout().flush()?;
-
-    if overflow {
-        // The barrier lets the parent verify that the name was released before reading.
-        keyboard_common::wait_marker(&runtime, "permitir-lectura")?;
-        let outcome = keyboard_common::next_event_measured(&mut monitor);
-        if !matches!(
-            outcome,
-            Err(ErrorMonitorKeyboard::Reception(
-                ErrorReceptionMonitor::Overflowed
-            ))
-        ) {
-            return Err(keyboard_common::failure("teclado.desborde_no_diagnosticado").into());
-        }
-        drop(monitor);
-        println!("desbordamiento comprobado");
-        return Ok(());
-    }
-
-    let upper_bound = Instant::now() + Duration::from_secs(8);
-    let mut quantity = 0_u8;
-    let mut source_code = 0_u16;
-    let mut current_status = 0_u32;
-    while quantity < 4 && Instant::now() < upper_bound {
-        if let Some(input_event) = keyboard_common::next_event_measured(&mut monitor)? {
-            let symbol = if quantity < 2 { 97 } else { 98 };
-            keyboard_common::validate_event(
-                input_event,
-                quantity,
-                symbol,
-                &mut source_code,
-                &mut current_status,
-            )?;
-            quantity += 1;
-            if quantity == 2 {
-                println!("a recibida");
-                std::io::stdout().flush()?;
-            } else if quantity == 4 {
-                println!("b recibida");
-                std::io::stdout().flush()?;
-            }
-        } else {
-            keyboard_common::wait_a_millisecond(upper_bound);
-        }
-    }
-    if quantity != 4 {
-        return Err(keyboard_common::failure("teclado.faltan_eventos").into());
-    }
-    keyboard_common::wait_marker(&runtime, "permitir-cierre")?;
-    monitor.shut()?;
-    println!("capturas cerradas");
-    Ok(())
+    linux::execute()
 }
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
+
+#[cfg(target_os = "linux")]
+#[allow(clippy::result_large_err)] // keeps the errors of the monitor inline.
+mod linux {
+    use crate::keyboard_common::{self as common, Outcome};
+    use infrastructure_wayland::shortcuts::Shortcuts;
+    use infrastructure_wayland::{ConfigurationMonitor, MonitorKeyboard};
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    pub(super) fn execute() -> Outcome {
+        let runtime = common::validate_session_private()?;
+        let overflows = match std::env::var("BLINDTEXT_PRUEBA_CAPTURA")?.as_str() {
+            "cierre" | "matar" => false,
+            "desbordar" => true,
+            _ => return Err(common::failure("teclado.modo_captura_invalido").into()),
+        };
+        let config = if overflows {
+            ConfigurationMonitor::with_capacity(1)
+        } else {
+            ConfigurationMonitor::default()
+        };
+        let limit = Instant::now() + Duration::from_secs(5);
+        let monitor = common::open_ready(Shortcuts::exact(&[], &[(97, 0)]), config, limit)?;
+        if overflows {
+            return common::check_overflow(monitor, &runtime);
+        }
+        read_letters(monitor, &runtime)
+    }
+
+    /// The captured letter and the free one reach the monitor.
+    fn read_letters(mut monitor: MonitorKeyboard, runtime: &Path) -> Outcome {
+        let limit = Instant::now() + Duration::from_secs(8);
+        common::read_pair(&mut monitor, 97, limit)?;
+        common::say("a recibida")?;
+        common::read_pair(&mut monitor, 98, limit)?;
+        common::say("b recibida")?;
+        common::close(monitor, runtime, "capturas cerradas")
+    }
+}

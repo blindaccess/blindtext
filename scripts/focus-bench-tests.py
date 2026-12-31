@@ -268,6 +268,24 @@ class ProgramTests(ScriptTests):
             with self.subTest(body=body):
                 self.python("summarize-toolkit-trips.py", runs, status=1)
 
+    # An analyzer that never ends is the failure of its run, and the next one has its figures.
+    def test_a_hung_analyzer_hides_no_other_run(self) -> None:
+        self.copy("summarize-toolkit-trips.py")
+        figures = {"n": 1, "p50_ms": 1, "p95_ms": 1, "p99_ms": 1, "max_ms": 1, "min_ms": 1}
+        report = json.dumps({"sujetos": {"x": figures}})
+        (self.scripts / "analyze-external-measurement.py").write_text(
+            "import sys, time\nif 'gtk4' in ' '.join(sys.argv): time.sleep(60)\n"
+            f"print('{report}')\n"
+        )
+        runs = self.folder / "runs"
+        runs.mkdir()
+        for name in ("gtk4-tab-orca", "qt-tab-orca"):
+            (runs / f"{name}.teclas").touch()
+        script, limit = "summarize-toolkit-trips.py", {"BLINDTEXT_ANALYSIS_SECONDS": "2"}
+        output = self.python(script, runs, status=1, **limit)
+        self.assertIn("no terminó", output)
+        self.assertEqual(output.count("p50 1.00"), 1)
+
     # A run with one key, and the sound that answers it when it was heard.
     def keyed_run(self, name: str, *, heard: bool) -> Path:
         run = self.folder / name / name

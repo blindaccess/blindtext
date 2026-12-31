@@ -10,15 +10,22 @@ static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 mod cancelled_voice;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[path = "support/virtual_keyboards.rs"]
+mod virtual_keyboards;
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod linux {
+    use crate::virtual_keyboards::{
+        Outcome, Published, Raw, SYNC, check_counter, check_descriptor_closed, check_drained,
+        failure, open_monotonic, raw, receive, require, unique_name, wait_removal,
+    };
     use application_layer::{AudioOutput, CutSpeech, SpeechEngine};
     use domain::PolicyCutoffKeyboard::{AnyKeystroke, OnlyControl};
     use domain::{PolicyCutoffKeyboard, Priority};
     use ffi_espeak::PreparationEspeak;
+    use ffi_linux::StateKeyVirtual::{PressedKey, ReleasedResource, Repeated};
     use ffi_linux::{
-        ConfigurationKeyboardVirtual, DeviceInput, Errno, ErrorReadingInput, EventInputRaw,
-        InterestSocket, KeyboardVirtual, ResultEmptyingVirtual, StateKeyVirtual,
-        count_reservations, wait_socket,
+        DeviceInput, Errno, ErrorReadingInput, InterestSocket, count_reservations, wait_socket,
     };
     use infrastructure_audio::{ControlAudio, ProcessorAudio, ProducerAudio, create_stream_audio};
     use infrastructure_input::{
@@ -26,14 +33,12 @@ mod linux {
         StateAttentionPassive,
     };
     use infrastructure_speech::{ConfigurationEspeak, ControlSpeech, Espeak};
-    use std::{
-        error::Error,
-        io,
-        os::fd::{AsFd, AsRawFd},
-        path::{Path, PathBuf},
-        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-    };
-    type Outcome<T> = Result<T, Box<dyn Error>>;
+    use std::os::fd::AsRawFd;
+    use std::time::{Duration, Instant};
+
+    // F24 and Control do not introduce characters.
+    const CODES_SENT: [u16; 2] = [194, 29];
+    const CODES_CONTROL: [u16; 2] = [29, 97];
 
     struct Trial {
         engine: Espeak,
@@ -53,8 +58,7 @@ mod linux {
                 CutSpeech::with_controls(&voice, &audio).is_ok(),
                 "pasivo.warmup",
             )?;
-            let (_, reservations) = count_reservations(|| std::hint::black_box(vec![0_u8; 4096]));
-            require(reservations > 0, "pasivo.contador_inactivo")?;
+            check_counter();
             Ok(Self {
                 engine,
                 voice,
@@ -88,53 +92,36 @@ mod linux {
             )?;
             crate::cancelled_voice::check_cancelled(&mut self.engine)
         }
+        /// With the policy, so many keys cut, and another reader still sees every event.
         fn policy(
             &mut self,
-            item_index: u32,
-            source_object: &mut KeyboardVirtual,
+            own: &mut Published,
             policy: PolicyCutoffKeyboard,
-            expected_values: usize,
+            cuts_expected: usize,
         ) -> Outcome<()> {
-            require(
-                ReaderPassiveCutoff::open_resource(ConfigurationCutoffPassive::default())?
-                    .is_none(),
-                "pasivo.default_no_apagado",
-            )?;
-            let mut observer = DeviceInput::open_resource(item_index)?;
-            observer.set_clock_monotonic()?;
-            require(
-                !observer.synchronize_state_keys()?.there_is_pressed(),
-                "pasivo.origen_no_neutro",
-            )?;
-            let config = ConfigurationCutoffPassive::activated(item_index, policy, &[29, 97])?;
-            let mut reader = ReaderPassiveCutoff::open_resource(config)?
-                .ok_or_else(|| failure("pasivo.sin_lector"))?;
-            let descriptor = reader
-                .descriptor()
-                .ok_or_else(|| failure("pasivo.sin_fd"))?
-                .as_raw_fd();
+            let mut observer = open_idle(own.index)?;
+            let (mut reader, descriptor) = open_reader(own.index, policy)?;
             self.prepare_announcement()?;
-            // Both openings already exist. F24 and Control do not introduce characters.
-            emit_sequence(source_object)?;
-            let cuts = self.handle_batch(&mut reader, expected_values)?;
-            let (report, reservations) =
-                count_reservations(|| reader.manage(&self.voice, &self.audio));
-            require(
-                reservations == 0
-                    && report.current_status() == StateAttentionPassive::WithoutData
-                    && report.events_read() == 0
-                    && report.cuts() == 0,
-                "pasivo.restos_lector",
-            )?;
+            // Both openings already exist.
+            emit_sequence(own)?;
+            let cuts = self.handle_batch(&mut reader, cuts_expected)?;
+            self.check_nothing_left(&mut reader)?;
             self.effect()?;
             check_sequence(&mut observer)?;
-            reader.shut();
-            reader.shut();
-            require(reader.descriptor().is_none(), "pasivo.cierre")?;
-            check_closed(descriptor)?;
+            close_reader(reader, descriptor)?;
             println!("pasivo {policy:?}: 12 eventos intactos, {cuts} cortes y cero reservas Rust");
             Ok(())
         }
+
+        fn check_nothing_left(&self, reader: &mut ReaderPassiveCutoff) -> Outcome<()> {
+            let (report, reservations) =
+                count_reservations(|| reader.manage(&self.voice, &self.audio));
+            require(reservations == 0, "pasivo.reserva_o_corte")?;
+            let is_idle = report.current_status() == StateAttentionPassive::WithoutData
+                && (report.events_read(), report.cuts()) == (0, 0);
+            require(is_idle, "pasivo.restos_lector")
+        }
+
         fn handle_batch(
             &self,
             reader: &mut ReaderPassiveCutoff,
@@ -158,65 +145,70 @@ mod linux {
             )?;
             Ok(cuts)
         }
-        fn withdrawal_event(
-            &self,
-            item_index: u32,
-            source_object: KeyboardVirtual,
-            file_path: &Path,
-        ) -> Outcome<()> {
-            let config = ConfigurationCutoffPassive::activated(
-                item_index,
-                PolicyCutoffKeyboard::AnyKeystroke,
-                &[29, 97],
-            )?;
-            let mut reader = ReaderPassiveCutoff::open_resource(config)?
-                .ok_or_else(|| failure("pasivo.sin_lector_retiro"))?;
-            let descriptor = reader
-                .descriptor()
-                .ok_or_else(|| failure("pasivo.sin_fd_retiro"))?
-                .as_raw_fd();
-            source_object.release_resource()?;
-            wait_removal(file_path)?;
+        /// The reader closes by itself when its keyboard goes.
+        fn withdrawal_event(&self, own: Published) -> Outcome<()> {
+            let (mut reader, descriptor) = open_reader(own.index, AnyKeystroke)?;
+            own.keyboard.release_resource()?;
+            wait_removal(&own.path)?;
             let (report, reservations) =
                 count_reservations(|| reader.manage(&self.voice, &self.audio));
-            require(
-                reservations == 0
-                    && matches!(
-                        report.current_status(),
-                        StateAttentionPassive::Completed(CauseEndPassive::Reading(
-                            ErrorReadingInput::Platform(Errno::NODEV)
-                        ))
-                    ),
-                "pasivo.retiro_no_nodev",
-            )?;
+            let gone = CauseEndPassive::Reading(ErrorReadingInput::Platform(Errno::NODEV));
+            let is_gone = report.current_status() == StateAttentionPassive::Completed(gone);
+            require(reservations == 0 && is_gone, "pasivo.retiro_no_nodev")?;
             require(reader.descriptor().is_none(), "pasivo.retiro_no_cerro")?;
-            check_closed(descriptor)?;
-            reader.shut();
-            reader.shut();
-            Ok(())
+            close_reader(reader, descriptor)
         }
+    }
+
+    /// Another reader of a keyboard that has no key down.
+    fn open_idle(index: u32) -> Outcome<DeviceInput> {
+        let observer = open_monotonic(index)?;
+        let state = observer.synchronize_state_keys()?;
+        require(!state.there_is_pressed(), "pasivo.origen_no_neutro")?;
+        Ok(observer)
+    }
+
+    /// A reader of the keyboard and its descriptor.
+    fn open_reader(
+        index: u32,
+        policy: PolicyCutoffKeyboard,
+    ) -> Outcome<(ReaderPassiveCutoff, i32)> {
+        let config = ConfigurationCutoffPassive::activated(index, policy, &CODES_CONTROL)?;
+        let reader = ReaderPassiveCutoff::open_resource(config)?
+            .ok_or_else(|| failure("pasivo.sin_lector"))?;
+        let descriptor = reader
+            .descriptor()
+            .ok_or_else(|| failure("pasivo.sin_fd"))?
+            .as_raw_fd();
+        Ok((reader, descriptor))
+    }
+
+    /// Closing twice is the same as closing once.
+    fn close_reader(mut reader: ReaderPassiveCutoff, descriptor: i32) -> Outcome<()> {
+        reader.shut();
+        reader.shut();
+        require(reader.descriptor().is_none(), "pasivo.cierre")?;
+        check_descriptor_closed(descriptor);
+        Ok(())
+    }
+
+    fn check_off_by_default() -> Outcome<()> {
+        let by_default = ReaderPassiveCutoff::open_resource(ConfigurationCutoffPassive::default())?;
+        require(by_default.is_none(), "pasivo.default_no_apagado")
     }
 
     pub(super) fn execute() -> Outcome<()> {
         // Exclusively for the VM without an active compositor, verified by the caller.
-        let object_name = format!(
-            "blindtext-pasivo-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
-        );
+        let name = unique_name("blindtext-pasivo")?;
         let codes: Vec<u16> = (1..=31).chain([97, 194]).collect();
-        let config = ConfigurationKeyboardVirtual::new(&object_name, &codes)?;
-        let mut source_object = KeyboardVirtual::make(&config)?;
-        let file_path = PathBuf::from("/sys/devices/virtual/input").join(source_object.sysname());
-        let item_index = wait_node(&file_path)?;
-        require(
-            std::fs::read_to_string(file_path.join("name"))?.trim_end() == object_name,
-            "pasivo.nombre_no_propio",
-        )?;
+        let mut own = Published::new(&name, &codes)?;
+        let published = std::fs::read_to_string(own.path.join("name"))?;
+        require(published.trim_end() == name, "pasivo.nombre_no_propio")?;
+        check_off_by_default()?;
         let mut trial = Trial::new()?;
-        trial.policy(item_index, &mut source_object, AnyKeystroke, 4)?;
-        trial.policy(item_index, &mut source_object, OnlyControl, 2)?;
-        trial.withdrawal_event(item_index, source_object, &file_path)?;
+        trial.policy(&mut own, AnyKeystroke, 4)?;
+        trial.policy(&mut own, OnlyControl, 2)?;
+        trial.withdrawal_event(own)?;
         println!(
             "default apagado, lector pasivo y observador concurrentes, cierre idempotente y retiro comprobados"
         );
@@ -261,122 +253,30 @@ mod linux {
         }
     }
 
-    fn check_sequence(observer: &mut DeviceInput) -> Outcome<()> {
-        let upper_bound = Instant::now() + Duration::from_secs(3);
-        let mut events = [EventInputRaw::default(); 12];
-        let mut read_values = 0;
-        while read_values < events.len() {
-            require(Instant::now() < upper_bound, "pasivo.plazo_observador")?;
-            match observer.read_from(&mut events[read_values..]) {
-                Ok(0) => return Err(failure("pasivo.observador_vacio").into()),
-                Ok(quantity) => read_values += quantity,
-                Err(ErrorReadingInput::Platform(Errno::AGAIN | Errno::INTR)) => {
-                    wait_socket(&*observer, InterestSocket::Reading, upper_bound)?;
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
-        for (item_index, input_event) in events.iter().enumerate() {
-            let anticipated = if item_index % 2 == 1 {
-                (0, 0, 0)
-            } else {
-                (
-                    1,
-                    if item_index < 6 { 194 } else { 29 },
-                    [1, 2, 0][(item_index / 2) % 3],
-                )
-            };
-            require(
-                (
-                    input_event.value_type,
-                    input_event.source_code,
-                    input_event.input_value,
-                ) == anticipated,
-                "pasivo.evento_modificado",
-            )?;
-        }
-        require(
-            observer.read_from(&mut events) == Err(ErrorReadingInput::Platform(Errno::AGAIN)),
-            "pasivo.observador_sobrantes",
-        )
-    }
-
-    fn emit_sequence(source_object: &mut KeyboardVirtual) -> Outcome<()> {
-        for source_code in [194, 29] {
-            for current_status in [
-                StateKeyVirtual::PressedKey,
-                StateKeyVirtual::Repeated,
-                StateKeyVirtual::ReleasedResource,
-            ] {
-                transmit_message(source_object, source_code, current_status)?;
+    fn emit_sequence(own: &mut Published) -> Outcome<()> {
+        for code in CODES_SENT {
+            for state in [PressedKey, Repeated, ReleasedResource] {
+                own.send(code, state)?;
             }
         }
         Ok(())
     }
 
-    fn transmit_message(
-        source_object: &mut KeyboardVirtual,
-        source_code: u16,
-        current_status: StateKeyVirtual,
-    ) -> Outcome<()> {
-        source_object.enqueue_key(source_code, current_status)?;
-        let upper_bound = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < upper_bound {
-            if source_object.empty_pending()? == ResultEmptyingVirtual::CompleteItem {
-                return Ok(());
-            }
-            wait_socket(source_object.as_fd(), InterestSocket::Writing, upper_bound)?;
-        }
-        Err(failure("pasivo.salida_vencida").into())
-    }
-    fn wait_node(file_path: &Path) -> Outcome<u32> {
-        let upper_bound = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < upper_bound {
-            if file_path.try_exists()? {
-                for input_entry in std::fs::read_dir(file_path)? {
-                    let object_name = input_entry?.file_name();
-                    if let Some(item_index) = object_name
-                        .to_str()
-                        .and_then(|object_name| object_name.strip_prefix("event"))
-                        .and_then(|item_index| item_index.parse::<u32>().ok())
-                        && Path::new(&format!("/dev/input/event{item_index}")).exists()
-                    {
-                        return Ok(item_index);
-                    }
-                }
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        Err(failure("pasivo.nodo_no_publicado").into())
-    }
-    fn wait_removal(file_path: &Path) -> Outcome<()> {
-        let upper_bound = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < upper_bound {
-            if !file_path.try_exists()? {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        Err(failure("pasivo.dispositivo_no_retirado").into())
-    }
-    fn check_closed(descriptor: i32) -> Outcome<()> {
-        match std::fs::symlink_metadata(format!("/proc/self/fd/{descriptor}")) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-            Ok(_) => Err(failure("pasivo.fd_abierto").into()),
-        }
-    }
-    fn require(condition: bool, source_code: &'static str) -> Outcome<()> {
-        if condition {
-            Ok(())
-        } else {
-            Err(failure(source_code).into())
-        }
-    }
-    fn failure(source_code: &'static str) -> io::Error {
-        io::Error::other(source_code)
+    /// The other reader of the keyboard got every event as it was sent.
+    fn check_sequence(observer: &mut DeviceInput) -> Outcome<()> {
+        let events = receive::<12>(observer)?;
+        let of_key = |code| [1, 2, 0].map(|value| [(1, code, value), SYNC]);
+        let expected: [[[Raw; 2]; 3]; 2] = CODES_SENT.map(of_key);
+        let is_intact = events.iter().map(raw).eq(expected
+            .as_flattened()
+            .as_flattened()
+            .iter()
+            .copied());
+        require(is_intact, "pasivo.evento_modificado")?;
+        check_drained(observer, "pasivo.observador_sobrantes")
     }
 }
+
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     linux::execute()

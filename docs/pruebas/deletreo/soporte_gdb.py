@@ -5,7 +5,7 @@ import json
 import gdb
 
 
-def cadena_utf8(direccion):
+def cadena_utf8(direccion: int) -> str:
     memoria = gdb.selected_inferior()
     datos = bytearray()
     for desplazamiento in range(4097):
@@ -17,11 +17,11 @@ def cadena_utf8(direccion):
 
 
 class Llamada(gdb.Breakpoint):
-    def __init__(self, simbolo, operacion):
+    def __init__(self, simbolo: str, operacion: str) -> None:
         super().__init__(simbolo)
         self.operacion = operacion
 
-    def stop(self):
+    def stop(self) -> bool:
         arquitectura = gdb.selected_frame().architecture().name()
         if arquitectura != "i386:x86-64":
             raise gdb.GdbError("sonda limitada a ABI SysV x86-64")
@@ -35,19 +35,19 @@ class Llamada(gdb.Breakpoint):
         return False
 
 
-def preparar():
+def preparar() -> None:
     gdb.execute("set pagination off")
     gdb.execute("set confirm off")
     gdb.execute("set language c")
     gdb.execute("set breakpoint pending on")
 
 
-def ejecutar():
+def ejecutar() -> None:
     """Falla si el inferior se detiene por señal o termina con error."""
     gdb.execute("run")
     try:
         codigo = int(gdb.parse_and_eval("$_exitcode"))
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
         print("BT_TRACE_ERROR " + str(error), flush=True)
         gdb.execute("quit 1")
     if codigo != 0:

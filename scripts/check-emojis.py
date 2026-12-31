@@ -8,6 +8,7 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 LIMIT_FILE = 16 * 1024 * 1024
 STATES = {"fully-qualified", "minimally-qualified", "unqualified", "component"}
@@ -33,14 +34,14 @@ class ErrorCheck(Exception):
     """Error legible de fuente, corpus o protocolo."""
 
 
-def load_json(file_path):
+def load_json(file_path: Path) -> dict[str, Any]:
     try:
         return json.loads(consume_bytes(file_path).decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ErrorCheck(f"JSON inválido: {file_path}") from error
 
 
-def consume_bytes(file_path):
+def consume_bytes(file_path: Path) -> bytes:
     try:
         with file_path.open("rb") as file_item:
             contents_value = file_item.read(LIMIT_FILE + 1)
@@ -51,14 +52,14 @@ def consume_bytes(file_path):
         raise ErrorCheck(f"no se pudo leer {file_path}") from error
 
 
-def path_safe(root, path_relative):
+def path_safe(root: Path, path_relative: str) -> Path:
     file_path = (root / path_relative).resolve()
     if not file_path.is_relative_to(root.resolve()):
         raise ErrorCheck("ruta fuera de la raíz en el manifiesto")
     return file_path
 
 
-def verify_source(root, manifest, keycode):
+def verify_source(root: Path, manifest: dict[Any, Any], keycode: str) -> bytes:
     try:
         data_record = manifest["fuentes"][keycode]
         file_path = path_safe(root, data_record["ruta"])
@@ -73,11 +74,11 @@ def verify_source(root, manifest, keycode):
         raise ErrorCheck(f"manifiesto incompleto para {keycode}") from error
 
 
-def extract_names(contents_xml):
+def extract_names(contents_xml: tuple[Any, Any]) -> dict[Any, Any]:
     names = {}
     for contents_value in contents_xml:
         try:
-            root = ET.fromstring(contents_value)
+            root = ET.fromstring(contents_value)  # noqa: S314 # a file of this repository
         except ET.ParseError as error:
             raise ErrorCheck("XML CLDR inválido") from error
         language = root.find("./identity/language[@type='es']")
@@ -86,7 +87,11 @@ def extract_names(contents_xml):
         for element in root.findall("./annotations/annotation[@type='tts']"):
             sequence_chain = element.get("cp", "")
             object_name = (element.text or "").strip()
-            if not sequence_chain or not object_name or (sequence_chain.startswith("[") and sequence_chain != "["):
+            if (
+                not sequence_chain
+                or not object_name
+                or (sequence_chain.startswith("[") and sequence_chain != "[")
+            ):
                 continue
             keycode = sequence_chain.replace("\ufe0f", "")
             previous = names.get(keycode)
@@ -96,13 +101,16 @@ def extract_names(contents_xml):
     return names
 
 
-def extract_records(contents_value):
+def extract_records(contents_value: bytes) -> list[Any]:
     try:
         spoken_text = contents_value.decode("utf-8")
     except UnicodeDecodeError as error:
         raise ErrorCheck("emoji-test.txt no es UTF-8") from error
-    versions = [text_line for text_line in spoken_text.splitlines()
-                 if text_line.strip().startswith("# Version:")]
+    versions = [
+        text_line
+        for text_line in spoken_text.splitlines()
+        if text_line.strip().startswith("# Version:")
+    ]
     if versions != [f"# Version: {VERSION_EMOJI}"]:
         raise ErrorCheck("emoji-test.txt no declara Emoji 18.0")
     records = []
@@ -132,25 +140,32 @@ def extract_records(contents_value):
     return records
 
 
-def load_corpus(root, require_fingerprints_official=True):
-    manifest = load_json(path_safe(root, NAME_MANIFEST))
+# Comprueba que el manifiesto diga de dónde vienen las fuentes y con qué licencia.
+def check_manifest(manifest: object, require_fingerprints_official: bool) -> None:
     if not isinstance(manifest, dict):
         raise ErrorCheck("manifiesto no es un objeto JSON")
-    if (manifest.get("version_cldr") != VERSION_CLDR
-            or manifest.get("version_emoji") != VERSION_EMOJI
-            or manifest.get("idioma") != "es"
-            or manifest.get("licencia") != "Unicode-3.0"):
+    fixed = {
+        "version_cldr": VERSION_CLDR,
+        "version_emoji": VERSION_EMOJI,
+        "idioma": "es",
+        "licencia": "Unicode-3.0",
+    }
+    if any(manifest.get(name) != value for name, value in fixed.items()):
         raise ErrorCheck("procedencia/versiones/licencia no fijadas")
     if require_fingerprints_official and manifest.get("commit_cldr") != COMMIT_CLDR:
         raise ErrorCheck("commit CLDR no fijado")
     source_items = manifest.get("fuentes")
     if not isinstance(source_items, dict):
         raise ErrorCheck("manifiesto sin tabla de fuentes")
-    if require_fingerprints_official:
-        for keycode, hash_expected in HASHES_OFFICIAL.items():
-            data_record = source_items.get(keycode)
-            if not isinstance(data_record, dict) or data_record.get("sha256") != hash_expected:
-                raise ErrorCheck(f"hash declarado no fijado: {keycode}")
+    for keycode, hash_expected in HASHES_OFFICIAL.items() if require_fingerprints_official else ():
+        data_record = source_items.get(keycode)
+        if not isinstance(data_record, dict) or data_record.get("sha256") != hash_expected:
+            raise ErrorCheck(f"hash declarado no fijado: {keycode}")
+
+
+def load_corpus(root: Path, require_fingerprints_official: bool = True) -> tuple[Any, Any]:
+    manifest = load_json(path_safe(root, NAME_MANIFEST))
+    check_manifest(manifest, require_fingerprints_official)
     xml_main = verify_source(root, manifest, "es.xml")
     xml_derived = verify_source(root, manifest, "es-derivados.xml")
     permit = verify_source(root, manifest, "LICENSE-UNICODE")
@@ -159,13 +174,26 @@ def load_corpus(root, require_fingerprints_official=True):
     emoji_test = verify_source(root, manifest, "emoji-test.txt")
     names = extract_names((xml_main, xml_derived))
     records = extract_records(emoji_test)
-    for _points, sequence_chain, _state in records:
-        if sequence_chain.replace("\ufe0f", "") not in names:
-            raise ErrorCheck("falta nombre TTS oficial para una secuencia")
+    if any(sequence.replace("\ufe0f", "") not in names for _points, sequence, _state in records):
+        raise ErrorCheck("falta nombre TTS oficial para una secuencia")
     return records, names
 
 
-def check_trace(contents_value, records, names):
+# Separa los campos de una línea de la traza: los códigos, el estado, el nombre y el normalizado.
+def fields_of_trace(text_line: str, item_index: int) -> tuple[tuple[int, ...], str, str, str]:
+    data_fields = text_line.split("\t")
+    if len(data_fields) != 5 or data_fields[0] != "BT_EMOJI":
+        raise ErrorCheck(f"protocolo mal formado en línea {item_index}")
+    codes, current_status, object_name, normalized = data_fields[1:]
+    try:
+        points = tuple(int(lexical_item, 16) for lexical_item in codes.split())
+    except ValueError as error:
+        raise ErrorCheck(f"códigos inválidos en línea {item_index}") from error
+    return points, current_status, object_name, normalized
+
+
+# Las líneas de la traza, que son una por secuencia y la del cierre.
+def lines_of_trace(contents_value: bytes, quantity: int) -> list[str]:
     try:
         spoken_text = contents_value.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -174,24 +202,22 @@ def check_trace(contents_value, records, names):
     if not spoken_text or "\r" in spoken_text:
         raise ErrorCheck("traza vacía o con retorno de carro")
     line_count = spoken_text.splitlines()
-    if len(line_count) != len(records) + 1:
+    if len(line_count) != quantity + 1:
         raise ErrorCheck("cantidad de líneas distinta al corpus")
+    return line_count
+
+
+def check_trace(contents_value: bytes, records: list[Any], names: dict[Any, Any]) -> dict[str, Any]:
+    line_count = lines_of_trace(contents_value, len(records))
     per_state = {current_status: 0 for current_status in sorted(STATES)}
     seen_items = set()
     for item_index, (text_line, anticipated) in enumerate(zip(line_count[:-1], records), start=1):
-        data_fields = text_line.split("\t")
-        if len(data_fields) != 5 or data_fields[0] != "BT_EMOJI":
-            raise ErrorCheck(f"protocolo mal formado en línea {item_index}")
+        points, current_status, object_name, normalized = fields_of_trace(text_line, item_index)
         _points, sequence_chain, state_source = anticipated
-        codes, current_status, object_name, normalized = data_fields[1:]
-        try:
-            points = tuple(int(lexical_item, 16) for lexical_item in codes.split())
-        except ValueError as error:
-            raise ErrorCheck(f"códigos inválidos en línea {item_index}") from error
         if points in seen_items:
             raise ErrorCheck(f"secuencia duplicada en línea {item_index}")
         seen_items.add(points)
-        if points != _points or current_status != state_source:
+        if (points, current_status) != (_points, state_source):
             raise ErrorCheck(f"orden, código o estado incorrecto en línea {item_index}")
         name_expected = names[sequence_chain.replace("\ufe0f", "")]
         if object_name != name_expected:
@@ -199,14 +225,13 @@ def check_trace(contents_value, records, names):
         if normalized != name_expected:
             raise ErrorCheck(f"normalización incorrecta en línea {item_index}")
         per_state[current_status] += 1
-    close_out = line_count[-1]
-    match_result = re.fullmatch(r"BT_EMOJI_DONE registros=(0|[1-9][0-9]*)", close_out)
+    match_result = re.fullmatch(r"BT_EMOJI_DONE registros=(0|[1-9][0-9]*)", line_count[-1])
     if match_result is None or int(match_result.group(1)) != len(records):
         raise ErrorCheck("cierre ausente, prematuro o con contador incorrecto")
     return {"registros": len(records), "por_estado": per_state, "faltantes": []}
 
 
-def require_corpus_complete(records):
+def require_corpus_complete(records: list[Any]) -> None:
     counts = {current_status: 0 for current_status in STATES}
     for _points, _sequence, current_status in records:
         counts[current_status] += 1
@@ -214,10 +239,12 @@ def require_corpus_complete(records):
         raise ErrorCheck("conteos del corpus Emoji 18.0 cambiaron")
 
 
-def execute(call_arguments=None):
+def execute(call_arguments: argparse.Namespace | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("trace", type=Path, metavar='traza')
-    parser.add_argument("--raiz", type=Path, default=Path(__file__).resolve().parents[1], dest='root')
+    parser.add_argument("trace", type=Path, metavar="traza")
+    parser.add_argument(
+        "--raiz", type=Path, default=Path(__file__).resolve().parents[1], dest="root"
+    )
     options = parser.parse_args(call_arguments)
     root = options.root.resolve()
     records, names = load_corpus(root)
@@ -227,7 +254,7 @@ def execute(call_arguments=None):
     return 0
 
 
-def main():
+def main() -> int:
     try:
         return execute()
     except ErrorCheck as error:

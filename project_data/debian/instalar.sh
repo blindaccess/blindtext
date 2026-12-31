@@ -160,6 +160,9 @@ is_there() {
 # Keep the version that works until the new one speaks.
 was_active=$(administrator is-active blindtext.service 2>/dev/null)
 previous_process=$(reader_process)
+# There was a reader if both its program and its service could be used: a link that leads nowhere is not one.
+had_reader=0
+{ [ ! -f "$destination_unit" ] || [ ! -f "$destination_binary" ] || [ ! -x "$destination_binary" ]; } || had_reader=1
 saved=$(mktemp -d) || exit 1
 trap 'undo_access; rm -rf -- "$saved"' EXIT
 for installed in "$destination_binary" "$destination_unit" "$destination_autostart"; do
@@ -381,7 +384,7 @@ if ! install_version; then
   fi
   # A reader that the user had closed stays closed, and it comes back in the next session as before. Without
   # its service there was no reader, and what came back is something else of the user.
-  if [ "$restored" -eq 1 ] && [ "$was_active" != active ] && is_there "$saved/${destination_unit##*/}"; then
+  if [ "$restored" -eq 1 ] && [ "$was_active" != active ] && [ "$had_reader" -eq 1 ]; then
     administrator stop blindtext.service >/dev/null 2>&1
     administrator daemon-reload >/dev/null 2>&1 || true
     say "Volví a la versión que tenías, que estaba cerrada. Va a arrancar cuando vuelvas a entrar."

@@ -68,9 +68,49 @@ mod linux {
         }
     }
 
+    /// Reads the serials of the messages until all have arrived. Returns the socket too, because it
+    /// has to stay open until the loop stops.
+    fn read_serials(mut peer: UnixStream) -> Outcome<(Vec<u32>, UnixStream)> {
+        let mut storage = vec![0_u8; 16384];
+        let mut reception = Reception::new(&mut storage);
+        let mut serials = Vec::with_capacity(MESSAGES as usize);
+        let upper_bound = Instant::now() + STALLED;
+        while serials.len() < MESSAGES as usize && Instant::now() < upper_bound {
+            let count = peer.read(reception.space_free())?;
+            reception.confirm(count)?;
+            while let Some(bytes) = reception.first_message()? {
+                serials.push(MessageText::decode_message(bytes)?.masthead().fixed.serial);
+                reception.consume_first_message()?;
+            }
+        }
+        Ok((serials, peer))
+    }
+
+    /// Repeats an order while the ring is full.
+    fn insist<T>(mut order: impl FnMut() -> Result<T, ErrorLoop>) -> Result<T, ErrorLoop> {
+        let upper_bound = Instant::now() + STALLED;
+        loop {
+            match order() {
+                Err(ErrorLoop::CommandsFull) if Instant::now() < upper_bound => {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                outcome => return outcome,
+            }
+        }
+    }
+
+    /// Checks that each request ended once, closed by the loop.
+    fn assert_all_closed(mut collected_items: Vec<(u64, EndRequest)>) {
+        collected_items.sort_unstable_by_key(|(context, _)| *context);
+        let expected: Vec<_> = (0..u64::from(MESSAGES))
+            .map(|context| (context, EndRequest::ClosedState))
+            .collect();
+        assert_eq!(collected_items, expected);
+    }
+
     #[test]
     fn partial_writes_arrive_complete_and_in_order() -> Outcome<()> {
-        let (connection, mut couple) = couple()?;
+        let (connection, peer) = couple()?;
         let configuration = ConfigurationLoop {
             requests: 4096,
             orders: 64,
@@ -82,30 +122,11 @@ mod linux {
         let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client) =
             LoopDbus::fire(configuration, connection, &input_entry, |_| {})?;
-        let (begin_state, wait_start) = mpsc::channel::<()>();
         // The other end does not read until the socket fills; afterward it counts the messages.
-        let reader = thread::spawn(move || -> Result<(Vec<u32>, UnixStream), String> {
-            wait_start.recv().map_err(|e| e.to_string())?;
-            let mut delivered_value = vec![0_u8; 16384];
-            let mut reception = Reception::new(&mut delivered_value);
-            let mut seen_items = Vec::with_capacity(MESSAGES as usize);
-            let upper_bound = Instant::now() + Duration::from_secs(20);
-            while seen_items.len() < MESSAGES as usize && Instant::now() < upper_bound {
-                let read_values = couple
-                    .read(reception.space_free())
-                    .map_err(|e| e.to_string())?;
-                reception.confirm(read_values).map_err(|e| e.to_string())?;
-                while let Some(bytes) = reception.first_message().map_err(|e| e.to_string())? {
-                    let correspondence =
-                        MessageText::decode_message(bytes).map_err(|e| e.to_string())?;
-                    seen_items.push(correspondence.masthead().fixed.serial);
-                    reception
-                        .consume_first_message()
-                        .map_err(|e| e.to_string())?;
-                }
-            }
-            // The socket stays open until the loop stops.
-            Ok((seen_items, couple))
+        let (begin_state, wait_start) = mpsc::channel::<()>();
+        let reader = thread::spawn(move || {
+            wait_start.recv().map_err(|error| error.to_string())?;
+            read_serials(peer).map_err(|error| error.to_string())
         });
 
         let destination = format!("org.blindtext.{}", "Largo".repeat(40));
@@ -113,59 +134,27 @@ mod linux {
             destination: Some(&destination),
             file_path: DirectoryPath::new(b"/org/blindtext")?,
         };
-        let mut accepted = Vec::with_capacity(MESSAGES as usize);
-        let upper_bound = Instant::now() + Duration::from_secs(20);
-        let mut delivered_items = 0;
-        while delivered_items < MESSAGES {
-            let outcome =
-                client.send_request(u64::from(delivered_items), None, |buffer_data, serial| {
-                    accessible_object
-                        .ping(buffer_data, OrderBytes::Small, serial)
-                        .map(<[u8]>::len)
-                });
-            match outcome {
-                Ok(identifier) => {
-                    accepted.push(identifier.serial());
-                    delivered_items += 1;
-                }
-                Err(ErrorLoop::CommandsFull) if Instant::now() < upper_bound => {
-                    thread::sleep(Duration::from_millis(1));
-                }
-                Err(error) => {
-                    // If the loop stopped on its own, the real reason is in its result.
-                    let end_point = threadlet.stop_and_wait();
-                    return Err(format!("{error}; el lazo terminó con {end_point:?}").into());
-                }
-            }
-        }
+        let accepted: Result<Vec<u32>, ErrorLoop> = (0..u64::from(MESSAGES))
+            .map(|context| {
+                insist(|| ping(&mut client, &accessible_object, context, None))
+                    .map(IdentifierRequest::serial)
+            })
+            .collect();
+        let Ok(accepted) = accepted else {
+            // If the loop stopped on its own, the real reason is in its result.
+            let end_point = threadlet.stop_and_wait();
+            return Err(format!("{accepted:?}; el lazo terminó con {end_point:?}").into());
+        };
         // All of them are far more than what a socket that nobody reads takes, so the loop had to
         // stop in the middle.
         thread::sleep(Duration::from_millis(50));
         begin_state.send(())?;
-        let (arrived, couple) = reader.join().map_err(|_| "pánico en el lector")??;
-        client.shut()?;
-        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
+        let (arrived, peer) = reader.join().map_err(|_| "pánico en el lector")??;
+        stop(&mut client, threadlet)?;
         assert_eq!(arrived, accepted);
-        drop(couple);
+        drop(peer);
         // The requests with no reply all ended with an error on close.
-        let collected_items = collect_until_the_shutdown(&mut client)?;
-        assert_eq!(collected_items.len(), usize::try_from(MESSAGES)?);
-        assert!(
-            collected_items
-                .iter()
-                .all(|(_, end_point)| *end_point == EndRequest::ClosedState)
-        );
-        let mut contexts: Vec<u64> = collected_items
-            .iter()
-            .map(|(context, _)| *context)
-            .collect();
-        contexts.sort_unstable();
-        assert!(
-            contexts
-                .iter()
-                .zip(0_u64..)
-                .all(|(seen_state, anticipated)| *seen_state == anticipated)
-        );
+        assert_all_closed(collect_until_the_shutdown(&mut client)?);
         Ok(())
     }
 
@@ -231,20 +220,15 @@ mod linux {
         Ok(collected_items)
     }
 
-    #[test]
-    fn full_command_ring_returns_typed_error_without_blocking() -> Outcome<()> {
-        let (connection, _peer) = couple()?;
-        let mut storage = vec![0_u8; 4096];
-        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
-        let configuration = ConfigurationLoop { orders: 2, ..SMALL };
-        let (event_loop, mut client) = LoopDbus::new(configuration, connection, &input_entry)?;
-        let accessible_object = accessible_object()?;
-        // The loop is not running yet: the orders pile up in the ring.
-        let first_element = ping(&mut client, &accessible_object, 1, None)?;
-        ping(&mut client, &accessible_object, 2, None)?;
+    /// Checks that no order enters, and that none of them waits.
+    fn assert_ring_is_full(
+        client: &mut ClientLoop,
+        accessible_object: &ObjectDiagnostic<'_>,
+        first_element: IdentifierRequest,
+    ) {
         let startup_state = Instant::now();
         assert!(matches!(
-            ping(&mut client, &accessible_object, 3, None),
+            ping(client, accessible_object, 3, None),
             Err(ErrorLoop::CommandsFull)
         ));
         assert!(matches!(
@@ -256,29 +240,26 @@ mod linux {
             startup_state.elapsed() < Duration::from_secs(1),
             "no bloquea"
         );
+    }
+
+    #[test]
+    fn full_command_ring_returns_typed_error_without_blocking() -> Outcome<()> {
+        let (connection, _peer) = couple()?;
+        let mut storage = vec![0_u8; 4096];
+        let input_entry = InputConnection::new(Reception::new(&mut storage), false);
+        let configuration = ConfigurationLoop { orders: 2, ..SMALL };
+        let (event_loop, mut client) = LoopDbus::new(configuration, connection, &input_entry)?;
+        let accessible_object = accessible_object()?;
+        // The loop is not running yet: the orders pile up in the ring.
+        let first_element = ping(&mut client, &accessible_object, 1, None)?;
+        ping(&mut client, &accessible_object, 2, None)?;
+        assert_ring_is_full(&mut client, &accessible_object, first_element);
         assert_eq!(client.requests_in_flight(), 2, "el rechazo no ocupa ranura");
 
         // When the loop runs, the ring empties and sending works again.
         let threadlet = thread::spawn(move || event_loop.execute(&mut |_| {}));
-        let upper_bound = Instant::now() + TIMEOUT;
-        loop {
-            match ping(&mut client, &accessible_object, 3, None) {
-                Ok(_) => break,
-                Err(ErrorLoop::CommandsFull) if Instant::now() < upper_bound => {
-                    thread::sleep(Duration::from_millis(1));
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
-        loop {
-            match client.shut() {
-                Ok(()) => break,
-                Err(ErrorLoop::CommandsFull) if Instant::now() < upper_bound => {
-                    thread::sleep(Duration::from_millis(1));
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
+        insist(|| ping(&mut client, &accessible_object, 3, None))?;
+        insist(|| client.shut())?;
         assert_eq!(
             threadlet.join().map_err(|_| "pánico en el lazo")??,
             ReasonEnd::Stopped
@@ -691,6 +672,18 @@ mod linux {
         Ok(())
     }
 
+    /// Sends a ping and returns its serial once the other end has it.
+    fn arrived_ping(client: &mut ClientLoop, peer: &mut UnixStream, context: u64) -> Outcome<u32> {
+        ping(client, &accessible_object()?, context, None)?;
+        serial_of_the_call(peer)
+    }
+
+    fn stop(client: &mut ClientLoop, threadlet: ThreadLoop) -> Outcome<()> {
+        client.shut()?;
+        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
+        Ok(())
+    }
+
     #[test]
     fn oversized_reply_is_drained_and_connection_remains_usable() -> Outcome<()> {
         // Regression: before, a message larger than the receive buffer cut the whole loop (on the
@@ -702,17 +695,15 @@ mod linux {
         let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, move |_| {
             let _ = alerts.send(());
         })?;
-        let accessible_object = accessible_object()?;
 
         // The reply weighs 25 times the receive buffer.
-        ping(&mut client, &accessible_object, 1, None)?;
-        let serial = serial_of_the_call(&mut peer)?;
+        let serial = arrived_ping(&mut client, &mut peer, 1)?;
         let large = super::common::return_with_array_of_bytes(serial, 7, 100_000);
         assert!(large.len() > 20 * SMALL.bytes_reception);
         // In pieces, so that the skip crosses many reads.
-        for audio_chunk in large.chunks(3000) {
-            peer.write_all(audio_chunk)?;
-        }
+        large
+            .chunks(3000)
+            .try_for_each(|chunk| peer.write_all(chunk))?;
         assert_eq!(gather(&mut client, 1)?, [(1, EndRequest::OverLimit)]);
 
         // A signal that follows the skipped message arrives intact.
@@ -720,14 +711,11 @@ mod linux {
         receive_notice.recv_timeout(TIMEOUT)?;
 
         // And a new request on the same connection is answered normally.
-        ping(&mut client, &accessible_object, 2, None)?;
-        let serial = serial_of_the_call(&mut peer)?;
+        let serial = arrived_ping(&mut client, &mut peer, 2)?;
         peer.write_all(&super::common::return_with_array_of_bytes(serial, 8, 0))?;
         assert_eq!(gather(&mut client, 1)?, [(2, EndRequest::Response)]);
 
-        client.shut()?;
-        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
-        Ok(())
+        stop(&mut client, threadlet)
     }
 
     #[test]
@@ -736,13 +724,9 @@ mod linux {
         let mut storage = vec![0_u8; SMALL.bytes_reception];
         let input_entry = InputConnection::new(Reception::new(&mut storage), false);
         let (threadlet, mut client) = LoopDbus::fire(SMALL, connection, &input_entry, |_| {})?;
-        let accessible_object = accessible_object()?;
-        ping(&mut client, &accessible_object, 1, None)?;
-        let first_element = serial_of_the_call(&mut peer)?;
-        ping(&mut client, &accessible_object, 2, None)?;
-        let second_item = serial_of_the_call(&mut peer)?;
-        ping(&mut client, &accessible_object, 3, None)?;
-        let third = serial_of_the_call(&mut peer)?;
+        let first_element = arrived_ping(&mut client, &mut peer, 1)?;
+        let second_item = arrived_ping(&mut client, &mut peer, 2)?;
+        let third = arrived_ping(&mut client, &mut peer, 3)?;
         // Small reply, oversized reply and small reply, all in a single send.
         let mut audio_stream = super::common::return_with_array_of_bytes(first_element, 7, 0);
         audio_stream.extend(super::common::return_with_array_of_bytes(
@@ -762,9 +746,7 @@ mod linux {
                 (3, EndRequest::Response)
             ]
         );
-        client.shut()?;
-        assert_eq!(threadlet.wait_until_ready()?, ReasonEnd::Stopped);
-        Ok(())
+        stop(&mut client, threadlet)
     }
 
     #[test]

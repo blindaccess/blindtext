@@ -32,7 +32,7 @@ use infrastructure_wayland::reader_grabs::ReaderGrabs;
 use infrastructure_wayland::repetition::ConfigurationRepetition;
 use infrastructure_wayland::{
     ClientInput, ConfigurationMonitor, ConfigurationServiceInput, ErrorStartInput, ThreadInput,
-    start_service_input_with_repetition, start_service_input_with_shortcuts_exact,
+    start_service_input_with_repetition, start_service_input_with_shortcuts,
 };
 
 use super::SESSION_BUS;
@@ -184,17 +184,21 @@ pub fn start_reader(
     let (threadlet, client) = if desktops.split(':').any(|desktop| desktop == "KDE") {
         start_service_input_with_repetition(
             configuration,
-            &grabs.modifiers,
-            &grabs.keystrokes,
+            infrastructure_wayland::shortcuts::Shortcuts::exact(
+                &grabs.modifiers,
+                &grabs.keystrokes,
+            ),
             repetition(&repeated_keys(domain::MASK_READER), &repeated_keys(0)),
             voice,
             audio,
         )?
     } else {
-        start_service_input_with_shortcuts_exact(
+        start_service_input_with_shortcuts(
             configuration,
-            &grabs.modifiers,
-            &grabs.keystrokes,
+            infrastructure_wayland::shortcuts::Shortcuts::exact(
+                &grabs.modifiers,
+                &grabs.keystrokes,
+            ),
             voice,
             audio,
         )?

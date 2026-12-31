@@ -96,6 +96,10 @@ fn real_normalizer_handles_feminine_cardinals() {
             "{input_entry}"
         );
     }
+}
+
+#[test]
+fn each_vocabulary_decides_its_own_gender() {
     assert_eq!(
         spoken_text("1 ventana", NormalizationOptions::default()),
         "una ventana"
@@ -256,37 +260,41 @@ fn repetition_keeps_unicode_symbols_and_endpoints_unchanged() {
     );
 }
 
-#[test]
-fn traversal_stops_retrying_after_first_destination_error() {
-    struct Destination {
-        calls: usize,
-        upper_bound: usize,
-    }
-    impl Write for Destination {
-        fn write_str(&mut self, _: &str) -> fmt::Result {
-            self.calls += 1;
-            if self.calls == self.upper_bound {
-                Err(fmt::Error)
-            } else {
-                Ok(())
-            }
+/// Fails in one of its calls.
+struct Destination {
+    calls: usize,
+    upper_bound: usize,
+}
+impl Write for Destination {
+    fn write_str(&mut self, _: &str) -> fmt::Result {
+        self.calls += 1;
+        if self.calls == self.upper_bound {
+            Err(fmt::Error)
+        } else {
+            Ok(())
         }
     }
-    for input_entry in [
-        "007",
-        "+54",
-        "-9223372036854775808 informes",
-        "21 informes",
-        "221000000 casas",
-        "1000000 archivos",
-        "-9223372036854775808 casas",
-        "1º piso",
-        "3º piso",
-        "1ª casa",
-        "1001000000001ª",
-        "¿ñññC+++?",
-        "λ!!!𐍈",
-    ] {
+}
+
+const INPUTS_WITH_SEVERAL_WRITES: [&str; 13] = [
+    "007",
+    "+54",
+    "-9223372036854775808 informes",
+    "21 informes",
+    "221000000 casas",
+    "1000000 archivos",
+    "-9223372036854775808 casas",
+    "1º piso",
+    "3º piso",
+    "1ª casa",
+    "1001000000001ª",
+    "¿ñññC+++?",
+    "λ!!!𐍈",
+];
+
+#[test]
+fn traversal_stops_retrying_after_first_destination_error() {
+    for input_entry in INPUTS_WITH_SEVERAL_WRITES {
         for score in [
             PunctuationLevel::NothingSelected,
             PunctuationLevel::Everyone,

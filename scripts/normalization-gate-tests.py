@@ -10,38 +10,54 @@ import statistics
 import tempfile
 import tomllib
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 
 import normalization_gate as verification_gate
 
 
 class TestsGateNormalization(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         with verification_gate.LINE_BASE.open("rb") as file_item:
             manifest = tomllib.load(file_item)
         cls.origin_state = manifest["origen"]
         cls.source_expanded = manifest["origen_ampliado"]
         sequence_set = verification_gate.ROOT / cls.origin_state["serie"]
-        cls.historical_records = [sequence_set / f"candidato-{number}.csv" for number in range(1, 5)]
+        cls.historical_records = [
+            sequence_set / f"candidato-{number}.csv" for number in range(1, 5)
+        ]
         cls.base = verification_gate.read_line_base(verification_gate.LINE_BASE)
-        cls.base_expanded = verification_gate.read_line_base(verification_gate.LINE_BASE, widened=True)
+        cls.base_expanded = verification_gate.read_line_base(
+            verification_gate.LINE_BASE, widened=True
+        )
         temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temporary.cleanup)
         series_expanded = verification_gate.ROOT / cls.source_expanded["serie"]
-        cls.expanded_items = [Path(temporary.name) / f"corrida-{number}.csv" for number in range(1, 4)]
+        cls.expanded_items = [
+            Path(temporary.name) / f"corrida-{number}.csv" for number in range(1, 4)
+        ]
         for file_path in cls.expanded_items:
-            with gzip.open(series_expanded / f"{file_path.name}.gz", "rb") as origin_state:
-                with file_path.open("wb") as destination:
-                    shutil.copyfileobj(origin_state, destination)
+            with (
+                gzip.open(series_expanded / f"{file_path.name}.gz", "rb") as origin_state,
+                file_path.open("wb") as destination,
+            ):
+                shutil.copyfileobj(origin_state, destination)
 
-    def setUp(self):
+    def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.temporary = Path(temporary.name)
 
-    def execute(self, routes, line_base=verification_gate.LINE_BASE, widened=False, only_e4=False):
+    def execute(
+        self,
+        routes: list[Path],
+        line_base: Path = verification_gate.LINE_BASE,
+        widened: bool = False,
+        only_e4: bool = False,
+    ) -> tuple[Any, Any]:
         call_arguments = ["comparar", "--linea-base", str(line_base)]
         if widened:
             call_arguments.append("--extended")
@@ -53,7 +69,9 @@ class TestsGateNormalization(unittest.TestCase):
             source_code = verification_gate.main(call_arguments)
         return source_code, output_result.getvalue()
 
-    def copy_contents(self, original, mutate, object_name=None):
+    def copy_contents(
+        self, original: Path, mutate: Callable[..., Any], object_name: str | None = None
+    ) -> Path:
         value_copy = self.temporary / (object_name or original.name)
         with original.open(encoding="utf-8", newline="") as file_item:
             rows = list(csv.reader(file_item))
@@ -62,9 +80,16 @@ class TestsGateNormalization(unittest.TestCase):
             csv.writer(file_item).writerows(rows)
         return value_copy
 
-    def change_times(self, row_belongs, quantity, time_elapsed, widened=False):
+    def change_times(
+        self,
+        row_belongs: Callable[..., Any],
+        quantity: int,
+        time_elapsed: Callable[..., Any],
+        widened: bool = False,
+    ) -> list[Any]:
         """Cambia hasta cantidad de filas elegibles de cada proceso."""
-        def mutate(rows):
+
+        def mutate(rows: list[list[str]]) -> None:
             modified = 0
             for row_entry in rows:
                 if row_belongs(row_entry) and modified < quantity:
@@ -75,17 +100,28 @@ class TestsGateNormalization(unittest.TestCase):
         source_versions = self.expanded_items if widened else self.historical_records[:3]
         return [self.copy_contents(original, mutate) for original in source_versions]
 
-    def test_the_four_files_of_source_have_hash_and_reproduce_the_percentiles(self):
-        fingerprints = [hashlib.sha256(file_path.read_bytes()).hexdigest() for file_path in self.historical_records]
+    def test_the_four_files_of_source_have_hash_and_reproduce_the_percentiles(self) -> None:
+        fingerprints = [
+            hashlib.sha256(file_path.read_bytes()).hexdigest()
+            for file_path in self.historical_records
+        ]
         self.assertEqual(fingerprints, self.origin_state["sha256"])
-        run_instances = [verification_gate.read_run(file_path, self.base.cases) for file_path in self.historical_records]
+        run_instances = [
+            verification_gate.read_run(file_path, self.base.cases)
+            for file_path in self.historical_records
+        ]
         for item_index, use_case in enumerate(self.base.cases):
             for percentile in ("p95_ns", "p99_ns"):
-                digits = [getattr(run_instance.cases[item_index], percentile) for run_instance in run_instances]
+                digits = [
+                    getattr(run_instance.cases[item_index], percentile)
+                    for run_instance in run_instances
+                ]
                 self.assertEqual(int(statistics.median(digits)), getattr(use_case, percentile))
 
-    def test_the_batch_expanded_has_fingerprints_and_reproduces_the_two_references(self):
-        fingerprints = [hashlib.sha256(file_path.read_bytes()).hexdigest() for file_path in self.expanded_items]
+    def test_the_batch_expanded_has_fingerprints_and_reproduces_the_two_references(self) -> None:
+        fingerprints = [
+            hashlib.sha256(file_path.read_bytes()).hexdigest() for file_path in self.expanded_items
+        ]
         self.assertEqual(fingerprints, self.source_expanded["sha256"])
         sequence_set = verification_gate.ROOT / self.source_expanded["serie"]
         fingerprint_binary = (sequence_set / "binario.sha256").read_text(encoding="ascii").strip()
@@ -94,10 +130,13 @@ class TestsGateNormalization(unittest.TestCase):
         run_instances = verification_gate.read_runs(self.expanded_items, self.base_expanded)
         for item_index in range(len(self.base.cases), len(cases)):
             for percentile in ("p95_ns", "p99_ns"):
-                digits = [getattr(run_instance.cases[item_index], percentile) for run_instance in run_instances]
+                digits = [
+                    getattr(run_instance.cases[item_index], percentile)
+                    for run_instance in run_instances
+                ]
                 self.assertEqual(statistics.median(digits), getattr(cases[item_index], percentile))
 
-    def test_the_margin_covers_the_dispersion_of_the_candidates_endings(self):
+    def test_the_margin_covers_the_dispersion_of_the_candidates_endings(self) -> None:
         series = (
             "2026-11-15-costo-unidades-decimales/resultados",
             "2026-11-15-costo-unidades-compuestas/resultados",
@@ -116,22 +155,24 @@ class TestsGateNormalization(unittest.TestCase):
         self.assertEqual(max(excesses), 271)
         self.assertLessEqual(max(excesses), self.base.margin_ns)
 
-    def test_three_files_historical_pass(self):
+    def test_three_files_historical_pass(self) -> None:
         source_code, report = self.execute(self.historical_records[:3])
         self.assertEqual(source_code, 0, report)
         self.assertIn("3 procesos, 1000 muestras calientes por frase y por proceso", report)
         self.assertIn("Control vacío sin restar", report)
         self.assertIn("bien: formatos, p99", report)
 
-    def test_the_batch_expanded_passes_the_limits_of_the_five_phrases(self):
+    def test_the_batch_expanded_passes_the_limits_of_the_five_phrases(self) -> None:
         source_code, report = self.execute(self.expanded_items, widened=True)
         self.assertEqual(source_code, 0, report)
-        self.assertEqual(sum(text_line.startswith("bien:") for text_line in report.splitlines()), 10)
+        self.assertEqual(
+            sum(text_line.startswith("bien:") for text_line in report.splitlines()), 10
+        )
         self.assertNotIn("sin referencia histórica", report)
         source_code, report = self.execute(self.expanded_items)
         self.assertEqual(source_code, 1, report)
 
-    def test_the_deviations_extended_fail_in_mode_strict_and_notify_in_only_e4(self):
+    def test_the_deviations_extended_fail_in_mode_strict_and_notify_in_only_e4(self) -> None:
         routes = self.change_times(
             lambda row_entry: row_entry[0] == "caliente" and row_entry[3] in ("3", "4"),
             2000,
@@ -147,7 +188,7 @@ class TestsGateNormalization(unittest.TestCase):
                     for percentile in ("p95", "p99"):
                         self.assertIn(f"{current_status}: {use_case}, {percentile}", report)
 
-    def test_the_two_phrases_expanded_exceed_e4_even_if_the_reference_only_notifies(self):
+    def test_the_two_phrases_expanded_exceed_e4_even_if_the_reference_only_notifies(self) -> None:
         routes = self.change_times(
             lambda row_entry: row_entry[0] == "caliente" and row_entry[3] in ("3", "4"),
             2000,
@@ -161,7 +202,7 @@ class TestsGateNormalization(unittest.TestCase):
             for percentile in ("p95", "p99"):
                 self.assertIn(f"falla: {use_case}, {percentile}", report)
 
-    def test_a_only_case_worsened_fails_although_meet_e4(self):
+    def test_a_only_case_worsened_fails_although_meet_e4(self) -> None:
         routes = self.change_times(
             lambda row_entry: row_entry[0] == "caliente" and row_entry[3] == "1",
             1000,
@@ -181,7 +222,7 @@ class TestsGateNormalization(unittest.TestCase):
         self.assertIn("aviso: formatos, p95", report)
         self.assertIn("Supera el tope histórico provisional", report)
 
-    def test_the_peak_fails_in_p99_and_p95_with_their_ranges(self):
+    def test_the_peak_fails_in_p99_and_p95_with_their_ranges(self) -> None:
         for quantity, percentiles in [(11, ("p99",)), (51, ("p95", "p99"))]:
             with self.subTest(quantity=quantity):
                 routes = self.change_times(
@@ -195,8 +236,8 @@ class TestsGateNormalization(unittest.TestCase):
                 for percentile in percentiles:
                     self.assertIn(f"falla: simple, {percentile}: mediana 200001 ns", report)
 
-    def test_the_median_of_processes_tolerates_a_process_noisy(self):
-        def mutate(rows):
+    def test_the_median_of_processes_tolerates_a_process_noisy(self) -> None:
+        def mutate(rows: list[list[str]]) -> None:
             for row_entry in rows:
                 if row_entry[0] == "caliente" and row_entry[3] == "1":
                     row_entry[7] = "250000"
@@ -206,7 +247,7 @@ class TestsGateNormalization(unittest.TestCase):
         self.assertEqual(source_code, 0, report)
         self.assertIn("250000", report)
 
-    def test_the_first_call_and_the_control_report_apart(self):
+    def test_the_first_call_and_the_control_report_apart(self) -> None:
         routes = self.change_times(
             lambda row_entry: row_entry[0] in ("primera_proceso", "control_intervalo_vacio"),
             1001,
@@ -216,7 +257,7 @@ class TestsGateNormalization(unittest.TestCase):
         self.assertEqual(source_code, 0, report)
         self.assertIn("Control vacío sin restar: p50 250026 ns", report)
 
-    def test_rejects_row_missing_repeated_column_extra_and_volume_insufficient(self):
+    def test_rejects_row_missing_repeated_column_extra_and_volume_insufficient(self) -> None:
         changes = (
             ("fila cálida faltante", lambda rows: rows.pop(2001)),
             ("fila adicional", lambda rows: rows.append(rows[-1])),
@@ -232,8 +273,8 @@ class TestsGateNormalization(unittest.TestCase):
                 self.assertEqual(source_code, 1, report)
                 self.assertIn("datos inválidos", report)
 
-    def test_rejects_output_change_with_recalculated_hash_and_size(self):
-        def mutate(rows):
+    def test_rejects_output_change_with_recalculated_hash_and_size(self) -> None:
+        def mutate(rows: list[list[str]]) -> None:
             output_result = "esta es otra oración breve para el lector."
             fingerprint = verification_gate.fingerprint_output(output_result)
             rows[4][5] = output_result
@@ -248,23 +289,26 @@ class TestsGateNormalization(unittest.TestCase):
         self.assertEqual(source_code, 1, report)
         self.assertIn("resultado o identidad de caso incorrecta", report)
 
-    def test_rejects_fingerprint_false_in_a_sample(self):
-        file_path = self.copy_contents(self.historical_records[0], lambda rows: rows[2001].__setitem__(9, "1"))
+    def test_rejects_fingerprint_false_in_a_sample(self) -> None:
+        file_path = self.copy_contents(
+            self.historical_records[0], lambda rows: rows[2001].__setitem__(9, "1")
+        )
         source_code, report = self.execute([file_path, *self.historical_records[1:3]], only_e4=True)
         self.assertEqual(source_code, 1, report)
         self.assertIn("posición o huella incorrecta", report)
 
-    def test_rejects_durations_bad_typed(self):
+    def test_rejects_durations_bad_typed(self) -> None:
         for input_value in ("", "-1", "1e3", "1.25", "Ⅲ", "１", "true", str(1 << 64)):
             with self.subTest(input_value=input_value):
                 file_path = self.copy_contents(
-                    self.historical_records[0], lambda rows: rows[2001].__setitem__(7, input_value)
+                    self.historical_records[0],
+                    lambda rows, value=input_value: rows[2001].__setitem__(7, value),
                 )
                 source_code, report = self.execute([file_path, *self.historical_records[1:3]])
                 self.assertEqual(source_code, 1, report)
                 self.assertIn("duración en ns", report)
 
-    def test_rejects_line_base_bad_typed(self):
+    def test_rejects_line_base_bad_typed(self) -> None:
         value_copy = self.temporary / "linea-base.toml"
         for replacement in ("true", "350.1", '"350"', "-1"):
             with self.subTest(replacement=replacement):
@@ -275,16 +319,18 @@ class TestsGateNormalization(unittest.TestCase):
                 self.assertEqual(source_code, 1, report)
                 self.assertIn("margen_ns debe ser un entero", report)
 
-    def test_rejects_two_runs_and_copies_reserialized(self):
+    def test_rejects_two_runs_and_copies_reserialized(self) -> None:
         source_code, report = self.execute(self.historical_records[:2])
         self.assertEqual(source_code, 1, report)
         self.assertIn("exactamente 3 corridas", report)
-        value_copy = self.copy_contents(self.historical_records[0], lambda rows: rows[7].__setitem__(7, "133"))
+        value_copy = self.copy_contents(
+            self.historical_records[0], lambda rows: rows[7].__setitem__(7, "133")
+        )
         source_code, report = self.execute([value_copy, *self.historical_records[:2]])
         self.assertEqual(source_code, 1, report)
         self.assertIn("muestras calientes duplicadas", report)
 
-    def test_skips_if_missing_a_file(self):
+    def test_skips_if_missing_a_file(self) -> None:
         absent = self.temporary / "ausente.csv"
         source_code, report = self.execute([absent, *self.historical_records[:2]])
         self.assertEqual(source_code, 2, report)

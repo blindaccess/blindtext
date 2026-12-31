@@ -21,6 +21,8 @@ TIMEOUT_CONVERSION = 120
 def file_ordinary(file_path: Path) -> bool:
     current_status = file_path.lstat()
     return stat.S_ISREG(current_status.st_mode) and current_status.st_size > 0
+
+
 # End of file_ordinary.
 
 
@@ -45,6 +47,8 @@ def compile_sources(assistant_helper: Path, headers: Path) -> None:
         stdin=subprocess.DEVNULL,
         stdout=sys.stderr,
     )
+
+
 # End of compilar.
 
 
@@ -67,6 +71,8 @@ def transform(assistant_helper: Path, library: Path, data_transmission: Path, co
     models = {couple / f"{object_graph}.ort" for object_graph in GRAPHS}
     if set(couple.iterdir()) != models or not all(map(file_ordinary, models)):
         raise ValueError("La conversión debe producir exactamente los dos archivos ORT.")
+
+
 # End of convertir.
 
 
@@ -86,15 +92,31 @@ def prepare(library: Path, headers: Path, voice: Path, destination: Path) -> Pat
         transform(assistant_helper, library, voice.resolve(strict=True) / "transmision", couple)
         publish_directory(couple, destination)
     return destination
+
+
 # End of preparar.
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("library", type=Path, help="Biblioteca nativa de ONNX Runtime 1.31.1.", metavar='biblioteca')
-    parser.add_argument("headers", type=Path, help="Directorio de cabeceras de ONNX Runtime 1.31.1.", metavar='cabeceras')
-    parser.add_argument("voice", type=Path, help="Directorio de Daniela High que contiene transmision.", metavar='voz')
-    parser.add_argument("destination", type=Path, help="Directorio nuevo para el par ORT.", metavar='destino')
+    parser.add_argument(
+        "library", type=Path, help="Biblioteca nativa de ONNX Runtime 1.31.1.", metavar="biblioteca"
+    )
+    parser.add_argument(
+        "headers",
+        type=Path,
+        help="Directorio de cabeceras de ONNX Runtime 1.31.1.",
+        metavar="cabeceras",
+    )
+    parser.add_argument(
+        "voice",
+        type=Path,
+        help="Directorio de Daniela High que contiene transmision.",
+        metavar="voz",
+    )
+    parser.add_argument(
+        "destination", type=Path, help="Directorio nuevo para el par ORT.", metavar="destino"
+    )
     args = parser.parse_args()
     try:
         destination = prepare(args.library, args.headers, args.voice, args.destination.absolute())
@@ -103,6 +125,8 @@ def main() -> int:
         return 1
     print(destination)
     return 0
+
+
 # End of main.
 
 

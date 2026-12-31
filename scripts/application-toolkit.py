@@ -12,6 +12,7 @@ TOOLKIT es gtk3, gtk4 o qt (PyQt6). MODO es:
 
 Termina sola a los SEGUNDOS. Los navegadores no pasan por acá: `toolkit-page.py` escribe la página.
 """
+
 from __future__ import annotations
 
 import sys
@@ -26,7 +27,7 @@ def gtk(version: str, operation_mode: str, seconds: int) -> int:
     gi.require_version("Gtk", "4.0" if version == "4" else "3.0")
     from gi.repository import GLib, Gtk
 
-    def assemble(pane):
+    def assemble(pane: Gtk.ApplicationWindow) -> None:
         if operation_mode == "controles":
             bounding_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             for object_name in NAMES:
@@ -66,7 +67,7 @@ def gtk(version: str, operation_mode: str, seconds: int) -> int:
 
     application_layer = Gtk.Application(application_id="ar.blindtext.PruebaToolkit")
 
-    def activate(app):
+    def activate(app: Gtk.Application) -> None:
         pane = Gtk.ApplicationWindow(application=app, title=f"prueba toolkit gtk{version}")
         pane.set_default_size(400, 600)
         assemble(pane)

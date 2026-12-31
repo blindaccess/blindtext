@@ -21,7 +21,9 @@
 
 use domain::{ChangeText, ReferenceObject};
 
-use infrastructure_dbus::{Alternative, Amount, Dictionary, ErrorCable, MessageText, TypeMessage};
+use infrastructure_dbus::{
+    Alternative, Amount, Dictionary, ErrorCable, MessageText, StringValue, TypeMessage,
+};
 use thiserror::Error;
 
 /// Common prefix of the event interfaces.
@@ -192,19 +194,10 @@ pub fn decode_event<'a>(correspondence: &MessageText<'a>) -> Result<AtspiEvent<'
         return Err(ErrorEvent::NoIsSignal);
     }
     let data_fields = &masthead.data_fields;
-    let interface = data_fields
-        .interface
-        .ok_or(ErrorEvent::FieldMissing("la interfaz"))?
-        .spoken_text()?;
-    let value_type = data_fields
-        .member
-        .ok_or(ErrorEvent::FieldMissing("el miembro"))?
-        .spoken_text()?;
+    let interface = present(data_fields.interface, "la interfaz")?;
+    let value_type = present(data_fields.member, "el miembro")?;
     let class_kind = event_class(interface, value_type).ok_or(ErrorEvent::InterfaceForeign)?;
-    let sender = data_fields
-        .sender
-        .ok_or(ErrorEvent::FieldMissing("el remitente"))?
-        .spoken_text()?;
+    let sender = present(data_fields.sender, "el remitente")?;
     let path = data_fields
         .file_path
         .ok_or(ErrorEvent::FieldMissing("la ruta"))?
@@ -212,23 +205,13 @@ pub fn decode_event<'a>(correspondence: &MessageText<'a>) -> Result<AtspiEvent<'
     if data_fields.signature_body().bytes() != SIGNATURE_EVENT {
         return Err(ErrorEvent::SignatureInvalidates);
     }
-    let mut input_values = correspondence.input_values();
-    let (
-        Some(Amount::StringValue(detail)),
-        Some(Amount::I32(data1)),
-        Some(Amount::I32(data2)),
-        Some(Amount::Alternative(input_value)),
-        Some(Amount::Dictionary(properties)),
-    ) = (
-        following(&mut input_values)?,
-        following(&mut input_values)?,
-        following(&mut input_values)?,
-        following(&mut input_values)?,
-        following(&mut input_values)?,
-    )
-    else {
-        return Err(ErrorEvent::SignatureInvalidates);
-    };
+    let Body {
+        detail,
+        data1,
+        data2,
+        input_value,
+        properties,
+    } = Body::read_from(correspondence)?;
     let (detail, operating_system) = separate_suffix_system(detail.spoken_text()?);
     Ok(AtspiEvent {
         accessible_object: ReferenceObject { sender, path },
@@ -241,6 +224,44 @@ pub fn decode_event<'a>(correspondence: &MessageText<'a>) -> Result<AtspiEvent<'
         input_value,
         properties,
     })
+}
+
+/// The text of a header field that an event has to carry.
+fn present<'a>(field: Option<StringValue<'a>>, name: &'static str) -> Result<&'a str, ErrorEvent> {
+    Ok(field.ok_or(ErrorEvent::FieldMissing(name))?.spoken_text()?)
+}
+
+/// The five values of the body of an event.
+struct Body<'a> {
+    detail: StringValue<'a>,
+    data1: i32,
+    data2: i32,
+    input_value: Alternative<'a>,
+    properties: Dictionary<'a>,
+}
+
+impl<'a> Body<'a> {
+    fn read_from(correspondence: &MessageText<'a>) -> Result<Self, ErrorEvent> {
+        let mut input_values = correspondence.input_values();
+        let mut next = || following(&mut input_values);
+        let (
+            Some(Amount::StringValue(detail)),
+            Some(Amount::I32(data1)),
+            Some(Amount::I32(data2)),
+            Some(Amount::Alternative(input_value)),
+            Some(Amount::Dictionary(properties)),
+        ) = (next()?, next()?, next()?, next()?, next()?)
+        else {
+            return Err(ErrorEvent::SignatureInvalidates);
+        };
+        Ok(Self {
+            detail,
+            data1,
+            data2,
+            input_value,
+            properties,
+        })
+    }
 }
 
 fn following<'a>(
@@ -291,7 +312,13 @@ mod test_suite {
             ("Window", "TextChanged", "insert", None),
         ];
         for (class_kind, value_type, detail, anticipated) in cases {
-            let bytes = input_event(class_kind, ":1.7", "/campo", value_type, detail, 0, None);
+            let bytes = input_event(
+                [class_kind, value_type],
+                [":1.7", "/campo"],
+                detail,
+                0,
+                None,
+            );
             let correspondence = MessageText::decode_message(&bytes).unwrap();
             let input_event = decode_event(&correspondence).unwrap();
             assert_eq!(

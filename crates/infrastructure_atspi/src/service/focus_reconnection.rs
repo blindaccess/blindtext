@@ -138,10 +138,8 @@ mod test_suite {
         known: bool,
     ) -> Instant {
         let bytes = input_event(
-            "Object",
-            bus,
-            "/org/a11y/atspi/accessible/3",
-            "StateChanged",
+            ["Object", "StateChanged"],
+            [bus, "/org/a11y/atspi/accessible/3"],
             "focused",
             active_state,
             None,

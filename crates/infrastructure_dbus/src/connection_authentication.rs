@@ -6,7 +6,8 @@ use std::time::Instant;
 use thiserror::Error;
 
 use crate::authentication::{
-    ClientAuthentication, LONG_OUTPUT_AUTHENTICATION, ReasonFails, StateAuthentication,
+    ClientAuthentication, LONG_MAXIMUM_LINE, LONG_OUTPUT_AUTHENTICATION, Progress, ReasonFails,
+    StateAuthentication,
 };
 use crate::connection::{ConnectionUnix, ErrorConnection};
 use crate::direction_value::decode_guid;
@@ -60,101 +61,121 @@ pub fn authenticate_connection(
 ) -> Result<bool, ErrorAuthenticationConnection> {
     ensure_timeout(upper_bound)?;
     confirm_connection(connection, upper_bound)?;
-
-    let mut client = ClientAuthentication::new(uid, negotiate_descriptors);
-    let mut output_result = [0_u8; LONG_OUTPUT_AUTHENTICATION];
-    let startup_state = client.launch(&mut output_result)?;
-    send_all(
-        connection,
-        output_result
-            .get(..startup_state.written_items)
-            .ok_or(ErrorAuthenticationConnection::StateInternal)?,
-        upper_bound,
-    )?;
-
-    let mut input_entry = [0_u8; crate::authentication::LONG_MAXIMUM_LINE.saturating_add(2)];
-    let mut long_input = 0;
-
+    let client = ClientAuthentication::new(uid, negotiate_descriptors);
+    let mut conversation = Conversation::start(connection, client, upper_bound)?;
     loop {
-        ensure_timeout(upper_bound)?;
-        let bytes_input = input_entry
-            .get(..long_input)
-            .ok_or(ErrorAuthenticationConnection::StateInternal)?;
-        let advance = client.receive(bytes_input, &mut output_result)?;
-        if advance.consumed_values > long_input {
-            return Err(ErrorAuthenticationConnection::StateInternal);
-        }
-        input_entry.copy_within(advance.consumed_values..long_input, 0);
-        long_input = long_input.saturating_sub(advance.consumed_values);
-
-        if let StateAuthentication::FailedAttempt(reason_code) = advance.current_status {
-            return Err(ErrorAuthenticationConnection::AuthenticationFailed(
-                reason_code,
-            ));
-        }
-
-        let finished_operation = match advance.current_status {
-            StateAuthentication::Finished { descriptors } => Some(descriptors),
-            _ => None,
-        };
-        if let Some(descriptors) = finished_operation {
-            verify_guid(connection, &client)?;
-            send_all(
-                connection,
-                output_result
-                    .get(..advance.written_items)
-                    .ok_or(ErrorAuthenticationConnection::StateInternal)?,
-                upper_bound,
-            )?;
-            receiver.attach(
-                input_entry
-                    .get(..long_input)
-                    .ok_or(ErrorAuthenticationConnection::StateInternal)?,
-            )?;
-            ensure_timeout(upper_bound)?;
+        let advance = conversation.advance()?;
+        if let StateAuthentication::Finished { descriptors } = advance.current_status {
+            conversation.finish(advance.written_items, receiver)?;
             return Ok(descriptors);
         }
-
-        send_all(
-            connection,
-            output_result
-                .get(..advance.written_items)
-                .ok_or(ErrorAuthenticationConnection::StateInternal)?,
-            upper_bound,
-        )?;
-
-        if advance.consumed_values > 0 {
-            continue;
+        conversation.send(advance.written_items)?;
+        if advance.consumed_values == 0 {
+            conversation.read_more()?;
         }
+    }
+}
 
-        ensure_timeout(upper_bound)?;
-        let space = input_entry
-            .get_mut(long_input..)
+/// The exchange of lines with the server, with its fixed buffers.
+struct Conversation<'a> {
+    connection: &'a ConnectionUnix,
+    client: ClientAuthentication,
+    upper_bound: Instant,
+    output: [u8; LONG_OUTPUT_AUTHENTICATION],
+    input: [u8; LONG_MAXIMUM_LINE.saturating_add(2)],
+    /// Bytes of `input` that were not consumed yet.
+    long_input: usize,
+}
+
+impl<'a> Conversation<'a> {
+    /// Sends the greeting.
+    fn start(
+        connection: &'a ConnectionUnix,
+        client: ClientAuthentication,
+        upper_bound: Instant,
+    ) -> Result<Self, ErrorAuthenticationConnection> {
+        let mut conversation = Self {
+            connection,
+            client,
+            upper_bound,
+            output: [0; LONG_OUTPUT_AUTHENTICATION],
+            input: [0; LONG_MAXIMUM_LINE.saturating_add(2)],
+            long_input: 0,
+        };
+        let greeting = conversation.client.launch(&mut conversation.output)?;
+        conversation.send(greeting.written_items)?;
+        Ok(conversation)
+    }
+
+    /// Gives the client what arrived and takes out of the buffer what it consumed.
+    fn advance(&mut self) -> Result<Progress, ErrorAuthenticationConnection> {
+        ensure_timeout(self.upper_bound)?;
+        let pending = self
+            .input
+            .get(..self.long_input)
+            .ok_or(ErrorAuthenticationConnection::StateInternal)?;
+        let advance = self.client.receive(pending, &mut self.output)?;
+        if advance.consumed_values > self.long_input {
+            return Err(ErrorAuthenticationConnection::StateInternal);
+        }
+        self.input
+            .copy_within(advance.consumed_values..self.long_input, 0);
+        self.long_input = self.long_input.saturating_sub(advance.consumed_values);
+        match advance.current_status {
+            StateAuthentication::FailedAttempt(reason) => {
+                Err(ErrorAuthenticationConnection::AuthenticationFailed(reason))
+            }
+            _ => Ok(advance),
+        }
+    }
+
+    /// Sends the start of the output buffer.
+    fn send(&self, length: usize) -> Result<(), ErrorAuthenticationConnection> {
+        let reply = self
+            .output
+            .get(..length)
+            .ok_or(ErrorAuthenticationConnection::StateInternal)?;
+        send_all(self.connection, reply, self.upper_bound)
+    }
+
+    /// Checks the server, sends the last line and passes on what came after its own.
+    fn finish(
+        &self,
+        length: usize,
+        receiver: &mut Reception<'_>,
+    ) -> Result<(), ErrorAuthenticationConnection> {
+        verify_guid(self.connection, &self.client)?;
+        self.send(length)?;
+        let rest = self
+            .input
+            .get(..self.long_input)
+            .ok_or(ErrorAuthenticationConnection::StateInternal)?;
+        receiver.attach(rest)?;
+        ensure_timeout(self.upper_bound)
+    }
+
+    /// Reads once into the free part of the buffer, or waits until there is something to read.
+    fn read_more(&mut self) -> Result<(), ErrorAuthenticationConnection> {
+        ensure_timeout(self.upper_bound)?;
+        let space = self
+            .input
+            .get_mut(self.long_input..)
             .ok_or(ErrorAuthenticationConnection::StateInternal)?;
         if space.is_empty() {
             return Err(ErrorAuthenticationConnection::BufferExhausted);
         }
-        match ffi_linux::receive_bytes(connection.as_fd(), space) {
-            Ok(0) => return Err(ErrorAuthenticationConnection::EndOfConnection),
+        match ffi_linux::receive_bytes(self.connection.as_fd(), space) {
+            Ok(0) => Err(ErrorAuthenticationConnection::EndOfConnection),
             Ok(quantity) => {
-                long_input = long_input
-                    .checked_add(quantity)
-                    .ok_or(ErrorAuthenticationConnection::StateInternal)?;
+                self.long_input = self.long_input.saturating_add(quantity);
+                Ok(())
             }
-            Err(errno) => {
-                let error = io::Error::from_raw_os_error(errno.raw_os_error());
-                match error.kind() {
-                    io::ErrorKind::Interrupted => {}
-                    io::ErrorKind::WouldBlock => {
-                        wait_until_ready(
-                            connection,
-                            ffi_linux::InterestSocket::Reading,
-                            upper_bound,
-                        )?;
-                    }
-                    _ => return Err(socket_error(error)),
-                }
-            }
+            Err(errno) => wait_after(
+                self.connection,
+                io::Error::from_raw_os_error(errno.raw_os_error()),
+                ffi_linux::InterestSocket::Reading,
+                self.upper_bound,
+            ),
         }
     }
 }
@@ -185,23 +206,29 @@ fn send_all(
                     .get(quantity..)
                     .ok_or(ErrorAuthenticationConnection::StateInternal)?;
             }
-            Err(errno) => {
-                let error = io::Error::from_raw_os_error(errno.raw_os_error());
-                match error.kind() {
-                    io::ErrorKind::Interrupted => {}
-                    io::ErrorKind::WouldBlock => {
-                        wait_until_ready(
-                            connection,
-                            ffi_linux::InterestSocket::Writing,
-                            upper_bound,
-                        )?;
-                    }
-                    _ => return Err(socket_error(error)),
-                }
-            }
+            Err(errno) => wait_after(
+                connection,
+                io::Error::from_raw_os_error(errno.raw_os_error()),
+                ffi_linux::InterestSocket::Writing,
+                upper_bound,
+            )?,
         }
     }
     Ok(())
+}
+
+/// Waits if the socket was not ready, retries if a signal interrupted, and fails otherwise.
+fn wait_after(
+    connection: &ConnectionUnix,
+    error: io::Error,
+    interest: ffi_linux::InterestSocket,
+    upper_bound: Instant,
+) -> Result<(), ErrorAuthenticationConnection> {
+    match error.kind() {
+        io::ErrorKind::Interrupted => Ok(()),
+        io::ErrorKind::WouldBlock => wait_until_ready(connection, interest, upper_bound),
+        _ => Err(socket_error(error)),
+    }
 }
 
 fn wait_until_ready(
@@ -252,296 +279,4 @@ fn verify_guid(
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod test_suite {
-    use std::error::Error;
-    use std::io::{self, Read, Write};
-    use std::os::unix::net::{UnixListener, UnixStream};
-    use std::thread;
-    use std::time::{Duration, Instant};
-
-    use tempfile::TempDir;
-
-    use crate::connection::ConnectionUnix;
-    use crate::direction_value::unix_path_address;
-    use crate::masthead::LONG_HEADER_FIXED;
-    use crate::reception::{Reception, StateReception};
-
-    use super::{ErrorAuthenticationConnection, authenticate_connection};
-
-    const GREETING: &[u8] = b"\0AUTH EXTERNAL 31303030\r\n";
-
-    // The folder goes away with the test, also when it fails.
-    fn create_server() -> io::Result<(UnixListener, TempDir, String)> {
-        let folder = tempfile::tempdir()?;
-        let file_path = folder.path().join("authentication.sock");
-        let server = UnixListener::bind(&file_path)?;
-        let direction_value = unix_path_address(&file_path);
-        Ok((server, folder, direction_value))
-    }
-
-    fn establish_connection(direction_value: &str) -> Result<ConnectionUnix, Box<dyn Error>> {
-        Ok(ConnectionUnix::establish_connection(
-            direction_value,
-            Instant::now() + Duration::from_secs(3),
-        )?)
-    }
-
-    fn read_greeting(stream: &mut UnixStream) -> io::Result<()> {
-        let mut delivered_value = [0_u8; GREETING.len()];
-        stream.read_exact(&mut delivered_value)?;
-        if delivered_value.as_slice() == GREETING {
-            Ok(())
-        } else {
-            Err(io::Error::other("el saludo no coincide"))
-        }
-    }
-
-    fn read_text_line(stream: &mut UnixStream, output_result: &mut [u8]) -> io::Result<usize> {
-        let mut length = 0_usize;
-        loop {
-            let end_point = length.saturating_add(1);
-            let byte = output_result
-                .get_mut(length..end_point)
-                .ok_or_else(|| io::Error::other("la línea del cliente es demasiado larga"))?;
-            if stream.read(byte)? == 0 {
-                return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
-            }
-            length = end_point;
-            if length >= 2
-                && output_result.get(length.saturating_sub(2)..length) == Some(&b"\r\n"[..])
-            {
-                return Ok(length);
-            }
-        }
-    }
-
-    fn write_fragmented(stream: &mut UnixStream, bytes: &[u8]) -> io::Result<()> {
-        for piece in bytes.chunks(1) {
-            stream.write_all(piece)?;
-            thread::sleep(Duration::from_millis(2));
-        }
-        Ok(())
-    }
-
-    fn message_empty() -> [u8; LONG_HEADER_FIXED] {
-        [b'l', 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
-    }
-
-    #[test]
-    fn authenticates_fragmented_replies_and_delivers_trailing_bytes() -> Result<(), Box<dyn Error>>
-    {
-        let (server, _folder, direction_value) = create_server()?;
-        let mut connection = establish_connection(&direction_value)?;
-        let worker = thread::spawn(move || -> io::Result<()> {
-            let (mut stream, _) = server.accept()?;
-            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-            stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-            read_greeting(&mut stream)?;
-
-            let mut response = [0_u8; 53];
-            let text_line = b"OK 00112233445566778899aabbccddeeff\r\n";
-            response
-                .get_mut(..text_line.len())
-                .ok_or_else(|| io::Error::other("respuesta fuera de rango"))?
-                .copy_from_slice(text_line);
-            response
-                .get_mut(text_line.len()..)
-                .ok_or_else(|| io::Error::other("respuesta fuera de rango"))?
-                .copy_from_slice(&message_empty());
-            let fragment_final = text_line.len().saturating_sub(1);
-            write_fragmented(
-                &mut stream,
-                response
-                    .get(..fragment_final)
-                    .ok_or_else(|| io::Error::other("respuesta fuera de rango"))?,
-            )?;
-            stream.write_all(
-                response
-                    .get(fragment_final..)
-                    .ok_or_else(|| io::Error::other("respuesta fuera de rango"))?,
-            )?;
-
-            let mut line_client = [0; 64];
-            let length = read_text_line(&mut stream, &mut line_client)?;
-            if line_client.get(..length) == Some(&b"BEGIN\r\n"[..]) {
-                Ok(())
-            } else {
-                Err(io::Error::other("faltó BEGIN"))
-            }
-        });
-
-        let mut storage = [0; 64];
-        let mut receiver = Reception::new(&mut storage);
-        let descriptors = authenticate_connection(
-            &mut connection,
-            1000,
-            false,
-            &mut receiver,
-            Instant::now() + Duration::from_secs(3),
-        )?;
-
-        assert!(!descriptors);
-        assert_eq!(
-            receiver.current_status()?,
-            StateReception::CompleteItem {
-                length: LONG_HEADER_FIXED
-            }
-        );
-        assert_eq!(receiver.first_message()?, Some(&message_empty()[..]));
-        worker
-            .join()
-            .map_err(|_| io::Error::other("falló el servidor de prueba"))??;
-        Ok(())
-    }
-
-    #[test]
-    fn negotiates_descriptors_with_fragmented_responses() -> Result<(), Box<dyn Error>> {
-        let (server, _folder, direction_value) = create_server()?;
-        let mut connection = establish_connection(&direction_value)?;
-        let worker = thread::spawn(move || -> io::Result<()> {
-            let (mut stream, _) = server.accept()?;
-            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-            stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-            read_greeting(&mut stream)?;
-            write_fragmented(&mut stream, b"OK 1234abcd\r\n")?;
-
-            let mut line_client = [0; 64];
-            let length = read_text_line(&mut stream, &mut line_client)?;
-            if line_client.get(..length) != Some(&b"NEGOTIATE_UNIX_FD\r\n"[..]) {
-                return Err(io::Error::other("faltó NEGOTIATE_UNIX_FD"));
-            }
-
-            write_fragmented(&mut stream, b"AGREE_UNIX_FD\r\n")?;
-            let length = read_text_line(&mut stream, &mut line_client)?;
-            if line_client.get(..length) == Some(&b"BEGIN\r\n"[..]) {
-                Ok(())
-            } else {
-                Err(io::Error::other("faltó BEGIN"))
-            }
-        });
-
-        let mut storage = [0; 64];
-        let mut receiver = Reception::new(&mut storage);
-        let descriptors = authenticate_connection(
-            &mut connection,
-            1000,
-            true,
-            &mut receiver,
-            Instant::now() + Duration::from_secs(3),
-        )?;
-
-        assert!(descriptors);
-        assert_eq!(receiver.long_accumulated(), 0);
-        worker
-            .join()
-            .map_err(|_| io::Error::other("falló el servidor de prueba"))??;
-        Ok(())
-    }
-
-    #[test]
-    fn reports_connection_close_before_reply() -> Result<(), Box<dyn Error>> {
-        let (server, _folder, direction_value) = create_server()?;
-        let mut connection = establish_connection(&direction_value)?;
-        let worker = thread::spawn(move || -> io::Result<()> {
-            let (mut stream, _) = server.accept()?;
-            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-            read_greeting(&mut stream)
-        });
-        let mut storage = [0; 64];
-        let mut receiver = Reception::new(&mut storage);
-
-        let outcome = authenticate_connection(
-            &mut connection,
-            1000,
-            false,
-            &mut receiver,
-            Instant::now() + Duration::from_secs(1),
-        );
-
-        assert!(matches!(
-            outcome,
-            Err(ErrorAuthenticationConnection::EndOfConnection)
-        ));
-        worker
-            .join()
-            .map_err(|_| io::Error::other("falló el servidor de prueba"))??;
-        Ok(())
-    }
-
-    #[test]
-    fn silent_server_does_not_extend_deadline() -> Result<(), Box<dyn Error>> {
-        let (server, _folder, direction_value) = create_server()?;
-        let mut connection = establish_connection(&direction_value)?;
-        let worker = thread::spawn(move || -> io::Result<()> {
-            let (mut stream, _) = server.accept()?;
-            // says nothing until the client goes away, which may be before its greeting
-            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-            io::copy(&mut stream, &mut io::sink()).map(|_| ())
-        });
-        let mut storage = [0; 64];
-        let mut receiver = Reception::new(&mut storage);
-
-        let started = Instant::now();
-
-        let outcome = authenticate_connection(
-            &mut connection,
-            1000,
-            false,
-            &mut receiver,
-            started + Duration::from_millis(10),
-        );
-
-        // room for a busy machine, and far from a wait of a second
-        assert!(started.elapsed() < Duration::from_millis(500));
-
-        assert!(matches!(
-            outcome,
-            Err(ErrorAuthenticationConnection::TimeoutExhausted)
-        ));
-        drop(connection);
-        worker
-            .join()
-            .map_err(|_| io::Error::other("falló el servidor de prueba"))??;
-        Ok(())
-    }
-
-    #[test]
-    fn rejects_guid_mismatching_address() -> Result<(), Box<dyn Error>> {
-        let (server, _folder, address) = create_server()?;
-        let direction_value = format!("{address},guid=00112233445566778899aabbccddeeff");
-        let mut connection = establish_connection(&direction_value)?;
-        let worker = thread::spawn(move || -> io::Result<bool> {
-            let (mut stream, _) = server.accept()?;
-            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-            stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-            read_greeting(&mut stream)?;
-            stream.write_all(b"OK ffffffffffffffffffffffffffffffff\r\n")?;
-            // until the client goes away nothing else may come, however late
-            let mut rest = Vec::new();
-            stream.read_to_end(&mut rest)?;
-            Ok(rest.is_empty())
-        });
-        let mut storage = [0; 64];
-        let mut receiver = Reception::new(&mut storage);
-
-        let outcome = authenticate_connection(
-            &mut connection,
-            1000,
-            false,
-            &mut receiver,
-            Instant::now() + Duration::from_secs(1),
-        );
-
-        assert!(matches!(
-            outcome,
-            Err(ErrorAuthenticationConnection::GuidNoMatches)
-        ));
-        drop(connection);
-        assert!(
-            worker
-                .join()
-                .map_err(|_| io::Error::other("falló el servidor de prueba"))??
-        );
-        Ok(())
-    }
-}
+mod test_suite;

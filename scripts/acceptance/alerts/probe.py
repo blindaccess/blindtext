@@ -1,5 +1,9 @@
 """Print the accessibility events of the browser that can carry a notice."""
+
+from __future__ import annotations
+
 import json
+from typing import Any
 
 import gi
 
@@ -15,7 +19,7 @@ ATTRIBUTES = ("live", "atomic", "relevant", "container-live", "container-atomic"
 
 
 # Describe one object without failing if it has already gone.
-def describe(source):
+def describe(source: Atspi.Accessible) -> dict[str, Any]:
     attributes = source.get_attributes()
     text = source.get_text_iface()
     return {
@@ -27,7 +31,7 @@ def describe(source):
 
 
 # Print one event of the browser.
-def observe(event):
+def observe(event: Atspi.Event) -> None:
     try:
         application = event.source.get_application().get_name().casefold()
         if not any(browser in application for browser in ("firefox", "chromium")):
@@ -35,7 +39,12 @@ def observe(event):
         value = event.any_data
         if isinstance(value, Atspi.Accessible):
             value = describe(value)
-        report = {"event": event.type, "detail": event.detail1, "source": describe(event.source), "value": value}
+        report = {
+            "event": event.type,
+            "detail": event.detail1,
+            "source": describe(event.source),
+            "value": value,
+        }
         print(json.dumps(report, ensure_ascii=False), flush=True)
     except (GLib.Error, AttributeError, TypeError) as error:
         print(f"probe: {error}", flush=True)

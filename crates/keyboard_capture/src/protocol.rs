@@ -87,58 +87,66 @@ impl WireFrame {
         if bytes[28..].iter().any(|byte| *byte != 0) {
             return Err(E::Reserved);
         }
-        let sequence_chain = u32::from_le_bytes(extract(bytes, 8));
         match u16::from_le_bytes(extract(bytes, 6)) {
-            value_type @ (1 | 2) => {
-                if sequence_chain != 0 {
-                    return Err(E::Series);
-                }
-                let session = extract(bytes, 12);
-                Ok(if value_type == 1 {
-                    Self::GreetingHello(session)
-                } else {
-                    Self::Ready(session)
-                })
-            }
-            3 => {
-                if sequence_chain == 0 {
-                    return Err(E::Series);
-                }
-                if bytes[19] != 0 {
-                    return Err(E::Reserved);
-                }
-                let device = u32::from_le_bytes(extract(bytes, 12));
-                let source_code = u16::from_le_bytes(extract(bytes, 16));
-                let input_value = bytes[18];
-                if device == 0 {
-                    return Err(E::Device);
-                }
-                if !(1..=767).contains(&source_code) {
-                    return Err(E::Code);
-                }
-                if input_value > 2 {
-                    return Err(E::Amount);
-                }
-                Ok(Self::Key {
-                    sequence_chain,
-                    device,
-                    source_code,
-                    input_value,
-                    mark_micros: u64::from_le_bytes(extract(bytes, 20)),
-                })
-            }
-            4 => {
-                if sequence_chain == 0 {
-                    return Err(E::Series);
-                }
-                if bytes[12..28].iter().any(|byte| *byte != 0) {
-                    return Err(E::Reserved);
-                }
-                Ok(Self::Close(sequence_chain))
-            }
+            1 => Ok(Self::GreetingHello(decode_session(bytes)?)),
+            2 => Ok(Self::Ready(decode_session(bytes)?)),
+            3 => decode_key(bytes),
+            4 => decode_close(bytes),
             _ => Err(E::Kind),
         }
     }
+}
+
+/// Reads the number that orders a key or a close; it is never zero.
+fn decode_sequence(bytes: &[u8; LENGTH]) -> Result<u32, ErrorProtocol> {
+    match u32::from_le_bytes(extract(bytes, 8)) {
+        0 => Err(ErrorProtocol::Series),
+        sequence_chain => Ok(sequence_chain),
+    }
+}
+
+/// Reads the session of a greeting, which goes without a number.
+fn decode_session(bytes: &[u8; LENGTH]) -> Result<[u8; 16], ErrorProtocol> {
+    if decode_sequence(bytes).is_ok() {
+        return Err(ErrorProtocol::Series);
+    }
+    Ok(extract(bytes, 12))
+}
+
+/// Reads a key and checks each one of its fields.
+fn decode_key(bytes: &[u8; LENGTH]) -> Result<WireFrame, ErrorProtocol> {
+    let sequence_chain = decode_sequence(bytes)?;
+    if bytes[19] != 0 {
+        return Err(ErrorProtocol::Reserved);
+    }
+    let device = u32::from_le_bytes(extract(bytes, 12));
+    let source_code = u16::from_le_bytes(extract(bytes, 16));
+    let input_value = bytes[18];
+    if device == 0 {
+        return Err(ErrorProtocol::Device);
+    }
+    if !(1..=767).contains(&source_code) {
+        return Err(ErrorProtocol::Code);
+    }
+    if input_value > 2 {
+        return Err(ErrorProtocol::Amount);
+    }
+    Ok(WireFrame::Key {
+        sequence_chain,
+        device,
+        source_code,
+        input_value,
+        mark_micros: u64::from_le_bytes(extract(bytes, 20)),
+    })
+}
+
+/// Reads a close, which has nothing after its number.
+fn decode_close(bytes: &[u8; LENGTH]) -> Result<WireFrame, ErrorProtocol> {
+    let sequence_chain = decode_sequence(bytes)?;
+    if bytes[12..28].iter().any(|byte| *byte != 0) {
+        return Err(ErrorProtocol::Reserved);
+    }
+    Ok(WireFrame::Close(sequence_chain))
 }
 
 fn extract<const N: usize>(bytes: &[u8; LENGTH], startup_state: usize) -> [u8; N] {

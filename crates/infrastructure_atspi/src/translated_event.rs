@@ -179,7 +179,7 @@ mod tests {
         data: i32,
         check: impl FnOnce(&AccessibleEvent<'_>),
     ) {
-        let bytes = input_event(class, ":1.7", "/3", kind, detail, data, None);
+        let bytes = input_event([class, kind], [":1.7", "/3"], detail, data, None);
         let message = MessageText::decode_message(&bytes).unwrap();
         check(&translate(&decode_event(&message).unwrap()));
     }

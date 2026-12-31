@@ -7,103 +7,35 @@
 static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-#[path = "support/transmit_key.rs"]
-mod transmit_key;
+#[path = "support/virtual_keyboards.rs"]
+mod virtual_keyboards;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod linux {
-    use super::transmit_key::transmit_message;
-    use ffi_linux::{
-        CaptureInput, ConfigurationKeyboardVirtual, DeviceInput, Errno, ErrorReadingInput,
-        EventInputRaw, InterestSocket, KeyboardVirtual, StateKeyVirtual, count_reservations,
-        wait_socket,
+    use crate::virtual_keyboards::{
+        Outcome, Published, SYNC, check_counter, check_descriptor_closed, failure, raw, receive,
+        require, unique_name, wait_removal,
     };
-    use std::error::Error;
+    use ffi_linux::StateKeyVirtual::{PressedKey, ReleasedResource};
+    use ffi_linux::{
+        CaptureInput, DeviceInput, Errno, ErrorReadingInput, EventInputRaw, count_reservations,
+    };
+    use std::fs::File;
     use std::io::{self, Read};
     use std::os::fd::{AsFd, AsRawFd};
-    use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-    type Outcome<T> = Result<T, Box<dyn Error>>;
 
     pub(super) fn execute() -> Outcome<()> {
-        let object_name = format!(
-            "blindtext-estado-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
-        );
         let codes: Vec<u16> = (1..=31).chain([48]).collect();
-        let configuration = ConfigurationKeyboardVirtual::new(&object_name, &codes)?;
-        let mut source_object = KeyboardVirtual::make(&configuration)?;
-        let file_path = PathBuf::from("/sys/devices/virtual/input").join(source_object.sysname());
-        let item_index = wait_node(&file_path)?;
-        let passive = DeviceInput::open_resource(item_index)?;
-        let device = DeviceInput::open_resource(item_index)?;
-        require(device.capabilities().is_keyboard(), "estado.capacidades")?;
-        let mut guard = device.capture_record()?;
-        let (_, control) = count_reservations(|| std::hint::black_box(vec![0_u8; 4096]));
-        require(control > 0, "estado.contador_inactivo")?;
-        require(
-            !without_reservations(|| guard.synchronize_state_keys())?.there_is_pressed(),
-            "estado.origen_no_neutro",
-        )?;
-
-        // Another opening sees the global state, but does not purge the captured queue.
-        transmit_message(&mut source_object, 30, StateKeyVirtual::PressedKey)?;
-        let current_status = without_reservations(|| passive.synchronize_state_keys())?;
-        require(
-            current_status.is_pressed(30) && current_status.there_is_pressed(),
-            "estado.global",
-        )?;
-        check_pair(&receive::<2>(&mut guard)?, 30, 1)?;
-        transmit_message(&mut source_object, 30, StateKeyVirtual::ReleasedResource)?;
-        require(
-            !without_reservations(|| guard.synchronize_state_keys())?.there_is_pressed(),
-            "estado.release_no_reflejado",
-        )?;
-        remnants(&mut guard)?;
-
-        // A client is kept after UNGRAB only to reproduce the race.
-        transmit_message(&mut source_object, 48, StateKeyVirtual::PressedKey)?;
-        let events = receive::<2>(&mut guard)?;
-        check_pair(&events, 48, 1)?;
-        let retained_external = events[0].input_value == 1;
-        let descriptor_initial = guard.as_fd().as_raw_fd();
-        let mut observer = std::fs::File::from(guard.as_fd().try_clone_to_owned()?);
-        guard.release_resource()?;
-        check_closed(descriptor_initial)?;
-        let mut guard = DeviceInput::open_resource(item_index)?.capture_record()?;
-        // The release is emitted under the second capture; never to the desktop.
-        transmit_message(&mut source_object, 48, StateKeyVirtual::ReleasedResource)?;
-        let current_status = without_reservations(|| guard.synchronize_state_keys())?;
-        require(
-            !current_status.is_pressed(48) && !current_status.there_is_pressed(),
-            "estado.segundo_up",
-        )?;
-        remnants_observer(&mut observer)?;
-        require(retained_external, "estado.trazado_externo_no_retenido")?;
-        remnants(&mut guard)?;
-        drop(observer);
-
-        // A pending full cycle also disappears from this queue when queried.
-        transmit_message(&mut source_object, 30, StateKeyVirtual::PressedKey)?;
-        transmit_message(&mut source_object, 30, StateKeyVirtual::ReleasedResource)?;
-        require(
-            !without_reservations(|| guard.synchronize_state_keys())?.there_is_pressed(),
-            "estado.ciclo_no_vacio",
-        )?;
-        remnants(&mut guard)?;
-
-        source_object.release_resource()?;
-        wait_removal(&file_path)?;
-        require(
-            guard.synchronize_state_keys() == Err(Errno::NODEV),
-            "estado.retiro_sin_enodev",
-        )?;
-        let descriptor_final = guard.as_fd().as_raw_fd();
-        drop(guard);
-        check_closed(descriptor_final)?;
-        drop(passive);
-        println!("estado propio event{item_index}: global, purga por cliente y ENODEV comprobados");
+        let mut own = Published::new(&unique_name("blindtext-estado")?, &codes)?;
+        let passive = DeviceInput::open_resource(own.index)?;
+        let mut capture = capture_idle(own.index)?;
+        check_global_state(&mut own, &passive, &mut capture)?;
+        let mut capture = check_race(&mut own, capture)?;
+        remnants(&mut capture)?;
+        check_full_cycle(&mut own, &mut capture)?;
+        let index = own.index;
+        check_removal(own, capture)?;
+        println!("estado propio event{index}: global, purga por cliente y ENODEV comprobados");
         println!("carrera reproducida: observador externo retenido con snapshot vacío");
         println!("control EVIOCGKEY sin reservas Rust; no mide reservas ni esperas del kernel");
         Ok(())
@@ -115,20 +47,78 @@ mod linux {
         Ok(outcome?)
     }
 
-    fn check_pair(events: &[EventInputRaw; 2], source_code: u16, input_value: i32) -> Outcome<()> {
-        require(
-            (
-                events[0].value_type,
-                events[0].source_code,
-                events[0].input_value,
-            ) == (1, source_code, input_value)
-                && (
-                    events[1].value_type,
-                    events[1].source_code,
-                    events[1].input_value,
-                ) == (0, 0, 0),
-            "estado.par_inesperado",
-        )
+    /// The capture of a keyboard that has no key down.
+    fn capture_idle(index: u32) -> Outcome<CaptureInput> {
+        let device = DeviceInput::open_resource(index)?;
+        require(device.capabilities().is_keyboard(), "estado.capacidades")?;
+        let mut capture = device.capture_record()?;
+        check_counter();
+        check_all_released(&mut capture, "estado.origen_no_neutro")?;
+        Ok(capture)
+    }
+
+    /// A pending full cycle also disappears from this queue when queried.
+    fn check_full_cycle(own: &mut Published, capture: &mut CaptureInput) -> Outcome<()> {
+        own.send(30, PressedKey)?;
+        own.send(30, ReleasedResource)?;
+        check_all_released(capture, "estado.ciclo_no_vacio")?;
+        remnants(capture)
+    }
+
+    fn check_all_released(capture: &mut CaptureInput, code: &'static str) -> Outcome<()> {
+        let state = without_reservations(|| capture.synchronize_state_keys())?;
+        require(!state.there_is_pressed(), code)
+    }
+
+    /// Another opening sees the global state, but does not purge the captured queue.
+    fn check_global_state(
+        own: &mut Published,
+        passive: &DeviceInput,
+        capture: &mut CaptureInput,
+    ) -> Outcome<()> {
+        own.send(30, PressedKey)?;
+        let state = without_reservations(|| passive.synchronize_state_keys())?;
+        require(state.is_pressed(30), "estado.global")?;
+        check_press(capture, 30)?;
+        own.send(30, ReleasedResource)?;
+        check_all_released(capture, "estado.release_no_reflejado")?;
+        remnants(capture)
+    }
+
+    fn check_press(capture: &mut CaptureInput, code: u16) -> Outcome<()> {
+        let events = receive::<2>(capture)?;
+        let is_press = events.each_ref().map(raw) == [(1, code, 1), SYNC];
+        require(is_press, "estado.par_inesperado")
+    }
+
+    /// A client that stays after UNGRAB never sees the release: the next capture does. Returns
+    /// that capture.
+    fn check_race(own: &mut Published, mut capture: CaptureInput) -> Outcome<CaptureInput> {
+        own.send(48, PressedKey)?;
+        check_press(&mut capture, 48)?;
+        let descriptor = capture.as_fd().as_raw_fd();
+        // A client is kept only to reproduce the race.
+        let mut observer = File::from(capture.as_fd().try_clone_to_owned()?);
+        capture.release_resource()?;
+        check_descriptor_closed(descriptor);
+        let mut capture = DeviceInput::open_resource(own.index)?.capture_record()?;
+        // The release is emitted under the second capture; never to the desktop.
+        own.send(48, ReleasedResource)?;
+        check_all_released(&mut capture, "estado.segundo_up")?;
+        remnants_observer(&mut observer)?;
+        Ok(capture)
+    }
+
+    /// The state of a device that is gone is an error, and its capture closes.
+    fn check_removal(own: Published, capture: CaptureInput) -> Outcome<()> {
+        own.keyboard.release_resource()?;
+        wait_removal(&own.path)?;
+        let is_gone = capture.synchronize_state_keys() == Err(Errno::NODEV);
+        require(is_gone, "estado.retiro_sin_enodev")?;
+        let descriptor = capture.as_fd().as_raw_fd();
+        drop(capture);
+        check_descriptor_closed(descriptor);
+        Ok(())
     }
 
     fn remnants(capture: &mut CaptureInput) -> Outcome<()> {
@@ -140,13 +130,7 @@ mod linux {
                 Ok(0) => return Err(failure("estado.restos_fin").into()),
                 Ok(quantity) => {
                     require(
-                        events[..quantity].iter().all(|input_event| {
-                            (
-                                input_event.value_type,
-                                input_event.source_code,
-                                input_event.input_value,
-                            ) == (0, 0, 0)
-                        }),
+                        events[..quantity].iter().all(|event| raw(event) == SYNC),
                         "estado.key_no_purgado",
                     )?;
                     total += quantity;
@@ -159,25 +143,15 @@ mod linux {
         Err(failure("estado.restos_sin_limite").into())
     }
 
-    fn remnants_observer(observer: &mut std::fs::File) -> Outcome<()> {
+    /// The queue of the old client holds only marks of synchronization.
+    fn remnants_observer(observer: &mut File) -> Outcome<()> {
         let mut bytes = [0_u8; 24 * 64];
         let mut total = 0;
         for _ in 0..32 {
             require(total < 64, "estado.observador_excedido")?;
             match observer.read(&mut bytes[..24 * (64 - total)]) {
                 Ok(0) => return Err(failure("estado.observador_fin").into()),
-                Ok(quantity) => {
-                    let (events, remainder) = bytes[..quantity].as_chunks::<24>();
-                    require(remainder.is_empty(), "estado.observador_parcial")?;
-                    for input_event in events {
-                        require(
-                            u16::from_ne_bytes([input_event[16], input_event[17]]) == 0
-                                && u16::from_ne_bytes([input_event[18], input_event[19]]) == 0,
-                            "estado.release_no_perdido",
-                        )?;
-                    }
-                    total += events.len();
-                }
+                Ok(quantity) => total += count_marks(&bytes[..quantity])?,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) => return Err(error.into()),
@@ -186,74 +160,13 @@ mod linux {
         Err(failure("estado.observador_sin_limite").into())
     }
 
-    fn receive<const N: usize>(capture: &mut CaptureInput) -> Outcome<[EventInputRaw; N]> {
-        let upper_bound = Instant::now() + Duration::from_secs(2);
-        let mut events = [EventInputRaw::default(); N];
-        let mut quantity = 0;
-        while quantity < events.len() {
-            require(Instant::now() < upper_bound, "estado.lectura_vencida")?;
-            match capture.read_from(&mut events[quantity..]) {
-                Ok(0) => return Err(failure("estado.lectura_vacia").into()),
-                Ok(read_values) => quantity += read_values,
-                Err(ErrorReadingInput::Platform(Errno::AGAIN | Errno::INTR)) => {
-                    wait_socket(&*capture, InterestSocket::Reading, upper_bound)?;
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(events)
-    }
-
-    fn wait_node(file_path: &Path) -> Outcome<u32> {
-        let upper_bound = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < upper_bound {
-            if file_path.try_exists()? {
-                for input_entry in std::fs::read_dir(file_path)? {
-                    let object_name = input_entry?.file_name();
-                    if let Some(item_index) = object_name
-                        .to_str()
-                        .and_then(|object_name| object_name.strip_prefix("event"))
-                        .and_then(|item_index| item_index.parse::<u32>().ok())
-                        && Path::new(&format!("/dev/input/event{item_index}")).exists()
-                    {
-                        return Ok(item_index);
-                    }
-                }
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        Err(failure("estado.nodo_no_publicado").into())
-    }
-
-    fn wait_removal(file_path: &Path) -> Outcome<()> {
-        let upper_bound = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < upper_bound {
-            if !file_path.try_exists()? {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        Err(failure("estado.dispositivo_no_retirado").into())
-    }
-
-    fn check_closed(descriptor: i32) -> Outcome<()> {
-        match std::fs::symlink_metadata(format!("/proc/self/fd/{descriptor}")) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-            Ok(_) => Err(failure("estado.descriptor_no_cerrado").into()),
-        }
-    }
-
-    fn require(condition: bool, source_code: &'static str) -> Outcome<()> {
-        if condition {
-            Ok(())
-        } else {
-            Err(failure(source_code).into())
-        }
-    }
-
-    fn failure(source_code: &'static str) -> io::Error {
-        io::Error::other(source_code)
+    /// How many whole events there are, whose type and code have to be zero.
+    fn count_marks(bytes: &[u8]) -> Outcome<usize> {
+        let (events, remainder) = bytes.as_chunks::<24>();
+        require(remainder.is_empty(), "estado.observador_parcial")?;
+        let are_marks = events.iter().all(|event| event[16..20] == [0; 4]);
+        require(are_marks, "estado.release_no_perdido")?;
+        Ok(events.len())
     }
 }
 

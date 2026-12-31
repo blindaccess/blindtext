@@ -60,7 +60,7 @@ fn unknown_sounds_and_marks_are_left_out() {
     }
 }
 
-// Piper joins some vowels in one sound, and says nothing where the voice does not have it.
+// Some vowels are joined in one sound. Without an identifier for it, each vowel is said on its own.
 #[test]
 fn joined_vowels_are_one_sound() {
     let voice = std::str::from_utf8(SPEECH).unwrap().replacen(
@@ -75,8 +75,8 @@ fn joined_vowels_are_one_sound() {
     for (phonemes, expected) in [
         ("aɪ", &[1, 0, 160, 0, 2][..]),
         ("aˈɪa", &[1, 0, 14, 0, 74, 0, 14, 0, 2]),
-        ("aɪaɪ", &[1, 0, 74, 0, 2]),
-        ("ɪɪa", &[1, 0, 14, 0, 2]),
+        ("aɪaɪ", &[1, 0, 160, 0, 160, 0, 2]),
+        ("ɪɪa", &[1, 0, 74, 0, 74, 0, 14, 0, 2]),
         ("vva", &[1, 0, 14, 0, 2]),
     ] {
         let mut tensor = [-1_i64; 12];

@@ -37,17 +37,13 @@ pub fn execute(options: &EventOptions) -> Outcome {
 
 /// a wire value as short text. types that are not shown come out as `?`.
 fn value_to_text(input_value: &Amount<'_>) -> String {
+    if let Some(number) = integer_to_text(input_value) {
+        return number;
+    }
     match input_value {
         Amount::StringValue(spoken_text) => spoken_text.spoken_text().unwrap_or("?").to_owned(),
         Amount::DirectoryPath(file_path) => file_path.spoken_text().to_owned(),
         Amount::Boolean(input_value) => if *input_value { "si" } else { "no" }.to_owned(),
-        Amount::Byte(n) => n.to_string(),
-        Amount::I16(n) => n.to_string(),
-        Amount::U16(n) => n.to_string(),
-        Amount::I32(n) => n.to_string(),
-        Amount::U32(n) => n.to_string(),
-        Amount::I64(n) => n.to_string(),
-        Amount::U64(n) => n.to_string(),
         Amount::Alternative(variant) => variant
             .input_value()
             .map_or_else(|_| "?".to_owned(), |internal| value_to_text(&internal)),
@@ -59,12 +55,22 @@ fn value_to_text(input_value: &Amount<'_>) -> String {
                 .collect();
             parts.concat()
         }
-        Amount::List(_)
-        | Amount::Dictionary(_)
-        | Amount::Double(_)
-        | Amount::Descriptor(_)
-        | Amount::MethodSignature(_) => "?".to_owned(),
+        _ => "?".to_owned(),
     }
+}
+
+/// an integer of any size as text.
+fn integer_to_text(input_value: &Amount<'_>) -> Option<String> {
+    Some(match input_value {
+        Amount::Byte(n) => n.to_string(),
+        Amount::I16(n) => n.to_string(),
+        Amount::U16(n) => n.to_string(),
+        Amount::I32(n) => n.to_string(),
+        Amount::U32(n) => n.to_string(),
+        Amount::I64(n) => n.to_string(),
+        Amount::U64(n) => n.to_string(),
+        _ => return None,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -73,9 +79,9 @@ mod linux {
 
     use ffi_linux::SignalsTermination;
     use infrastructure_atspi::access_path::{
-        AccessibilityConnection, BusEnvironment, TIMEOUT_DEREGISTRATION, connect_bus_accessibility,
-        list_applications, read_data_application, register_events, reregister_events,
-        unregister_events,
+        AccessibilityConnection, AccessibleObject, BusEnvironment, DataApplication,
+        TIMEOUT_DEREGISTRATION, connect_bus_accessibility, list_applications,
+        read_data_application, register_events, reregister_events, unregister_events,
     };
     use infrastructure_atspi::bus_address::SourceDirection;
     use infrastructure_atspi::event_channel::{ReceiverEvents, create_channel_events};
@@ -216,6 +222,32 @@ mod linux {
         Ok(())
     }
 
+    fn print_application(
+        output_result: &mut Output<'_>,
+        application_layer: &AccessibleObject,
+        project_data: DataApplication,
+    ) -> Outcome {
+        let text = |value: Option<String>| value.unwrap_or_default().into();
+        output_result.text_line(
+            texts::TYPE_APPLICATION,
+            &[
+                (
+                    "objeto",
+                    format!(
+                        "{}{}",
+                        application_layer.sender, application_layer.file_path
+                    )
+                    .into(),
+                ),
+                ("toolkit", text(project_data.name_toolkit)),
+                ("version_toolkit", text(project_data.version_toolkit)),
+                ("version", text(project_data.version)),
+                ("version_atspi", text(project_data.version_atspi)),
+            ],
+        )?;
+        Ok(())
+    }
+
     /// state, applications and event registration, each step with its line.
     fn prepare(
         connection: &mut AccessibilityConnection,
@@ -237,32 +269,7 @@ mod linux {
         for application_layer in list_applications(&mut connection.accessibility)? {
             let project_data =
                 read_data_application(&mut connection.accessibility, &application_layer);
-            output_result.text_line(
-                texts::TYPE_APPLICATION,
-                &[
-                    (
-                        "objeto",
-                        format!(
-                            "{}{}",
-                            application_layer.sender, application_layer.file_path
-                        )
-                        .into(),
-                    ),
-                    (
-                        "toolkit",
-                        project_data.name_toolkit.unwrap_or_default().into(),
-                    ),
-                    (
-                        "version_toolkit",
-                        project_data.version_toolkit.unwrap_or_default().into(),
-                    ),
-                    ("version", project_data.version.unwrap_or_default().into()),
-                    (
-                        "version_atspi",
-                        project_data.version_atspi.unwrap_or_default().into(),
-                    ),
-                ],
-            )?;
+            print_application(output_result, &application_layer, project_data)?;
         }
         let summary = register_events(&mut connection.accessibility)?;
         output_result.text_line(

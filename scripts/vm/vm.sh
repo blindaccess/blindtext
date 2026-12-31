@@ -35,16 +35,27 @@ tests() {
     return "$status"
 }
 
+# Leave the evidence in its place only when it is whole, and never on top of another file.
+bring_evidence() {
+    part=$(mktemp "$1.XXXXXX") || return 1
+    scp -q -o BatchMode=yes "$target:$folder/evidence.json" "$part" && ln -- "$part" "$1"
+    brought=$?
+    rm -f -- "$part"
+    [ "$brought" -eq 0 ] || echo "The evidence could not be brought."
+    return "$brought"
+}
+
 # Run the whole gate, which goes on if this connection ends, and bring its evidence.
 # Its log and its evidence are in the folder of this run, which no other run shares.
 gate() {
+    [ ! -e "$1" ] && [ ! -L "$1" ] || { echo "There is already something in $1."; return 1; }
     copy || return 1
     vm "setsid nohup bash $folder/gate.sh $folder $tree >/dev/null 2>&1 </dev/null &" || return 1
     for _ in $(seq 120); do
         sleep 30
         last=$(vm "tail -1 $folder/gate.log" 2>/dev/null)
         case $last in
-            "exit 0") scp -q -o BatchMode=yes "$target:$folder/evidence.json" "$1" && echo "The gate passed: $1"; return ;;
+            "exit 0") bring_evidence "$1" && echo "The gate passed: $1"; return ;;
             "exit "*) vm "tail -40 $folder/gate.log"; echo "The gate failed."; return 1 ;;
         esac
     done

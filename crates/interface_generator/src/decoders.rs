@@ -13,6 +13,43 @@ fn tuple_value(elements: &[String]) -> String {
     }
 }
 
+/// Type and reading of a simple value; `None` for a compound one.
+fn simple_reading(signature: &str) -> Option<(&'static str, String)> {
+    Some(match map_values(signature) {
+        Mapping::ScaleUp {
+            rust, read_from, ..
+        } => (rust, format!("reader.{read_from}()?")),
+        Mapping::StringValue => (
+            "&'a str",
+            "reader.read_string()?.spoken_text()?".to_string(),
+        ),
+        Mapping::DirectoryPath => ("DirectoryPath<'a>", "reader.read_path()?".to_string()),
+        Mapping::MethodSignature => (
+            "MethodSignature<'a>",
+            "reader.read_signature()?".to_string(),
+        ),
+        Mapping::Raw => return None,
+    })
+}
+
+/// The parameter and lifetime exist only if there is something to read or borrow.
+fn header(object_name: &str, types: &[String]) -> String {
+    let parameter = if types.is_empty() {
+        "_reader"
+    } else {
+        "reader"
+    };
+    let (life, life_reader) = if types.iter().any(|t| t.contains("'a")) {
+        ("<'a>", "'a")
+    } else {
+        ("", "'_")
+    };
+    format!(
+        "pub fn {object_name}{life}({parameter}: &mut Reader<{life_reader}>) -> Result<{}, ErrorCable> {{",
+        tuple_value(types)
+    )
+}
+
 /// Generates a decoder that reads, in order, the simple values of `signatures`.
 ///
 /// Stops at the first compound type: the reader stays there so the caller can walk it, without
@@ -24,33 +61,20 @@ fn message_decoder(
     signatures: &[&str],
 ) {
     let mut types = Vec::new();
+    let mut input_values = Vec::new();
     let mut readings = String::new();
     let mut raw_bytes = None;
     for signature in signatures {
-        let item_index = types.len();
-        let (value_type, reading) = match map_values(signature) {
-            Mapping::ScaleUp {
-                rust, read_from, ..
-            } => (rust, format!("reader.{read_from}()?")),
-            Mapping::StringValue => (
-                "&'a str",
-                "reader.read_string()?.spoken_text()?".to_string(),
-            ),
-            Mapping::DirectoryPath => ("DirectoryPath<'a>", "reader.read_path()?".to_string()),
-            Mapping::MethodSignature => (
-                "MethodSignature<'a>",
-                "reader.read_signature()?".to_string(),
-            ),
-            Mapping::Raw => {
-                raw_bytes = Some(*signature);
-                break;
-            }
+        let Some((value_type, reading)) = simple_reading(signature) else {
+            raw_bytes = Some(*signature);
+            break;
         };
-        types.push(value_type.to_string());
+        let name = format!("value_{}", types.len());
         // Writing to a String never fails.
-        let _ = writeln!(readings, "    let value_{item_index} = {reading};");
+        let _ = writeln!(readings, "    let {name} = {reading};");
+        types.push(value_type.to_string());
+        input_values.push(name);
     }
-    let input_values: Vec<String> = (0..types.len()).map(|i| format!("value_{i}")).collect();
     let _ = writeln!(output_result, "\n/// {documentation}");
     if let Some(signature) = raw_bytes {
         let _ = writeln!(
@@ -58,22 +82,7 @@ fn message_decoder(
             "/// the reader stays at the first compound value, with signature `{signature}`."
         );
     }
-    // The parameter and lifetime exist only if there is something to read or borrow.
-    let parameter = if types.is_empty() {
-        "_reader"
-    } else {
-        "reader"
-    };
-    let (life, life_reader) = if types.iter().any(|t| t.contains("'a")) {
-        ("<'a>", "'a")
-    } else {
-        ("", "'_")
-    };
-    let _ = writeln!(
-        output_result,
-        "pub fn {object_name}{life}({parameter}: &mut Reader<{life_reader}>) -> Result<{}, ErrorCable> {{",
-        tuple_value(&types)
-    );
+    let _ = writeln!(output_result, "{}", header(object_name, &types));
     output_result.push_str(&readings);
     let _ = writeln!(output_result, "    Ok({})\n}}", tuple_value(&input_values));
 }

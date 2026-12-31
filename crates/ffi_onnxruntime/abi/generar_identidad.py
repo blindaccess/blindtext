@@ -5,8 +5,8 @@ Números de campo de https://github.com/onnx/onnx/blob/v1.23.2/onnx/onnx.proto3.
 Usa IR 8 y opset 13 del dominio ONNX predeterminado.
 """
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 
 def varint(input_value: int) -> bytes:

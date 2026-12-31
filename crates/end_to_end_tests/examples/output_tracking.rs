@@ -5,19 +5,23 @@
 mod callback_measurement;
 
 #[cfg(target_os = "linux")]
+#[path = "support/native_output.rs"]
+mod native_output;
+
+#[cfg(target_os = "linux")]
 mod linux {
-    use std::error::Error;
-    use std::io::{BufRead, Read, Write};
+    use crate::callback_measurement::MeasurementCallback;
+    use crate::native_output::{
+        Life, Outcome, check_running, close_output, failure, require, say, until,
+    };
+    use ffi_linux::AllocatorCounter;
+    use ffi_pipewire::{ConfigurationOutput, LibraryPipewire, ProcessAudio, StreamOutput};
+    use std::env::VarError;
+    use std::io::{BufRead, Read};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::thread::{self, ThreadId};
     use std::time::{Duration, Instant};
-
-    use super::callback_measurement::{MeasurementCallback, ResultMeasurement};
-    use ffi_linux::AllocatorCounter;
-    use ffi_pipewire::{
-        ConfigurationOutput, LibraryPipewire, ProcessAudio, StateOutput, StreamOutput,
-    };
 
     #[global_allocator]
     static ALLOCATOR: AllocatorCounter = AllocatorCounter;
@@ -31,11 +35,8 @@ mod linux {
     struct Counters {
         amplitudes: AtomicU64,
         measure: AtomicBool,
-        callbacks: AtomicU64,
         per_phase: [AtomicU64; 4],
-        destroyed: AtomicU64,
-        destructor_other_thread: AtomicBool,
-        measurement: ResultMeasurement,
+        life: Life,
     }
 
     impl Default for Counters {
@@ -43,11 +44,8 @@ mod linux {
             Self {
                 amplitudes: AtomicU64::new(amplitudes(PHASES[0].0, PHASES[0].1)),
                 measure: AtomicBool::new(false),
-                callbacks: AtomicU64::new(0),
                 per_phase: std::array::from_fn(|_| AtomicU64::new(0)),
-                destroyed: AtomicU64::new(0),
-                destructor_other_thread: AtomicBool::new(false),
-                measurement: ResultMeasurement::default(),
+                life: Life::default(),
             }
         }
     }
@@ -71,40 +69,38 @@ mod linux {
             let left = f32::from_bits(u32::from_le_bytes([izq0, izq1, izq2, izq3]));
             let right = f32::from_bits(u32::from_le_bytes([der0, der1, der2, der3]));
             for frame_state in output_result.as_chunks_mut::<2>().0 {
-                frame_state[0] = left;
-                frame_state[1] = right;
+                *frame_state = [left, right];
             }
             if self.counters.measure.load(Ordering::Acquire) {
                 _guard_measurement = self
                     .measurement
-                    .before_of_process(&self.counters.measurement, self.positive);
-                for (item_index, &(left, right)) in PHASES.iter().enumerate() {
+                    .before_of_process(&self.counters.life.measurement, self.positive);
+                for (&(left, right), count) in PHASES.iter().zip(&self.counters.per_phase) {
                     if input_value == amplitudes(left, right) {
-                        self.counters.per_phase[item_index].fetch_add(1, Ordering::Release);
+                        count.fetch_add(1, Ordering::Release);
                     }
                 }
             }
-            self.counters.callbacks.fetch_add(1, Ordering::Release);
+            self.counters.life.note_callback();
         }
     }
 
     impl Drop for Recipient {
         fn drop(&mut self) {
-            self.counters.destructor_other_thread.store(
-                thread::current().id() != self.thread_control,
-                Ordering::Release,
-            );
-            self.counters.destroyed.fetch_add(1, Ordering::Release);
+            self.counters.life.note_drop(self.thread_control);
         }
     }
 
-    pub fn execute() -> Result<(), Box<dyn Error>> {
-        let positive = match std::env::var("BLINDTEXT_SEGUIMIENTO_POSITIVO") {
-            Err(std::env::VarError::NotPresent) => false,
-            Ok(input_value) if input_value == "0" => false,
-            Ok(input_value) if input_value == "1" => true,
-            _ => return Err(std::io::Error::other("audio.positivo_invalido").into()),
-        };
+    fn read_positive() -> Result<bool, std::io::Error> {
+        match std::env::var("BLINDTEXT_SEGUIMIENTO_POSITIVO").as_deref() {
+            Err(VarError::NotPresent) | Ok("0") => Ok(false),
+            Ok("1") => Ok(true),
+            _ => Err(failure("audio.positivo_invalido")),
+        }
+    }
+
+    pub fn execute() -> Outcome {
+        let positive = read_positive()?;
         let library = LibraryPipewire::load_data()?;
         let counters = Arc::new(Counters::default());
         let receiver = Recipient {
@@ -113,116 +109,54 @@ mod linux {
             positive,
             measurement: MeasurementCallback::default(),
         };
-        let configuration = ConfigurationOutput::stereo(48_000, 128, 4096)?;
-        let mut audio_stream = StreamOutput::new(&library, configuration, receiver)?;
-        println!("preparada pid {}", std::process::id());
-        std::io::stdout().flush()?;
-
-        let stdin = std::io::stdin();
-        let mut input_entry = stdin.lock();
-        for (item_index, order) in ["fase1\n", "fase2\n", "fase3\n", "fase4\n"]
-            .into_iter()
-            .enumerate()
-        {
-            read_order(&mut input_entry, order)?;
-            check_state(&audio_stream)?;
-            let (left, right) = PHASES[item_index];
-            counters
-                .amplitudes
-                .store(amplitudes(left, right), Ordering::Release);
-            if item_index == 0 {
-                counters.measure.store(true, Ordering::Release);
-            }
-            wait_phase(&audio_stream, &counters, item_index)?;
-            println!(
-                "fase {} callbacks {} total {}",
-                item_index + 1,
-                counters.per_phase[item_index].load(Ordering::Acquire),
-                counters.callbacks.load(Ordering::Acquire)
-            );
-            std::io::stdout().flush()?;
-        }
-        read_order(&mut input_entry, "cerrar\n")?;
-        check_state(&audio_stream)?;
-        audio_stream.shut()?;
-        let callbacks = counters.callbacks.load(Ordering::Acquire);
-        thread::sleep(Duration::from_millis(20));
-        if counters.callbacks.load(Ordering::Acquire) != callbacks {
-            return Err(std::io::Error::other("audio.callback_despues_del_cierre").into());
-        }
-        drop(audio_stream);
-        if counters.destroyed.load(Ordering::Acquire) != 1
-            || counters.destructor_other_thread.load(Ordering::Acquire)
-            || counters
-                .measurement
-                .error_measurement
-                .load(Ordering::Acquire)
-            || !counters
-                .measurement
-                .measurement_finished
-                .load(Ordering::Acquire)
-        {
-            return Err(std::io::Error::other("audio.cierre_o_medicion_invalido").into());
-        }
-        let reservations = counters
-            .measurement
-            .reservations_rust
-            .load(Ordering::Acquire);
-        if (positive && reservations == 0) || (!positive && reservations != 0) {
-            return Err(std::io::Error::other("audio.reservas_rust_inesperadas").into());
-        }
-        println!(
+        let config = ConfigurationOutput::stereo(48_000, 128, 4096)?;
+        let stream = StreamOutput::new(&library, config, receiver)?;
+        say(&format!("preparada pid {}", std::process::id()))?;
+        follow_orders(&stream, &counters)?;
+        let callbacks = close_output(stream, &counters.life)?.callbacks;
+        let reservations = counters.life.reservations(positive)?;
+        Ok(say(&format!(
             "cerrada callbacks {callbacks} rust {reservations} positivo {} callbacks_completos 2",
             u8::from(positive)
-        );
-        std::io::stdout().flush()?;
-        Ok(())
+        ))?)
     }
 
-    fn read_order(
-        input_entry: &mut impl BufRead,
-        expected_item: &str,
-    ) -> Result<(), Box<dyn Error>> {
-        let mut text_line = String::new();
-        input_entry.take(32).read_line(&mut text_line)?;
-        if text_line != expected_item {
-            return Err(std::io::Error::other("audio.orden_invalida").into());
+    /// Each order of the script begins a phase, until the one that closes.
+    fn follow_orders(stream: &StreamOutput<Recipient>, counters: &Counters) -> Outcome {
+        let mut input = std::io::stdin().lock();
+        for (index, (left, right)) in PHASES.into_iter().enumerate() {
+            let phase = index + 1;
+            read_order(&mut input, &format!("fase{phase}\n"))?;
+            check_running(stream)?;
+            let value = amplitudes(left, right);
+            counters.amplitudes.store(value, Ordering::Release);
+            counters.measure.store(true, Ordering::Release);
+            wait_phase(stream, counters, index)?;
+            say(&format!(
+                "fase {phase} callbacks {} total {}",
+                counters.per_phase[index].load(Ordering::Acquire),
+                counters.life.callbacks()
+            ))?;
         }
-        Ok(())
+        read_order(&mut input, "cerrar\n")
     }
 
-    fn check_state(audio_stream: &StreamOutput<Recipient>) -> Result<(), Box<dyn Error>> {
-        if matches!(
-            audio_stream.current_status(),
-            StateOutput::Error | StateOutput::ClosedItem
-        ) {
-            return Err(std::io::Error::other("audio.flujo_detenido").into());
-        }
-        Ok(())
+    fn read_order(input: &mut impl BufRead, expected: &str) -> Outcome {
+        let mut line = String::new();
+        input.take(32).read_line(&mut line)?;
+        Ok(require(line == expected, "audio.orden_invalida")?)
     }
 
-    fn wait_phase(
-        audio_stream: &StreamOutput<Recipient>,
-        counters: &Counters,
-        item_index: usize,
-    ) -> Result<(), Box<dyn Error>> {
-        let upper_bound = Instant::now() + Duration::from_secs(10);
-        loop {
-            check_state(audio_stream)?;
-            if counters.per_phase[item_index].load(Ordering::Acquire) >= 4
-                && (item_index != 0
-                    || counters
-                        .measurement
-                        .measurement_finished
-                        .load(Ordering::Acquire))
-            {
-                return Ok(());
-            }
-            if Instant::now() >= upper_bound {
-                return Err(std::io::Error::other("audio.fase_sin_progreso").into());
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
+    /// Four callbacks of the phase, and in the first one the end of the measurement.
+    fn wait_phase(stream: &StreamOutput<Recipient>, counters: &Counters, index: usize) -> Outcome {
+        let limit = Instant::now() + Duration::from_secs(10);
+        let pause = Duration::from_millis(10);
+        until(limit, pause, "audio.fase_sin_progreso", || {
+            check_running(stream)?;
+            let has_begun = counters.per_phase[index].load(Ordering::Acquire) >= 4;
+            let is_measured = index != 0 || counters.life.is_measured();
+            Ok((has_begun && is_measured).then_some(()))
+        })
     }
 }
 

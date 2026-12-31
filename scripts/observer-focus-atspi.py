@@ -10,17 +10,20 @@ Escribe una línea por cada `object:state-changed:focused` con detalle 1 (objeto
 `ns` es `time.monotonic_ns()` (CLOCK_MONOTONIC, la misma hora que usa el grabador) tomada en la
 primera instrucción de la función que recibe la señal. No usa libatspi: se suscribe con Gio al bus
 de accesibilidad y llama a `RegisterEvent` del registro para que los toolkits emitan el evento,
-igual que cualquier lector. Tiempo después de cada evento (1,5 s, sin tocar el camino medido) pide el
+igual que cualquier lector. Tiempo después de cada evento (1,5 s, sin tocar el camino medido)
+pide el
 rol y el nombre del objeto y escribe `objeto n=N rol=... nombre=...`; sirve solo para agrupar.
 
 Termina con SIGTERM o SIGINT. Escribe `listo` en la salida estándar cuando ya escucha.
 Solo para la sesión privada de pruebas. Ver docs/mediciones/2026-11-16-orca-foco.md.
 """
+
 from __future__ import annotations
 
 import signal
 import sys
 import time
+from pathlib import Path
 
 from gi.repository import Gio, GLib
 
@@ -31,8 +34,15 @@ TIMEOUT_MS = 2000
 def direction_bus_accessibility() -> str:
     session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     response = session.call_sync(
-        "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", None,
-        GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, TIMEOUT_MS, None,
+        "org.a11y.Bus",
+        "/org/a11y/bus",
+        "org.a11y.Bus",
+        "GetAddress",
+        None,
+        GLib.VariantType("(s)"),
+        Gio.DBusCallFlags.NONE,
+        TIMEOUT_MS,
+        None,
     )
     return response.unpack()[0]
 
@@ -40,8 +50,10 @@ def direction_bus_accessibility() -> str:
 def open_bus(direction_value: str) -> Gio.DBusConnection:
     return Gio.DBusConnection.new_for_address_sync(
         direction_value,
-        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
-        None, None,
+        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+        | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+        None,
+        None,
     )
 
 
@@ -49,11 +61,18 @@ def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2
-    output_result = open(sys.argv[1], "w", buffering=1, encoding="utf-8")
+    output_result = Path(sys.argv[1]).open("w", buffering=1, encoding="utf-8")  # noqa: SIM115 # it stays open while the program runs
     connection = open_bus(direction_bus_accessibility())
     counter = {"n": 0}
 
-    def to_the_receive(_c, sender, file_path, _i, _m, parameters):
+    def to_the_receive(
+        _c: Gio.DBusConnection,
+        sender: str,
+        file_path: str,
+        _i: str,
+        _m: str,
+        parameters: GLib.Variant,
+    ) -> None:
         ns = time.monotonic_ns()
         object_name, detail1 = parameters[0], parameters[1]
         if object_name != "focused" or detail1 != 1:
@@ -64,7 +83,7 @@ def main() -> int:
         GLib.timeout_add(DELAY_NAME_MS, ask_name, n, sender, file_path)
 
     # Ask without waiting: this loop also gives the time to the next focus.
-    def ask_name(n, sender, file_path):
+    def ask_name(n: str, sender: str, file_path: str) -> bool:
         answers = {}
 
         def note(kind: str, result: Gio.AsyncResult) -> None:
@@ -82,23 +101,50 @@ def main() -> int:
 
         interface = "org.a11y.atspi.Accessible"
         connection.call(
-            sender, file_path, "org.freedesktop.DBus.Properties", "Get",
+            sender,
+            file_path,
+            "org.freedesktop.DBus.Properties",
+            "Get",
             GLib.Variant("(ss)", (interface, "Name")),
-            GLib.VariantType("(v)"), Gio.DBusCallFlags.NONE, TIMEOUT_MS, None,
-            lambda _connection, result: note("name", result))
+            GLib.VariantType("(v)"),
+            Gio.DBusCallFlags.NONE,
+            TIMEOUT_MS,
+            None,
+            lambda _connection, result: note("name", result),
+        )
         connection.call(
-            sender, file_path, interface, "GetRoleName", None, GLib.VariantType("(s)"),
-            Gio.DBusCallFlags.NONE, TIMEOUT_MS, None, lambda _connection, result: note("role", result))
+            sender,
+            file_path,
+            interface,
+            "GetRoleName",
+            None,
+            GLib.VariantType("(s)"),
+            Gio.DBusCallFlags.NONE,
+            TIMEOUT_MS,
+            None,
+            lambda _connection, result: note("role", result),
+        )
         return False
 
     connection.signal_subscribe(
-        None, "org.a11y.atspi.Event.Object", "StateChanged", None, "focused",
-        Gio.DBusSignalFlags.NONE, to_the_receive,
+        None,
+        "org.a11y.atspi.Event.Object",
+        "StateChanged",
+        None,
+        "focused",
+        Gio.DBusSignalFlags.NONE,
+        to_the_receive,
     )
     connection.call_sync(
-        "org.a11y.atspi.Registry", "/org/a11y/atspi/registry", "org.a11y.atspi.Registry",
-        "RegisterEvent", GLib.Variant("(sass)", ("object:state-changed:focused", [], "")), None,
-        Gio.DBusCallFlags.NONE, TIMEOUT_MS, None,
+        "org.a11y.atspi.Registry",
+        "/org/a11y/atspi/registry",
+        "org.a11y.atspi.Registry",
+        "RegisterEvent",
+        GLib.Variant("(sass)", ("object:state-changed:focused", [], "")),
+        None,
+        Gio.DBusCallFlags.NONE,
+        TIMEOUT_MS,
+        None,
     )
     iteration_loop = GLib.MainLoop()
     for event_signal in (signal.SIGTERM, signal.SIGINT):

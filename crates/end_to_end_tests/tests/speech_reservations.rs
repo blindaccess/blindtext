@@ -96,6 +96,15 @@ fn check_keys_without_reservations(voice: &mut Espeak, destination: &mut [f32]) 
     consume_announcement(voice, destination);
 }
 
+// The press of Control, which cuts with either policy.
+const CONTROL_PRESSED: KeyEvent = KeyEvent {
+    released_resource: false,
+    symbol: 0xFFE3,
+    current_status: 0,
+    unichar: 0,
+    source_code: 37,
+};
+
 fn check_cutoff_shared(voice: &mut Espeak, destination: &mut [f32]) {
     let control_speech = voice.control();
     let (control_audio, mut producer, mut processor) = create_stream_audio::<4>(2).unwrap();
@@ -105,43 +114,22 @@ fn check_cutoff_shared(voice: &mut Espeak, destination: &mut [f32]) {
     voice
         .launch("anterior al corte de teclado", Priority::Enqueue)
         .unwrap();
-    let input_event = KeyEvent {
-        released_resource: false,
-        symbol: 0xFFE3,
-        current_status: 0,
-        unichar: 0,
-        source_code: 37,
-    };
-    let (delivered_value, reservations) = count_reservations(|| {
-        cut_per_event(
-            input_event,
-            PolicyCutoffKeyboard::OnlyControl,
-            &control_speech,
-            &control_audio,
-        )
+    let policy = PolicyCutoffKeyboard::OnlyControl;
+    let (delivered, reservations) = count_reservations(|| {
+        cut_per_event(CONTROL_PRESSED, policy, &control_speech, &control_audio)
     });
     assert_eq!(
         reservations, 0,
         "el corte compartido de teclado reservo memoria"
     );
-    assert_eq!(delivered_value.input_event, input_event);
-    assert_eq!(delivered_value.result_cutoff, Some(Ok(())));
-    assert_eq!(
-        producer.author(&[1.0]),
-        Err(ErrorStreamAudio::GenerationObsolete)
-    );
-    assert_eq!(
-        producer.prepare_generation(&mark_previous),
-        Err(ErrorStreamAudio::GenerationObsolete)
-    );
-    let mut output_result = [9.0; 4];
-    assert_eq!(
-        processor
-            .execute_processing(&mut output_result)
-            .dropped_items,
-        2
-    );
-    assert_eq!(output_result, [0.0; 4]);
+    assert_eq!(delivered.input_event, CONTROL_PRESSED);
+    assert_eq!(delivered.result_cutoff, Some(Ok(())));
+    let obsolete = Err(ErrorStreamAudio::GenerationObsolete);
+    assert_eq!(producer.author(&[1.0]).map(drop), obsolete);
+    assert_eq!(producer.prepare_generation(&mark_previous), obsolete);
+    let mut output = [9.0; 4];
+    assert_eq!(processor.execute_processing(&mut output).dropped_items, 2);
+    assert_eq!(output, [0.0; 4]);
     check_silence(voice, destination);
     voice
         .launch("anuncio nuevo despues del teclado", Priority::Removal)

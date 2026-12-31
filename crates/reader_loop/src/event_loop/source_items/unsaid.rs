@@ -39,6 +39,22 @@ impl ReaderLoop {
         self.speak_in(scope, phrase, class_kind).map(|_| ())
     }
 
+    /// The same for a text on the screen, which waits only while the user is in its window.
+    pub(super) fn speak_shown(
+        &mut self,
+        source: &ObjectAddress,
+        phrase: &str,
+        class_kind: ClassAnnouncement,
+    ) -> Result<(), LoopError> {
+        let source = source.as_reference();
+        let mirror = self.desk.live.service_ref().mirror();
+        let Some(object) = mirror.id_of(source.sender, source.path) else {
+            return Ok(());
+        };
+        self.speak_in(Scope::Shown(object), phrase, class_kind)
+            .map(|_| ())
+    }
+
     // Give an announcement to the voice, or keep it until there is room while the user stays where it
     // makes sense. Tells whether it was not lost.
     pub(in super::super) fn speak_in(

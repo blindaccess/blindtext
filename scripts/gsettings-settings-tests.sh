@@ -74,14 +74,15 @@ AutostartCondition=GSettings org.gnome.desktop.a11y.applications screen-reader-e
 FIN
 T="org.gnome.desktop.interface toolkit-accessibility"
 L="org.gnome.desktop.a11y.applications screen-reader-enabled"
-input_value() { gsettings get $1 $2 2>/dev/null; }
+# The value of a schema and its key, which come together in one word.
+input_value() { gsettings get "${1% *}" "${1#* }" 2>/dev/null; }
 bt() { dirs=$1; shift; XDG_CONFIG_DIRS="$dirs" "$binary" diagnostico ajustes "$@" 2>&1; }
 
 echo "--- 1. solo lectura"
 output_result=$(bt "$without_orca")
 require "el diagnóstico terminó bien" 0 "$?"
 echo "$output_result"
-require "sin opciones no escribe" "false false" "$(input_value $T) $(input_value $L)"
+require "sin opciones no escribe" "false false" "$(input_value "$T") $(input_value "$L")"
 
 echo "--- 2. escribe las dos y restaura"
 output_result=$(bt "$without_orca" --toolkit --lector --segundos 1)
@@ -91,7 +92,7 @@ echo "$output_result" | grep -q 'etapa=durante esquema=org.gnome.desktop.interfa
 require "durante: toolkit en verdadero" si "$r"
 echo "$output_result" | grep -q 'etapa=durante .*clave=screen-reader-enabled valor=si' && r=si || r=no
 require "durante: lector en verdadero" si "$r"
-require "después: las dos restauradas" "false false" "$(input_value $T) $(input_value $L)"
+require "después: las dos restauradas" "false false" "$(input_value "$T") $(input_value "$L")"
 
 echo "--- 3. orca con autoarranque: el lector se omite, toolkit sí"
 output_result=$(bt "$with_orca" --toolkit --lector --segundos 0)
@@ -99,14 +100,14 @@ require "el diagnóstico terminó bien" 0 "$?"
 echo "$output_result"
 echo "$output_result" | grep -q 'ajuste_omitido: clave=screen-reader-enabled motivo=orca_se_lanzaria' && r=si || r=no
 require "omitido por orca" si "$r"
-require "restauradas" "false false" "$(input_value $T) $(input_value $L)"
+require "restauradas" "false false" "$(input_value "$T") $(input_value "$L")"
 
 echo "--- 4. con --aun-con-orca y --conservar se escribe y queda"
 output_result=$(bt "$with_orca" --lector --aun-con-orca --conservar)
 require "el diagnóstico terminó bien" 0 "$?"
 echo "$output_result"
-require "lector conservado" true "$(input_value $L)"
-gsettings set $L false
+require "lector conservado" true "$(input_value "$L")"
+gsettings set "${L% *}" "${L#* }" false
 
 echo "--- 5. la entrada del usuario con Hidden=true tapa a la del sistema"
 mkdir -p "$XDG_CONFIG_HOME/autostart"
@@ -116,7 +117,7 @@ require "el diagnóstico terminó bien" 0 "$?"
 echo "$output_result"
 echo "$output_result" | grep -q 'ajuste_cambio: clave=screen-reader-enabled' && r=si || r=no
 require "escrito porque orca está oculto" si "$r"
-require "restaurado" false "$(input_value $L)"
+require "restaurado" false "$(input_value "$L")"
 
 echo "--- 6. qué lee at-spi-bus-launcher (versión instalada)"
 launcher=/usr/libexec/at-spi-bus-launcher
@@ -124,27 +125,49 @@ launcher=/usr/libexec/at-spi-bus-launcher
 echo "lanzador: $launcher"
 "$launcher" --launch-immediately >"$BASE/lanzador.log" 2>&1 &
 pid_launcher=$!
-sleep 2
+waits=0
+until busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled >/dev/null 2>&1 ||
+  [ "$waits" -ge 50 ]; do
+  sleep 0.1
+  waits=$((waits + 1))
+done
 state_a11y() { busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status "$1" 2>&1; }
-echo "inicio: IsEnabled=$(state_a11y IsEnabled) ScreenReaderEnabled=$(state_a11y ScreenReaderEnabled)"
+# Print both switches of AT-SPI. An answer that is not one of the two values is a failure.
+observe_a11y() { # MOMENT
+  enabled=$(state_a11y IsEnabled) reader=$(state_a11y ScreenReaderEnabled)
+  echo "$1: IsEnabled=$enabled ScreenReaderEnabled=$reader"
+  for answer in "$enabled" "$reader"; do
+    case "$answer" in "b true" | "b false") r=si ;; *) r=no ;; esac
+    require "$1: AT-SPI contestó" si "$r"
+  done
+}
+# Wait until a key of the settings has a value, for five seconds at most.
+wait_value() { # KEY VALUE
+  waits=0
+  until [ "$(input_value "$1")" = "$2" ] || [ "$waits" -ge 50 ]; do sleep 0.1; waits=$((waits + 1)); done
+  require "la clave cambió a tiempo" "$2" "$(input_value "$1")"
+}
+observe_a11y "inicio"
 "$binary" diagnostico ajustes --toolkit --segundos 3 >"$BASE/t.log" 2>&1 &
 pid_t=$!
-sleep 1.5
-echo "con toolkit-accessibility en verdadero: IsEnabled=$(state_a11y IsEnabled) ScreenReaderEnabled=$(state_a11y ScreenReaderEnabled)"
+wait_value "$T" true
+sleep 0.5
+observe_a11y "con toolkit-accessibility en verdadero"
 wait "$pid_t"
 require "el diagnóstico del paso 6 terminó bien" 0 "$?"
 sleep 1
-echo "restaurado: IsEnabled=$(state_a11y IsEnabled)"
+observe_a11y "restaurado"
 XDG_CONFIG_DIRS="$without_orca" "$binary" diagnostico ajustes --lector --segundos 3 >"$BASE/l.log" 2>&1 &
 pid_l=$!
-sleep 1.5
-echo "con screen-reader-enabled en verdadero: IsEnabled=$(state_a11y IsEnabled) ScreenReaderEnabled=$(state_a11y ScreenReaderEnabled)"
+wait_value "$L" true
+sleep 0.5
+observe_a11y "con screen-reader-enabled en verdadero"
 wait "$pid_l"
 require "el diagnóstico del paso 6 terminó bien" 0 "$?"
 sleep 1
-echo "restaurado: IsEnabled=$(state_a11y IsEnabled) ScreenReaderEnabled=$(state_a11y ScreenReaderEnabled)"
+observe_a11y "restaurado"
 kill "$pid_launcher" 2>/dev/null
-require "al final las dos claves de la sesión valen falso" "false false" "$(input_value $T) $(input_value $L)"
+require "al final las dos claves de la sesión valen falso" "false false" "$(input_value "$T") $(input_value "$L")"
 
 echo "resultado: $failures fallos"
 exit "$failures"

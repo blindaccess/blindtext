@@ -253,10 +253,14 @@ fn a_whole_copy_of_a_voice_wins() {
             );
         }
         fs::write(&model, "x").unwrap();
+        // a link to nowhere is not a model
+        let broken = folder.path().join(alone).join(format!("{NAME}.onnx"));
+        std::os::unix::fs::symlink("nowhere", &broken).unwrap();
         let shelf = look_for_voices(&[folder.path().to_owned()], None);
         assert_eq!(told(&shelf), [("daniela F", None), ("daniela M", None)]);
         let source = shelf.voice("daniela F").unwrap().source.clone();
         assert!(matches!(source, Ok(VoiceSource::Piper { model: found, .. }) if found == model));
+        fs::remove_file(&broken).unwrap();
         // two whole copies are the same voice, with its short name
         write(folder.path(), &format!("{alone}/{NAME}.onnx"), "x");
         let shelf = look_for_voices(&[folder.path().to_owned()], None);
@@ -379,14 +383,17 @@ fn unpacking_only_deletes_what_it_made() {
 // A comment may say anything, also the letters of the end of the list.
 #[test]
 fn a_zip_may_have_a_comment() {
-    let folder = tempfile::tempdir().unwrap();
-    let mut bytes = zip_that_counts(2);
-    let comment = b"PK\x05\x06 una voz que se descarga";
-    let place = bytes.len() - 2;
-    bytes[place] = u8::try_from(comment.len()).unwrap();
-    bytes.extend(comment);
-    write(folder.path(), "Mateo.zip", bytes);
-    let shelf = look_for_voices(&[folder.path().to_owned()], None);
-    assert_eq!(shelf.voices().len(), 1);
-    assert!(folder.path().join("Mateo/datos/dato").exists());
+    // the second one is a whole end, of a list without files
+    let empty_end = [b"PK\x05\x06".as_slice(), &[0; 18]].concat();
+    for comment in [b"PK\x05\x06 una voz que se descarga", empty_end.as_slice()] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut bytes = zip_that_counts(2);
+        let place = bytes.len() - 2;
+        bytes[place] = u8::try_from(comment.len()).unwrap();
+        bytes.extend(comment);
+        write(folder.path(), "Mateo.zip", bytes);
+        let shelf = look_for_voices(&[folder.path().to_owned()], None);
+        assert_eq!(shelf.voices().len(), 1);
+        assert!(folder.path().join("Mateo/datos/dato").exists());
+    }
 }

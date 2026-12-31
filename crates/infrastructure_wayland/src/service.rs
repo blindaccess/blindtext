@@ -1,223 +1,40 @@
 //! Passive worker: cuts at input and publishes frames without turning them into commands.
 #![allow(clippy::result_large_err)] // Keeps whole errors without a box in the path of the input.
 
-use std::any::Any;
-use std::io;
-use std::os::fd::{AsFd, BorrowedFd};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::mpsc::sync_channel;
-use std::thread;
-use std::time::{Duration, Instant};
-
-use application_layer::CutoffImmediate;
-use concurrency::{Consumer, ErrorCreationRing, ErrorSending, Producer, Reading, create_ring};
-use domain::{KeyEvent, OperatingMode, PolicyCutoffKeyboard};
-use ffi_linux::{Alarm, WaitEpoll};
-use infrastructure_dbus::ErrorLoop;
-use thiserror::Error;
-
+mod client;
 mod close_out;
+mod conditions;
 mod held_key;
 mod navigation;
+mod publishing;
 
-pub use close_out::{EndServiceInput, ErrorThreadInput, ThreadInput};
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::sync_channel;
+use std::time::{Duration, Instant};
+use std::{io, thread};
 
-use crate::exit_notice::NoticeOutput;
-use crate::input_cutoff::cut_per_event;
-use crate::repetition::{ConfigurationRepetition, ErrorRepetition, Repeater};
-use crate::{
-    ConfigurationMonitor, ErrorMonitorKeyboard, ErrorShutdownMonitor, EventWithCutoff,
-    MonitorKeyboard,
-};
+use crate::repetition::{ConfigurationRepetition, Repeater};
+use crate::shortcuts::Shortcuts;
+use crate::{ErrorShutdownMonitor, EventWithCutoff, MonitorKeyboard};
+use application_layer::CutoffImmediate;
+use client::Shared;
+use concurrency::{Consumer, Producer, create_ring};
+use domain::PolicyCutoffKeyboard;
+use ffi_linux::{Alarm, WaitEpoll};
+use infrastructure_dbus::ErrorLoop;
 use navigation::{CONTROL_WAKE, NavigationGrabs, wait_for_input};
+use publishing::{
+    EndWork, failure_system, publish_overdue_release, publish_received, publish_repetition,
+};
 
-#[derive(Clone, Copy, Debug)]
-pub struct ConfigurationServiceInput<'a> {
-    pub direction_value: &'a str,
-    pub monitor: ConfigurationMonitor,
-    pub capacity_output: usize,
-    pub policy_cutoff: PolicyCutoffKeyboard,
-    pub limit_opening: Instant,
-}
-
-// Keeps the full error inline, same as Monitor, without boxing it on the heap.
-#[allow(clippy::large_enum_variant)]
-#[derive(Debug, Error)]
-pub enum ErrorStartInput {
-    #[error("entrada.anillo")]
-    Ring(#[from] ErrorCreationRing),
-    #[error("entrada.sistema")]
-    Platform(#[from] io::Error),
-    #[error("entrada.monitor")]
-    Monitor(#[from] ErrorMonitorKeyboard),
-    #[error("entrada.repeticion")]
-    Repetition(#[from] ErrorRepetition),
-}
-
-impl ErrorStartInput {
-    /// Whether the desktop runs a file that an update has replaced.
-    #[must_use]
-    pub fn desktop_updated(&self) -> bool {
-        let Self::Monitor(error) = self else {
-            return false;
-        };
-        let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
-        while let Some(current) = cause {
-            if matches!(
-                current.downcast_ref(),
-                Some(crate::ErrorIdentityCompositor::Replaced)
-            ) {
-                return true;
-            }
-            cause = current.source();
-        }
-        false
-    }
-}
-
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-pub enum ReasonEndInput {
-    #[error("entrada.detenida")]
-    Stop = 2,
-    #[error("entrada.cola_llena")]
-    QueueFull = 3,
-    #[error("entrada.consumidor_desconectado")]
-    ConsumerDisconnected = 4,
-    #[error("entrada.monitor")]
-    Monitor = 5,
-    #[error("entrada.espera")]
-    WaitState = 6,
-    #[error("entrada.aviso")]
-    Notice = 7,
-    #[error("entrada.panico")]
-    Panic = 8,
-    #[error("entrada.repeticion")]
-    Repetition = 9,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StateInput {
-    Starting,
-    Executing,
-    Complete(ReasonEndInput),
-}
-
-// The terminal failure of the input path reserves no memory to store its cause.
-#[allow(clippy::large_enum_variant)]
-#[derive(Debug, Error)]
-pub enum DetailEndInput {
-    #[error("entrada.monitor")]
-    Monitor(#[source] ErrorMonitorKeyboard),
-    #[error("entrada.sistema")]
-    Platform(#[source] io::Error),
-    #[error("entrada.repeticion")]
-    Repetition(#[source] ErrorRepetition),
-}
-
-struct Shared {
-    stoppage: AtomicBool,
-    capture: navigation::CaptureRequests,
-    current_status: AtomicU8,
-    notice_stop: Alarm,
-    exit_notice: NoticeOutput,
-}
-
-impl Shared {
-    fn new() -> io::Result<Self> {
-        Ok(Self {
-            stoppage: AtomicBool::new(false),
-            capture: navigation::CaptureRequests::default(),
-            current_status: AtomicU8::new(0),
-            notice_stop: Alarm::new().map_err(io::Error::from)?,
-            exit_notice: NoticeOutput::new()?,
-        })
-    }
-
-    fn halt(&self) -> io::Result<()> {
-        self.stoppage.store(true, Ordering::Release);
-        self.notice_stop.wake().map_err(io::Error::from)
-    }
-
-    fn current_status(&self) -> StateInput {
-        match self.current_status.load(Ordering::Acquire) {
-            0 => StateInput::Starting,
-            1 => StateInput::Executing,
-            source_code => StateInput::Complete(match source_code {
-                2 => ReasonEndInput::Stop,
-                3 => ReasonEndInput::QueueFull,
-                4 => ReasonEndInput::ConsumerDisconnected,
-                5 => ReasonEndInput::Monitor,
-                6 => ReasonEndInput::WaitState,
-                7 => ReasonEndInput::Notice,
-                9 => ReasonEndInput::Repetition,
-                _ => ReasonEndInput::Panic,
-            }),
-        }
-    }
-}
-
-/// Only removes frames already cut. Consume the notice before draining until None or the end.
-pub struct ClientInput<V, A> {
-    events: Consumer<EventWithCutoff<V, A>>,
-    shared_value: Arc<Shared>,
-}
-
-impl<V, A> ClientInput<V, A> {
-    #[must_use]
-    pub fn descriptor_notice(&self) -> BorrowedFd<'_> {
-        self.shared_value.exit_notice.as_fd()
-    }
-
-    /// # Errors
-    /// Propagates the descriptor read failure, without changing the pending frames.
-    pub fn consume_notice(&self) -> io::Result<bool> {
-        self.shared_value.exit_notice.consume()
-    }
-
-    /// Registers the thread to wake from its wait as soon as a frame is published: it serves
-    /// whoever sleeps with `park` instead of watching the descriptor with `epoll`.
-    pub fn register_consumer(&self, threadlet: thread::Thread) {
-        self.shared_value.exit_notice.register_consumer(threadlet);
-    }
-
-    #[must_use]
-    pub fn current_status(&self) -> StateInput {
-        self.shared_value.current_status()
-    }
-
-    /// FIFO before terminal. None only indicates empty of a service that is still alive.
-    /// # Errors
-    /// After the published prefix, returns the terminal reason, also on later calls.
-    pub fn next_event(&mut self) -> Result<Option<EventWithCutoff<V, A>>, ReasonEndInput> {
-        match self.events.receive() {
-            Reading::Element(input_event) => return Ok(Some(input_event)),
-            Reading::Disconnected => {
-                return Err(match self.current_status() {
-                    StateInput::Complete(reason_code) => reason_code,
-                    _ => ReasonEndInput::Panic,
-                });
-            }
-            Reading::Blank => {}
-        }
-        if let StateInput::Complete(reason_code) = self.current_status() {
-            // The terminal publication follows the last frame: reload the queue after Acquire.
-            if let Reading::Element(input_event) = self.events.receive() {
-                return Ok(Some(input_event));
-            }
-            return Err(reason_code);
-        }
-        Ok(None)
-    }
-}
-
-impl<V, A> Drop for ClientInput<V, A> {
-    fn drop(&mut self) {
-        let _ = self.shared_value.halt();
-    }
-}
+pub use client::ClientInput;
+pub use close_out::{EndServiceInput, ErrorThreadInput, ThreadInput};
+pub use conditions::{
+    ConfigurationServiceInput, DetailEndInput, ErrorStartInput, ReasonEndInput, StateInput,
+};
 
 struct Resources<V: CutoffImmediate, A: CutoffImmediate> {
     monitor: MonitorKeyboard,
@@ -229,27 +46,12 @@ struct Resources<V: CutoffImmediate, A: CutoffImmediate> {
 }
 
 struct PreparedStart<E> {
+    repeater: Option<Repeater>,
     output_result: Producer<E>,
     events: Consumer<E>,
     shared_value: Arc<Shared>,
     notice_monitor: Arc<Alarm>,
     navigation_grabs: Option<NavigationGrabs>,
-}
-
-struct EndWork<V, A> {
-    reason_code: ReasonEndInput,
-    detail: Option<DetailEndInput>,
-    no_published: Option<EventWithCutoff<V, A>>,
-}
-
-impl<V, A> EndWork<V, A> {
-    fn new(reason_code: ReasonEndInput) -> Self {
-        Self {
-            reason_code,
-            detail: None,
-            no_published: None,
-        }
-    }
 }
 
 struct Return<V: CutoffImmediate, A: CutoffImmediate> {
@@ -283,19 +85,18 @@ where
         configuration.limit_opening,
         monitor_notifier(&startup_state.notice_monitor),
     )?;
-    launch_service(configuration, voice, audio, monitor, startup_state, None)
+    launch_service(configuration, (voice, audio), monitor, startup_state)
 }
 
-/// Opens initial exact captures and confirms them in control before starting the worker. Does not
-/// expand masks nor discover keysyms; the caller supplies the complete lists.
+/// Opens the initial captures and confirms them in control before starting the worker. Does not
+/// discover keysyms; the caller supplies the complete lists.
 /// # Errors
 /// Propagates capacity validation, monitor errors, reservations and `spawn` failure.
 // Keeps controls and typed errors without dynamic dispatch or heap boxing.
 #[allow(clippy::type_complexity)]
-pub fn start_service_input_with_shortcuts_exact<V, A>(
+pub fn start_service_input_with_shortcuts<V, A>(
     configuration: ConfigurationServiceInput<'_>,
-    modifiers: &[u32],
-    keystrokes: &[(u32, u32)],
+    shortcuts: Shortcuts<'_>,
     voice: V,
     audio: A,
 ) -> Result<(ThreadInput<V, A>, ClientInput<V::Error, A::Error>), ErrorStartInput>
@@ -305,7 +106,7 @@ where
     V::Error: Send + 'static,
     A::Error: Send + 'static,
 {
-    open_service_exact(configuration, modifiers, keystrokes, voice, audio, None)
+    open_service(configuration, shortcuts, (voice, audio), None)
 }
 
 /// Opens exact captures with explicit local key repetition under its own modifier. Validates and
@@ -315,8 +116,7 @@ where
 #[allow(clippy::type_complexity)]
 pub fn start_service_input_with_repetition<V, A>(
     configuration: ConfigurationServiceInput<'_>,
-    modifiers: &[u32],
-    keystrokes: &[(u32, u32)],
+    shortcuts: Shortcuts<'_>,
     configuration_repetition: ConfigurationRepetition<'_>,
     voice: V,
     audio: A,
@@ -327,24 +127,15 @@ where
     V::Error: Send + 'static,
     A::Error: Send + 'static,
 {
-    let repeater = Repeater::prepare_every(modifiers, keystrokes, configuration_repetition)?;
-    open_service_exact(
-        configuration,
-        modifiers,
-        keystrokes,
-        voice,
-        audio,
-        Some(repeater),
-    )
+    let repeater = Repeater::prepare_every(shortcuts, configuration_repetition)?;
+    open_service(configuration, shortcuts, (voice, audio), Some(repeater))
 }
 
 #[allow(clippy::type_complexity)]
-fn open_service_exact<V, A>(
+fn open_service<V, A>(
     configuration: ConfigurationServiceInput<'_>,
-    modifiers: &[u32],
-    keystrokes: &[(u32, u32)],
-    voice: V,
-    audio: A,
+    shortcuts: Shortcuts<'_>,
+    controls: (V, A),
     repeater: Option<Repeater>,
 ) -> Result<(ThreadInput<V, A>, ClientInput<V::Error, A::Error>), ErrorStartInput>
 where
@@ -354,23 +145,19 @@ where
     A::Error: Send + 'static,
 {
     let mut startup_state = prepare_start_service(configuration.capacity_output)?;
-    startup_state.navigation_grabs = Some(NavigationGrabs::new(modifiers, keystrokes));
-    let monitor = MonitorKeyboard::open_with_shortcuts_exact_with_notice(
+    startup_state.navigation_grabs = Some(NavigationGrabs::new(
+        shortcuts.modifiers,
+        shortcuts.keystrokes,
+    ));
+    startup_state.repeater = repeater;
+    let monitor = MonitorKeyboard::open_with_shortcuts_and_notice(
         configuration.direction_value,
         configuration.monitor,
-        modifiers,
-        keystrokes,
+        shortcuts,
         configuration.limit_opening,
         monitor_notifier(&startup_state.notice_monitor),
     )?;
-    launch_service(
-        configuration,
-        voice,
-        audio,
-        monitor,
-        startup_state,
-        repeater,
-    )
+    launch_service(configuration, controls, monitor, startup_state)
 }
 
 fn prepare_start_service<E>(buffer_capacity: usize) -> Result<PreparedStart<E>, ErrorStartInput> {
@@ -382,6 +169,7 @@ fn prepare_start_service<E>(buffer_capacity: usize) -> Result<PreparedStart<E>, 
         events,
         shared_value,
         notice_monitor,
+        repeater: None,
         navigation_grabs: None,
     })
 }
@@ -397,11 +185,9 @@ fn monitor_notifier(
 #[allow(clippy::type_complexity)]
 fn launch_service<V, A>(
     configuration: ConfigurationServiceInput<'_>,
-    voice: V,
-    audio: A,
+    controls: (V, A),
     monitor: MonitorKeyboard,
     startup_state: PreparedStart<EventWithCutoff<V::Error, A::Error>>,
-    repeater: Option<Repeater>,
 ) -> Result<(ThreadInput<V, A>, ClientInput<V::Error, A::Error>), ErrorStartInput>
 where
     V: CutoffImmediate + Send + 'static,
@@ -411,12 +197,13 @@ where
 {
     let connection = monitor.connection_of_shutdown();
     let (notice_end, end_point) = sync_channel(0);
+    let (voice, audio) = controls;
     let resources = Resources {
         monitor,
         voice,
         audio,
         output_result: startup_state.output_result,
-        repeater,
+        repeater: startup_state.repeater,
         navigation_grabs: startup_state.navigation_grabs,
     };
     let worker = Arc::clone(&startup_state.shared_value);
@@ -522,30 +309,6 @@ fn iteration_loop<V: CutoffImmediate, A: CutoffImmediate>(
     }
 }
 
-// Publish every key that has arrived.
-fn publish_received<V: CutoffImmediate, A: CutoffImmediate>(
-    resources: &mut Resources<V, A>,
-    shared_value: &Shared,
-    policy: PolicyCutoffKeyboard,
-) -> Result<(), EndWork<V::Error, A::Error>> {
-    loop {
-        if shared_value.stoppage.load(Ordering::Acquire) {
-            return Err(EndWork::new(ReasonEndInput::Stop));
-        }
-        let received = resources.monitor.next_received();
-        let Some(key) = received.map_err(|error| EndWork {
-            reason_code: ReasonEndInput::Monitor,
-            detail: Some(DetailEndInput::Monitor(error)),
-            no_published: None,
-        })?
-        else {
-            return Ok(());
-        };
-        resources.settle_table(key);
-        publish_event_physical(key.event, resources, shared_value, policy)?;
-    }
-}
-
 // How long nothing has to be done if no key comes.
 fn next_wait<V: CutoffImmediate, A: CutoffImmediate>(
     resources: &Resources<V, A>,
@@ -561,152 +324,18 @@ fn next_wait<V: CutoffImmediate, A: CutoffImmediate>(
         .map(|expiry| expiry.saturating_duration_since(Instant::now()))
 }
 
-fn publish_event_physical<V: CutoffImmediate, A: CutoffImmediate>(
-    input_event: KeyEvent,
-    resources: &mut Resources<V, A>,
-    shared_value: &Shared,
-    policy: PolicyCutoffKeyboard,
-) -> Result<(), EndWork<V::Error, A::Error>> {
-    // A held key must not cut the answer that its first press has started.
-    let grabs = resources.navigation_grabs.as_mut();
-    if grabs.is_some_and(|grabs| grabs.already_answered(input_event, &shared_value.capture)) {
-        return resources.observe_hold(input_event);
-    }
-    let mode = resources.captured_mode();
-    let cut = || EventWithCutoff {
-        captured_mode: mode,
-        ..cut_per_event(input_event, policy, &resources.voice, &resources.audio)
-    };
-    let repeater = &mut resources.repeater;
-    let plot = cut_if_new((input_event, mode), repeater, Instant::now(), cut)?;
-    shared_value
-        .capture
-        .observe(resources.passed_mode(), input_event);
-    resources.observe_hold(input_event)?;
-    match plot {
-        Some(plot) => publish_frame(
-            plot,
-            &mut resources.output_result,
-            &shared_value.exit_notice,
-        ),
-        None => Ok(()),
-    }
-}
-
-// Give the release of a held key that never came, so that nobody goes on taking it as down.
-fn publish_overdue_release<V: CutoffImmediate, A: CutoffImmediate>(
-    resources: &mut Resources<V, A>,
-    shared_value: &Shared,
-    policy: PolicyCutoffKeyboard,
-) -> Result<(), EndWork<V::Error, A::Error>> {
-    let grabs = resources.navigation_grabs.as_ref();
-    match grabs.and_then(|grabs| grabs.held.overdue(Instant::now())) {
-        Some(release) => publish_event_physical(release, resources, shared_value, policy),
-        None => Ok(()),
-    }
-}
-
-fn publish_repetition<V: CutoffImmediate, A: CutoffImmediate>(
-    resources: &mut Resources<V, A>,
-    shared_value: &Shared,
-    policy: PolicyCutoffKeyboard,
-) -> Result<(), EndWork<V::Error, A::Error>> {
-    let mode = resources.captured_mode();
-    let Some(repeater) = &mut resources.repeater else {
-        return Ok(());
-    };
-    match repeater.reiterate(Instant::now()) {
-        Ok(Some(input_event)) if shared_value.goes_on(input_event, repeater) => {
-            let mut event = cut_per_event(input_event, policy, &resources.voice, &resources.audio);
-            event.captured_mode = mode;
-            publish_frame(
-                event,
-                &mut resources.output_result,
-                &shared_value.exit_notice,
-            )
-        }
-        Ok(_) => Ok(()),
-        Err(error) => Err(EndWork {
-            reason_code: ReasonEndInput::Repetition,
-            detail: Some(DetailEndInput::Repetition(error)),
-            no_published: repeater.event_active().map(|input_event| {
-                cut_per_event(input_event, policy, &resources.voice, &resources.audio)
-            }),
-        }),
-    }
-}
-
-fn failure_system<V, A>(reason_code: ReasonEndInput, error: io::Error) -> EndWork<V, A> {
-    EndWork {
-        reason_code,
-        detail: Some(DetailEndInput::Platform(error)),
-        no_published: None,
-    }
-}
-
-#[cfg(test)]
-fn cut_and_publish<V: CutoffImmediate, A: CutoffImmediate>(
-    input_event: KeyEvent,
-    policy: PolicyCutoffKeyboard,
-    voice: &V,
-    audio: &A,
-    output_result: &mut Producer<EventWithCutoff<V::Error, A::Error>>,
-    notice: &NoticeOutput,
-) -> Result<(), EndWork<V::Error, A::Error>> {
-    let plot = cut_per_event(input_event, policy, voice, audio);
-    publish_frame(plot, output_result, notice)
-}
-
-// Cut with a key, unless it is another press of the one that the repeater gives by itself: that one
-// would silence its answer, and leave its cause to the next key.
-fn cut_if_new<V, A>(
-    (input_event, mode): (KeyEvent, OperatingMode),
-    repeater: &mut Option<Repeater>,
-    currently: Instant,
-    cut: impl FnOnce() -> EventWithCutoff<V, A>,
-) -> Result<Option<EventWithCutoff<V, A>>, EndWork<V, A>> {
-    let Some(repeater) = repeater else {
-        return Ok(Some(cut()));
-    };
-    let alone = mode == OperatingMode::Navigation
-        && navigation::moves_web_cursor(input_event.symbol, input_event.current_status);
-    repeater.press_alone(alone);
-    match repeater.execute_processing(input_event, currently) {
-        Ok(is_new) => Ok(is_new.then(cut)),
-        Err(error) => Err(EndWork {
-            reason_code: ReasonEndInput::Repetition,
-            detail: Some(DetailEndInput::Repetition(error)),
-            no_published: Some(cut()),
-        }),
-    }
-}
-
-fn publish_frame<V, A>(
-    plot: EventWithCutoff<V, A>,
-    output_result: &mut Producer<EventWithCutoff<V, A>>,
-    notice: &NoticeOutput,
-) -> Result<(), EndWork<V, A>> {
-    match output_result.transmit_message(plot) {
-        Ok(()) => notice
-            .wake()
-            .map_err(|error| failure_system(ReasonEndInput::Notice, error)),
-        Err(ErrorSending::Filled(plot)) => Err(EndWork {
-            reason_code: ReasonEndInput::QueueFull,
-            detail: None,
-            no_published: Some(plot),
-        }),
-        Err(ErrorSending::ConsumerClosed(plot)) => Err(EndWork {
-            reason_code: ReasonEndInput::ConsumerDisconnected,
-            detail: None,
-            no_published: Some(plot),
-        }),
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test_suite {
+    use super::publishing::{cut_if_new, publish_frame};
     use super::*;
+    use crate::ConfigurationMonitor;
+    use crate::exit_notice::NoticeOutput;
+    use crate::input_cutoff::cut_per_event;
+    use crate::repetition::ErrorRepetition;
+    use concurrency::Reading;
+    use domain::{KeyEvent, OperatingMode};
+    use std::sync::atomic::AtomicBool;
     use std::sync::atomic::AtomicUsize;
 
     struct Control {
@@ -723,6 +352,20 @@ mod test_suite {
             if self.error { Err(self.step) } else { Ok(()) }
         }
     }
+    /// Cuts with a key and publishes it, as the worker does.
+    fn cut_and_publish<V: CutoffImmediate, A: CutoffImmediate>(
+        (voice, audio): (&V, &A),
+        output_result: &mut Producer<EventWithCutoff<V::Error, A::Error>>,
+        notice: &NoticeOutput,
+    ) -> Result<(), EndWork<V::Error, A::Error>> {
+        let policy = PolicyCutoffKeyboard::AnyKeystroke;
+        publish_frame(
+            cut_per_event(input_event(), policy, voice, audio),
+            output_result,
+            notice,
+        )
+    }
+
     fn input_event() -> KeyEvent {
         KeyEvent {
             released_resource: false,
@@ -767,8 +410,7 @@ mod test_suite {
                 policy_cutoff: PolicyCutoffKeyboard::AnyKeystroke,
                 limit_opening: Instant::now(),
             },
-            &[0xFF63],
-            &[],
+            Shortcuts::exact(&[0xFF63], &[]),
             ConfigurationRepetition {
                 wait_delay: Duration::ZERO,
                 interval: Duration::from_millis(40),
@@ -862,38 +504,18 @@ mod test_suite {
         for error_audio in [false, true] {
             for error_speech in [false, true] {
                 let sequence_cuts = Arc::new(AtomicUsize::new(0));
-                let audio = Control {
+                let control = |step, error| Control {
                     sequence_cuts: Arc::clone(&sequence_cuts),
-                    step: 1,
-                    error: error_audio,
+                    step,
+                    error,
                 };
-                let voice = Control {
-                    sequence_cuts: Arc::clone(&sequence_cuts),
-                    step: 2,
-                    error: error_speech,
-                };
+                let (audio, voice) = (control(1, error_audio), control(2, error_speech));
                 let (mut producer, mut consumer) = create_ring(1).unwrap();
                 let notice = NoticeOutput::new().unwrap();
-                assert!(
-                    cut_and_publish(
-                        input_event(),
-                        PolicyCutoffKeyboard::AnyKeystroke,
-                        &voice,
-                        &audio,
-                        &mut producer,
-                        &notice
-                    )
-                    .is_ok()
-                );
+                assert!(cut_and_publish((&voice, &audio), &mut producer, &notice).is_ok());
                 assert_eq!(sequence_cuts.load(Ordering::SeqCst), 12);
-                let Err(end_point) = cut_and_publish(
-                    input_event(),
-                    PolicyCutoffKeyboard::AnyKeystroke,
-                    &voice,
-                    &audio,
-                    &mut producer,
-                    &notice,
-                ) else {
+                let Err(end_point) = cut_and_publish((&voice, &audio), &mut producer, &notice)
+                else {
                     panic!("cola llena");
                 };
                 assert_eq!(sequence_cuts.load(Ordering::SeqCst), 1212);
@@ -1023,17 +645,7 @@ mod test_suite {
         let screen_reader = RefCell::new(consumer);
         let observer = Observer(&screen_reader);
         let notice = NoticeOutput::new().unwrap();
-        assert!(
-            cut_and_publish(
-                input_event(),
-                PolicyCutoffKeyboard::AnyKeystroke,
-                &observer,
-                &observer,
-                &mut producer,
-                &notice
-            )
-            .is_ok()
-        );
+        assert!(cut_and_publish((&observer, &observer), &mut producer, &notice).is_ok());
         let Reading::Element(delivered_value) = screen_reader.borrow_mut().receive() else {
             panic!("falta el evento posterior al corte");
         };

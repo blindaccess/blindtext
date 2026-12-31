@@ -34,7 +34,12 @@ fi
 # Every file that the installer leaves, in the paths that it uses.
 library="$HOME/.local/lib/blindtext"
 runtime="$library/libonnxruntime.so"
-unit="$HOME/.config/systemd/user/blindtext-voice-check.service"
+# The same folder of units as the installer of the reader.
+case "${XDG_CONFIG_HOME:-}" in
+  /*) units=$XDG_CONFIG_HOME/systemd/user ;;
+  *) units=$HOME/.config/systemd/user ;;
+esac
+unit="$units/blindtext-voice-check.service"
 case "${XDG_DATA_HOME:-}" in
   /*) project_data=$XDG_DATA_HOME ;;
   *) project_data=$HOME/.local/share ;;
@@ -116,7 +121,10 @@ remove_plugin() {
   adopt_files "$plugin_record" "$@" && remove_recorded "$plugin_record" && end_record "$plugin_record" "$@"
 }
 
-systemctl --user disable --quiet blindtext-voice-check.service 2>/dev/null
+# With a record, only the service that this installer left is disabled: another one of that name is of the user.
+if [ ! -e "$record" ] || is_recorded "$record" "$unit"; then
+  systemctl --user disable --quiet blindtext-voice-check.service 2>/dev/null
+fi
 remove_files "$@" || leave_pending "No pude quitar todos los archivos de Daniela."
 rm -f -- "$record.kept" "$record.new" "$plugin_record.new"
 remove_plugin || leave_pending "No pude quitar todos los archivos de OpenVINO."

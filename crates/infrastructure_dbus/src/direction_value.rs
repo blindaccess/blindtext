@@ -159,102 +159,54 @@ fn transport_of(
     }
 }
 
-fn decode_value(input_value: &str) -> Result<Vec<u8>, ErrorDirection> {
-    let bytes = input_value.as_bytes();
-    let mut outcome = Vec::with_capacity(bytes.len());
-    let mut item_index = 0;
-    while item_index < bytes.len() {
-        let byte = bytes
-            .get(item_index)
-            .copied()
-            .ok_or(ErrorDirection::EscapeInvalid)?;
-        if byte == b'%' {
-            let following = item_index
-                .checked_add(1)
-                .ok_or(ErrorDirection::EscapeInvalid)?;
-            let final_escape = item_index
-                .checked_add(2)
-                .ok_or(ErrorDirection::EscapeInvalid)?;
-            let high = bytes
-                .get(following)
-                .and_then(|numeral| value_hex(*numeral))
-                .ok_or(ErrorDirection::EscapeInvalid)?;
-            let low = bytes
-                .get(final_escape)
-                .and_then(|numeral| value_hex(*numeral))
-                .ok_or(ErrorDirection::EscapeInvalid)?;
-            outcome.push((high << 4) | low);
-            item_index = item_index
-                .checked_add(3)
-                .ok_or(ErrorDirection::EscapeInvalid)?;
-        } else {
-            if !is_byte_optional(byte) {
-                return Err(ErrorDirection::ByteWithoutEscape);
-            }
-            outcome.push(byte);
-            item_index = item_index
-                .checked_add(1)
-                .ok_or(ErrorDirection::EscapeInvalid)?;
-        }
+/// The bytes of a value with its `%` escapes resolved.
+struct Unescaped<'a>(&'a [u8]);
+
+impl Iterator for Unescaped<'_> {
+    type Item = Result<u8, ErrorDirection>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (byte, rest) = match self.0 {
+            [] => return None,
+            [b'%', high, low, rest @ ..] => (
+                byte_of_pair(*high, *low).ok_or(ErrorDirection::EscapeInvalid),
+                rest,
+            ),
+            [b'%', ..] => (Err(ErrorDirection::EscapeInvalid), &[][..]),
+            [byte, rest @ ..] if is_byte_optional(*byte) => (Ok(*byte), rest),
+            [_, rest @ ..] => (Err(ErrorDirection::ByteWithoutEscape), rest),
+        };
+        self.0 = rest;
+        Some(byte)
     }
-    Ok(outcome)
+}
+
+fn decode_value(input_value: &str) -> Result<Vec<u8>, ErrorDirection> {
+    Unescaped(input_value.as_bytes()).collect()
 }
 
 pub(crate) fn decode_guid(input_value: &str) -> Result<[u8; 16], ErrorDirection> {
-    let bytes = input_value.as_bytes();
-    let mut decoded = [0_u8; 32];
+    let mut digits = [0_u8; 32];
     let mut length = 0_usize;
-    let mut item_index = 0_usize;
-    while item_index < bytes.len() {
-        let byte = bytes
-            .get(item_index)
-            .copied()
-            .ok_or(ErrorDirection::EscapeInvalid)?;
-        let (byte, advance) = if byte == b'%' {
-            let following = item_index
-                .checked_add(1)
-                .ok_or(ErrorDirection::EscapeInvalid)?;
-            let final_escape = item_index
-                .checked_add(2)
-                .ok_or(ErrorDirection::EscapeInvalid)?;
-            let high = bytes
-                .get(following)
-                .and_then(|numeral| value_hex(*numeral))
-                .ok_or(ErrorDirection::EscapeInvalid)?;
-            let low = bytes
-                .get(final_escape)
-                .and_then(|numeral| value_hex(*numeral))
-                .ok_or(ErrorDirection::EscapeInvalid)?;
-            ((high << 4) | low, 3)
-        } else {
-            if !is_byte_optional(byte) {
-                return Err(ErrorDirection::ByteWithoutEscape);
-            }
-            (byte, 1)
-        };
-        let destination = decoded.get_mut(length).ok_or(ErrorDirection::GuidInvalid)?;
-        *destination = byte;
-        length = length.checked_add(1).ok_or(ErrorDirection::GuidInvalid)?;
-        item_index = item_index
-            .checked_add(advance)
-            .ok_or(ErrorDirection::EscapeInvalid)?;
+    for byte in Unescaped(input_value.as_bytes()) {
+        let byte = byte?;
+        *digits.get_mut(length).ok_or(ErrorDirection::GuidInvalid)? = byte;
+        length = length.saturating_add(1);
     }
-    if length != decoded.len() {
+    if length != digits.len() {
         return Err(ErrorDirection::GuidInvalid);
     }
-    let mut outcome = [0; 16];
-    let (pairs, remainder) = decoded.as_chunks::<2>();
-    if !remainder.is_empty() {
-        return Err(ErrorDirection::GuidInvalid);
+    let mut guid = [0; 16];
+    let (pairs, _) = digits.as_chunks::<2>();
+    for (destination, [high, low]) in guid.iter_mut().zip(pairs) {
+        *destination = byte_of_pair(*high, *low).ok_or(ErrorDirection::GuidInvalid)?;
     }
-    for (item_index, couple) in pairs.iter().enumerate() {
-        let high = value_hex(couple[0]).ok_or(ErrorDirection::GuidInvalid)?;
-        let low = value_hex(couple[1]).ok_or(ErrorDirection::GuidInvalid)?;
-        if let Some(byte) = outcome.get_mut(item_index) {
-            *byte = (high << 4) | low;
-        }
-    }
-    Ok(outcome)
+    Ok(guid)
+}
+
+/// The byte that two hexadecimal digits write.
+fn byte_of_pair(high: u8, low: u8) -> Option<u8> {
+    Some((value_hex(high)? << 4) | value_hex(low)?)
 }
 
 fn value_hex(byte: u8) -> Option<u8> {

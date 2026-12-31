@@ -35,6 +35,7 @@ SH
 # A computer with Cinnamon asks for the keyboard, and nothing of this one has to change.
 printf '#!/bin/sh\nexit 0\n' >"$scratch/bin/sudo"
 chmod +x "$scratch/bin/"*
+# shellcheck disable=SC2016 # the shell of the sandbox expands it
 bwrap --unshare-net --die-with-parent --clearenv --ro-bind / / --dev /dev --proc /proc \
     --tmpfs /tmp --bind "$scratch/home" "$HOME" --ro-bind "$bundle" /tmp/bundle \
     --ro-bind "$scratch/bin" /tmp/fixture-bin --setenv HOME "$HOME" \

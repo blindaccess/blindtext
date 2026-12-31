@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 import time
 from pathlib import Path
@@ -34,7 +36,7 @@ content.pack_start(alert, False, False, 0)
 
 
 # Trigger each scenario with a key handled inside the GTK window.
-def change_focus(_window, key):
+def change_focus(_window: Gtk.Window, key: Gdk.EventKey) -> bool:
     if key.keyval == Gdk.KEY_F8:
         parent.notify_state_change(Atk.StateType.FOCUSED, True)
         print(f"parent-claim child-focused={int(entry.has_focus())}", flush=True)

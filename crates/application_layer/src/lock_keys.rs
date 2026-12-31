@@ -14,6 +14,10 @@ const NUM_LOCK: (u32, u32) = (0xFF7F, 0x10);
 const REPETITION: Duration = Duration::from_secs(1);
 /// What the desktop takes to change the lights after the key.
 const LIGHTS: Duration = Duration::from_millis(120);
+/// A press this close to the release before it may be the second one, which changes the lock.
+const SECOND_PRESS: Duration = Duration::from_millis(600);
+/// How long the lights of a slow desktop are looked at again after a second press.
+const LATE_LIGHTS: Duration = Duration::from_millis(720);
 
 /// What is remembered of the two keys.
 #[derive(Debug, Default)]
@@ -23,6 +27,10 @@ pub struct LockKeys {
     held: [Option<Instant>; 2],
     /// When to look at the lights, and what they said before.
     look_at: Option<Instant>,
+    /// Until when they may still change.
+    look_until: Option<Instant>,
+    released: Option<Instant>,
+    is_second: bool,
     caps_before: KeyboardLockState,
 }
 
@@ -56,6 +64,8 @@ impl LockKeys {
             *held = None;
             if self.caps_is_reader && lock == LockKey::Caps {
                 self.look_at = Some(now + LIGHTS);
+                self.look_until = self.is_second.then(|| now + LATE_LIGHTS);
+                self.released = Some(now);
             }
             return None;
         }
@@ -63,17 +73,22 @@ impl LockKeys {
         let repeated = last.is_some_and(|last| now.duration_since(last) < REPETITION);
         let of_reader = self.caps_is_reader && lock == LockKey::Caps;
         if of_reader && !repeated {
+            self.is_second = self
+                .released
+                .is_some_and(|released| now.duration_since(released) < SECOND_PRESS);
             self.meet_caps(key.current_status & bit != 0);
         }
         (!repeated && !of_reader).then_some((lock, key.current_status & bit == 0))
     }
 
-    // A state that nobody knew is not a change when it becomes known, so the key tells it first.
+    // A state that nobody knew is not a change when it becomes known, so the key tells it first. Nor is
+    // one that came too late to be told: said now, it would cut the answer of this key.
     const fn meet_caps(&mut self, is_on: bool) {
-        if matches!(
+        let is_unknown = matches!(
             self.caps_before,
             KeyboardLockState::Unknown | KeyboardLockState::Conflicting
-        ) {
+        );
+        if is_unknown || self.look_at.is_none() {
             self.caps_before = if is_on {
                 KeyboardLockState::On
             } else {
@@ -82,16 +97,27 @@ impl LockKeys {
         }
     }
 
-    /// Whether Caps Lock is on, if the lights say something else than before.
-    pub fn compare(&mut self, now: KeyboardLockState) -> Option<bool> {
-        let changed = now != self.caps_before;
-        let on = match now {
-            KeyboardLockState::On => true,
-            KeyboardLockState::Off => false,
-            KeyboardLockState::Unknown | KeyboardLockState::Conflicting => return None,
+    /// Whether Caps Lock is on, if the lights say something else than before. After a second press they
+    /// are looked at again for a while, because some desktops change them late.
+    pub fn compare(&mut self, lights: KeyboardLockState, now: Instant) -> Option<bool> {
+        let on = match lights {
+            KeyboardLockState::On => Some(true),
+            KeyboardLockState::Off => Some(false),
+            KeyboardLockState::Unknown | KeyboardLockState::Conflicting => None,
         };
-        self.caps_before = now;
-        changed.then_some(on)
+        let changed = on.filter(|_| lights != self.caps_before);
+        if changed.is_none() {
+            let again = now + LIGHTS;
+            self.look_at = self.look_at.or_else(|| {
+                self.look_until
+                    .is_some_and(|end| again <= end)
+                    .then_some(again)
+            });
+            return None;
+        }
+        self.caps_before = lights;
+        self.look_until = None;
+        changed
     }
 
     /// When the lights have to be looked at.
@@ -168,13 +194,51 @@ mod test_suite {
         assert!(!keys.take_due(now));
         assert!(keys.take_due(now + LIGHTS));
         assert!(!keys.take_due(now + LIGHTS));
-        assert_eq!(keys.compare(KeyboardLockState::Off), None);
-        assert_eq!(keys.compare(KeyboardLockState::On), Some(true));
-        assert_eq!(keys.compare(KeyboardLockState::Unknown), None);
-        assert_eq!(keys.compare(KeyboardLockState::On), None);
-        assert_eq!(keys.compare(KeyboardLockState::Off), Some(false));
+        assert_eq!(keys.compare(KeyboardLockState::Off, now), None);
+        assert_eq!(keys.deadline(), None);
+        assert_eq!(keys.compare(KeyboardLockState::On, now), Some(true));
+        assert_eq!(keys.compare(KeyboardLockState::Unknown, now), None);
+        assert_eq!(keys.compare(KeyboardLockState::On, now), None);
+        assert_eq!(keys.compare(KeyboardLockState::Off, now), Some(false));
         let num = keys.follow(key(NUM_LOCK, false, 0), now);
         assert_eq!(num, Some((LockKey::Num, true)));
+    }
+
+    // A desktop that changes the lights late is still heard, without another key.
+    #[test]
+    fn late_lights_are_told_once() {
+        let off = KeyboardLocks {
+            caps_lock: KeyboardLockState::Off,
+            ..KeyboardLocks::default()
+        };
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let double_press = |keys: &mut LockKeys| {
+            for (released, ms) in [(false, 0), (true, 50), (false, 150), (true, 200)] {
+                assert_eq!(keys.follow(key(CAPS_LOCK, released, 0), after(ms)), None);
+            }
+        };
+        let mut keys = LockKeys::starting(ReaderKey::BothFeminine, off);
+        double_press(&mut keys);
+        assert!(keys.take_due(after(320)));
+        assert_eq!(keys.compare(KeyboardLockState::Unknown, after(320)), None);
+        assert!(keys.take_due(after(440)));
+        assert_eq!(keys.compare(KeyboardLockState::On, after(440)), Some(true));
+        assert_eq!(keys.deadline(), None);
+        // lights that never change are left, and one that came too late does not cut the next answer
+        let mut keys = LockKeys::starting(ReaderKey::BothFeminine, off);
+        double_press(&mut keys);
+        let mut looks = 0;
+        while let Some(due) = keys.deadline() {
+            assert!(keys.take_due(due));
+            assert_eq!(keys.compare(KeyboardLockState::Off, due), None);
+            looks += 1;
+        }
+        assert_eq!(looks, 6);
+        let on = CAPS_LOCK.1;
+        assert_eq!(keys.follow(key(CAPS_LOCK, false, on), after(5_000)), None);
+        assert_eq!(keys.follow(key(CAPS_LOCK, true, on), after(5_100)), None);
+        assert_eq!(keys.compare(KeyboardLockState::On, after(5_220)), None);
     }
 
     // Lights that were not known at startup are not a change after the first shortcut.
@@ -193,8 +257,11 @@ mod test_suite {
                 let now = Instant::now();
                 assert_eq!(keys.follow(key(CAPS_LOCK, false, state), now), None);
                 assert_eq!(keys.follow(key(CAPS_LOCK, true, state), now), None);
-                assert_eq!(keys.compare(same), None);
-                assert_eq!(keys.compare(other), Some(other == KeyboardLockState::On));
+                assert_eq!(keys.compare(same, now), None);
+                assert_eq!(
+                    keys.compare(other, now),
+                    Some(other == KeyboardLockState::On)
+                );
             }
         }
     }

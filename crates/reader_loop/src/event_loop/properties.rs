@@ -11,7 +11,7 @@ use application_layer::{
     marks::Stage,
     queries::{CardQueries, EventBatch, StateBatchFocus},
 };
-use domain::ReferenceObject;
+use domain::{ObjectProperty, ReferenceObject};
 
 use super::ReaderLoop;
 
@@ -52,6 +52,28 @@ impl ReaderLoop {
         if let Some(view) = view {
             index_card.said.remember(&view, WHOLE_CARD);
         }
+    }
+
+    /// Learns what the second part of a focus knows. If the first one said another name, the new one
+    /// waits its turn as a change: its signal may come later, and by then it would not be news.
+    pub(super) fn confirm_token_of_focus(&mut self, name_was_said: bool) {
+        let mirror = self.desk.live.service_ref().mirror();
+        let renamed = mirror
+            .id_of(self.desk.bus.as_str(), self.desk.path.as_str())
+            .and_then(|id| mirror.accessible_object(id))
+            .filter(|view| name_was_said && self.announcement.index_card.said.is_renamed(view));
+        let Some(view) = renamed else {
+            self.remember_token_of_focus();
+            return;
+        };
+        let name = field_of(ObjectProperty::Name);
+        let index_card = &mut self.announcement.index_card;
+        index_card.said.remember(&view, WHOLE_CARD & !name);
+        index_card.pending = Some(CardChange {
+            object: view.id,
+            fields: name,
+            questions: 0,
+        });
     }
 
     pub(super) fn handle_changes_token(&mut self) {

@@ -3,7 +3,7 @@
 use infrastructure_dbus::{Amount, TypeUnique, decode_response_empties, decode_response_get};
 
 use super::{DESTINATION_BUS_ACCESSIBILITY, INTERFACE_PROPERTIES, PATH_BUS_ACCESSIBILITY};
-use crate::session::{ErrorSession, SessionBus};
+use crate::session::{Call, ErrorSession, SessionBus};
 
 const INTERFACE_STATE: &str = "org.a11y.Status";
 const PROPERTY_ENABLED: &str = "IsEnabled";
@@ -23,11 +23,13 @@ pub struct ResultActivation {
 /// The call fails, or the property is not a boolean.
 pub fn read_enabled(session: &mut SessionBus) -> Result<bool, ErrorSession> {
     session.invoke(
-        DESTINATION_BUS_ACCESSIBILITY,
-        PATH_BUS_ACCESSIBILITY,
-        INTERFACE_PROPERTIES,
-        "Get",
-        b"ss",
+        Call {
+            destination: Some(DESTINATION_BUS_ACCESSIBILITY),
+            file_path: PATH_BUS_ACCESSIBILITY,
+            interface: INTERFACE_PROPERTIES,
+            member: "Get",
+            signature: b"ss",
+        },
         |output_writer| {
             output_writer.write_string(INTERFACE_STATE)?;
             output_writer.write_string(PROPERTY_ENABLED)
@@ -45,11 +47,13 @@ pub fn read_enabled(session: &mut SessionBus) -> Result<bool, ErrorSession> {
 /// The call fails or the service rejects the write.
 pub fn write_enabled(session: &mut SessionBus, on: bool) -> Result<(), ErrorSession> {
     session.invoke(
-        DESTINATION_BUS_ACCESSIBILITY,
-        PATH_BUS_ACCESSIBILITY,
-        INTERFACE_PROPERTIES,
-        "Set",
-        b"ssv",
+        Call {
+            destination: Some(DESTINATION_BUS_ACCESSIBILITY),
+            file_path: PATH_BUS_ACCESSIBILITY,
+            interface: INTERFACE_PROPERTIES,
+            member: "Set",
+            signature: b"ssv",
+        },
         |output_writer| {
             output_writer.write_string(INTERFACE_STATE)?;
             output_writer.write_string(PROPERTY_ENABLED)?;

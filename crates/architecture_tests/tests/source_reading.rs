@@ -184,13 +184,8 @@ fn reads_declared_targets_outside_standard_directories() {
     );
 }
 
-#[test]
-fn cargo_reports_optional_dependencies_and_custom_targets() {
-    use architecture_tests::model::TypeDependency;
-    use architecture_tests::reading::read_graph;
-
-    let folder = folder_of_test("metadata_opcionales_y_objetivos");
-    let base = folder.path();
+/// a crate with an optional dependency, two features that exclude each other and its own targets.
+fn write_two_crates(base: &Path) {
     author(
         &base.join("Cargo.toml"),
         "[workspace]\nresolver = '2'\nmembers = ['domain', 'messages']\n",
@@ -210,6 +205,16 @@ fn cargo_reports_optional_dependencies_and_custom_targets() {
         "[package]\nname = 'messages'\nversion = '0.1.0'\nedition = '2021'\n",
     );
     author(&base.join("messages/src/lib.rs"), "");
+}
+
+#[test]
+fn cargo_reports_optional_dependencies_and_custom_targets() {
+    use architecture_tests::model::TypeDependency;
+    use architecture_tests::reading::read_graph;
+
+    let folder = folder_of_test("metadata_opcionales_y_objetivos");
+    let base = folder.path();
+    write_two_crates(base);
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     assert!(
         Command::new(&cargo)

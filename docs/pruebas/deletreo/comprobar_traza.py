@@ -5,13 +5,37 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 ORDEN = ("ordinario", "fonetico", "alfabeto")
-ALFABETO = (
-    "Alfa Bravo Charlie Delta Echo Foxtrot Golf Hotel India Juliett Kilo Lima "
-    "Mike November Oscar Papa Quebec Romeo Sierra Tango Uniform Victor Whiskey "
-    "X-ray Yankee Zulu"
-).split()
+ALFABETO = [
+    "Alfa",
+    "Bravo",
+    "Charlie",
+    "Delta",
+    "Echo",
+    "Foxtrot",
+    "Golf",
+    "Hotel",
+    "India",
+    "Juliett",
+    "Kilo",
+    "Lima",
+    "Mike",
+    "November",
+    "Oscar",
+    "Papa",
+    "Quebec",
+    "Romeo",
+    "Sierra",
+    "Tango",
+    "Uniform",
+    "Victor",
+    "Whiskey",
+    "X-ray",
+    "Yankee",
+    "Zulu",
+]
 ESPERADOS = {
     "ordinario": [("tecla", c) for c in "aÑá ,e\u0301"],
     "fonetico": [
@@ -31,9 +55,9 @@ ESPERADOS = {
 }
 
 
-def leer_llamada(llamada):
+def leer_llamada(llamada: dict[str, Any]) -> tuple[Any, Any]:
     if not isinstance(llamada, dict):
-        raise ValueError("llamada sin campos")
+        raise ValueError("llamada sin campos")  # noqa: TRY004 # who calls it expects this one
     if set(llamada) != {"operacion", "texto", "hilo"} or llamada["hilo"] != "hilo_voz":
         raise ValueError("llamada fuera del hilo dueño o campos desconocidos")
     if not all(isinstance(v, str) for v in llamada.values()):
@@ -41,9 +65,7 @@ def leer_llamada(llamada):
     return (llamada["operacion"], llamada["texto"])
 
 
-
-
-def leer_preparacion(llamada):
+def leer_preparacion(llamada: dict[str, Any]) -> str:
     if not isinstance(llamada, dict) or set(llamada) != {"operacion", "texto", "hilo"}:
         raise ValueError("preparación sin campos válidos")
     if llamada["operacion"] != "texto" or llamada["texto"] != "a":
@@ -53,12 +75,10 @@ def leer_preparacion(llamada):
     return llamada["hilo"]
 
 
-
-
 class EstadoTraza:
     """Mantiene las fases completas antes de aceptar el cierre del proceso."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.fase = None
         self.terminado = False
         self.fases = []
@@ -66,7 +86,7 @@ class EstadoTraza:
         self.totales = {}
         self.hilo_preparacion = None
 
-    def procesar(self, linea):
+    def procesar(self, linea: str) -> None:
         if self.terminado and linea.startswith(("BT_PHASE_", "BT_CALL ", "BT_PROCESS_EXIT")):
             raise ValueError("actividad después del cierre")
         if linea == "BT_PROCESS_EXIT 0":
@@ -79,8 +99,7 @@ class EstadoTraza:
         elif linea.startswith("BT_PHASE_END "):
             self.cerrar(linea.split())
 
-
-    def abrir(self, nombre):
+    def abrir(self, nombre: str) -> None:
         if self.hilo_preparacion is None or self.fase is not None or len(self.fases) >= len(ORDEN):
             raise ValueError("fase inesperada o solapada")
         if nombre != ORDEN[len(self.fases)]:
@@ -88,8 +107,7 @@ class EstadoTraza:
         self.fase = nombre
         self.llamadas = []
 
-
-    def registrar(self, llamada):
+    def registrar(self, llamada: dict[str, Any]) -> None:
         if self.fase is None and not self.fases and self.hilo_preparacion is None:
             self.hilo_preparacion = leer_preparacion(llamada)
             return
@@ -97,8 +115,7 @@ class EstadoTraza:
             raise ValueError("llamada fuera de fase")
         self.llamadas.append(leer_llamada(llamada))
 
-
-    def cerrar(self, campos):
+    def cerrar(self, campos: list[str]) -> None:
         if len(campos) != 5 or campos[1] != self.fase:
             raise ValueError("fin de fase inesperado")
         if campos[3:] != ["finito=true", "no_cero=true"]:
@@ -112,24 +129,23 @@ class EstadoTraza:
         self.fases.append(self.fase)
         self.fase = None
 
-
-    def comprobar_fases(self):
+    def comprobar_fases(self) -> None:
         if self.fase is not None or tuple(self.fases) != ORDEN:
             raise ValueError("traza incompleta")
 
-
-    def resultado(self):
+    def resultado(self) -> dict[str, Any]:
         self.comprobar_fases()
         if not self.terminado:
             raise ValueError("falta cierre normal del proceso")
-        return {"resultado": "aprobado", "hilo_preparacion": self.hilo_preparacion,
-                "hilo": "hilo_voz", "fases": self.totales}
+        return {
+            "resultado": "aprobado",
+            "hilo_preparacion": self.hilo_preparacion,
+            "hilo": "hilo_voz",
+            "fases": self.totales,
+        }
 
 
-
-
-
-def analizar(texto):
+def analizar(texto: str) -> dict[str, Any]:
     if len(texto.encode()) > 1_048_576:
         raise ValueError("traza excesiva")
     estado = EstadoTraza()
@@ -138,9 +154,7 @@ def analizar(texto):
     return estado.resultado()
 
 
-
-
-def main(argumentos):
+def main(argumentos: list[str]) -> None:
     if len(argumentos) != 1:
         raise ValueError("uso: comprobar_traza.py ARCHIVO")
     with Path(argumentos[0]).open("rb") as archivo:

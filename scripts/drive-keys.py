@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-"""Conduce el teclado virtual de la medición externa: manda las teclas de cada escenario por su fifo.
+"""Conduce el teclado virtual de la medición externa: manda las teclas de cada escenario por su
+fifo.
 
 uso: drive-keys.py FIFO MODO [--teclas N] [--retardo-ms MS] [--intervalo-ms MS]
 
@@ -10,12 +11,15 @@ MODO elige la secuencia (los valores por omisión entre paréntesis):
   frase que está sonando.
 - tab: espera el retardo y manda N veces Tab (12, 8000 ms entre teclas): pasa al control siguiente.
 - flecha: espera el retardo y manda N veces flecha abajo (20, 5000 ms entre teclas), que pasa a la
-  fila siguiente de la lista: lo que se dice de una fila termina bastante antes de la flecha siguiente.
+  fila siguiente de la lista: lo que se dice de una fila termina bastante antes de la flecha
+  siguiente.
 
 El retardo por omisión es de 3000 ms a partir de que este guion arranca (el guion que mide lo lanza
-después de abrir la ventana). Escribe cada orden en la fifo que escucha gnome-virtual-keyboard.py, que
+después de abrir la ventana). Escribe cada orden en la fifo que escucha
+gnome-virtual-keyboard.py, que
 anota la hora de cada tecla en su archivo de eventos. Termina al mandar la última tecla.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -44,11 +48,11 @@ def dispatch_request(fifo: str, order: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("fifo")
-    parser.add_argument("operation_mode", choices=sorted(SETTINGS), metavar='modo')
-    parser.add_argument("--teclas", type=int, dest='keycaps')
-    parser.add_argument("--retardo-ms", type=int, dest='delay_ms')
-    parser.add_argument("--intervalo-ms", type=int, dest='interval_ms')
-    parser.add_argument("--simbolo", type=lambda spoken_text: int(spoken_text, 16), dest='symbol')
+    parser.add_argument("operation_mode", choices=sorted(SETTINGS), metavar="modo")
+    parser.add_argument("--teclas", type=int, dest="keycaps")
+    parser.add_argument("--retardo-ms", type=int, dest="delay_ms")
+    parser.add_argument("--intervalo-ms", type=int, dest="interval_ms")
+    parser.add_argument("--simbolo", type=lambda spoken_text: int(spoken_text, 16), dest="symbol")
     args = parser.parse_args()
     keycaps, processing_delay, interval = SETTINGS[args.operation_mode]
     if args.keycaps is not None:

@@ -1,5 +1,7 @@
 """Record how the provider identifies the focused control's dialog."""
 
+from __future__ import annotations
+
 import json
 
 import gi
@@ -9,7 +11,7 @@ from gi.repository import Atspi
 
 
 # Follow the fixture's focus to the dialog ancestor.
-def focused(event):
+def focused(event: Atspi.Event) -> None:
     if not event.detail1:
         return
     name = event.source.get_name()
@@ -22,9 +24,17 @@ def focused(event):
     for _ in range(16):
         if parent is None:
             break
-        print(json.dumps({"role": parent.get_role_name(), "name": parent.get_name(),
-                          "modal": parent.get_state_set().contains(Atspi.StateType.MODAL),
-                          "attributes": parent.get_attributes()}), flush=True)
+        print(
+            json.dumps(
+                {
+                    "role": parent.get_role_name(),
+                    "name": parent.get_name(),
+                    "modal": parent.get_state_set().contains(Atspi.StateType.MODAL),
+                    "attributes": parent.get_attributes(),
+                }
+            ),
+            flush=True,
+        )
         if parent.get_role() == Atspi.Role.DOCUMENT_WEB:
             break
         parent = parent.get_parent()

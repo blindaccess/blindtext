@@ -10,6 +10,17 @@ use crate::faults::ErrorCable;
 use crate::screen_reader::Reader;
 use crate::signature::{MethodSignature, TypeUnique};
 
+/// Alignment and length of the types that always take the same.
+const fn fixed_size(source_code: u8) -> Option<(Alignment, usize)> {
+    match source_code {
+        b'y' => Some((Alignment::One, 1)),
+        b'n' | b'q' => Some((Alignment::Two, 2)),
+        b'b' | b'i' | b'u' | b'h' => Some((Alignment::Four, 4)),
+        b'x' | b't' | b'd' => Some((Alignment::Eight, 8)),
+        _ => None,
+    }
+}
+
 impl<'a> Reader<'a> {
     /// Skips a value of the requested type.
     ///
@@ -17,11 +28,11 @@ impl<'a> Reader<'a> {
     /// [`ErrorCable::OutsideOfRange`], padding with garbage, a string without a NUL, an array over
     /// the limit, an invalid variant signature, or excessive depth.
     pub fn bypass(&mut self, value_type: TypeUnique<'a>) -> Result<(), ErrorCable> {
-        match value_type.source_code() {
-            b'y' => self.skip_fixed(Alignment::One, 1),
-            b'n' | b'q' => self.skip_fixed(Alignment::Two, 2),
-            b'b' | b'i' | b'u' | b'h' => self.skip_fixed(Alignment::Four, 4),
-            b'x' | b't' | b'd' => self.skip_fixed(Alignment::Eight, 8),
+        let source_code = value_type.source_code();
+        if let Some((alignment, length)) = fixed_size(source_code) {
+            return self.skip_fixed(alignment, length);
+        }
+        match source_code {
             b's' | b'o' => self.read_text_with_long_u32().map(|_| ()),
             b'g' => {
                 let length = self.read_byte()?;

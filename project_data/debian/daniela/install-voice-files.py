@@ -8,10 +8,11 @@ import stat
 import subprocess
 import sys
 import tomllib
+from collections.abc import Iterator
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import mkdtemp, mkstemp
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from piper_profile_metadata import (
     CPU_THREADS,
@@ -82,17 +83,24 @@ def restore_file(staged: StagedFile, kept: set[Path]) -> None:
             sys.stderr.write(f"No pude quitar {staged.destination}: {error}\n")
         else:
             kept.add(staged.backup.parent)
-            sys.stderr.write(f"No pude devolver {staged.destination}: {error}\n"
-                             f"El archivo de antes quedó en {staged.backup}\n")
+            sys.stderr.write(
+                f"No pude devolver {staged.destination}: {error}\n"
+                f"El archivo de antes quedó en {staged.backup}\n"
+            )
 
 
 # Use only the installed paths expected by the reader. The ones that are measured go first.
-def installation_files(args):
-    yield (args.package / "onnxruntime/libonnxruntime.so.1.31.1",
-           args.library / "libonnxruntime.so", 0o644)
-    for name in ("es_AR-daniela-high.onnx.json",
-                 "transmision/es_AR-daniela-high.encoder.onnx",
-                 "transmision/es_AR-daniela-high.decoder.onnx"):
+def installation_files(args: argparse.Namespace) -> Iterator[Any]:
+    yield (
+        args.package / "onnxruntime/libonnxruntime.so.1.31.1",
+        args.library / "libonnxruntime.so",
+        0o644,
+    )
+    for name in (
+        "es_AR-daniela-high.onnx.json",
+        "transmision/es_AR-daniela-high.encoder.onnx",
+        "transmision/es_AR-daniela-high.decoder.onnx",
+    ):
         yield args.package / "voz" / name, args.voices / name, 0o644
     yield args.profile, args.state_directory / "hardware_profile.toml", 0o600
     yield args.profile.with_name("measured.toml"), args.state_directory / "measured.toml", 0o600
@@ -105,7 +113,7 @@ def installation_files(args):
 
 
 # Verify that the bytes about to be activated are the ones measured.
-def verify_qualified_files(staged_files):
+def verify_qualified_files(staged_files: list[StagedFile]) -> None:
     runtime, *models, profile = staged_files[:5]
     with profile.replacement.open("rb") as stream:
         measurement = tomllib.load(stream)
@@ -119,8 +127,9 @@ def verify_qualified_files(staged_files):
     )
     if (cpu_result.get("device"), cpu_result.get("threads")) != ("cpu", CPU_THREADS):
         raise ValueError("La medición no corresponde a los hilos que usa el lector.")
-    if (measurement.get("model") != file_identity(file.replacement for file in models)
-            or cpu_result.get("runtime") != file_identity((runtime.replacement,))):
+    if measurement.get("model") != file_identity(
+        file.replacement for file in models
+    ) or cpu_result.get("runtime") != file_identity((runtime.replacement,)):
         raise ValueError("La voz o ONNX Runtime cambiaron después de medir.")
 
 
@@ -139,8 +148,10 @@ def foreign_files(package: Path, staged_files: list[StagedFile]) -> list[StagedF
         if staged.backup is None or staged.destination.name in MEASURED:
             continue
         digest = file_digest(staged.backup)
-        if (f"{digest}  {staged.destination}" not in noted
-                and f"{digest}  {staged.destination.name}" not in older):
+        if (
+            f"{digest}  {staged.destination}" not in noted
+            and f"{digest}  {staged.destination.name}" not in older
+        ):
             foreign.append(staged)
     return foreign
 
@@ -167,26 +178,41 @@ def activate_voice(args: argparse.Namespace) -> None:
             staged_files = [stage_file(cleanup, kept, *files) for files in installation_files(args)]
             verify_qualified_files(staged_files)
             foreign = foreign_files(args.package, staged_files)
-            record_files(Path.home() / RECORD, {
-                staged.destination: staged.replacement
-                for staged in staged_files if staged.destination.name not in MEASURED
-            })
+            record_files(
+                Path.home() / RECORD,
+                {
+                    staged.destination: staged.replacement
+                    for staged in staged_files
+                    if staged.destination.name not in MEASURED
+                },
+            )
             for staged in staged_files:
                 staged.replacement.replace(staged.destination)
                 rollback.callback(restore_file, staged, kept)
             asides = [keep_aside(rollback, staged) for staged in foreign]
             # nothing can fail after the preference, which nobody would put back
-            subprocess.run([args.blindtext, "config", "set", "voice", "daniela"],
-                           stdout=subprocess.DEVNULL, check=True)
+            subprocess.run(
+                [args.blindtext, "config", "set", "voice", "daniela"],
+                stdout=subprocess.DEVNULL,
+                check=True,
+            )
             rollback.pop_all()
     for aside in asides:
         print(f"En ese lugar había un archivo que no dejó este instalador. Lo guardé en {aside}")
 
 
 # Resolve the package and user paths passed by the non-root installer.
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("package", "library", "voices", "state_directory", "profile", "units", "blindtext"):
+    for name in (
+        "package",
+        "library",
+        "voices",
+        "state_directory",
+        "profile",
+        "units",
+        "blindtext",
+    ):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
     try:

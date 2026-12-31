@@ -1,9 +1,10 @@
 //! A real cycle: explicit selection, identity and recovery with zero volume.
 #![cfg(target_os = "linux")]
-#![allow(unsafe_code, clippy::unwrap_used)]
+#![allow(unsafe_code, clippy::unwrap_used, clippy::expect_used)]
 
 use ffi_espeak::{
-    EngineEspeak, InitialVoice, LabelEspeak, PreparationEspeak, ResultSynthesis, query_parameters,
+    CatalogVoicesEspeak, EngineEspeak, InitialVoice, LabelEspeak, PreparationEspeak,
+    ResultSynthesis, SpeechEspeak, query_parameters,
 };
 use libloading::Library;
 use std::ffi::{CStr, c_char};
@@ -28,6 +29,19 @@ fn check_languages(preparation: &mut PreparationEspeak) {
     assert_eq!(identity_current().0, "English (America)");
 }
 
+fn american_voice(snapshot: &CatalogVoicesEspeak) -> &SpeechEspeak {
+    snapshot
+        .voices()
+        .iter()
+        .find(|v| {
+            v.object_name() == "English (America)"
+                && v.languages()
+                    .iter()
+                    .any(|i| i.accessible_label() == "en-us")
+        })
+        .expect("falta English (America) con etiqueta en-us")
+}
+
 #[test]
 fn selection_and_recovery_preserve_identity_and_parameters() {
     let mut preparation = PreparationEspeak::with_initial_voice(
@@ -48,16 +62,7 @@ fn selection_and_recovery_preserve_identity_and_parameters() {
             castilian_language.voice().identifier().to_owned()
         )
     );
-    let voice = snapshot
-        .voices()
-        .iter()
-        .find(|v| {
-            v.object_name() == "English (America)"
-                && v.languages()
-                    .iter()
-                    .any(|i| i.accessible_label() == "en-us")
-        })
-        .expect("falta English (America) con etiqueta en-us");
+    let voice = american_voice(&snapshot);
     let identity = (
         voice.object_name().to_owned(),
         voice.identifier().to_owned(),

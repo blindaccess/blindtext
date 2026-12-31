@@ -28,7 +28,8 @@ pub(super) fn dimension_output(
     };
     let pictures = buffer_capacity.min(request).min(maximum_frames);
     let samples = pictures.checked_mul(channels)?;
-    if pictures == 0 || samples > isize::MAX as usize / std::mem::size_of::<f32>() {
+    // A plane counted with 32 bits never passes what a slice can have.
+    if pictures == 0 {
         return None;
     }
     Some(DimensionOutput {

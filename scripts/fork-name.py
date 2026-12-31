@@ -10,6 +10,7 @@ el bus libera el nombre y reparte el `NameOwnerChanged` como con Orca.
 
 Solo para las pruebas; no lo usa el lector.
 """
+
 from __future__ import annotations
 
 import sys

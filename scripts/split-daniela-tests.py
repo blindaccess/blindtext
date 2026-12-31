@@ -8,6 +8,7 @@ import runpy
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import onnx
@@ -94,7 +95,7 @@ def main():
 
 
 class TestsSplitDaniela(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory(prefix="pruebas-partir-daniela.")
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -120,9 +121,10 @@ class TestsSplitDaniela(unittest.TestCase):
             "BYTES_MODEL": len(self.original),
             "SHA_MODEL": hashlib.sha256(self.original).hexdigest(),
         }
+
     # End of setUp.
 
-    def execute(self, operation_mode="correcto", **changes):
+    def execute(self, operation_mode: str = "correcto", **changes: object) -> tuple[Any, Any]:
         settings = dict(self.settings, **changes)
         # a name that the program does not have would change nothing
         self.assertLessEqual(settings.keys(), SETTINGS.keys())
@@ -141,36 +143,42 @@ class TestsSplitDaniela(unittest.TestCase):
         self.assertEqual(list(self.voice.glob(".transmision.*")), [])
         self.assertEqual(self.configuration.read_text(encoding="utf-8"), '{"voz":"daniela"}')
         return outcome, output_result.getvalue()
+
     # End of ejecutar.
 
-    def wait_failure(self, diagnostics, operation_mode="correcto", **changes):
+    def wait_failure(
+        self, diagnostics: str, operation_mode: str = "correcto", **changes: object
+    ) -> None:
         outcome, output_result = self.execute(operation_mode, **changes)
         self.assertEqual(outcome, 1, output_result)
         self.assertIn(diagnostics, output_result)
 
-    def test_publishes_the_two_graphs_and_preserves_a_installation_previous(self):
+    def test_publishes_the_two_graphs_and_preserves_a_installation_previous(self) -> None:
         outcome, output_result = self.execute()
         self.assertEqual(outcome, 0, output_result)
         files = {file_path.name: file_path.read_bytes() for file_path in self.destination.iterdir()}
         self.assertEqual(set(files), {SETTINGS["ENCODER"], SETTINGS["DECODER"]})
         self.wait_failure("ya existe", operation_mode="estado")
         self.assertEqual(
-            {file_path.name: file_path.read_bytes() for file_path in self.destination.iterdir()}, files
+            {file_path.name: file_path.read_bytes() for file_path in self.destination.iterdir()},
+            files,
         )
         self.assertEqual(self.model.read_bytes(), self.original)
 
-    def test_rejects_the_divisor_altered_before_of_execute(self):
-        self.wait_failure("SHA-256 o tamaño incorrecto", operation_mode="estado", SHA_DIVISOR="0" * 64)
+    def test_rejects_the_divisor_altered_before_of_execute(self) -> None:
+        self.wait_failure(
+            "SHA-256 o tamaño incorrecto", operation_mode="estado", SHA_DIVISOR="0" * 64
+        )
         self.assertFalse(self.destination.exists())
 
-    def test_rejects_model_altered_without_change_it(self):
+    def test_rejects_model_altered_without_change_it(self) -> None:
         changed = self.original[:-1] + bytes([self.original[-1] ^ 1])
         self.model.write_bytes(changed)
         self.wait_failure("SHA-256 o tamaño incorrecto", operation_mode="estado")
         self.assertEqual(self.model.read_bytes(), changed)
         self.assertFalse(self.destination.exists())
 
-    def test_rejects_outputs_incomplete_or_invalid(self):
+    def test_rejects_outputs_incomplete_or_invalid(self) -> None:
         cases = {
             "incompleto": "debe generar los dos ONNX",
             "enlace": "Archivo ONNX inválido",
@@ -183,17 +191,18 @@ class TestsSplitDaniela(unittest.TestCase):
                 self.wait_failure(diagnostics, operation_mode=operation_mode)
                 self.assertFalse(self.destination.exists())
                 self.assertEqual(self.model.read_bytes(), self.original)
+
     # End of test_rejects_outputs_incomplete_or_invalid.
 
-    def test_propagates_the_state_of_divisor(self):
+    def test_propagates_the_state_of_divisor(self) -> None:
         self.wait_failure("falló con estado 7", operation_mode="estado")
         self.assertFalse(self.destination.exists())
 
-    def test_exhausts_the_time_of_divisor(self):
+    def test_exhausts_the_time_of_divisor(self) -> None:
         self.wait_failure("superó el plazo", operation_mode="agotado", TIMEOUT_SECONDS=0.5)
         self.assertFalse(self.destination.exists())
 
-    def test_preserves_the_directory_created_during_the_division(self):
+    def test_preserves_the_directory_created_during_the_division(self) -> None:
         self.wait_failure("ya existe", operation_mode="concurrencia")
         self.assertEqual(list(self.destination.iterdir()), [])
         self.assertEqual(self.model.read_bytes(), self.original)

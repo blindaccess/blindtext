@@ -3,8 +3,8 @@
 //! The caller sets the capacity of the full message and keeps the borrowed lists.
 
 use infrastructure_dbus::{
-    DataFields, DirectoryPath, ErrorCable, MethodSignature, OrderBytes, TypeUnique, WriterMessage,
-    validate_name_bus,
+    DataFields, DirectoryPath, ErrorCable, MethodSignature, OrderBytes, TypeUnique, Writer,
+    WriterMessage, validate_name_bus,
 };
 
 const INTERFACE: &str = "org.freedesktop.a11y.KeyboardMonitor";
@@ -27,9 +27,7 @@ pub(crate) struct MeasurementShortcuts {
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn measure_set_key_grabs(
     destination: &str,
-    modifiers: &[u32],
-    keystrokes: &[(u32, u32)],
-    masks: Option<MasksLock>,
+    shortcuts: Shortcuts<'_>,
 ) -> Result<MeasurementShortcuts, ErrorCable> {
     let mut name_prefix = [0_u8; BYTES_MESSAGE];
     let bytes_prefix = write_set_key_grabs(
@@ -37,11 +35,14 @@ pub(crate) fn measure_set_key_grabs(
         OrderBytes::Small,
         1,
         destination,
-        modifiers,
-        &[],
+        Shortcuts {
+            keystrokes: &[],
+            ..shortcuts
+        },
     )?
     .len();
-    let keystrokes_emitted = masks.map_or(keystrokes.len(), |masks| {
+    let keystrokes = shortcuts.keystrokes;
+    let keystrokes_emitted = shortcuts.masks.map_or(keystrokes.len(), |masks| {
         variants_with_locks(keystrokes, masks).count()
     });
     let bytes_required = keystrokes_emitted
@@ -96,10 +97,47 @@ pub fn variants_with_locks(
     })
 }
 
-/// Writes a complete `SetKeyGrabs` call with its original presses.
+/// The keys that the compositor has to give to the reader.
 ///
-/// `modifiers` are keysyms; `keystrokes` are pairs `(keysym, xkb_mask)`. Both slices are
-/// borrowed and may be empty. No duplicate policy is imposed.
+/// `modifiers` are keysyms; `keystrokes` are pairs `(keysym, xkb_mask)`. Both may be empty, and no
+/// duplicate policy is imposed. Without `masks` the pairs go as they are; with them, each pair also
+/// goes with its lock variants. The adapter does not know the bits of the compositor: the masks have
+/// to come from this session. The keysym of a pair does not change, so the caller includes the
+/// alternative symbols that `CapsLock` or `NumLock` need.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shortcuts<'a> {
+    pub modifiers: &'a [u32],
+    pub keystrokes: &'a [(u32, u32)],
+    pub masks: Option<MasksLock>,
+}
+
+impl<'a> Shortcuts<'a> {
+    /// The pairs as they are, without lock variants.
+    #[must_use]
+    pub const fn exact(modifiers: &'a [u32], keystrokes: &'a [(u32, u32)]) -> Self {
+        Self {
+            modifiers,
+            keystrokes,
+            masks: None,
+        }
+    }
+
+    /// The pairs, each one also with the lock variants of these masks.
+    #[must_use]
+    pub const fn with_locks(
+        modifiers: &'a [u32],
+        keystrokes: &'a [(u32, u32)],
+        masks: MasksLock,
+    ) -> Self {
+        Self {
+            modifiers,
+            keystrokes,
+            masks: Some(masks),
+        }
+    }
+}
+
+/// Writes a complete `SetKeyGrabs` call.
 ///
 /// # Errors
 /// Returns an error if the destination is not a valid unique name, a wire validation fails, or the
@@ -109,58 +147,29 @@ pub fn write_set_key_grabs<'a>(
     order: OrderBytes,
     serial: u32,
     destination: &str,
-    modifiers: &[u32],
-    keystrokes: &[(u32, u32)],
+    shortcuts: Shortcuts<'_>,
 ) -> Result<&'a [u8], ErrorCable> {
-    write_set_key_grabs_from(
-        buffer_data,
-        order,
-        serial,
-        destination,
+    let Shortcuts {
         modifiers,
-        keystrokes.iter().copied(),
-    )
+        keystrokes,
+        masks,
+    } = shortcuts;
+    let start = (order, serial);
+    if let Some(masks) = masks {
+        let keystrokes = variants_with_locks(keystrokes, masks);
+        return write_set_key_grabs_from(buffer_data, start, destination, modifiers, keystrokes);
+    }
+    let keystrokes = keystrokes.iter().copied();
+    write_set_key_grabs_from(buffer_data, start, destination, modifiers, keystrokes)
 }
 
-/// Writes `SetKeyGrabs` with the requested lock variants.
-///
-/// `masks` is supplied explicitly because the adapter does not know the compositor's bits. The
-/// keysym of each entry does not change; the caller must include alternative symbols when `CapsLock`
-/// or `NumLock` changes the desired key.
-///
-/// # Errors
-/// Returns an error if the destination is not a valid unique name, a wire validation fails, or the
-/// caller's buffer does not fit the full message.
-pub fn write_set_key_grabs_with_locks<'a>(
+pub(crate) fn write_set_key_grabs_from<'a>(
     buffer_data: &'a mut [u8],
-    order: OrderBytes,
-    serial: u32,
+    (order, serial): (OrderBytes, u32),
     destination: &str,
     modifiers: &[u32],
-    keystrokes: &[(u32, u32)],
-    masks: MasksLock,
+    keystrokes: impl IntoIterator<Item = (u32, u32)>,
 ) -> Result<&'a [u8], ErrorCable> {
-    write_set_key_grabs_from(
-        buffer_data,
-        order,
-        serial,
-        destination,
-        modifiers,
-        variants_with_locks(keystrokes, masks),
-    )
-}
-
-pub(crate) fn write_set_key_grabs_from<'a, I>(
-    buffer_data: &'a mut [u8],
-    order: OrderBytes,
-    serial: u32,
-    destination: &str,
-    modifiers: &[u32],
-    keystrokes: I,
-) -> Result<&'a [u8], ErrorCable>
-where
-    I: IntoIterator<Item = (u32, u32)>,
-{
     // Validate before touching the buffer: validar_nombre_bus also accepts well-known names.
     if !destination.starts_with(':') {
         return Err(ErrorCable::NameBusInvalid);
@@ -172,26 +181,31 @@ where
     let data_fields =
         DataFields::call_method(Some(destination), file_path, INTERFACE, MEMBER, signature);
     let mut correspondence = WriterMessage::call_method(buffer_data, order, serial, &data_fields)?;
-    {
-        let message_body = correspondence.message_body();
-        let type_u32 = TypeUnique::new(b"u")?;
-        let list_modifiers = message_body.open_list(type_u32)?;
-        for modifier in modifiers {
-            message_body.write_u32(*modifier)?;
-        }
-        message_body.close_list(list_modifiers)?;
-
-        let type_pair = TypeUnique::new(b"(uu)")?;
-        let list_keystrokes = message_body.open_list(type_pair)?;
-        for (keysym, mask) in keystrokes {
-            message_body.open_structure()?;
-            message_body.write_u32(keysym)?;
-            message_body.write_u32(mask)?;
-            message_body.close_structure();
-        }
-        message_body.close_list(list_keystrokes)?;
-    }
+    write_modifiers(correspondence.message_body(), modifiers)?;
+    write_keystrokes(correspondence.message_body(), keystrokes)?;
     correspondence.complete()
+}
+
+fn write_modifiers(message_body: &mut Writer<'_>, modifiers: &[u32]) -> Result<(), ErrorCable> {
+    let listing = message_body.open_list(TypeUnique::new(b"u")?)?;
+    for modifier in modifiers {
+        message_body.write_u32(*modifier)?;
+    }
+    message_body.close_list(listing)
+}
+
+fn write_keystrokes(
+    message_body: &mut Writer<'_>,
+    keystrokes: impl IntoIterator<Item = (u32, u32)>,
+) -> Result<(), ErrorCable> {
+    let listing = message_body.open_list(TypeUnique::new(b"(uu)")?)?;
+    for (keysym, mask) in keystrokes {
+        message_body.open_structure()?;
+        message_body.write_u32(keysym)?;
+        message_body.write_u32(mask)?;
+        message_body.close_structure();
+    }
+    message_body.close_list(listing)
 }
 
 #[cfg(test)]
@@ -215,31 +229,28 @@ mod test_suite {
                         numeric: 0x10,
                     }),
                 ] {
-                    let metric =
-                        measure_set_key_grabs(destination, &modifiers, &entries, masks).unwrap();
-                    let mut buffer_data = vec![0; metric.bytes_required];
-                    let bytes = if let Some(masks) = masks {
-                        write_set_key_grabs_with_locks(
-                            &mut buffer_data,
-                            OrderBytes::Small,
-                            19,
-                            destination,
-                            &modifiers,
-                            &entries,
+                    let metric = measure_set_key_grabs(
+                        destination,
+                        Shortcuts {
+                            modifiers: &modifiers,
+                            keystrokes: &entries,
                             masks,
-                        )
-                        .unwrap()
-                    } else {
-                        write_set_key_grabs(
-                            &mut buffer_data,
-                            OrderBytes::Small,
-                            19,
-                            destination,
-                            &modifiers,
-                            &entries,
-                        )
-                        .unwrap()
-                    };
+                        },
+                    )
+                    .unwrap();
+                    let mut buffer_data = vec![0; metric.bytes_required];
+                    let bytes = write_set_key_grabs(
+                        &mut buffer_data,
+                        OrderBytes::Small,
+                        19,
+                        destination,
+                        Shortcuts {
+                            modifiers: &modifiers,
+                            keystrokes: &entries,
+                            masks,
+                        },
+                    )
+                    .unwrap();
                     assert_eq!(bytes.len(), metric.bytes_required);
                     assert_eq!(content_of_wire(bytes).1.len(), metric.keystrokes_emitted);
                 }
@@ -261,13 +272,26 @@ mod test_suite {
             (length.as_str(), vec![0xffe1; 256], 83, 4096),
         ] {
             let entries = vec![(0xffc1, 0); greatest + 1];
-            let metric =
-                measure_set_key_grabs(destination, &modifiers, &entries[..greatest], masks)
-                    .unwrap();
+            let metric = measure_set_key_grabs(
+                destination,
+                Shortcuts {
+                    modifiers: &modifiers,
+                    keystrokes: &entries[..greatest],
+                    masks,
+                },
+            )
+            .unwrap();
             assert_eq!(metric.bytes_required, anticipated);
             assert_eq!(metric.keystrokes_emitted, greatest * 4);
-            let measurement_exceeded =
-                measure_set_key_grabs(destination, &modifiers, &entries, masks).unwrap();
+            let measurement_exceeded = measure_set_key_grabs(
+                destination,
+                Shortcuts {
+                    modifiers: &modifiers,
+                    keystrokes: &entries,
+                    masks,
+                },
+            )
+            .unwrap();
             assert_eq!(measurement_exceeded.bytes_required, anticipated + 32);
             assert!(measurement_exceeded.bytes_required > BYTES_MESSAGE);
         }
@@ -276,17 +300,19 @@ mod test_suite {
     #[test]
     fn f4_preserves_symbol_and_emits_all_four_explicit_variants() {
         let mut buffer_data = [0; 4096];
-        let bytes = write_set_key_grabs_with_locks(
+        let bytes = write_set_key_grabs(
             &mut buffer_data,
             OrderBytes::Small,
             19,
             ":1.42",
-            &[],
-            &[(0xffc1, 0)],
-            MasksLock {
-                capital_letters: 0x20,
-                numeric: 0x10,
-            },
+            Shortcuts::with_locks(
+                &[],
+                &[(0xffc1, 0)],
+                MasksLock {
+                    capital_letters: 0x20,
+                    numeric: 0x10,
+                },
+            ),
         )
         .unwrap();
         assert_eq!(
@@ -363,14 +389,12 @@ mod test_suite {
         let anticipated = [(97, 0x01), (97, 0x11), (97, 0x21), (97, 0x31)];
         for order in [OrderBytes::Small, OrderBytes::Large] {
             let mut buffer_data = [0_u8; 2048];
-            let bytes = write_set_key_grabs_with_locks(
+            let bytes = write_set_key_grabs(
                 &mut buffer_data,
                 order,
                 19,
                 ":1.42",
-                &[],
-                &input_entry,
-                masks,
+                Shortcuts::with_locks(&[], &input_entry, masks),
             )
             .unwrap();
             verify_top_line(bytes, order);
@@ -439,14 +463,12 @@ mod test_suite {
     fn invalid_destination_fails_before_writing() {
         let mut buffer_data = [0xa5; 512];
         assert!(matches!(
-            write_set_key_grabs_with_locks(
+            write_set_key_grabs(
                 &mut buffer_data,
                 OrderBytes::Small,
                 1,
                 "org.example.Servicio",
-                &[],
-                &[(97, 0)],
-                MasksLock::default(),
+                Shortcuts::with_locks(&[], &[(97, 0)], MasksLock::default())
             ),
             Err(ErrorCable::NameBusInvalid)
         ));
@@ -459,8 +481,7 @@ mod test_suite {
                 OrderBytes::Small,
                 1,
                 "org.example.Servicio",
-                &[],
-                &[(97, 0)],
+                Shortcuts::exact(&[], &[(97, 0)])
             ),
             Err(ErrorCable::NameBusInvalid)
         ));
@@ -475,41 +496,35 @@ mod test_suite {
         };
         for order in [OrderBytes::Small, OrderBytes::Large] {
             let mut complete_item = [0_u8; 2048];
-            let bytes = write_set_key_grabs_with_locks(
+            let bytes = write_set_key_grabs(
                 &mut complete_item,
                 order,
                 1,
                 ":1.42",
-                &[],
-                &[(97, 0)],
-                masks,
+                Shortcuts::with_locks(&[], &[(97, 0)], masks),
             )
             .unwrap();
             let length_expanded = bytes.len();
 
             let mut exact = [0_u8; 2048];
-            let bytes_exact = write_set_key_grabs_with_locks(
+            let bytes_exact = write_set_key_grabs(
                 &mut exact[..length_expanded],
                 order,
                 1,
                 ":1.42",
-                &[],
-                &[(97, 0)],
-                masks,
+                Shortcuts::with_locks(&[], &[(97, 0)], masks),
             )
             .unwrap();
             assert_eq!(bytes_exact.len(), length_expanded);
 
             let mut short_value = [0_u8; 2048];
             assert!(matches!(
-                write_set_key_grabs_with_locks(
+                write_set_key_grabs(
                     &mut short_value[..length_expanded - 1],
                     order,
                     1,
                     ":1.42",
-                    &[],
-                    &[(97, 0)],
-                    masks,
+                    Shortcuts::with_locks(&[], &[(97, 0)], masks)
                 ),
                 Err(ErrorCable::BufferInsufficient { .. })
             ));
@@ -525,8 +540,7 @@ mod test_suite {
             OrderBytes::Small,
             19,
             ":1.42",
-            &[],
-            &keystrokes,
+            Shortcuts::exact(&[], &keystrokes),
         )
         .unwrap();
         assert_eq!(content_of_wire(bytes), (Vec::new(), keystrokes.to_vec()));
@@ -543,8 +557,7 @@ mod test_suite {
                 order,
                 19,
                 ":1.42",
-                &modifiers,
-                &keystrokes,
+                Shortcuts::exact(&modifiers, &keystrokes),
             )
             .unwrap();
             verify_top_line(bytes, order);
@@ -559,7 +572,14 @@ mod test_suite {
     fn existing_api_handles_empty_lists_and_small_buffers() {
         for order in [OrderBytes::Small, OrderBytes::Large] {
             let mut buffer_data = [0_u8; 512];
-            let bytes = write_set_key_grabs(&mut buffer_data, order, 1, ":1.42", &[], &[]).unwrap();
+            let bytes = write_set_key_grabs(
+                &mut buffer_data,
+                order,
+                1,
+                ":1.42",
+                Shortcuts::exact(&[], &[]),
+            )
+            .unwrap();
             let sequence_length = bytes.len();
             assert_eq!(content_of_wire(bytes), (Vec::new(), Vec::new()));
             for buffer_capacity in 0..sequence_length {
@@ -570,8 +590,7 @@ mod test_suite {
                         order,
                         1,
                         ":1.42",
-                        &[],
-                        &[],
+                        Shortcuts::exact(&[], &[])
                     ),
                     Err(ErrorCable::BufferInsufficient { .. })
                 ));

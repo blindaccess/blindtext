@@ -10,11 +10,11 @@ from soporte_gdb import Llamada, ejecutar, preparar
 
 
 class FalloIntermedio(Llamada):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__("espeak_ng_SpeakKeyName", "tecla")
         self.llamadas = 0
 
-    def stop(self):
+    def stop(self) -> bool:
         resultado = super().stop()
         self.llamadas += 1
         if self.llamadas == 2:
@@ -22,9 +22,6 @@ class FalloIntermedio(Llamada):
             print("BT_INJECT estado=268439807 llamada=2", flush=True)
             gdb.execute("return (int) 0x100010ff")
         return resultado
-
-
-
 
 
 preparar()

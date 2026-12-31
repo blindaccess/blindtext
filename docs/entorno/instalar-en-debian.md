@@ -193,7 +193,8 @@ lector se cierra, el teclado vuelve a la normalidad en el momento.
 ## Orca y las páginas web
 
 - No hace falta desinstalar Orca. El instalador solo apaga su arranque automático y lo deja
-  instalado, como respaldo. Con Super+Alt+S vuelve en cualquier momento.
+  instalado, como respaldo. Para volver a él en cualquier momento, apretá Alt+F2,
+  escribí `orca --replace` y apretá Enter. Super+Alt+S no sirve para eso: prende y apaga BlindText.
 - El instalador deja encendida la accesibilidad de las aplicaciones (`toolkit-accessibility`) para
   que las páginas web hablen con blindtext.
 - Si una página de Firefox o de Chromium no dice nada, cerrá el navegador y volvé a abrirlo: los

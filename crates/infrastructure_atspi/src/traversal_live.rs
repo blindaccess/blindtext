@@ -164,6 +164,26 @@ impl Traversal {
     }
 }
 
+/// pushes the children that are new, in reverse so that siblings are read in their order. returns how
+/// many were not new.
+fn push_children(
+    children: Vec<ReferenceLive>,
+    tier: usize,
+    pending_items: &mut Vec<(ReferenceLive, usize)>,
+    mut fresh: impl FnMut(&ReferenceLive) -> bool,
+) -> usize {
+    let total = children.len();
+    let before = pending_items.len();
+    pending_items.extend(
+        children
+            .into_iter()
+            .rev()
+            .filter(|child| fresh(child))
+            .map(|child| (child, tier)),
+    );
+    total - (pending_items.len() - before)
+}
+
 /// traverses the tree from `root` depth-first, reading each node with `read_from`.
 pub fn traverse(
     root: ReferenceLive,
@@ -205,14 +225,8 @@ pub fn traverse(
             traversal.pruned += 1;
             continue;
         }
-        // they are pushed in reverse so that siblings are read in their order
-        for child in children.into_iter().rev() {
-            if seen_items.insert(child.clone()) {
-                pending_items.push((child, tier + 1));
-            } else {
-                traversal.reiterated_items += 1;
-            }
-        }
+        let fresh = |child: &ReferenceLive| seen_items.insert(child.clone());
+        traversal.reiterated_items += push_children(children, tier + 1, &mut pending_items, fresh);
     }
     let end_point = traversal.end_of_all();
     traversal.ending(end_point)

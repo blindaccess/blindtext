@@ -95,6 +95,7 @@ case "$operation_mode" in
     # The previous baseline stays until the new one is complete.
     new_line=$(mktemp "$destination_line.XXXXXX") || exit 2
     [ ! -f "$destination_line" ] || set -- --anterior "$destination_line" "$@"
+    # shellcheck disable=SC2015 # any step that fails leaves the baseline of before
     python3 -B "$directory_script/latency_gate.py" linea --escenario "$scenario" --margen-relativo "$margin_relative" \
       --margen-absoluto-ns "$margin_absolute" --causas-minimas "$causes_minimum" "$@" >"$new_line" &&
       chmod 644 "$new_line" && mv -f -- "$new_line" "$destination_line" || {

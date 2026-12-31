@@ -38,6 +38,15 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 [ "$(uname -s)" = Linux ] || { echo "error: solo linux" >&2; exit 2; }
+for amount in "$keycaps" "$interval"; do
+  case "$amount" in '' | *[!0-9]* | 0*) echo "error: --teclas e --intervalo-ms piden un entero mayor que cero" >&2; exit 2 ;; esac
+done
+# The arrows start on the first of forty rows, and one more would find nothing new.
+case " $traversals " in
+  *" flecha "*) [ "$keycaps" -le 39 ] || { echo "error: hay lugar para 39 flechas, no para $keycaps" >&2; exit 2; } ;;
+esac
+# What the keys take, with room for the start and the end of the session.
+limit=$((keycaps * interval / 1000 + 300))
 [ -n "$binary" ] || binary="$directory_script/../target/release/blindtext"
 mkdir -p "$directory" || exit 2
 directory=$(CDPATH='' cd -- "$directory" && pwd)
@@ -69,7 +78,7 @@ for toolkit in $toolkits; do
       # mutter's virtual keyboard sometimes does not open under load: it is repeated up to three
       # times.
       for attempt in 1 2 3; do
-        flock -o "$HOME/verificar.cerrojo" nice -n 19 timeout 600 "$directory_script/measure-external-focus.sh" --sujeto "$subject" --escenario "$traversal" \
+        flock -o "$HOME/verificar.cerrojo" nice -n 19 timeout "$limit" "$directory_script/measure-external-focus.sh" --sujeto "$subject" --escenario "$traversal" \
           --eventos "$keycaps" --intervalo-teclas-ms "$interval" --binario "$binary" \
           --aplicacion "$reader_command" --salida "$directory/$object_name" >"$directory/$object_name.salida" 2>&1
         current_status=$?

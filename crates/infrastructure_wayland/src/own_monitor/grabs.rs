@@ -112,6 +112,7 @@ impl KeyGrabs {
         let request = &self.request;
         request.everything
             || request.modifiers.contains(&key.symbol)
+            || self.tap.follows_second_tap()
             || self
                 .held
                 .iter()
@@ -157,6 +158,8 @@ struct DoubleTap {
     last: Option<(u32, Duration)>,
     released_once: bool,
     passed: Option<u16>,
+    /// The reader of now knows that the passed key is down, so what follows it is an order.
+    is_followed: bool,
 }
 
 impl DoubleTap {
@@ -168,6 +171,7 @@ impl DoubleTap {
         self.last = Some((key.symbol, key.time));
         if !key.pressed && self.passed == Some(key.code) {
             self.passed = None;
+            self.is_followed = false;
             return false;
         }
         if !modifier {
@@ -178,8 +182,15 @@ impl DoubleTap {
         self.released_once = quick && !key.pressed;
         if second {
             self.passed = Some(key.code);
+            self.is_followed = true;
         }
         !second
+    }
+
+    /// Whether the second tap is still down for this reader. The application has that press, but
+    /// not the letters of the order.
+    fn follows_second_tap(&self) -> bool {
+        self.is_followed
     }
 }
 
@@ -259,6 +270,34 @@ mod test_suite {
             [(true, true), (true, true), (false, false), (false, false)]
         );
         assert_eq!(taps(900), [(true, true); 4]);
+    }
+
+    // The letter of an order that follows the second tap is only of the reader.
+    #[test]
+    fn a_letter_after_the_second_tap_has_only_one_destination() {
+        let mut grabs = reader();
+        for (pressed, time) in [(true, 0), (false, 80), (true, 200)] {
+            grabs.classify(key(110, INSERT, pressed, time), DELAY);
+        }
+        for (pressed, time) in [(true, 210), (false, 230)] {
+            let letter = grabs.classify(key(20, 116, pressed, time), DELAY);
+            assert!(letter.taken && letter.notified);
+        }
+        // the application gets the release of the press that it had, and then its letters
+        assert!(!grabs.classify(key(110, INSERT, false, 300), DELAY).taken);
+        assert!(!grabs.classify(key(20, 116, true, 310), DELAY).taken);
+    }
+
+    // A reader that starts with that key down knows nothing of it.
+    #[test]
+    fn a_new_reader_does_not_follow_the_second_tap() {
+        let mut grabs = reader();
+        for (pressed, time) in [(true, 0), (false, 80), (true, 200)] {
+            grabs.classify(key(110, INSERT, pressed, time), DELAY);
+        }
+        grabs.follow_new_reader();
+        assert!(!grabs.classify(key(20, 116, true, 210), DELAY).taken);
+        assert!(!grabs.classify(key(110, INSERT, false, 300), DELAY).taken);
     }
 
     // With everything taken, a double tap of the reader key is also of the reader.

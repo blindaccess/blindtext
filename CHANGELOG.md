@@ -1,5 +1,31 @@
 # Cambios
 
+## 1.08.26
+
+- Si un botón cambia de nombre justo cuando recibe el foco, se dice también el nombre nuevo.
+- Una voz de Piper dice cada vocal de un diptongo que no conoce, y sirve aunque le falte la vocal con que se la prueba.
+- Con Piper, una orden que pediste no espera a que se prepare la línea siguiente de la lectura.
+- Mantener Insert después del doble toque ya no escribe una letra y ejecuta su orden a la vez.
+- Una letra que la aplicación no confirmó no suena en otro campo.
+- Un control que está muy adentro de la ventana y no se pudo leer se avisa.
+- Después de perder la conexión con las aplicaciones no se dice una frase del foco anterior.
+- Una sugerencia de la barra de direcciones no se anuncia como texto pegado.
+- Una flecha no lee en un documento lo que correspondía a otro.
+- La revisión de una página vuelve a la línea en que estabas aunque haya otra igual, o si la celda cambió de lugar.
+- El destino de un enlace y el título de una página que terminó de cargar avisan cuando no están completos.
+- El aviso de que cargó la página principal no se pierde si trae muchos marcos.
+- Bloq Mayús se anuncia aunque el cambio llegue tarde.
+- «Anterior», en los avisos, no salta al más nuevo si entra una notificación en el medio.
+- Al borrar texto se dice lo que se borró y no lo que quedó en su lugar.
+- Las etiquetas de un diálogo de GNOME no se dicen después de cambiar de aplicación.
+- La terminal no dice una letra con el eco apagado.
+- Daniela avisa si no puede usar el dispositivo que elegiste.
+- El instalador no se olvida de las cuentas que necesitan voz en la pantalla de ingreso si se corta la luz, ni cambia un
+  perfil de VS Code que no es el que había guardado.
+- Un ZIP de voz con un comentario raro al final se abre igual.
+- La ayuda de teclas dice lo que de verdad contestan los atajos de la carga del equipo y de las teclas de bloqueo.
+- Si la primera instalación falla, Orca vuelve a arrancar solo aunque hubiera restos de un servicio roto.
+
 ## 1.08.25
 
 - Una voz de Piper ya no se saltea una oración entera sin avisar: si el equipo la devuelve vacía, se vuelve a pedir.

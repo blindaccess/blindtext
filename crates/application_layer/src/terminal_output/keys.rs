@@ -54,11 +54,7 @@ impl TerminalKeys {
         if text != " " {
             return None;
         }
-        self.recent
-            .iter_mut()
-            .filter(|key| key.is_some_and(|key| key.fits(' ', timestamp, LONGEST_SPACE_NS)))
-            .min_by_key(|key| key.map(|key| key.arrival))?
-            .take()
+        self.take_first(' ', timestamp, LONGEST_SPACE_NS)
             .map(|key| key.cause)
     }
 
@@ -68,10 +64,17 @@ impl TerminalKeys {
         let (Some(character), None) = (characters.next(), characters.next()) else {
             return false;
         };
-        self.recent.iter_mut().any(|key| {
-            key.take_if(|key| key.fits(character, timestamp, MAXIMUM_DELAY_NS))
-                .is_some()
-        })
+        self.take_first(character, timestamp, MAXIMUM_DELAY_NS)
+            .is_some()
+    }
+
+    // Takes the key that came first among the ones that may have written this character.
+    fn take_first(&mut self, character: char, timestamp: u64, longest: u64) -> Option<TerminalKey> {
+        self.recent
+            .iter_mut()
+            .filter(|key| key.is_some_and(|key| key.fits(character, timestamp, longest)))
+            .min_by_key(|key| key.map(|key| key.arrival))?
+            .take()
     }
 }
 
@@ -94,6 +97,23 @@ mod tests {
             arrival_ns,
             answered: false,
         }
+    }
+
+    // Two equal letters are taken in the order in which they came, also after the ring turns around.
+    #[test]
+    fn the_first_of_two_equal_letters_goes_first() {
+        const MS: u64 = 1_000_000;
+        let mut keys = TerminalKeys::default();
+        let focus = ObjectId::new(1).unwrap();
+        for (place, letter) in ('a'..='g').enumerate() {
+            let place = u32::try_from(place).unwrap();
+            keys.record(focus, Some(letter), key(place, u64::from(place) * MS));
+        }
+        keys.record(focus, Some('m'), key(8, 200 * MS));
+        keys.record(focus, Some('m'), key(9, 260 * MS));
+        assert!(keys.consume_echo("m", 270 * MS));
+        assert!(keys.consume_echo("m", 330 * MS));
+        assert!(!keys.consume_echo("m", 335 * MS));
     }
 
     // The space of a key is told once, and the ones of the output are not.

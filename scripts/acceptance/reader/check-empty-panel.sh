@@ -16,11 +16,13 @@ done
 cat >"$lab/benchmark-fake-application.py" <<'PY'
 import importlib.util
 import os
+import sys
 from pathlib import Path
 
 path = Path(os.environ["BLINDTEXT_SCRIPTS"]) / "benchmark-fake-application.py"
 spec = importlib.util.spec_from_file_location("fake_application", path)
 fake = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = fake
 spec.loader.exec_module(fake)
 GLib = fake.GLib
 FOCUSED, ENTRY, PANEL = 1 << 12, 79, 39

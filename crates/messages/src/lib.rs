@@ -103,6 +103,8 @@ pub const fn text_error_alphabet_phonetic(error: domain::ErrorAlphabetPhonetic) 
 }
 
 mod amounts;
+#[cfg(test)]
+mod limited_writer;
 mod numbers;
 mod units;
 pub use numbers::{

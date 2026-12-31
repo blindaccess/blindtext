@@ -41,6 +41,8 @@ case "$series" in '' | 0* | *[!0-9]*) echo "error: --series pide un entero desde
 case "$keycaps" in '' | 0* | *[!0-9]*) echo "error: --teclas pide un entero desde 1" >&2; exit 2 ;; esac
 [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo antes" >&2; exit 2; }
 mkdir -p "$directory" || exit 2
+# What the keys take at 12 per second, after the wait for the window and before its end.
+seconds=$((keycaps / 12 + 7))
 
 # A series: the run and its analysis. It leaves one line with the numbers on standard output.
 a_series() {
@@ -60,7 +62,7 @@ a_series() {
   while :; do
     # shellcheck disable=SC2086 # the script's options are split by words on purpose
     if SOLO_ENTRADA=1 ECO_TECLAS="$keycaps" "$directory_script/speak-focus-tests.sh" \
-      --eventos 300 --segundos 9 --teclear-ms 1500 --opciones "--eco $operation_mode" \
+      --eventos 300 --segundos "$seconds" --teclear-ms 1500 --opciones "--eco $operation_mode" \
       --salida "$file_item" --binario "$binary" $extras \
       >"$file_item.guion" 2>&1; then
       break
@@ -81,6 +83,11 @@ a_series() {
   summary=$(grep '^latencia_eco:' "$file_item.latencia")
   cases=$(printf '%s\n' "$summary" | tr ' ' '\n' | sed -n 's/^completas=//p')
   cases=${cases:-0}
+  # Some echo may be lost, but a field that was closed before the last key loses many.
+  if [ "$((cases * 10))" -lt "$((keycaps * 9))" ]; then
+    echo "error: la serie $operation_mode $processing_round tiene $cases ecos de $keycaps teclas" >&2
+    return 1
+  fi
   total=$(grep '^eco_total:' "$file_item.latencia") || {
     echo "error: la serie $operation_mode $processing_round no tiene ningún eco completo" >&2
     return 1

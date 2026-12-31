@@ -41,16 +41,17 @@ mod linux {
         navigation_target::{ObjectFocused, ancestor_nodes, search_focused},
         option_flags,
     };
+    use application_layer::queries::ResultBatch;
     use domain::State;
     use infrastructure_atspi::batch_events::BatchEvents;
-    use infrastructure_atspi::service::sort_batch;
+    use infrastructure_atspi::service::{ServiceMirror, sort_batch};
     use infrastructure_atspi::{
         access_path::{AccessibleObject, TIMEOUT_DEREGISTRATION, read_data_application},
         interface_names::INTERFACE_NAMES,
     };
     use messages::text_role;
 
-    use super::Outcome;
+    use super::{Error, Outcome};
     use crate::diagnostics::bus::{Live, open_live};
     use crate::diagnostics::output_result::{
         Output, names_of_states, number, write_deregistration, write_notice_bus,
@@ -61,6 +62,8 @@ mod linux {
 
     /// how long it sleeps at most between checks.
     const WAIT_MAXIMUM: Duration = Duration::from_millis(100);
+    /// how many objects are asked about until one confirms that it has the focus.
+    const ATTEMPTS_FOCUS: usize = 3;
     /// root path of an application, if the mirror does not know it.
     const ROOT: &str = "/org/a11y/atspi/accessible/root";
     /// common prefix of the at-spi interface names.
@@ -93,14 +96,12 @@ mod linux {
         live.service().discover()?;
         apply_events(output_result, live, options.seconds)?;
         let service = live.service();
-        let navigation_target = search_focused(service.mirror()).ok_or(texts::WITHOUT_FOCUS)?;
-        let (bus, file_path) = service
-            .mirror()
-            .reference(navigation_target.id)
-            .map(|(bus, file_path)| (bus.to_owned(), file_path.to_owned()))
-            .ok_or(texts::WITHOUT_FOCUS)?;
-        // brings what the cache does not have: attributes, up-to-date interfaces and ancestors
-        let batch = service.batch_focus(&bus, &file_path)?;
+        let ConfirmedFocus {
+            navigation_target,
+            bus,
+            file_path,
+            batch,
+        } = confirm_focus(service)?;
         let root = root_of_application(service.mirror(), navigation_target.id, &bus);
         let project_data = read_data_application(service.bus(), &root);
         output_result.text_line(
@@ -131,6 +132,38 @@ mod linux {
         dump_object(output_result, service.mirror(), navigation_target)?;
         super::geometry::dump_contents(output_result, service, navigation_target.id)?;
         Ok(())
+    }
+
+    /// the focus that its application confirms, with everything that was asked about it.
+    struct ConfirmedFocus {
+        navigation_target: ObjectFocused,
+        bus: String,
+        file_path: String,
+        batch: ResultBatch,
+    }
+
+    /// asks for the focus of the cache what is missing: attributes, up-to-date interfaces and
+    /// ancestors. an object that answers that it has no focus leaves its place to the next one.
+    fn confirm_focus(service: &mut ServiceMirror) -> Result<ConfirmedFocus, Box<dyn Error>> {
+        for _ in 0..ATTEMPTS_FOCUS {
+            let candidate = search_focused(service.mirror()).ok_or(texts::WITHOUT_FOCUS)?;
+            let (bus, file_path) = service
+                .mirror()
+                .reference(candidate.id)
+                .map(|(bus, file_path)| (bus.to_owned(), file_path.to_owned()))
+                .ok_or(texts::WITHOUT_FOCUS)?;
+            let batch = service.batch_focus(&bus, &file_path)?;
+            let confirmed = search_focused(service.mirror());
+            if let Some(navigation_target) = confirmed.filter(|found| found.id == candidate.id) {
+                return Ok(ConfirmedFocus {
+                    navigation_target,
+                    bus,
+                    file_path,
+                    batch,
+                });
+            }
+        }
+        Err(texts::WITHOUT_FOCUS.into())
     }
 
     /// the application root of the object: the last ancestor if it is an application, and otherwise
@@ -233,6 +266,15 @@ mod linux {
                 ("hijos", view.amount_children.map_or(-1, i64::from).into()),
             ],
         )?;
+        dump_states_and_interfaces(output_result, &view)?;
+        dump_attributes(output_result, mirror, &view)?;
+        dump_ancestors(output_result, mirror, navigation_target)
+    }
+
+    fn dump_states_and_interfaces(
+        output_result: &mut Output<'_>,
+        view: &ViewObject<'_>,
+    ) -> Outcome {
         for object_name in names_of_states(view.states) {
             output_result.text_line(texts::TYPE_FOCUS_STATE, &[("nombre", object_name.into())])?;
         }
@@ -248,8 +290,7 @@ mod linux {
                 &[("nombre", short_value.into())],
             )?;
         }
-        dump_attributes(output_result, mirror, &view)?;
-        dump_ancestors(output_result, mirror, navigation_target)
+        Ok(())
     }
 
     fn dump_attributes(

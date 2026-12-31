@@ -48,12 +48,12 @@ impl ReaderLoop {
 
     // Tell the operations that wait for their change that a letter comes after them.
     pub(super) fn note_typed_letter(&mut self, key: KeyEvent) {
-        let is_letter = key.character().is_some_and(|letter| !letter.is_control());
-        if is_letter
+        let letter = key.character().filter(|letter| !letter.is_control());
+        if let Some(letter) = letter
             && key.current_status & MASK_CONTROL == 0
             && let Some(key) = self.desk.causes.last_key()
         {
-            self.writing.edits.note_typing(key.arrival_ns);
+            self.writing.edits.note_typing(letter, key.arrival_ns);
         }
     }
 

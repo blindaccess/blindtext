@@ -144,12 +144,16 @@ fn footer_offset(footer: &[u8], now: i64) -> Option<i32> {
     posix_seconds(after_name(rule)?).map(|seconds| -seconds)
 }
 
-/// What comes after the name of a time.
+/// What comes after the name of a time, which has three characters at least. A damaged rule without a
+/// name could be taken for another offset.
 fn after_name(rule: &str) -> Option<&str> {
-    match rule.strip_prefix('<') {
-        Some(quoted) => quoted.split_once('>').map(|(_, rest)| rest),
-        None => Some(rule.trim_start_matches(|character: char| character.is_ascii_alphabetic())),
-    }
+    let (name, rest) = if let Some(quoted) = rule.strip_prefix('<') {
+        quoted.split_once('>')?
+    } else {
+        let end = rule.find(|character: char| !character.is_ascii_alphabetic());
+        rule.split_at(end.unwrap_or(rule.len()))
+    };
+    (name.len() >= 3).then_some(rest)
 }
 
 /// Seconds of an offset `[+-]hh[:mm[:ss]]`.

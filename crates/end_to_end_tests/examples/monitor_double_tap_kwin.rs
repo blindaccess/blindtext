@@ -2,7 +2,6 @@
 
 #[cfg(target_os = "linux")]
 #[path = "keyboard_common/mod.rs"]
-#[allow(dead_code)]
 mod keyboard_common;
 
 #[cfg(target_os = "linux")]

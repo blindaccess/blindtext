@@ -15,47 +15,57 @@ mod linux {
     type Outcome<T> = Result<T, Box<dyn Error>>;
 
     pub(super) fn execute() -> Outcome<()> {
-        let mut call_arguments = std::env::args().skip(1);
-        let item_index: u32 = call_arguments
+        let (device_index, scenario) = read_arguments()?;
+        let descriptors_before = amount_descriptors()?;
+        let outcome = DeviceInput::open_resource(device_index);
+        match scenario.as_str() {
+            "teclado" => check_device(outcome?, device_index, true),
+            "otro" => check_device(outcome?, device_index, false),
+            _ => {
+                let Err(error) = outcome else {
+                    return Err(failure("evdev.apertura_debio_fallar").into());
+                };
+                check_refusal(error, &scenario)?;
+                assert_eq!(
+                    amount_descriptors()?,
+                    descriptors_before,
+                    "fallar dejó descriptores abiertos"
+                );
+                Ok(())
+            }
+        }
+    }
+
+    /// The number of the device and what is expected from it.
+    fn read_arguments() -> Outcome<(u32, String)> {
+        let mut arguments = std::env::args().skip(1);
+        let device_index = arguments
             .next()
-            .ok_or_else(|| failure("evdev.indice_ausente"))?
-            .parse()?;
-        let anticipated = call_arguments
+            .ok_or_else(|| failure("evdev.indice_ausente"))?;
+        let scenario = arguments
             .next()
             .ok_or_else(|| failure("evdev.escenario_ausente"))?;
-        if call_arguments.next().is_some() {
+        if arguments.next().is_some() {
             return Err(failure("evdev.argumentos_sobrantes").into());
         }
-        let descriptors_before = amount_descriptors()?;
-        let outcome = DeviceInput::open_resource(item_index);
-        if matches!(
-            anticipated.as_str(),
-            "denegado" | "ausente" | "nodo" | "enlace"
-        ) {
-            let Err(error) = outcome else {
-                return Err(failure("evdev.apertura_debio_fallar").into());
-            };
-            match anticipated.as_str() {
-                "denegado" => assert!(matches!(error, Errno::ACCESS | Errno::PERM)),
-                "ausente" => assert_eq!(error, Errno::NOENT),
-                "nodo" => assert_eq!(error, Errno::NODEV),
-                "enlace" => assert_eq!(error, Errno::LOOP),
-                _ => unreachable!(),
-            }
-            assert_eq!(
-                amount_descriptors()?,
-                descriptors_before,
-                "fallar dejó descriptores abiertos"
-            );
-            println!("apertura rechazada: {anticipated}, {error}");
-            return Ok(());
-        }
-        let keyboard = match anticipated.as_str() {
-            "teclado" => true,
-            "otro" => false,
+        Ok((device_index.parse()?, scenario))
+    }
+
+    fn check_refusal(error: Errno, scenario: &str) -> Outcome<()> {
+        let is_expected = match scenario {
+            "denegado" => matches!(error, Errno::ACCESS | Errno::PERM),
+            "ausente" => error == Errno::NOENT,
+            "nodo" => error == Errno::NODEV,
+            "enlace" => error == Errno::LOOP,
             _ => return Err(failure("evdev.escenario_invalido").into()),
         };
-        let device = outcome?;
+        assert!(is_expected, "{scenario}: {error}");
+        println!("apertura rechazada: {scenario}, {error}");
+        Ok(())
+    }
+
+    /// A device that opens has safe flags, is classified without reserving and is closed at the end.
+    fn check_device(device: DeviceInput, device_index: u32, is_keyboard: bool) -> Outcome<()> {
         device.set_clock_monotonic()?;
         println!("reloj monotónico aceptado por el kernel");
         let descriptor = device.as_fd().as_raw_fd();
@@ -64,21 +74,19 @@ mod linux {
         assert!(control > 0);
         let (detected, reservations) =
             count_reservations(|| std::hint::black_box(device.capabilities()).is_keyboard());
-        assert_eq!(detected, keyboard);
-        assert_eq!(reservations, 0);
+        assert_eq!((detected, reservations), (is_keyboard, 0));
         println!(
-            "event{item_index}: teclado={detected}, descriptor={descriptor}, reservas_clasificar={reservations}"
+            "event{device_index}: teclado={detected}, descriptor={descriptor}, reservas_clasificar={reservations}"
         );
         drop(device);
-        let file_path = PathBuf::from(format!("/proc/self/fd/{descriptor}"));
+        let path = PathBuf::from(format!("/proc/self/fd/{descriptor}"));
         assert!(
-            !file_path.try_exists()?,
+            !path.try_exists()?,
             "el descriptor siguió abierto tras Drop"
         );
         println!("descriptor cerrado por Drop");
         Ok(())
     }
-
     fn validate_flags(descriptor: i32) -> Outcome<()> {
         let information = std::fs::read_to_string(format!("/proc/self/fdinfo/{descriptor}"))?;
         let input_value = information

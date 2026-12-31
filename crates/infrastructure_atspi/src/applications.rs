@@ -8,7 +8,7 @@
 //! applications. Everything is read from the signal, without querying anything and without
 //! allocating memory.
 
-use infrastructure_dbus::{Amount, MessageText, TypeMessage};
+use infrastructure_dbus::{Amount, MessageText, TypeMessage, Values};
 
 use crate::input_event::decode_event;
 use crate::mirror_feed::reference_in_value;
@@ -139,26 +139,19 @@ fn from_bus<'a>(correspondence: &MessageText<'a>) -> Option<ChangeApplication<'a
 
 fn from_owner<'a>(correspondence: &MessageText<'a>) -> Option<ChangeApplication<'a>> {
     let mut input_values = correspondence.input_values();
-    let (
-        Amount::StringValue(object_name),
-        Amount::StringValue(former),
-        Amount::StringValue(new_item),
-    ) = (
-        input_values.next()?.ok()?,
-        input_values.next()?.ok()?,
-        input_values.next()?.ok()?,
-    )
-    else {
-        return None;
-    };
-    let (object_name, former, new_item) = (
-        object_name.spoken_text().ok()?,
-        former.spoken_text().ok()?,
-        new_item.spoken_text().ok()?,
-    );
+    let object_name = next_text(&mut input_values)?;
+    let former = next_text(&mut input_values)?;
+    let new_item = next_text(&mut input_values)?;
     // Only unique names that lose their owner count.
     (object_name.starts_with(':') && !former.is_empty() && new_item.is_empty())
         .then_some(ChangeApplication::Exited(object_name))
+}
+
+fn next_text<'a>(input_values: &mut Values<'a>) -> Option<&'a str> {
+    match input_values.next()?.ok()? {
+        Amount::StringValue(text) => text.spoken_text().ok(),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -182,10 +175,8 @@ mod test_suite {
     #[test]
     fn desktop_children_changed_registers_and_removes_children() {
         let addition = input_event(
-            "Object",
-            ":1.1",
-            PATH_DESKTOP,
-            "ChildrenChanged",
+            ["Object", "ChildrenChanged"],
+            [":1.1", PATH_DESKTOP],
             "add",
             0,
             Some((":1.9", "/org/a11y/atspi/accessible/root")),
@@ -195,10 +186,8 @@ mod test_suite {
             Some((ChangeApplication::New(":1.9"), SourceChange::Desktop))
         );
         let removal_event = input_event(
-            "Object",
-            ":1.1",
-            PATH_DESKTOP,
-            "ChildrenChanged",
+            ["Object", "ChildrenChanged"],
+            [":1.1", PATH_DESKTOP],
             "remove",
             0,
             Some((":1.9", "/org/a11y/atspi/accessible/root")),
@@ -219,10 +208,8 @@ mod test_suite {
                 (":1.8", "/org/a11y/atspi/accessible/128"),
             ] {
                 let event = input_event(
-                    "Object",
-                    ":1.9",
-                    PATH_DESKTOP,
-                    "ChildrenChanged",
+                    ["Object", "ChildrenChanged"],
+                    [":1.9", PATH_DESKTOP],
                     detail,
                     0,
                     Some(child),
@@ -235,20 +222,16 @@ mod test_suite {
     #[test]
     fn ignores_children_changed_for_other_object_or_missing_reference() {
         let other_item = input_event(
-            "Object",
-            ":1.1",
-            "/org/a11y/atspi/accessible/5",
-            "ChildrenChanged",
+            ["Object", "ChildrenChanged"],
+            [":1.1", "/org/a11y/atspi/accessible/5"],
             "add",
             0,
             Some((":1.9", "/x")),
         );
         assert_eq!(read_from(&other_item), None);
         let without_reference = input_event(
-            "Object",
-            ":1.1",
-            PATH_DESKTOP,
-            "ChildrenChanged",
+            ["Object", "ChildrenChanged"],
+            [":1.1", PATH_DESKTOP],
             "add",
             0,
             None,

@@ -1,7 +1,14 @@
 //! Common implementation of the double-tap probes; does not measure latency.
 
-use crate::keyboard_common;
+use crate::keyboard_common::{self as common, Outcome};
+use application_layer::reader_keys::{AssignmentModifier, ModifiersVirtual};
 use domain::KeyEvent;
+use infrastructure_wayland::shortcuts::Shortcuts;
+use infrastructure_wayland::{ConfigurationMonitor, MonitorKeyboard};
+use std::time::{Duration, Instant};
+
+const CAPS_LOCK: u32 = 0xFFE5;
+const ESCAPE: u32 = 0xFF1B;
 
 #[derive(Clone, Copy)]
 pub struct CodesKeyboard {
@@ -10,66 +17,7 @@ pub struct CodesKeyboard {
     pub letter: u16,
 }
 
-#[allow(clippy::result_large_err)]
-pub fn execute(
-    codes: Option<CodesKeyboard>,
-    notify_second_fast: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    use application_layer::reader_keys::{AssignmentModifier, ModifiersVirtual};
-    use infrastructure_wayland::{ConfigurationMonitor, MonitorKeyboard};
-    use std::io::Write;
-    use std::time::{Duration, Instant};
-
-    let operation_mode = OperatingMode::from_environment()?;
-    let taps_notified = if operation_mode == OperatingMode::Quick && !notify_second_fast {
-        1
-    } else {
-        operation_mode.taps()
-    };
-    let runtime = keyboard_common::validate_session_private()?;
-    let direction_value = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
-    let upper_bound = Instant::now() + Duration::from_secs(20);
-    let mut modifiers = ModifiersVirtual::new(&[AssignmentModifier {
-        symbol: 0xFFE5,
-        mask: 2,
-    }])?;
-    let mut monitor = MonitorKeyboard::open_with_shortcuts_exact(
-        &direction_value,
-        ConfigurationMonitor::default(),
-        &[0xFFE5],
-        &[],
-        upper_bound,
-    )?;
-    keyboard_common::control_positive();
-    println!("preparado");
-    std::io::stdout().flush()?;
-
-    read_escape_barrier(&mut monitor, &mut modifiers, codes, upper_bound)?;
-    for item_index in 1..=taps_notified {
-        read_caps(&mut monitor, &mut modifiers, codes, upper_bound)?;
-        println!("caps {item_index}");
-        std::io::stdout().flush()?;
-    }
-    read_letter(
-        &mut monitor,
-        &mut modifiers,
-        operation_mode.letter_expected(),
-        codes,
-        upper_bound,
-    )?;
-    println!("letra recibida");
-    std::io::stdout().flush()?;
-    keyboard_common::wait_marker(&runtime, "permitir-cierre")?;
-    monitor.shut()?;
-    modifiers.restart_service();
-    if modifiers.current_items() != 0 {
-        return Err(keyboard_common::failure("teclado.virtual_no_reiniciado").into());
-    }
-    println!("doble cerrado");
-    Ok(())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum OperatingMode {
     Simple,
     Quick,
@@ -82,14 +30,16 @@ impl OperatingMode {
             Ok("doble-simple") => Ok(Self::Simple),
             Ok("doble-rapido") => Ok(Self::Quick),
             Ok("doble-lento") => Ok(Self::Slow),
-            _ => Err(keyboard_common::failure("teclado.modo_invalido")),
+            _ => Err(common::failure("teclado.modo_invalido")),
         }
     }
 
-    const fn taps(self) -> u8 {
+    /// How many taps of the lock key arrive; some compositors keep the second quick one.
+    const fn taps(self, notify_second_fast: bool) -> u8 {
         match self {
-            Self::Simple => 1,
-            Self::Quick | Self::Slow => 2,
+            Self::Quick if notify_second_fast => 2,
+            Self::Simple | Self::Quick => 1,
+            Self::Slow => 2,
         }
     }
 
@@ -101,147 +51,117 @@ impl OperatingMode {
     }
 }
 
-fn read_caps(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    modifiers: &mut application_layer::reader_keys::ModifiersVirtual,
+struct Probe {
+    monitor: MonitorKeyboard,
+    modifiers: ModifiersVirtual,
+    // Known codes: they are demanded, and each raw event is written.
     codes: Option<CodesKeyboard>,
-    upper_bound: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let pressure = next_event(monitor, codes.is_some(), upper_bound)?;
-    validate_key(pressure, false, codes.map(|codes| codes.caps), 0xFFE5, 0)?;
-    let processed_item = process_measured(modifiers, pressure)?;
-    if processed_item.input_event != pressure || processed_item.modifiers_virtual != 2 {
-        return Err(keyboard_common::failure("teclado.virtual_caps_no_activo").into());
-    }
-
-    let discharge = next_event(monitor, codes.is_some(), upper_bound)?;
-    validate_key(discharge, true, Some(pressure.source_code), 0xFFE5, 0)?;
-    let processed_item = process_measured(modifiers, discharge)?;
-    if processed_item.input_event != discharge || processed_item.modifiers_virtual != 0 {
-        return Err(keyboard_common::failure("teclado.virtual_caps_no_liberado").into());
-    }
-    Ok(())
+    limit: Instant,
 }
 
-fn read_escape_barrier(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    modifiers: &mut application_layer::reader_keys::ModifiersVirtual,
-    codes: Option<CodesKeyboard>,
-    upper_bound: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let pressure = next_event(monitor, codes.is_some(), upper_bound)?;
-    validate_key(pressure, false, codes.map(|codes| codes.escape), 0xFF1B, 27)?;
-    let processed_item = process_measured(modifiers, pressure)?;
-    if processed_item.input_event != pressure || processed_item.modifiers_virtual != 0 {
-        return Err(keyboard_common::failure("teclado.escape_barrera_alterado").into());
-    }
-
-    let discharge = next_event(monitor, codes.is_some(), upper_bound)?;
-    validate_key(discharge, true, Some(pressure.source_code), 0xFF1B, 27)?;
-    let processed_item = process_measured(modifiers, discharge)?;
-    if processed_item.input_event != discharge || processed_item.modifiers_virtual != 0 {
-        return Err(keyboard_common::failure("teclado.escape_barrera_alterado").into());
-    }
-    Ok(())
+pub fn execute(codes: Option<CodesKeyboard>, notify_second_fast: bool) -> Outcome {
+    let mode = OperatingMode::from_environment()?;
+    let runtime = common::validate_session_private()?;
+    let mut probe = Probe::open(codes)?;
+    probe.check_taps(mode.taps(notify_second_fast))?;
+    common::check_pair(mode.letter_expected(), || probe.next_letter())?;
+    common::say("letra recibida")?;
+    common::close(probe.monitor, &runtime, "doble cerrado")?;
+    probe.modifiers.restart_service();
+    let is_clear = probe.modifiers.current_items() == 0;
+    Ok(common::require(is_clear, "teclado.virtual_no_reiniciado")?)
 }
 
-fn process_measured(
-    modifiers: &mut application_layer::reader_keys::ModifiersVirtual,
-    input_event: KeyEvent,
-) -> Result<application_layer::reader_keys::EventWithModifiers, Box<dyn std::error::Error>> {
-    let (outcome, reservations) =
-        ffi_linux::count_reservations(|| modifiers.execute_processing(input_event));
-    if reservations != 0 {
-        return Err(keyboard_common::failure("teclado.virtual_procesar_reservo").into());
+#[allow(clippy::result_large_err)] // keeps the errors of the monitor inline.
+impl Probe {
+    fn open(codes: Option<CodesKeyboard>) -> Outcome<Self> {
+        let limit = Instant::now() + Duration::from_secs(20);
+        let modifiers = ModifiersVirtual::new(&[AssignmentModifier {
+            symbol: CAPS_LOCK,
+            mask: 2,
+        }])?;
+        let shortcuts = Shortcuts::exact(&[CAPS_LOCK], &[]);
+        let monitor = common::open_ready(shortcuts, ConfigurationMonitor::default(), limit)?;
+        Ok(Self {
+            monitor,
+            modifiers,
+            codes,
+            limit,
+        })
     }
-    Ok(outcome?)
+
+    /// The escape key tells that the capture is working; then come the taps of the lock key.
+    fn check_taps(&mut self, taps: u8) -> Outcome {
+        self.read_key(ESCAPE, self.codes.map(|codes| codes.escape), 0)?;
+        for tap in 1..=taps {
+            self.read_key(CAPS_LOCK, self.codes.map(|codes| codes.caps), 2)?;
+            common::say(&format!("caps {tap}"))?;
+        }
+        Ok(())
+    }
+
+    /// The press and the release of a key that is not a letter, with the virtual modifiers it
+    /// holds while it is down.
+    fn read_key(&mut self, symbol: u32, code: Option<u16>, held: u32) -> Outcome {
+        let press = self.next_event()?;
+        validate_key(press, false, code, symbol)?;
+        self.check_modifiers(press, held)?;
+        let release = self.next_event()?;
+        validate_key(release, true, Some(press.source_code), symbol)?;
+        self.check_modifiers(release, 0)
+    }
+
+    /// A letter keeps its own code and holds no virtual modifier.
+    fn next_letter(&mut self) -> Outcome<KeyEvent> {
+        let event = self.next_event()?;
+        let is_own = self
+            .codes
+            .is_none_or(|codes| codes.letter == event.source_code);
+        common::require(is_own, "teclado.codigo_letra_invalido")?;
+        self.check_modifiers(event, 0)?;
+        Ok(event)
+    }
+
+    fn next_event(&mut self) -> Outcome<KeyEvent> {
+        let event = common::wait_event(&mut self.monitor, self.limit)?;
+        if self.codes.is_some() {
+            write_raw(event);
+        }
+        Ok(event)
+    }
+
+    /// The processor gives the same event, with the modifiers held.
+    fn check_modifiers(&mut self, event: KeyEvent, held: u32) -> Outcome {
+        let modifiers = &mut self.modifiers;
+        let processed = common::without_reserving("teclado.virtual_procesar_reservo", || {
+            modifiers.execute_processing(event)
+        })??;
+        let is_same = processed.input_event == event && processed.modifiers_virtual == held;
+        Ok(common::require(is_same, "teclado.virtual_evento_alterado")?)
+    }
 }
 
 fn validate_key(
-    input_event: KeyEvent,
-    released_resource: bool,
-    code_pressed: Option<u16>,
+    event: KeyEvent,
+    released: bool,
+    code: Option<u16>,
     symbol: u32,
-    unichar: u32,
 ) -> Result<(), std::io::Error> {
-    if input_event.released_resource != released_resource
-        || input_event.symbol != symbol
-        || input_event.unichar != unichar
-    {
-        return Err(keyboard_common::failure("teclado.evento_propio_invalido"));
-    }
-    if input_event.source_code == 0
-        || code_pressed.is_some_and(|source_code| source_code != input_event.source_code)
-    {
-        return Err(keyboard_common::failure("teclado.codigo_propio_invalido"));
-    }
-    Ok(())
+    let unichar = if symbol == ESCAPE { 27 } else { 0 };
+    let is_own =
+        event.released_resource == released && event.symbol == symbol && event.unichar == unichar;
+    common::require(is_own, "teclado.evento_propio_invalido")?;
+    let right_code = event.source_code != 0 && code.is_none_or(|code| code == event.source_code);
+    common::require(right_code, "teclado.codigo_propio_invalido")
 }
 
-fn next_event(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    register_entry: bool,
-    upper_bound: std::time::Instant,
-) -> Result<KeyEvent, Box<dyn std::error::Error>> {
-    while std::time::Instant::now() < upper_bound {
-        if let Some(input_event) = keyboard_common::next_event_measured(monitor)? {
-            if register_entry {
-                register_event(input_event);
-            }
-            return Ok(input_event);
-        }
-        keyboard_common::wait_a_millisecond(upper_bound);
-    }
-    Err(keyboard_common::failure("teclado.evento_vencido").into())
-}
-
-fn read_letter(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    modifiers: &mut application_layer::reader_keys::ModifiersVirtual,
-    symbol: u32,
-    codes: Option<CodesKeyboard>,
-    upper_bound: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut quantity = 0_u8;
-    let mut source_code = 0_u16;
-    let mut current_status = 0_u32;
-    while quantity < 2 && std::time::Instant::now() < upper_bound {
-        let Some(input_event) = keyboard_common::next_event_measured(monitor)? else {
-            keyboard_common::wait_a_millisecond(upper_bound);
-            continue;
-        };
-        if let Some(codes) = codes {
-            register_event(input_event);
-            if input_event.source_code != codes.letter {
-                return Err(keyboard_common::failure("teclado.codigo_letra_invalido").into());
-            }
-        }
-        let processed_item = process_measured(modifiers, input_event)?;
-        if processed_item.input_event != input_event || processed_item.modifiers_virtual != 0 {
-            return Err(keyboard_common::failure("teclado.virtual_evento_letra_alterado").into());
-        }
-        keyboard_common::validate_event(
-            input_event,
-            quantity,
-            symbol,
-            &mut source_code,
-            &mut current_status,
-        )?;
-        quantity += 1;
-    }
-    if quantity != 2 {
-        return Err(keyboard_common::failure("teclado.letra_sin_pareja").into());
-    }
-    Ok(())
-}
-
-fn register_event(input_event: KeyEvent) {
+fn write_raw(event: KeyEvent) {
     println!(
         "crudo liberada {} estado {} simbolo {} unichar {} codigo {}",
-        input_event.released_resource,
-        input_event.current_status,
-        input_event.symbol,
-        input_event.unichar,
-        input_event.source_code
+        event.released_resource,
+        event.current_status,
+        event.symbol,
+        event.unichar,
+        event.source_code
     );
 }

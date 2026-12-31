@@ -5,11 +5,11 @@ Usage, as root in the VM with the kernel 6.12: check-cinnamon.py READER_BINARY N
 The VM has no graphics card, so Xorg uses the driver of the package xserver-xorg-video-dummy.
 
 It opens the session on the terminal 2, types in a window, asks for its title, opens the menu of
-Cinnamon and searches in it, changes the window and opens the desktop. It prints the keys that reached
+Cinnamon and searches in it, changes the window and opens the desktop. It prints the keys that
+reached
 the window and what the reader said at each step.
 """
 
-import glob
 import importlib.util
 import os
 import pwd
@@ -17,11 +17,14 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("two_keyboards", HERE / "check-two-keyboards.py")
 base = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = base
 spec.loader.exec_module(base)
 # The installer gives Cinnamon this extension, without which its menu says nothing.
 EXTENSION = HERE.parents[2] / "project_data/cinnamon/blindtext-menu@blindtext"
@@ -41,7 +44,8 @@ Section "Screen"
 EndSection
 """
 SESSION = """#!/bin/sh
-export XDG_CURRENT_DESKTOP=X-Cinnamon XDG_SESSION_DESKTOP=cinnamon DESKTOP_SESSION=cinnamon LIBGL_ALWAYS_SOFTWARE=1
+export XDG_CURRENT_DESKTOP=X-Cinnamon XDG_SESSION_DESKTOP=cinnamon
+export DESKTOP_SESSION=cinnamon LIBGL_ALWAYS_SOFTWARE=1
 export XDG_CONFIG_HOME={output}/config XDG_CACHE_HOME={output}/cache XDG_DATA_HOME={output}/data
 export GSETTINGS_BACKEND=keyfile
 gsettings set org.cinnamon.desktop.interface toolkit-accessibility true
@@ -53,7 +57,7 @@ exec cinnamon-session --session cinnamon >{output}/cinnamon.log 2>&1
 """
 
 
-def open_session(reader, output):
+def open_session(reader: Path, output: Path) -> None:
     with SCREEN.open("x", encoding="utf-8") as screen:
         base.OPENED.append(SCREEN)
         screen.write(SCREEN_TEXT)
@@ -61,18 +65,42 @@ def open_session(reader, output):
     session.write_text(SESSION.format(output=output, reader=reader, extension=EXTENSION.name))
     shutil.copytree(EXTENSION, output / "data/cinnamon/extensions" / EXTENSION.name)
     start = output / "start.sh"
-    start.write_text(f"#!/bin/sh\nexec dbus-run-session -- xinit {session} -- :7 vt{base.HOME_TERMINAL} "
-                     f"-keeptty -nolisten tcp -config {SCREEN.name} >{output}/xorg.log 2>&1\n")
+    start.write_text(
+        f"#!/bin/sh\nexec dbus-run-session -- xinit {session} -- :7 vt{base.HOME_TERMINAL} "
+        f"-keeptty -nolisten tcp -config {SCREEN.name} >{output}/xorg.log 2>&1\n"
+    )
     shutil.copy(base.WINDOW, output / "key-window.py")
     owner = pwd.getpwnam(base.USER)
     for path in (output, *output.rglob("*")):
         os.chown(path, owner.pw_uid, owner.pw_gid)
         path.chmod(0o755)
     base.mask_prompts()
-    subprocess.run(["systemd-run", "--quiet", f"--unit={base.UNIT}", f"--uid={base.USER}", "-p", "PAMName=login",
-                    "-p", f"TTYPath=/dev/tty{base.HOME_TERMINAL}", "-p", "StandardInput=tty", "-p", "TTYReset=yes",
-                    "-E", "XDG_SEAT=seat0", "-E", f"XDG_VTNR={base.HOME_TERMINAL}", "-E", "XDG_SESSION_TYPE=x11",
-                    "-E", "XDG_SESSION_CLASS=user", str(start)], check=True)
+    subprocess.run(
+        [
+            "systemd-run",
+            "--quiet",
+            f"--unit={base.UNIT}",
+            f"--uid={base.USER}",
+            "-p",
+            "PAMName=login",
+            "-p",
+            f"TTYPath=/dev/tty{base.HOME_TERMINAL}",
+            "-p",
+            "StandardInput=tty",
+            "-p",
+            "TTYReset=yes",
+            "-E",
+            "XDG_SEAT=seat0",
+            "-E",
+            f"XDG_VTNR={base.HOME_TERMINAL}",
+            "-E",
+            "XDG_SESSION_TYPE=x11",
+            "-E",
+            "XDG_SESSION_CLASS=user",
+            str(start),
+        ],
+        check=True,
+    )
     base.CREATED.append(base.UNIT)
     base.remember_session()
     base.show_terminal(base.HOME_TERMINAL)
@@ -89,12 +117,15 @@ def silent_steps(times: Path, marks: list[tuple[str, int]]) -> list[str]:
     said = [int(line.partition("\t")[0]) for line in times.read_text(encoding="utf-8").splitlines()]
     ends = [at for _, at in marks[1:]] + [float("inf")]
     missing = ANSWERED - {name for name, _ in marks}
-    silent = [name for (name, start), end in zip(marks, ends)
-              if name in ANSWERED and not any(start <= at < end for at in said)]
+    silent = [
+        name
+        for (name, start), end in zip(marks, ends)
+        if name in ANSWERED and not any(start <= at < end for at in said)
+    ]
     return silent + sorted(missing)
 
 
-def main():
+def main() -> int:
     reader, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     base.refuse_busy_terminal()
     output.mkdir(mode=0o755)
@@ -105,13 +136,13 @@ def main():
     time.sleep(0.5)
     log, marks = output / "keys.log", []
 
-    def step(name, action, pause=2.0):
+    def step(name: str, action: Callable[..., Any], pause: float = 2.0) -> None:
         marks.append((name, time.monotonic_ns()))
         action()
         time.sleep(pause)
 
     try:
-        base.allow(*glob.glob("/dev/input/event*"))
+        base.allow(*map(str, Path("/dev/input").glob("event*")))
         open_session(reader, output)
         base.wait_for(log.exists, 60, "the window")
         base.wait_for(keyboard.is_captured, 15, "the capture")

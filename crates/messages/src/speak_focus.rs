@@ -542,7 +542,7 @@ pub fn write_relation_of_context<const N: usize>(
 }
 
 /// the name, or its first whole words and that there is more if it exceeds [`MAXIMUM_BYTES_NAME`].
-fn write_name(
+pub(crate) fn write_name(
     destination: &mut impl fmt::Write,
     object_name: &str,
     language: SessionLanguage,
@@ -781,7 +781,7 @@ mod test_suite {
     }
 
     #[test]
-    fn child_count_uses_singular_and_plural_forms() {
+    fn ancestor_with_several_children_says_the_plural() {
         let mut destination = String::new();
         write_ancestor_with_amount(
             &mut destination,
@@ -802,7 +802,10 @@ mod test_suite {
             destination,
             "lista, 3 elementos. primera, elemento de lista"
         );
+    }
 
+    #[test]
+    fn ancestor_with_one_child_says_the_singular() {
         let mut one = String::new();
         write_ancestor_with_amount(
             &mut one,
@@ -813,14 +816,18 @@ mod test_suite {
         )
         .unwrap();
         assert_eq!(one, "Opciones, árbol, un elemento. ");
+    }
 
-        // without a known count, no number is made up
+    #[test]
+    fn ancestor_with_an_unknown_count_says_no_number() {
         let mut bare = String::new();
         write_ancestor_with_amount(&mut bare, None, Role::Grid, None, SessionLanguage::Spanish)
             .unwrap();
         assert_eq!(bare, "tabla. ");
+    }
 
-        // zero is also said
+    #[test]
+    fn ancestor_without_children_says_zero() {
         let mut blank = String::new();
         write_ancestor_with_amount(
             &mut blank,

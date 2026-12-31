@@ -49,6 +49,8 @@ use std::collections::BTreeMap;
 
 use json::{ConfigurationJson, InferenceJson};
 
+/// Vowels that serve to try a voice, from the most common one.
+const TRIAL_VOWELS: [&str; 9] = ["a", "ɑ", "ɐ", "æ", "ə", "e", "i", "o", "u"];
 /// The longest configuration of a voice.
 pub const MAX_BYTES_JSON: usize = 65_536;
 const MAX_SYMBOLS_DECLARED: i64 = 4096;
@@ -157,6 +159,11 @@ impl ConfigurationPiper {
         self.ids.get(symbol).map(Vec::as_slice)
     }
 
+    /// A sound that this voice knows, to try it: a vowel when it has one.
+    pub(crate) fn trial_sound(&self) -> Option<&str> {
+        choose_trial_sound(&self.ids)
+    }
+
     /// The names of the speakers in the order of their numbers, or none in a voice of only one.
     #[must_use]
     pub fn speakers(&self) -> &[String] {
@@ -179,7 +186,10 @@ impl ConfigurationPiper {
         let inference = InferencePiper::validate_value(configuration.inference)?;
         validate_table(&configuration.ids, configuration.amount_symbols)?;
         let speakers = order_speakers(configuration.amount_speakers, configuration.speakers)?;
-        let clusters = join_clusters(&configuration.combinations_vowels.unwrap_or_default())?;
+        let clusters = join_clusters(
+            &configuration.combinations_vowels.unwrap_or_default(),
+            &configuration.ids,
+        )?;
         Ok(Self {
             frequency_hz,
             speech_espeak,
@@ -219,6 +229,16 @@ fn scale_extent(input_value: f64) -> Result<f32, ErrorConfigurationPiper> {
     }
 }
 
+// The first vowel of the table, or any letter of it.
+fn choose_trial_sound(ids: &BTreeMap<String, Vec<i64>>) -> Option<&str> {
+    let is_known = |symbol: &str| ids.get(symbol).is_some_and(|ids| !ids.is_empty());
+    let vowel = TRIAL_VOWELS.into_iter().find(|vowel| is_known(vowel));
+    vowel.or_else(|| {
+        let mut symbols = ids.keys().map(String::as_str);
+        symbols.find(|symbol| symbol.chars().all(char::is_alphabetic) && is_known(symbol))
+    })
+}
+
 // The names in the order of their numbers. A speaker without a name takes its number.
 fn order_speakers(
     amount: u32,
@@ -250,13 +270,17 @@ fn tell_apart(speakers: &mut [String]) {
     }
 }
 
-// The phonemes of each cluster together, from the longest, which Piper prefers.
-fn join_clusters(clusters: &[Vec<String>]) -> Result<Vec<String>, ErrorConfigurationPiper> {
+// The phonemes of each cluster together, from the longest, which Piper prefers. One without its own
+// identifiers is left out, so its vowels are said one by one instead of being lost.
+fn join_clusters(
+    clusters: &[Vec<String>],
+    ids: &BTreeMap<String, Vec<i64>>,
+) -> Result<Vec<String>, ErrorConfigurationPiper> {
     if clusters.len() > MAX_CLUSTERS {
         return Err(ErrorConfigurationPiper::UnsupportedSchema);
     }
     let mut joined: Vec<_> = clusters.iter().map(|parts| parts.concat()).collect();
-    joined.retain(|cluster| cluster.chars().nth(1).is_some());
+    joined.retain(|cluster| cluster.chars().nth(1).is_some() && ids.contains_key(cluster));
     joined.sort_by_key(|cluster| std::cmp::Reverse(cluster.chars().count()));
     Ok(joined)
 }
@@ -278,6 +302,45 @@ fn validate_table(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod vowel_clusters {
+    use std::collections::BTreeMap;
+
+    // A cluster that the voice has no identifier for does not take its vowels with it.
+    #[test]
+    fn a_cluster_without_identifiers_is_left_out() {
+        let ids: BTreeMap<_, _> = [("a", 3), ("i", 4), ("s", 5), ("au", 6)]
+            .into_iter()
+            .map(|(symbol, id)| (symbol.to_owned(), vec![id]))
+            .collect();
+        let cluster = |parts: [&str; 2]| parts.map(str::to_owned).to_vec();
+        let joined = super::join_clusters(&[cluster(["a", "i"]), cluster(["a", "u"])], &ids);
+        assert_eq!(joined.ok(), Some(vec!["au".to_owned()]));
+    }
+}
+
+#[cfg(test)]
+mod trial_sounds {
+    use std::collections::BTreeMap;
+
+    // A voice without the latin a is tried with another sound of its table.
+    #[test]
+    fn a_voice_is_tried_with_a_sound_that_it_has() {
+        for (symbols, expected) in [
+            (vec!["_", "a", "ɑ"], Some("a")),
+            (vec!["_", "b", "ɑ", "ə"], Some("ɑ")),
+            (vec!["^", "_", "!", "ʃ"], Some("ʃ")),
+            (vec!["^", "$", "_"], None),
+        ] {
+            let ids: BTreeMap<_, _> = symbols
+                .into_iter()
+                .map(|symbol| (symbol.to_owned(), vec![3]))
+                .collect();
+            assert_eq!(super::choose_trial_sound(&ids), expected);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ sin_correlacion ncc=Y`.
 
 Necesita numpy y espeak-ng. Solo para las mediciones.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -40,12 +41,12 @@ def read_steps(file_path: str) -> list[tuple[int, str]]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("pcm")
-    parser.add_argument("steps", metavar='pasos')
-    parser.add_argument("--esperado", action="append", default=[], dest='anticipated')
-    parser.add_argument("--umbral", type=float, default=0.4, dest='threshold')
-    parser.add_argument("--voz-espeak", default="es-419", dest='speech_espeak')
-    parser.add_argument("--margen-ms", type=float, default=1000.0, dest='margin_ms')
-    parser.add_argument("--plantilla-ms", type=float, default=900.0, dest='template_ms')
+    parser.add_argument("steps", metavar="pasos")
+    parser.add_argument("--esperado", action="append", default=[], dest="anticipated")
+    parser.add_argument("--umbral", type=float, default=0.4, dest="threshold")
+    parser.add_argument("--voz-espeak", default="es-419", dest="speech_espeak")
+    parser.add_argument("--margen-ms", type=float, default=1000.0, dest="margin_ms")
+    parser.add_argument("--plantilla-ms", type=float, default=900.0, dest="template_ms")
     options = parser.parse_args()
 
     steps = read_steps(options.steps)
@@ -73,8 +74,12 @@ def main() -> int:
             else steps[item_index][0] + 5_000_000_000
         )
         desde = max(0, round((desde_ns - startup_state) * FREQUENCY_GRAPH / 1_000_000_000))
-        hasta = min(len(event_signal), round((hasta_ns - startup_state) * FREQUENCY_GRAPH / 1_000_000_000))
-        template = synthesize(phrase, "espeak-ng", FREQUENCY_GRAPH, options.template_ms, options.speech_espeak)
+        hasta = min(
+            len(event_signal), round((hasta_ns - startup_state) * FREQUENCY_GRAPH / 1_000_000_000)
+        )
+        template = synthesize(
+            phrase, "espeak-ng", FREQUENCY_GRAPH, options.template_ms, options.speech_espeak
+        )
         if hasta <= desde or template.size == 0 or template.size > hasta - desde:
             print(f"paso={object_name} frase={phrase!r} sin_correlacion ncc=0.000")
             failures += 1
@@ -92,7 +97,10 @@ def main() -> int:
             print(f"paso={object_name} frase={phrase!r} sin_correlacion ncc={greatest:.3f}")
             failures += 1
         else:
-            print(f"paso={object_name} frase={phrase!r} inicio_ms={comparative_relation:.1f} ncc={greatest:.3f}")
+            print(
+                f"paso={object_name} frase={phrase!r} inicio_ms={comparative_relation:.1f} "
+                f"ncc={greatest:.3f}"
+            )
     return 1 if failures else 0
 
 

@@ -55,6 +55,15 @@ impl SaidCard {
         self.object == object
     }
 
+    /// Tells whether the object has a name by now that is not the one that was said.
+    #[must_use]
+    pub fn is_renamed(&self, view: &ViewObject<'_>) -> bool {
+        let said = self.object_name.as_str();
+        self.is_of(Some(view.id))
+            && is_new(view, WHOLE_CARD, option_flags::OBSOLETE_NAME)
+            && view.object_name.unwrap_or_default() != said
+    }
+
     /// Remembers what the mirror has of these data, except what may be old.
     pub fn remember(&mut self, view: &ViewObject<'_>, data_fields: u16) {
         self.object = Some(view.id);
@@ -235,6 +244,27 @@ mod test_suite {
         assert_eq!(news(&mut card, &mirror, field_of(ObjectProperty::Role)), "");
         assert_eq!(news(&mut card, &mirror, name), "Pause");
         assert_eq!(news(&mut card, &mirror, name), "");
+    }
+
+    // A page can change the name of a button while its focus is said: the new one is still news, and
+    // one that may be old is not.
+    #[test]
+    fn a_name_that_changed_since_it_was_said_is_known() {
+        let mut mirror = mirror_with(SENDER, PATH, "Result", Role::ControlButton);
+        let object = mirror.id_of(SENDER, PATH).unwrap();
+        let mut card = SaidCard::default();
+        assert!(!card.is_renamed(&mirror.accessible_object(object).unwrap()));
+        card.remember(&mirror.accessible_object(object).unwrap(), WHOLE_CARD);
+        assert!(!card.is_renamed(&mirror.accessible_object(object).unwrap()));
+        let mut button = mirror.edit(SENDER, PATH).unwrap();
+        button.index_card("Three found", "", 0, Some((SENDER, "/parent")));
+        let view = mirror.accessible_object(object).unwrap();
+        assert!(card.is_renamed(&view));
+        let name = field_of(ObjectProperty::Name);
+        card.remember(&view, WHOLE_CARD & !name);
+        assert_eq!(news(&mut card, &mirror, name), "Three found");
+        declare_old(&mut mirror, SENDER, PATH, "accessible-name");
+        assert!(!SaidCard::default().is_renamed(&mirror.accessible_object(object).unwrap()));
     }
 
     // A name that may be old is asked first, and it is not taken for the new one.

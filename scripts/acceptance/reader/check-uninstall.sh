@@ -9,9 +9,13 @@ if id "$account" >/dev/null 2>&1; then echo "the account $account already exists
 permit=/etc/sudoers.d/blindtext-check
 if [ -e "$permit" ] || [ -L "$permit" ]; then echo "$permit already exists"; exit 2; fi
 rule=/etc/udev/rules.d/90-blindtext-input.rules
+rule_note=/var/lib/blindtext/keyboard-rule
+# A link would be copied as the file that it names, or lost if it names none.
+for kept in "$rule" "$rule_note"; do
+    [ ! -L "$kept" ] || { echo "$kept is a link, and it stays as it is"; exit 2; }
+done
 saved=$(mktemp -d) || exit 1
 [ ! -e "$rule" ] || cp -p "$rule" "$saved/rule" || exit 1
-rule_note=/var/lib/blindtext/keyboard-rule
 [ ! -e "$rule_note" ] || cp -p "$rule_note" "$saved/note" || exit 1
 permitted=0
 finish() {

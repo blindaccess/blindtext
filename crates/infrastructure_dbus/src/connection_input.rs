@@ -329,6 +329,7 @@ mod test_suite {
     use super::{ErrorInput, InputConnection, Reading};
     use crate::connection::ConnectionUnix;
     use crate::direction_value::unix_path_address;
+    use crate::masthead::MessageText;
     use crate::masthead::{DataFields, Flags, TypeMessage};
     use crate::order::OrderBytes;
     use crate::outgoing_message::WriterMessage;
@@ -910,6 +911,10 @@ mod test_suite {
         Ok(())
     }
 
+    fn serial_of(message: &MessageText<'_>) -> u32 {
+        message.masthead().fixed.serial
+    }
+
     #[test]
     fn loss_is_attributed_to_affected_message_not_the_previous_one() -> Result<(), Box<dyn Error>> {
         let (connection, peer) = couple()?;
@@ -920,11 +925,8 @@ mod test_suite {
         let mut storage = [0_u8; 2048];
         let mut input_entry = InputConnection::new(Reception::new(&mut storage), true);
         // The first arrives fine and is left undelivered; the second loses its descriptors.
-        send_with_descriptors(
-            &peer,
-            &correspondence(1, Some(1), &[0]),
-            &[output_writer.as_fd()],
-        )?;
+        let first = correspondence(1, Some(1), &[0]);
+        send_with_descriptors(&peer, &first, &[output_writer.as_fd()])?;
         assert!(matches!(
             input_entry.read_from(&connection)?,
             Reading::Bytes(_)
@@ -936,17 +938,10 @@ mod test_suite {
             Reading::Bytes(_)
         ));
 
-        let mut output_result: [Option<OwnedFd>; 1] = [None];
-        let first_element = input_entry
-            .with_first_message(&mut output_result, |correspondence| {
-                correspondence.masthead().fixed.serial
-            })?;
-        assert_eq!(first_element, Some(1));
-        let mut file_item = File::from(
-            output_result[0]
-                .take()
-                .ok_or("falta el descriptor del primero")?,
-        );
+        let mut given: [Option<OwnedFd>; 1] = [None];
+        let serial = input_entry.with_first_message(&mut given, serial_of)?;
+        assert_eq!(serial, Some(1));
+        let mut file_item = File::from(given[0].take().ok_or("falta el descriptor del primero")?);
         file_item.write_all(b"ok")?;
         drop((file_item, output_writer));
         let mut spoken_text = String::new();
@@ -958,9 +953,7 @@ mod test_suite {
             .with_first_message(&mut large, |_| ())
             .unwrap_err();
         assert!(error.only_discard_a_message(), "{error}");
-        let serial = following(&mut input_entry, &connection, &mut [], |correspondence| {
-            correspondence.masthead().fixed.serial
-        })?;
+        let serial = following(&mut input_entry, &connection, &mut [], serial_of)?;
         assert_eq!(serial, 3);
         Ok(())
     }

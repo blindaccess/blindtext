@@ -6,29 +6,14 @@
 fn main() {
     use std::fs::{self, File};
     use std::process::{Command, Stdio};
-    use std::thread;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     const ARGUMENT_CHILD: &str = "--hijo-datos-ausentes";
-    const TIMEOUT: Duration = Duration::from_secs(5);
 
     struct DirectoryTemporary(std::path::PathBuf);
     impl Drop for DirectoryTemporary {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    struct ProcessChild {
-        procedure: std::process::Child,
-        completed_record: bool,
-    }
-    impl Drop for ProcessChild {
-        fn drop(&mut self) {
-            if !self.completed_record {
-                let _ = self.procedure.kill();
-                let _ = self.procedure.wait();
-            }
         }
     }
 
@@ -61,36 +46,30 @@ fn main() {
         .spawn()
         .unwrap();
 
-    let mut procedure = ProcessChild {
-        procedure,
-        completed_record: false,
-    };
-    let deadline = Instant::now() + TIMEOUT;
-    let mut expired_item = false;
-    loop {
-        if procedure.procedure.try_wait().unwrap().is_some() {
-            break;
+    let current_status = wait_or_kill(procedure, Duration::from_secs(5));
+    assert!(
+        current_status.is_some_and(|status| status.success()),
+        "el hijo superó los cinco segundos o terminó mal, {current_status:?}: {}",
+        read_output(&directory)
+    );
+}
+
+/// Waits for the child; one that takes longer is killed, and gives `None`.
+#[cfg(target_os = "linux")]
+fn wait_or_kill(
+    mut child: std::process::Child,
+    time: std::time::Duration,
+) -> Option<std::process::ExitStatus> {
+    let deadline = std::time::Instant::now() + time;
+    while std::time::Instant::now() < deadline {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
         }
-        if Instant::now() >= deadline {
-            expired_item = true;
-            let _ = procedure.procedure.kill();
-            let _ = procedure.procedure.wait();
-            break;
-        }
-        thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    let current_status = procedure.procedure.wait().unwrap();
-    procedure.completed_record = true;
-    assert!(
-        !expired_item,
-        "el hijo superó el plazo de cinco segundos: {}",
-        read_output(&directory)
-    );
-    assert!(
-        current_status.success(),
-        "el hijo terminó con {current_status}: {}",
-        read_output(&directory)
-    );
+    let _ = child.kill();
+    let _ = child.wait();
+    None
 }
 
 #[cfg(target_os = "linux")]

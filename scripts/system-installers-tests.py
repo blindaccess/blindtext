@@ -13,6 +13,7 @@ import unittest
 import unittest.mock
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from lib.script_tests import with_deadline
 
@@ -21,29 +22,69 @@ DEBIAN = ROOT / "project_data/debian"
 GREETER = ROOT / "project_data/greeter"
 PLASMA = ROOT / "project_data/plasma/plasma-session.sh"
 # The programs of the system that the scripts use. Any other one is missing for them.
-TOOLS = ("cat", "chmod", "cksum", "cmp", "cp", "cut", "dirname", "env", "find", "flock", "grep", "id", "install",
-         "ln", "mkdir", "mktemp", "mv", "nohup", "python3", "rm", "rmdir", "sed", "sh", "sha256sum", "sort", "tee",
-         "touch", "tr")
+TOOLS = (
+    "cat",
+    "chmod",
+    "cksum",
+    "cmp",
+    "cp",
+    "cut",
+    "dirname",
+    "env",
+    "find",
+    "flock",
+    "grep",
+    "id",
+    "install",
+    "ln",
+    "mkdir",
+    "mktemp",
+    "mv",
+    "nohup",
+    "python3",
+    "rm",
+    "rmdir",
+    "sed",
+    "sh",
+    "sha256sum",
+    "sort",
+    "tee",
+    "touch",
+    "tr",
+)
 
 
 # What the package needs for the voices.
-VOICE_FILES = ("libRHVoice.so.5", "libRHVoice_core.so.10", "libonnxruntime.so",
-               "RHVoice-language-Spanish/language.info", "RHVoice-language-Spanish/LICENSE",
-               "licenses/ONNX-Runtime-LICENSE.txt", "licenses/ONNX-Runtime-ThirdPartyNotices.txt",
-               "licenses/RHVoice-LICENSE.md", "licenses/SOURCES.txt", "licenses/gpl-2.0.txt",
-               "licenses/gpl-3.0.txt")
+VOICE_FILES = (
+    "libRHVoice.so.5",
+    "libRHVoice_core.so.10",
+    "libonnxruntime.so",
+    "RHVoice-language-Spanish/language.info",
+    "RHVoice-language-Spanish/LICENSE",
+    "licenses/ONNX-Runtime-LICENSE.txt",
+    "licenses/ONNX-Runtime-ThirdPartyNotices.txt",
+    "licenses/RHVoice-LICENSE.md",
+    "licenses/SOURCES.txt",
+    "licenses/gpl-2.0.txt",
+    "licenses/gpl-3.0.txt",
+)
 
 
 # Read a tree of files as names and contents.
-def contents(folder):
-    return {str(path.relative_to(folder)): os.readlink(path) if path.is_symlink() else path.read_bytes()
-            for path in sorted(folder.rglob("*")) if path.is_symlink() or path.is_file()}
+def contents(folder: Path) -> dict[str, Any]:
+    return {
+        str(path.relative_to(folder)): str(path.readlink())
+        if path.is_symlink()
+        else path.read_bytes()
+        for path in sorted(folder.rglob("*"))
+        if path.is_symlink() or path.is_file()
+    }
 
 
 @unittest.skipUnless(sys.platform == "linux", "the installers use GNU programs")
 class ScriptTests(unittest.TestCase):
     # Prepare a home folder and a PATH that only has these programs.
-    def setUp(self):
+    def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name) / "home"
@@ -63,46 +104,69 @@ class ScriptTests(unittest.TestCase):
         script.write_text(text.replace("=/run/systemd/sessions\n", f"={sessions}\n"))
         return sessions
 
-    def program(self, name, body):
+    def program(self, name: str, body: str) -> None:
         path = self.programs / name
         path.unlink(missing_ok=True)
         path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(0o755)
 
     # Let a program of the system fail the Nth time that it is used.
-    def fail_program(self, name, failure):
+    def fail_program(self, name: str, failure: int) -> None:
         (self.home / "count").write_text("0")
-        self.program(name, f"""count=$(($(cat "$HOME/count") + 1))
+        self.program(
+            name,
+            f"""count=$(($(cat "$HOME/count") + 1))
 echo "$count" > "$HOME/count"
 [ "$count" -ne {failure} ] || exit 1
 exec {shutil.which(name)} "$@"
-""")
+""",
+        )
 
     # Write a file and its folders.
-    def write(self, path, text, mode=0o644):
+    def write(self, path: Path | str, text: str, mode: int = 0o644) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
         path.chmod(mode)
 
-    def run_script(self, script, *arguments, status, answers: str = "", **environment):
+    def run_script(
+        self,
+        script: Path | str,
+        *arguments: str,
+        status: int,
+        answers: str = "",
+        **environment: str,
+    ) -> str:
         result = subprocess.run(
-            ["sh", str(script), *arguments], check=False, capture_output=True, text=True, timeout=30,
+            ["sh", str(script), *arguments],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
             input=answers,
-            env={"HOME": str(self.home), "PATH": str(self.programs), **environment})
+            env={"HOME": str(self.home), "PATH": str(self.programs), **environment},
+        )
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         return result.stdout + result.stderr
 
 
 class UninstallerTests(ScriptTests):
     # Install a reader in an account where Orca was reading, or not.
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.package = self.home / "package"
         self.package.mkdir()
         for name in ("session-autostart.sh", "thunar-view.sh"):
             shutil.copy(DEBIAN / name, self.package)
-        for name in ("desinstalar.sh", "orca-sesion.sh", "own-keyboard.sh", "cinnamon-menu.sh",
-                     "recorded-files.sh", "voices.sh", "login-voice.sh", "vscode-accessibility.py"):
+        for name in (
+            "desinstalar.sh",
+            "orca-sesion.sh",
+            "own-keyboard.sh",
+            "cinnamon-menu.sh",
+            "recorded-files.sh",
+            "voices.sh",
+            "login-voice.sh",
+            "vscode-accessibility.py",
+        ):
             shutil.copy(DEBIAN / name, self.package)
         shutil.copy(PLASMA, self.package)
         self.sessions = self.isolate_sessions(self.package / "orca-sesion.sh")
@@ -114,51 +178,65 @@ class UninstallerTests(ScriptTests):
         self.autostart = self.home / ".config/autostart/orca-autostart.desktop"
         self.write(self.reader, "reader")
         self.write(self.home / ".config/systemd/user/blindtext.service", "unit")
-        self.write(self.autostart, "[Desktop Entry]\nType=Application\nName=Orca\nHidden=true\nX-BlindText=true\n")
+        self.write(
+            self.autostart,
+            "[Desktop Entry]\nType=Application\nName=Orca\nHidden=true\nX-BlindText=true\n",
+        )
         self.write(Path(f"{self.autostart}.blindtext-antes"), "the entry of the user")
         self.state = self.home / ".config/blindtext/orca-antes"
         self.write(self.home / "service", "active")
         self.write(self.home / "gnome", "true")
-        self.program("systemctl", """shift
+        self.program(
+            "systemctl",
+            """shift
 case "$1" in
   is-active) cat "$HOME/service" ;;
   disable) echo inactive > "$HOME/service" ;;
   restart) echo active > "$HOME/service" ;;
-esac""")
-        self.program("gsettings", """case "$1" in
+esac""",
+        )
+        self.program(
+            "gsettings",
+            """case "$1" in
   get) cat "$HOME/gnome" ;;
   set) case "$2" in
     org.cinnamon.*) echo "$4" > "$HOME/cinnamon-switch" ;;
     *) [ ! -e "$HOME/locked" ] && echo "$4" > "$HOME/gnome" ;;
   esac ;;
-esac""")
+esac""",
+        )
         # Each question takes the next answer, and the last one stays. A name with an owner gives
         # its process.
         self.program("pgrep", "exit 1")
-        self.program("gdbus", """answer=$(sed -n 1p "$HOME/orca")
+        self.program(
+            "gdbus",
+            """answer=$(sed -n 1p "$HOME/orca")
 [ "$(sed -n '$=' "$HOME/orca")" -eq 1 ] || sed -i 1d "$HOME/orca"
 [ "$answer" != false ] || exit 1
 echo "(uint32 $answer,)"
-""")
+""",
+        )
 
     # Remove the reader with these answers about whether Orca is there, one for each question.
-    def uninstall(self, previous, answers, *arguments, status=0):
+    def uninstall(self, previous: str, answers: list[str], *arguments: str, status: int = 0) -> str:
         self.write(self.state, f"{previous}\n")
         self.write(self.home / "orca", "\n".join(answers) + "\n")
         return self.run_script(self.package / "desinstalar.sh", *arguments, status=status)
 
-    def assert_reader_stays(self):
+    def assert_reader_stays(self) -> None:
         self.assertEqual(self.reader.read_text(), "reader")
         self.assertEqual((self.home / "service").read_text().strip(), "active")
         self.assertIn("X-BlindText=true", self.autostart.read_text())
         self.assertTrue(self.state.exists())
 
     # Cinnamon had its reader on and GNOME did not, so nobody is left without a voice.
-    def test_the_switch_of_cinnamon_counts_too(self):
+    def test_the_switch_of_cinnamon_counts_too(self) -> None:
         self.program("cinnamon", "exit 0")
         self.write(self.home / ".config/blindtext/cinnamon-antes", "true\n")
         self.program("orca", "exit 0")
-        self.assertIn("Orca está hablando de nuevo", self.uninstall("false", ["false", "false", "1"]))
+        self.assertIn(
+            "Orca está hablando de nuevo", self.uninstall("false", ["false", "false", "1"])
+        )
         self.assertEqual((self.home / "cinnamon-switch").read_text().strip(), "true")
         self.assertEqual((self.home / "gnome").read_text().strip(), "false")
         self.assertFalse(self.reader.exists())
@@ -171,7 +249,7 @@ echo "(uint32 $answer,)"
         self.assertIn(f"lo dejo: {self.reader}", output)
 
     # Orca reads before the other reader goes away, and its entry is the one of the user.
-    def test_orca_comes_back_first(self):
+    def test_orca_comes_back_first(self) -> None:
         self.program("orca", "exit 0")
         # two names are asked each time
         output = self.uninstall("true", ["false", "false", "1"])
@@ -181,7 +259,7 @@ echo "(uint32 $answer,)"
         self.assertEqual(self.autostart.read_text(), "the entry of the user")
 
     # The Orca of Debian 13 has no name in the bus, only its process, which starts and stays.
-    def test_an_orca_without_a_name_comes_back_too(self):
+    def test_an_orca_without_a_name_comes_back_too(self) -> None:
         self.program("orca", 'touch "$HOME/runs"')
         self.program("pgrep", '[ "$*" = "-u $(id -u) -x orca" ] && [ -e "$HOME/runs" ] && echo 1')
         output = self.uninstall("true", ["false"])
@@ -189,7 +267,7 @@ echo "(uint32 $answer,)"
         self.assertFalse(self.reader.exists())
 
     # An Orca that reads another desktop of the same user leaves this one without a voice.
-    def test_only_an_orca_of_this_screen_counts(self):
+    def test_only_an_orca_of_this_screen_counts(self) -> None:
         other = subprocess.Popen(["/bin/sleep", "60"], env={"WAYLAND_DISPLAY": "wayland-0"})
         self.addCleanup(other.wait)
         self.addCleanup(other.kill)
@@ -202,8 +280,9 @@ echo "(uint32 $answer,)"
                     (self.state.parent / "program-files").unlink(missing_ok=True)
                     self.write(self.state, "true\n")
                     self.write(self.home / "orca", f"{owner}\n")
-                    self.run_script(self.package / "desinstalar.sh", status=status,
-                                    WAYLAND_DISPLAY=screen)
+                    self.run_script(
+                        self.package / "desinstalar.sh", status=status, WAYLAND_DISPLAY=screen
+                    )
                     self.assertEqual(self.reader.exists(), status == 1)
 
     # From a console nobody knows which desktop hears the Orca that is running.
@@ -217,7 +296,7 @@ echo "(uint32 $answer,)"
         self.assertFalse(self.reader.exists())
 
     # The real Orca erases its own variables, and it still counts when no other desktop is open.
-    def test_an_orca_that_hides_its_screen_counts(self):
+    def test_an_orca_that_hides_its_screen_counts(self) -> None:
         orca = subprocess.Popen(["/bin/sleep", "60"], env={})
         self.addCleanup(orca.wait)
         self.addCleanup(orca.kill)
@@ -228,7 +307,7 @@ echo "(uint32 $answer,)"
         self.assertFalse(self.reader.exists())
 
     # Without a clear note of how Orca was, the reader is not removed unless another one speaks.
-    def test_an_unknown_state_keeps_the_reader(self):
+    def test_an_unknown_state_keeps_the_reader(self) -> None:
         for previous in ("desconocido", "", "tru", "falsee"):
             self.uninstall(previous, ["false"], status=1)
             self.assert_reader_stays()
@@ -237,7 +316,7 @@ echo "(uint32 $answer,)"
         self.assertEqual(self.reader.read_text(), "reader")
 
     # Without Orca, or with one that falls at once, the reader that works stays.
-    def test_the_reader_stays_if_orca_cannot_come_back(self):
+    def test_the_reader_stays_if_orca_cannot_come_back(self) -> None:
         output = self.uninstall("true", ["false"], status=1)
         self.assertIn("No está instalado", output)
         self.assert_reader_stays()
@@ -247,20 +326,20 @@ echo "(uint32 $answer,)"
         self.assert_reader_stays()
 
     # The user may prefer to stay without a reader.
-    def test_it_can_be_removed_anyway(self):
+    def test_it_can_be_removed_anyway(self) -> None:
         output = self.uninstall("true", ["false"], "--forzar")
         self.assertIn("Orca no habla", output)
         self.assertFalse(self.reader.exists())
 
     # The entry of Orca cannot be put back, so nothing else changes.
-    def test_the_reader_stays_if_the_entry_cannot_be_restored(self):
+    def test_the_reader_stays_if_the_entry_cannot_be_restored(self) -> None:
         self.program("mv", "exit 1")
         output = self.uninstall("true", ["1"], status=1)
         self.assertIn("No pude devolver el autoarranque", output)
         self.assert_reader_stays()
 
     # Whoever had no reader stays without one, and the setting changes before anything else.
-    def test_a_disabled_reader_stays_disabled(self):
+    def test_a_disabled_reader_stays_disabled(self) -> None:
         (self.home / "locked").touch()
         self.uninstall("false", ["false"], status=1)
         self.assert_reader_stays()
@@ -269,9 +348,8 @@ echo "(uint32 $answer,)"
         self.assertEqual((self.home / "gnome").read_text().strip(), "false")
         self.assertFalse(self.reader.exists())
 
-
     # GNOME had its reader off, but Plasma had it on: its user needs a voice too.
-    def test_the_reader_stays_if_plasma_had_one(self):
+    def test_the_reader_stays_if_plasma_had_one(self) -> None:
         self.write(self.home / ".config/blindtext/plasma-before", "true\n")
         self.assertIn("No desinstalé nada", self.uninstall("false", ["false"], status=1))
         self.assert_reader_stays()
@@ -282,23 +360,30 @@ echo "(uint32 $answer,)"
         self.assertFalse(self.reader.exists())
 
     # A service that cannot be stopped goes on with its files.
-    def test_a_service_that_does_not_stop_keeps_its_files(self):
-        self.program("systemctl", "shift; [ \"$1\" != is-active ] || echo active")
+    def test_a_service_that_does_not_stop_keeps_its_files(self) -> None:
+        self.program("systemctl", 'shift; [ "$1" != is-active ] || echo active')
         self.assertIn("No pude apagar el servicio", self.uninstall("false", ["false"], status=1))
         self.assert_reader_stays()
 
     # What could not end is told, and can be tried again.
-    def test_a_step_that_fails_is_left_pending(self):
+    def test_a_step_that_fails_is_left_pending(self) -> None:
         plasma = self.home / ".config/blindtext/plasma-before"
         self.write(plasma, "false\n")
         self.plasma("true")
-        self.program("rm", f'''for path in "$@"; do
+        self.program(
+            "rm",
+            f'''for path in "$@"; do
   [ "$path" != "{self.reader}" ] || [ ! -e "$HOME/stuck" ] || exit 1
 done
-exec {shutil.which("rm")} "$@"''')
+exec {shutil.which("rm")} "$@"''',
+        )
         self.write(self.home / "stuck", "")
         output = self.uninstall("false", ["false"], status=1)
-        for problem in (f"No pude borrar {self.reader}", "el interruptor de Plasma", "quedó a medias"):
+        for problem in (
+            f"No pude borrar {self.reader}",
+            "el interruptor de Plasma",
+            "quedó a medias",
+        ):
             self.assertIn(problem, output)
         self.assertTrue(plasma.exists() and self.state.exists() and self.reader.exists())
         (self.home / "stuck").unlink()
@@ -306,11 +391,15 @@ exec {shutil.which("rm")} "$@"''')
         self.assertFalse(plasma.exists() or self.state.exists() or self.reader.exists())
 
     # Plasma keeps its switch in a file, and it cannot be changed while the home has "stuck".
-    def plasma(self, switch):
+    def plasma(self, switch: str) -> None:
         self.program("plasmashell", "exit 0")
         self.write(self.home / "plasma", switch)
         self.program("kreadconfig6", 'cat "$HOME/plasma"')
-        self.program("kwriteconfig6", '[ ! -e "$HOME/stuck" ] || exit 1\nfor value; do :; done\necho "$value" >"$HOME/plasma"')
+        self.program(
+            "kwriteconfig6",
+            '[ ! -e "$HOME/stuck" ] || exit 1\nfor value; do :; done\necho "$value" '
+            '>"$HOME/plasma"',
+        )
 
     # Without Plasma nothing was installed, and the files with those names are of the user.
     def test_the_files_of_plasma_of_the_user_stay(self) -> None:
@@ -325,10 +414,13 @@ exec {shutil.which("rm")} "$@"''')
         for name in ("plasma-orca", "plasma-kaccess.conf"):
             self.write(self.package / name, "new")
         script = self.home / "plasma.sh"
-        self.write(script, f'''. "{self.package}/recorded-files.sh"
+        self.write(
+            script,
+            f'''. "{self.package}/recorded-files.sh"
 . "{self.package}/plasma-session.sh"
 "$1"_plasma_switch "{self.package}"
-''')
+''',
+        )
         self.run_script(script, "install", status=1)
         self.assertEqual((self.home / "plasma").read_text(), "false")
         launcher.unlink()
@@ -353,7 +445,7 @@ exec {shutil.which("rm")} "$@"''')
         self.assertEqual((launcher.exists(), drop_in.read_text()), (False, "new"))
 
     # The switch that was on comes back on, although it was turned off meanwhile.
-    def test_the_switch_of_plasma_comes_back(self):
+    def test_the_switch_of_plasma_comes_back(self) -> None:
         note = self.home / ".config/blindtext/plasma-before"
         self.plasma("false")
         self.program("orca", "exit 0")
@@ -367,26 +459,29 @@ exec {shutil.which("rm")} "$@"''')
         self.assertFalse(note.exists())
 
     # A note of Plasma that says nothing is not an account without a reader.
-    def test_an_unknown_switch_of_plasma_keeps_the_reader(self):
+    def test_an_unknown_switch_of_plasma_keeps_the_reader(self) -> None:
         self.write(self.home / ".config/blindtext/plasma-before", "")
         self.assertIn("No desinstalé nada", self.uninstall("false", ["false"], status=1))
         self.assert_reader_stays()
 
     # What had changed goes back, and a reader that is not there is not said to work.
-    def test_a_failed_removal_puts_the_switches_back(self):
+    def test_a_failed_removal_puts_the_switches_back(self) -> None:
         self.program("cinnamon", "exit 0")
         self.write(self.home / ".config/blindtext/cinnamon-antes", "false\n")
         self.write(self.home / "locked", "")
         self.assertIn("sigue funcionando", self.uninstall("false", ["false"], status=1))
         self.assertEqual((self.home / "cinnamon-switch").read_text().strip(), "true")
-        self.program("systemctl", """[ "$2" != is-active ] || { [ -e "$HOME/asked" ] && echo failed || echo active; }
-touch "$HOME/asked" """)
+        self.program(
+            "systemctl",
+            """[ "$2" != is-active ] || { [ -e "$HOME/asked" ] && echo failed || echo active; }
+touch "$HOME/asked" """,
+        )
         output = self.uninstall("false", ["false"], status=1)
         self.assertIn("no volvió a arrancar", output)
         self.assertIn("orca --replace", output)
 
     # The settings of an editor that cannot be read are left pending with their copy.
-    def test_the_settings_of_an_editor_are_left_pending(self):
+    def test_the_settings_of_an_editor_are_left_pending(self) -> None:
         copy = self.home / ".config/blindtext/vscode-before/.config/Code/User/settings.json"
         settings = self.home / ".config/Code/User/settings.json"
         self.write(copy, "{}\n")
@@ -398,10 +493,13 @@ touch "$HOME/asked" """)
         self.assertFalse(copy.exists())
 
     # The access to the keyboard is taken back, and what fails is tried again.
-    def test_the_access_to_the_keyboard_is_taken_back(self):
+    def test_the_access_to_the_keyboard_is_taken_back(self) -> None:
         access = self.home / ".config/blindtext/keyboard-access"
         self.write(access, "prepared\n")
-        self.program("id", '[ "$1" = -u ] && echo 1000 || { [ "$1" = -nG ] && echo "ana blindtext" || echo ana; }')
+        self.program(
+            "id",
+            '[ "$1" = -u ] && echo 1000 || { [ "$1" = -nG ] && echo "ana blindtext" || echo ana; }',
+        )
         self.program("getent", "echo blindtext:x:999:")
         self.program("sudo", '[ ! -e "$HOME/denied" ] || exit 1\necho "$*" >>"$HOME/sudo"')
         self.write(self.home / "denied", "")
@@ -435,14 +533,17 @@ touch "$HOME/asked" """)
         self.assertIn(f"install-login-reader.sh disable {account}", orders)
 
     # A launcher of Plasma that stays also keeps what is needed to try again.
-    def test_a_launcher_that_stays_is_left_pending(self):
+    def test_a_launcher_that_stays_is_left_pending(self) -> None:
         plasma = self.home / ".config/blindtext/plasma-before"
         launcher = self.home / ".local/share/blindtext/plasma/orca"
         self.write(launcher, (PLASMA.parent / "orca").read_text())
-        self.program("rm", f'''for path in "$@"; do
+        self.program(
+            "rm",
+            f'''for path in "$@"; do
   [ "$path" != "{launcher}" ] || [ ! -e "$HOME/stuck" ] || exit 1
 done
-exec {shutil.which("rm")} "$@"''')
+exec {shutil.which("rm")} "$@"''',
+        )
         self.write(self.home / "stuck", "")
         for before in ("true\n", None):
             if before:
@@ -461,34 +562,44 @@ exec {shutil.which("rm")} "$@"''')
 
 class CinnamonMenuTests(ScriptTests):
     # An account of Cinnamon that already has an extension of its own.
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.enabled = self.home / "enabled"
         self.write(self.enabled, "['other@somebody']\n")
         self.copied = self.home / ".local/share/cinnamon/extensions/blindtext-menu@blindtext"
         self.program("cinnamon", "exit 0")
-        self.program("gsettings", """case "$1" in
+        self.program(
+            "gsettings",
+            """case "$1" in
   get) cat "$HOME/enabled" ;;
   set) echo "$4" > "$HOME/enabled" ;;
-esac""")
+esac""",
+        )
         source = DEBIAN.parent / "cinnamon/blindtext-menu@blindtext"
         self.script = self.home / "menu.sh"
-        self.write(self.script, f""". '{DEBIAN / "cinnamon-menu.sh"}'
+        self.write(
+            self.script,
+            f""". '{DEBIAN / "cinnamon-menu.sh"}'
 case $1 in install) install_menu_extension '{source}' ;; *) remove_menu_extension '{source}' ;; esac
-""")
+""",
+        )
 
     # The extension is added once, and removing it leaves the one of the user.
-    def test_the_extension_comes_and_goes(self):
+    def test_the_extension_comes_and_goes(self) -> None:
         for _ in range(2):
             self.run_script(self.script, "install", status=0)
-            self.assertEqual(self.enabled.read_text(), "['other@somebody', 'blindtext-menu@blindtext']\n")
-        self.assertEqual(sorted(path.name for path in self.copied.iterdir()), ["extension.js", "metadata.json"])
+            self.assertEqual(
+                self.enabled.read_text(), "['other@somebody', 'blindtext-menu@blindtext']\n"
+            )
+        self.assertEqual(
+            sorted(path.name for path in self.copied.iterdir()), ["extension.js", "metadata.json"]
+        )
         self.run_script(self.script, "remove", status=0)
         self.assertEqual(self.enabled.read_text(), "['other@somebody']\n")
         self.assertFalse(self.copied.exists())
 
     # The folder of somebody else is not touched, and what the user added to this one stays.
-    def test_only_the_files_of_the_package_go_away(self):
+    def test_only_the_files_of_the_package_go_away(self) -> None:
         self.write(self.copied / "metadata.json", '{"name": "Mine"}')
         self.run_script(self.script, "install", status=1)
         self.run_script(self.script, "remove", status=0)
@@ -501,7 +612,7 @@ case $1 in install) install_menu_extension '{source}' ;; *) remove_menu_extensio
         self.assertEqual([path.name for path in self.copied.iterdir()], ["notes"])
 
     # A code that somebody has changed is not deleted, and a first copy that fails leaves nothing.
-    def test_a_changed_extension_stays(self):
+    def test_a_changed_extension_stays(self) -> None:
         self.fail_program("install", 1)
         self.run_script(self.script, "install", status=1)
         self.assertFalse(self.copied.exists())
@@ -512,7 +623,7 @@ case $1 in install) install_menu_extension '{source}' ;; *) remove_menu_extensio
         self.assertEqual((self.copied / "extension.js").read_text(), "mine")
 
     # An update that cannot copy leaves the extension that worked.
-    def test_a_copy_that_fails_leaves_the_extension(self):
+    def test_a_copy_that_fails_leaves_the_extension(self) -> None:
         self.run_script(self.script, "install", status=0)
         self.write(self.copied / "extension.js", "old")
         self.fail_program("install", 1)
@@ -520,12 +631,14 @@ case $1 in install) install_menu_extension '{source}' ;; *) remove_menu_extensio
         self.assertEqual((self.copied / "extension.js").read_text(), "old")
 
     # The two files change together, or none of them does.
-    def test_a_failed_publication_mixes_nothing(self):
+    def test_a_failed_publication_mixes_nothing(self) -> None:
         self.run_script(self.script, "install", status=0)
         package = self.home / "new"
         for name in ("extension.js", "metadata.json"):
             self.write(package / name, "newer")
-        script = self.script.read_text().replace(str(DEBIAN.parent / "cinnamon/blindtext-menu@blindtext"), str(package))
+        script = self.script.read_text().replace(
+            str(DEBIAN.parent / "cinnamon/blindtext-menu@blindtext"), str(package)
+        )
         self.write(self.script, script)
         before = contents(self.copied)
         for failure in (1, 2):
@@ -554,16 +667,19 @@ case $1 in install) install_menu_extension '{source}' ;; *) remove_menu_extensio
     def test_a_copy_that_cannot_go_back_is_told(self) -> None:
         self.run_script(self.script, "install", status=0)
         before = (self.copied / "metadata.json").read_text()
-        self.program("mv", f"""count=$(($(cat "$HOME/count" 2>/dev/null || echo 0) + 1))
+        self.program(
+            "mv",
+            f"""count=$(($(cat "$HOME/count" 2>/dev/null || echo 0) + 1))
 echo "$count" > "$HOME/count"
 [ "$count" -eq 1 ] || exit 1
-exec {shutil.which("mv")} "$@\"""")
+exec {shutil.which("mv")} "$@\"""",
+        )
         output = self.run_script(self.script, "install", status=1)
         kept = Path(output.split("quedó en ")[1].split("\n")[0].rstrip("."))
         self.assertEqual(kept.read_text(), before)
 
     # A copy made by hand, or one whose name or description the user has changed, is of the user.
-    def test_an_extension_of_the_user_is_not_replaced(self):
+    def test_an_extension_of_the_user_is_not_replaced(self) -> None:
         source = DEBIAN.parent / "cinnamon/blindtext-menu@blindtext"
         shutil.copytree(source, self.copied)
         self.write(self.copied / "extension.js", "mine")
@@ -578,7 +694,7 @@ exec {shutil.which("mv")} "$@\"""")
         self.assertEqual((self.copied / "metadata.json").read_text(), metadata)
 
     # The notes of the version before only had the sum of the code.
-    def test_a_note_from_before_is_understood(self):
+    def test_a_note_from_before_is_understood(self) -> None:
         self.run_script(self.script, "install", status=0)
         note = self.home / ".config/blindtext/cinnamon-menu"
         self.write(note, note.read_text().splitlines(keepends=True)[0])
@@ -601,8 +717,11 @@ exec {shutil.which("mv")} "$@\"""")
         note = self.home / ".config/blindtext/cinnamon-menu"
         whole = note.read_text()
         files = [self.copied / name for name in ("extension.js", "metadata.json")]
-        self.program("cksum", f"""[ ! -e "$HOME/broken-cksum" ] || exit 1
-exec {shutil.which("cksum")} "$@\"""")
+        self.program(
+            "cksum",
+            f"""[ ! -e "$HOME/broken-cksum" ] || exit 1
+exec {shutil.which("cksum")} "$@\"""",
+        )
         for path in files:
             self.write(path, "mine")
         cases = ("", True, 0), ("", False, 0), ("12", False, 0), (whole, True, 1)
@@ -624,13 +743,13 @@ exec {shutil.which("cksum")} "$@\"""")
         self.assertFalse(self.copied.exists())
 
     # A list that was never written has its own form.
-    def test_an_empty_list_is_understood(self):
+    def test_an_empty_list_is_understood(self) -> None:
         self.write(self.enabled, "@as []\n")
         self.run_script(self.script, "install", status=0)
         self.assertEqual(self.enabled.read_text(), "['blindtext-menu@blindtext']\n")
 
     # Without Cinnamon nothing is written.
-    def test_other_desktops_are_left_alone(self):
+    def test_other_desktops_are_left_alone(self) -> None:
         (self.programs / "cinnamon").unlink()
         self.run_script(self.script, "install", status=0)
         self.assertFalse(self.copied.exists())
@@ -638,17 +757,26 @@ exec {shutil.which("cksum")} "$@\"""")
 
 class KeyboardAccessTests(ScriptTests):
     # An account and a rule that these programs keep in files.
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.rule, self.members = self.home / "rule", self.home / "members"
         self.write(self.members, "")
         self.write(self.home / "source", "rule")
-        self.program("id", """[ ! -e "$HOME/broken-id" ] || exit 1
-case "$1" in -un) echo ana ;; *) echo "ana $(grep -qx ana "$HOME/members" && echo blindtext)" ;; esac""")
-        self.program("getent", """[ ! -e "$HOME/broken-getent" ] || exit 1
+        self.program(
+            "id",
+            """[ ! -e "$HOME/broken-id" ] || exit 1
+case "$1" in -un) echo ana ;;
+  *) echo "ana $(grep -qx ana "$HOME/members" && echo blindtext)" ;; esac""",
+        )
+        self.program(
+            "getent",
+            """[ ! -e "$HOME/broken-getent" ] || exit 1
 [ "$1" != passwd ] || { echo "eva:x:8:$(cat "$HOME/own-group" 2>/dev/null || echo 7):::"; exit; }
-echo "blindtext:x:9:$(paste -sd, "$HOME/members")" """)
-        self.program("sudo", """case "$1" in
+echo "blindtext:x:9:$(paste -sd, "$HOME/members")" """,
+        )
+        self.program(
+            "sudo",
+            """case "$1" in
   install) cp "$5" "$HOME/rule" ;;
   usermod) grep -qx ana "$HOME/members" || echo ana >>"$HOME/members" ;;
   gpasswd) grep -vx ana "$HOME/members" >"$HOME/rest"; mv "$HOME/rest" "$HOME/members" ;;
@@ -656,12 +784,15 @@ echo "blindtext:x:9:$(paste -sd, "$HOME/members")" """)
   rm) for path; do :; done
     case "$path" in */keyboard-rule) rm -f "$path" ;; *) rm -f "$HOME/rule" ;; esac ;;
   sh) exec "$@" ;;
-esac""")
+esac""",
+        )
         for tool in ("paste", "grep", "cp", "mv", "rm", "cat", "mkdir", "dirname"):
             if not (self.programs / tool).exists():
                 (self.programs / tool).symlink_to(shutil.which(tool))
         self.script = self.home / "keyboard.sh"
-        self.write(self.script, f""". '{DEBIAN / "own-keyboard.sh"}'
+        self.write(
+            self.script,
+            f""". '{DEBIAN / "own-keyboard.sh"}'
 keyboard_rule="$HOME/rule"
 keyboard_rule_note="$HOME/shared/keyboard-rule"
 older_keyboard_rules="$older_keyboard_rules
@@ -671,27 +802,36 @@ case $1 in
   undo) prepare_own_keyboard "$HOME/source" && undo_own_keyboard ;;
   *) remove_own_keyboard ;;
 esac
-""")
+""",
+        )
 
-    def state(self):
+    def state(self) -> tuple[list[str], bool]:
         return self.members.read_text().split(), self.rule.exists()
 
     # Whatever was there before the installation is there after the uninstall.
-    def test_only_what_was_added_goes_away(self):
-        for members, rule in (([], False), ([], True), (["ana"], False), (["ana"], True), (["eva"], True)):
+    def test_only_what_was_added_goes_away(self) -> None:
+        for members, rule in (
+            ([], False),
+            ([], True),
+            (["ana"], False),
+            (["ana"], True),
+            (["eva"], True),
+        ):
             with self.subTest(members=members, rule=rule):
                 self.write(self.members, "".join(f"{name}\n" for name in members))
                 self.rule.unlink(missing_ok=True)
                 if rule:
                     self.write(self.rule, "own")
                 self.run_script(self.script, "prepare", status=0)
-                self.assertEqual(self.state(), (sorted({*members, "ana"}, key=lambda name: name != "eva"), True))
+                self.assertEqual(
+                    self.state(), (sorted({*members, "ana"}, key=lambda name: name != "eva"), True)
+                )
                 self.run_script(self.script, "remove", status=0)
                 # the rule that others in the group still use stays
                 self.assertEqual(self.state(), (members, rule))
 
     # A user who was in the group left it, and a later installation adds them again.
-    def test_a_repair_joins_the_note_of_before(self):
+    def test_a_repair_joins_the_note_of_before(self) -> None:
         note = self.home / ".config/blindtext/keyboard-access"
         self.write(note, " rule\n")
         self.write(self.rule, "rule")
@@ -760,14 +900,14 @@ esac
         self.assertEqual(self.state(), (["ana"], True))
 
     # An account that has the group as its own still needs the rule.
-    def test_a_group_may_have_members_that_it_does_not_name(self):
+    def test_a_group_may_have_members_that_it_does_not_name(self) -> None:
         self.write(self.home / "own-group", "9")
         self.run_script(self.script, "prepare", status=0)
         self.run_script(self.script, "remove", status=0)
         self.assertEqual(self.state(), ([], True))
 
     # A preparation that fails at its last step leaves nothing.
-    def test_a_preparation_that_fails_is_taken_back(self):
+    def test_a_preparation_that_fails_is_taken_back(self) -> None:
         self.write(self.home / "broken-udev", "")
         self.run_script(self.script, "prepare", status=1)
         self.assertEqual(self.state()[0], [])
@@ -775,8 +915,22 @@ esac
         self.run_script(self.script, "remove", status=0)
         self.assertEqual(self.state(), ([], False))
 
+    # The rule is deleted, and the system still has to forget it.
+    def test_a_reload_that_fails_is_tried_again(self) -> None:
+        self.run_script(self.script, "prepare", status=0)
+        note = self.home / ".config/blindtext/keyboard-access"
+        shared = self.home / "shared/keyboard-rule"
+        self.write(self.home / "broken-udev", "")
+        for _ in range(2):
+            self.run_script(self.script, "remove", status=1)
+            self.assertEqual(self.state(), ([], False))
+            self.assertTrue(note.exists() and shared.exists())
+        (self.home / "broken-udev").unlink()
+        self.run_script(self.script, "remove", status=0)
+        self.assertFalse(note.exists() or shared.exists())
+
     # What cannot be known is not taken for an answer.
-    def test_a_question_without_answer_deletes_nothing(self):
+    def test_a_question_without_answer_deletes_nothing(self) -> None:
         self.write(self.members, "eva\n")
         self.run_script(self.script, "prepare", status=0)
         self.write(self.home / "broken-id", "")
@@ -793,15 +947,24 @@ esac
 
 class InstallerTests(ScriptTests):
     # Prepare a package, and an account without Orca where the version before is reading.
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.package = self.home / "package"
         self.package.mkdir()
-        for path in (DEBIAN / "instalar.sh", DEBIAN / "orca-sesion.sh",
-                     DEBIAN / "vscode-accessibility.py", PLASMA):
+        for path in (
+            DEBIAN / "instalar.sh",
+            DEBIAN / "orca-sesion.sh",
+            DEBIAN / "vscode-accessibility.py",
+            PLASMA,
+        ):
             shutil.copy(path, self.package)
-        for name in ("own-keyboard.sh", "session-autostart.sh", "session-start.sh",
-                     "thunar-view.sh", "desinstalar.sh"):
+        for name in (
+            "own-keyboard.sh",
+            "session-autostart.sh",
+            "session-start.sh",
+            "thunar-view.sh",
+            "desinstalar.sh",
+        ):
             shutil.copy(DEBIAN / name, self.package)
         shutil.copy(DEBIAN.parent / "autostart/blindtext-session.desktop", self.package)
         shutil.copy(DEBIAN / "cinnamon-menu.sh", self.package)
@@ -811,20 +974,29 @@ class InstallerTests(ScriptTests):
         shutil.copy(DEBIAN / "sound-server.sh", self.package)
         self.isolate_sessions(self.package / "orca-sesion.sh")
         self.write(self.package / "90-blindtext-input.rules", "rule")
-        self.write(self.package / "package-platform.sh", '''package_release() { echo debian13; }
+        self.write(
+            self.package / "package-platform.sh",
+            """package_release() { echo debian13; }
 package_fits() { [ "$1" = "$2" ]; }
-''')
-        self.write(self.package / "package-dependencies.sh", """select_package_dependencies() {
+""",
+        )
+        self.write(
+            self.package / "package-dependencies.sh",
+            """select_package_dependencies() {
   distribution=Debian; package_manager=apt; requirements=; optional=
 }
 missing_packages() { :; }
 runtime_package_installed() { return 1; }
-""")
+""",
+        )
         self.write(self.package / "package-release.txt", "debian13")
         self.reader = self.home / ".local/bin/blindtext"
         config = self.home / ".config"
-        self.installed = [self.reader, config / "systemd/user/blindtext.service",
-                          config / "autostart/blindtext-autostart.desktop"]
+        self.installed = [
+            self.reader,
+            config / "systemd/user/blindtext.service",
+            config / "autostart/blindtext-autostart.desktop",
+        ]
         for path in self.installed:
             self.write(path, "old", mode=0o755)
             self.write(self.package / path.name, "new", mode=0o755)
@@ -835,15 +1007,20 @@ runtime_package_installed() { return 1; }
         self.program("gnome-shell", "exit 0")
         self.program("pgrep", "exit 1")
         self.program("gdbus", "exit 1")
-        self.program("gsettings", """case "$1" in
+        self.program(
+            "gsettings",
+            """case "$1" in
   get) cat "$HOME/gnome" ;;
   set) echo "$4" > "$HOME/gnome" ;;
-esac""")
+esac""",
+        )
         self.manager("start")
 
     # A service manager that remembers the reader. RESTART says what a restart does.
-    def manager(self, restart, reload="exit 0"):
-        self.program("systemctl", f"""start() {{ echo active >"$HOME/service"; echo 8 >"$HOME/process"; }}
+    def manager(self, restart: str, reload: str = "exit 0") -> None:
+        self.program(
+            "systemctl",
+            f"""start() {{ echo active >"$HOME/service"; echo 8 >"$HOME/process"; }}
 shift
 case "$1 $2 $3" in
   is-active*) cat "$HOME/service" ;;
@@ -852,7 +1029,8 @@ case "$1 $2 $3" in
   daemon-reload*) {reload} ;;
   "disable --now "*) echo inactive >"$HOME/service"; echo 0 >"$HOME/process" ;;
   restart*) {restart} ;;
-esac""")
+esac""",
+        )
 
     def install(self, status: int, display: str = "", answers: str = "") -> str:
         installer = self.package / "instalar.sh"
@@ -863,7 +1041,9 @@ esac""")
         for name in ("pulse-package", "pulse-process"):
             self.write(self.home / name, "")
         self.write(self.home / "plan", f"{plan}\n")
-        self.write(self.package / "package-dependencies.sh", """select_package_dependencies() {
+        self.write(
+            self.package / "package-dependencies.sh",
+            """select_package_dependencies() {
   distribution=Debian; package_manager=apt; requirements=pipewire; optional=
 }
 runtime_package_installed() { [ "$1" != pulseaudio ] || [ -e "$HOME/pulse-package" ]; }
@@ -874,38 +1054,45 @@ install_runtime_packages() {
   echo "install $*" >>"$HOME/orders"
   [ ! -e "$HOME/offline" ] && rm "$HOME/pulse-package"
 }
-""")
+""",
+        )
         self.program("apt-get", 'cat "$HOME/plan"')
-        self.program("pgrep", """case "$*" in
+        self.program(
+            "pgrep",
+            """case "$*" in
   *pulseaudio) [ -e "$HOME/pulse-process" ] ;;
   *) exit 1 ;;
-esac""")
+esac""",
+        )
         self.program("pkill", 'echo "kill $4" >>"$HOME/orders"; rm "$HOME/pulse-process"')
         self.program("wpctl", '[ ! -e "$HOME/mute" ]')
         self.manager('echo reader >>"$HOME/orders"; start')
         services = self.programs / "services"
         (self.programs / "systemctl").rename(services)
-        self.program("systemctl", f"""case "$2 $3" in
+        self.program(
+            "systemctl",
+            f"""case "$2 $3" in
   "is-active pipewire-pulse.service") echo inactive ;;
   "start "* | "stop "*) echo "$2 $3" >>"$HOME/orders" ;;
   *) exec {services} "$@" ;;
-esac""")
+esac""",
+        )
 
     def orders(self) -> list[str]:
         path = self.home / "orders"
         return path.read_text().splitlines() if path.exists() else []
 
-    def assert_installed(self, version, process):
+    def assert_installed(self, version: str, process: int) -> None:
         self.assertEqual({path.read_text() for path in self.installed}, {version})
         self.assertEqual((self.home / "service").read_text(), "active\n")
         self.assertEqual((self.home / "process").read_text(), f"{process}\n")
 
-    def test_an_update_replaces_the_reader(self):
+    def test_an_update_replaces_the_reader(self) -> None:
         self.assertIn("blindtext quedó instalado", self.install(0))
         self.assert_installed("new", 8)
 
     # The manager does not even load the new unit, so the reader never stopped.
-    def test_a_reader_that_never_stopped_stays(self):
+    def test_a_reader_that_never_stopped_stays(self) -> None:
         self.manager("start", reload="exit 1")
         self.assertIn("Volví a la versión que tenías", self.install(1))
         self.assert_installed("old", 7)
@@ -913,8 +1100,11 @@ esac""")
     # What the user made in the place of the program is kept, and what changed after it stays.
     def test_the_program_of_the_user_is_kept(self) -> None:
         output = self.install(0)
-        copies = [Path(line.split("Lo guardé en ")[1].rstrip(".")) for line in output.splitlines()
-                  if "Lo guardé en " in line]
+        copies = [
+            Path(line.split("Lo guardé en ")[1].rstrip("."))
+            for line in output.splitlines()
+            if "Lo guardé en " in line
+        ]
         self.assertEqual([path.read_text() for path in copies], ["old"] * 3)
         # another installation knows its own files
         self.assertNotIn("Lo guardé en ", self.install(0))
@@ -991,12 +1181,20 @@ esac""")
         for path in self.installed[1:]:
             path.unlink()
         self.write(self.reader, "mine")
+        self.reader.chmod(0o755)
         self.write(self.home / "service", "inactive\n")
         self.manager("exit 1")
-        self.assertIn("Tus archivos están como antes", self.install(1))
-        self.assertEqual(self.reader.read_text(), "mine")
+        unit = self.installed[1]
         hidden = self.home / ".config/autostart/orca-autostart.desktop"
-        self.assertFalse(hidden.exists() and "X-BlindText" in hidden.read_text())
+        # neither is the program with a service that leads nowhere
+        for target in (None, self.home / "gone"):
+            if target:
+                unit.symlink_to(target)
+            with self.subTest(target=target):
+                self.assertIn("Tus archivos están como antes", self.install(1))
+                self.assertEqual(self.reader.read_text(), "mine")
+                self.assertEqual(unit.is_symlink(), target is not None)
+                self.assertFalse(hidden.exists() and "X-BlindText" in hidden.read_text())
 
     # The entry of Xfce is of the user, so it is told that the reader does not start there.
     def test_an_entry_of_the_user_in_xfce_is_told(self) -> None:
@@ -1010,7 +1208,7 @@ esac""")
         self.assertEqual(starter.read_text(), "mine")
 
     # Wherever the copy fails, the files are the ones before.
-    def test_a_copy_that_fails_leaves_the_version_before(self):
+    def test_a_copy_that_fails_leaves_the_version_before(self) -> None:
         for failure in (1, 2, 3):
             self.fail_program("install", failure)
             with self.subTest(failure=failure):
@@ -1019,12 +1217,15 @@ esac""")
 
     # The disk is full: neither the new version nor the old one can be written, and the reader that
     # still runs is the only voice.
-    def test_a_reader_whose_files_cannot_come_back_goes_on(self):
+    def test_a_reader_whose_files_cannot_come_back_goes_on(self) -> None:
         self.fail_program("install", 2)
-        self.program("cp", f'''for path in "$@"; do
+        self.program(
+            "cp",
+            f'''for path in "$@"; do
   case "$path" in */bin/blindtext.??????) exit 1 ;; esac
 done
-exec {shutil.which("cp")} "$@"''')
+exec {shutil.which("cp")} "$@"''',
+        )
         output = self.install(1)
         self.assertIn("Dejo encendido el blindtext que tenías", output)
         self.assertEqual((self.home / "service").read_text(), "active\n")
@@ -1034,13 +1235,15 @@ exec {shutil.which("cp")} "$@"''')
         self.addCleanup(shutil.rmtree, saved, ignore_errors=True)
         self.assertEqual((saved / "blindtext").read_text(), "old")
 
-    def test_a_version_that_does_not_start_is_replaced(self):
-        self.manager("""grep -q old "$HOME/.local/bin/blindtext" && start || echo failed >"$HOME/service" """)
+    def test_a_version_that_does_not_start_is_replaced(self) -> None:
+        self.manager(
+            """grep -q old "$HOME/.local/bin/blindtext" && start || echo failed >"$HOME/service" """
+        )
         self.assertIn("blindtext no arrancó", self.install(1))
         self.assert_installed("old", 8)
 
     # A reader that the user had closed comes back in the next session, and Orca speaks in this one.
-    def test_a_closed_reader_keeps_its_start(self):
+    def test_a_closed_reader_keeps_its_start(self) -> None:
         self.write(self.home / "service", "inactive\n")
         self.program("orca", "exit 0")
         self.program("gdbus", 'echo "(uint32 1,)"')
@@ -1048,10 +1251,12 @@ exec {shutil.which("cp")} "$@"''')
         self.assertIn("que estaba cerrada", self.install(1))
         self.assertEqual({path.read_text() for path in self.installed}, {"old"})
         self.assertEqual((self.home / "service").read_text(), "inactive\n")
-        self.assertIn("X-BlindText=true", (self.home / ".config/autostart/orca-autostart.desktop").read_text())
+        self.assertIn(
+            "X-BlindText=true", (self.home / ".config/autostart/orca-autostart.desktop").read_text()
+        )
 
     # Plasma does not answer the first time, and it is asked again in the next installation.
-    def test_a_failed_question_to_plasma_is_asked_again(self):
+    def test_a_failed_question_to_plasma_is_asked_again(self) -> None:
         self.program("plasmashell", "exit 0")
         self.program("kwriteconfig6", "exit 0")
         for name in ("plasma-orca", "plasma-kaccess.conf"):
@@ -1066,7 +1271,7 @@ exec {shutil.which("cp")} "$@"''')
         self.assertEqual(note.read_text(), "false\n")
 
     # Nobody else can speak, so whatever is left of the reader is not stopped.
-    def test_the_reader_only_stops_when_orca_reads(self):
+    def test_the_reader_only_stops_when_orca_reads(self) -> None:
         self.manager("""echo 9 >"$HOME/process"; exit 1""")
         self.assertIn("Dejo encendido el blindtext que tenías", self.install(1))
         self.assert_installed("old", 9)
@@ -1077,13 +1282,14 @@ exec {shutil.which("cp")} "$@"''')
         self.assertEqual((self.home / "service").read_text(), "inactive\n")
 
     # The setting of the desktop fails before anything of the reader changes.
-    def test_a_locked_setting_changes_nothing(self):
+    def test_a_locked_setting_changes_nothing(self) -> None:
         self.program("gsettings", "echo false")
         self.assertIn("No pude activar", self.install(1))
         self.assert_installed("old", 7)
 
-    # Cinnamon gives no keys to a reader, so its user gets the access once, and only with a password.
-    def test_cinnamon_gives_the_access_to_the_keyboard(self):
+    # Cinnamon gives no keys to a reader, so its user gets the access once, and only with a
+    # password.
+    def test_cinnamon_gives_the_access_to_the_keyboard(self) -> None:
         self.program("cinnamon", "exit 0")
         self.program("sudo", '[ ! -e "$HOME/denied" ] || exit 1\necho "$*" >>"$HOME/sudo"')
         self.write(self.home / "denied", "")
@@ -1116,7 +1322,9 @@ exec {shutil.which("cp")} "$@"''')
     # Thunar only tells its files in the list with details, and it gets its view back.
     def test_thunar_shows_a_view_that_can_be_read(self) -> None:
         self.program("thunar", "exit 0")
-        self.program("xfconf-query", """setting=$HOME/xfconf$4
+        self.program(
+            "xfconf-query",
+            """setting=$HOME/xfconf$4
 case "$5" in
   "") [ ! -e "$HOME/broken-xfconf" ] || exit 1
     cat "$setting" 2>/dev/null && exit
@@ -1124,7 +1332,8 @@ case "$5" in
     exit 1 ;;
   -r) rm "$setting" ;;
   *) mkdir -p "$HOME/xfconf"; echo "$9" >"$setting" ;;
-esac""")
+esac""",
+        )
         last, default = (self.home / "xfconf" / name for name in ("last-view", "default-view"))
         for before, fixed in (("ThunarIconView", None), (None, "ThunarCompactView")):
             for path, view in ((last, before), (default, fixed)):
@@ -1134,8 +1343,9 @@ esac""")
             for _ in range(2):
                 self.install(0)
             self.assertEqual(last.read_text(), "ThunarDetailsView\n")
-            self.assertEqual(default.exists() and default.read_text(),
-                             "ThunarDetailsView\n" if fixed else False)
+            self.assertEqual(
+                default.exists() and default.read_text(), "ThunarDetailsView\n" if fixed else False
+            )
             self.run_script(self.package / "desinstalar.sh", status=0)
             for path, view in ((last, before), (default, fixed)):
                 self.assertEqual(path.read_text().strip() if path.exists() else None, view)
@@ -1151,8 +1361,11 @@ esac""")
         self.run_script(self.package / "desinstalar.sh", status=1)
         (self.home / "broken-xfconf").unlink()
         # neither does a note that cannot be read
-        self.program("sed", f"""case "$*" in *thunar-before) exit 1 ;; esac
-exec {shutil.which("sed")} "$@\"""")
+        self.program(
+            "sed",
+            f"""case "$*" in *thunar-before) exit 1 ;; esac
+exec {shutil.which("sed")} "$@\"""",
+        )
         self.run_script(self.package / "desinstalar.sh", status=1)
         self.assertEqual(default.read_text(), "ThunarDetailsView\n")
         (self.programs / "sed").unlink()
@@ -1163,14 +1376,17 @@ exec {shutil.which("sed")} "$@\"""")
     # A default that the installation did not change, or that the user fixed later, is not lost.
     def test_thunar_keeps_the_view_that_the_user_fixed(self) -> None:
         self.program("thunar", "exit 0")
-        self.program("xfconf-query", """setting=$HOME/xfconf$4
+        self.program(
+            "xfconf-query",
+            """setting=$HOME/xfconf$4
 case "$5" in
   "") cat "$setting" 2>/dev/null && exit
     echo "Property \\"$4\\" does not exist on channel \\"thunar\\"." >&2
     exit 1 ;;
   -r) rm "$setting" ;;
   *) mkdir -p "$HOME/xfconf"; echo "$9" >"$setting" ;;
-esac""")
+esac""",
+        )
         default = self.home / "xfconf/default-view"
         for before in (None, "void"):
             for chosen, installs in (("ThunarDetailsView", 1), ("ThunarCompactView", 2)):
@@ -1195,8 +1411,11 @@ esac""")
         self.run_script(script, status=0, XDG_CURRENT_DESKTOP="KDE")
         self.assertFalse(orders.exists())
         self.run_script(script, status=0, XDG_CURRENT_DESKTOP="XFCE", DISPLAY=":0")
-        expected = ["import-environment DISPLAY", "import-environment XDG_CURRENT_DESKTOP",
-                    "start --wait blindtext.service"]
+        expected = [
+            "import-environment DISPLAY",
+            "import-environment XDG_CURRENT_DESKTOP",
+            "start --wait blindtext.service",
+        ]
         self.assertEqual(orders.read_text().splitlines(), [f"--user {order}" for order in expected])
 
     # The switch of GNOME wakes Orca at once, and two readers would speak.
@@ -1233,9 +1452,17 @@ esac""")
     def test_pipewire_takes_the_sound_of_pulseaudio(self) -> None:
         self.use_pulseaudio()
         self.assertIn("en lugar de PulseAudio", self.install(0))
-        self.assertEqual(self.orders(), [
-            "install pipewire-audio", "start pipewire.service", "stop pulseaudio.socket",
-            "kill pulseaudio", "start pipewire-pulse.socket", "reader"])
+        self.assertEqual(
+            self.orders(),
+            [
+                "install pipewire-audio",
+                "start pipewire.service",
+                "stop pulseaudio.socket",
+                "kill pulseaudio",
+                "start pipewire-pulse.socket",
+                "reader",
+            ],
+        )
         self.assert_installed("new", 8)
         (self.home / "orders").unlink()
         self.assertNotIn("PulseAudio", self.install(0))
@@ -1265,19 +1492,24 @@ esac""")
         self.assertEqual({path.read_text() for path in self.installed}, {"old"})
 
     # What was made in Debian 13 also works in Ubuntu and Mint, and never the other way round.
-    def test_a_package_fits_the_systems_with_its_libraries(self):
+    def test_a_package_fits_the_systems_with_its_libraries(self) -> None:
         script = self.home / "fits.sh"
         self.write(script, f'. {DEBIAN / "package-platform.sh"}\npackage_fits "$1" "$2"\n')
-        for target, local, fits in (("debian13", "debian13", True), ("debian13", "linuxmint27", True),
-                                    ("debian13", "ubuntu26.04", True), ("debian13", "fedora45", False),
-                                    ("ubuntu26.04", "debian13", False), ("unknown", "debian13", False)):
+        for target, local, fits in (
+            ("debian13", "debian13", True),
+            ("debian13", "linuxmint27", True),
+            ("debian13", "ubuntu26.04", True),
+            ("debian13", "fedora45", False),
+            ("ubuntu26.04", "debian13", False),
+            ("unknown", "debian13", False),
+        ):
             with self.subTest(target=target, local=local):
                 self.run_script(script, target, local, status=0 if fits else 1)
 
 
 class PackageTests(ScriptTests):
     # Prepare the files that the package takes, and another package from before.
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         for tool in ("diff", "du", "gzip", "tar"):
             (self.programs / tool).symlink_to(shutil.which(tool))
@@ -1305,9 +1537,15 @@ class PackageTests(ScriptTests):
         self.other = self.home / "other"
         self.write(self.other / "file", "kept")
 
-    def build(self, status):
-        output = self.run_script(self.root / "scripts/package-linux.sh", "--sin-compilar", "--salida",
-                                 str(self.output), status=status, package_scratch=str(self.other))
+    def build(self, status: int) -> str:
+        output = self.run_script(
+            self.root / "scripts/package-linux.sh",
+            "--sin-compilar",
+            "--salida",
+            str(self.output),
+            status=status,
+            package_scratch=str(self.other),
+        )
         self.assertEqual((self.other / "file").read_text(), "kept")
         return output
 
@@ -1353,8 +1591,11 @@ class PackageTests(ScriptTests):
         before = contents(self.output)
         library = self.voices / VOICE_FILES[0]
         # the output folder is made after the check and before the copy
-        self.program("mkdir", f"""case "$*" in *packages*) : >'{library}' ;; esac
-exec {shutil.which("mkdir")} "$@\"""")
+        self.program(
+            "mkdir",
+            f"""case "$*" in *packages*) : >'{library}' ;; esac
+exec {shutil.which("mkdir")} "$@\"""",
+        )
         self.assertIn("cambiaron", self.build(1))
         self.assertEqual(contents(self.output), before)
 
@@ -1374,7 +1615,38 @@ exec {shutil.which("mkdir")} "$@\"""")
         mode = (self.output / f"{self.name}.changed.3/LEEME.txt").stat().st_mode & 0o777
         self.assertEqual(mode, 0o600)
 
-    def test_a_package_takes_the_place_of_the_one_before(self):
+    # Nobody writes to these pipes, and the packaging does not wait for them.
+    def test_a_pipe_is_not_a_voice_file(self) -> None:
+        self.build(0)
+        before = contents(self.output)
+        for name in (VOICE_FILES[0], "files.sha256"):
+            path = self.voices / name
+            kept = path.read_bytes()
+            path.unlink()
+            os.mkfifo(path)
+            with self.subTest(name=name):
+                self.assertIn("no está completa", self.build(2))
+                self.assertEqual(contents(self.output), before)
+            path.unlink()
+            path.write_bytes(kept)
+
+    # A link that leads nowhere has its name all the same.
+    def test_a_broken_link_is_not_replaced(self) -> None:
+        self.build(0)
+        gone = self.home / "gone"
+        second = self.output / f"{self.name}.changed.2"
+        second.symlink_to(gone)
+        self.write(self.output / self.name / "notes.txt", "mine")
+        self.assertIn("tenía cambios", self.build(0))
+        self.assertEqual(second.readlink(), gone)
+        self.assertTrue((self.output / f"{self.name}.changed.3/notes.txt").exists())
+        shutil.rmtree(self.output / self.name)
+        (self.output / self.name).symlink_to(gone)
+        self.assertIn("tenía cambios", self.build(0))
+        self.assertEqual((self.output / f"{self.name}.changed.4").readlink(), gone)
+        self.assertEqual((self.output / self.name / "blindtext").read_text(), "new")
+
+    def test_a_package_takes_the_place_of_the_one_before(self) -> None:
         self.build(0)
         self.assertEqual((self.output / self.name / "blindtext").read_text(), "new")
         self.assertNotEqual((self.output / f"{self.name}.tar.gz").read_bytes(), b"old")
@@ -1393,7 +1665,7 @@ exec {shutil.which("mkdir")} "$@\"""")
         self.assertFalse((self.output / self.name / "notes.txt").exists())
 
     # Whatever fails, the package from before is whole and nothing else is left.
-    def test_a_package_that_fails_leaves_the_one_before(self):
+    def test_a_package_that_fails_leaves_the_one_before(self) -> None:
         before = contents(self.output)
         self.program("tar", "exit 1")
         self.build(1)
@@ -1407,12 +1679,15 @@ exec {shutil.which("mkdir")} "$@\"""")
                 self.assertEqual(contents(self.output), before)
 
     # Neither the new package nor the one before can be moved: that one is kept where it is.
-    def test_the_package_before_is_never_lost(self):
+    def test_the_package_before_is_never_lost(self) -> None:
         (self.home / "count").write_text("0")
-        self.program("mv", f'''count=$(($(cat "$HOME/count") + 1))
+        self.program(
+            "mv",
+            f'''count=$(($(cat "$HOME/count") + 1))
 echo "$count" > "$HOME/count"
 [ "$count" -eq 1 ] || exit 1
-exec {shutil.which("mv")} "$@"''')
+exec {shutil.which("mv")} "$@"''',
+        )
         output = self.build(1)
         self.assertNotIn("quedó el anterior", output)
         kept = Path(output.split("el paquete anterior quedó en ")[1].split("\n")[0])
@@ -1420,7 +1695,7 @@ exec {shutil.which("mv")} "$@"''')
         self.assertEqual((self.output / f"{self.name}.tar.gz").read_text(), "old")
 
     # A folder in the place of the archive is not filled with it.
-    def test_a_folder_is_not_an_archive(self):
+    def test_a_folder_is_not_an_archive(self) -> None:
         archive = self.output / f"{self.name}.tar.gz"
         archive.unlink()
         self.write(archive / "file", "kept")
@@ -1429,12 +1704,15 @@ exec {shutil.which("mv")} "$@"''')
         self.assertEqual(contents(self.output), before)
 
     # The new folder cannot be taken away again: the one before is not put inside it.
-    def test_a_new_folder_that_stays_is_not_mixed(self):
+    def test_a_new_folder_that_stays_is_not_mixed(self) -> None:
         (self.home / "count").write_text("0")
-        self.program("mv", f'''count=$(($(cat "$HOME/count") + 1))
+        self.program(
+            "mv",
+            f'''count=$(($(cat "$HOME/count") + 1))
 echo "$count" > "$HOME/count"
 [ "$count" -le 2 ] || exit 1
-exec {shutil.which("mv")} "$@"''')
+exec {shutil.which("mv")} "$@"''',
+        )
         output = self.build(1)
         kept = Path(output.split("el paquete anterior quedó en ")[1].split("\n")[0])
         self.assertEqual((kept / "blindtext").read_text(), "old")
@@ -1444,7 +1722,7 @@ exec {shutil.which("mv")} "$@"''')
 
 class DanielaTests(ScriptTests):
     # Prepare a reader that speaks, and a voice package whose tools always succeed.
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.package = self.home / "package"
         shutil.copytree(DEBIAN / "daniela", self.package)
@@ -1452,41 +1730,51 @@ class DanielaTests(ScriptTests):
         benchmark = self.package / "benchmark"
         for name in ("tool.py", "piper_benchmark", "blindtext-voice-check.service"):
             self.write(benchmark / name, "", mode=0o755)
-        self.program("python3", '''case "$*" in
+        self.program(
+            "python3",
+            """case "$*" in
   *measure-piper-profile.py*)
     while [ "$1" != --output ]; do shift; done
     mkdir -p "$2" && : >"$2/measured.toml" ;;
-esac''')
+esac""",
+        )
         self.voice = self.home / "voice"
         self.write(self.voice, "daniela")
-        self.write(self.home / ".local/bin/blindtext", '''#!/bin/sh
+        self.write(
+            self.home / ".local/bin/blindtext",
+            """#!/bin/sh
 [ ! -e "$HOME/locked" ] || exit 1
 [ "$3" != voice ] || echo "$4" >"$HOME/voice"
-''', mode=0o755)
+""",
+            mode=0o755,
+        )
         self.service = self.home / "service"
         self.write(self.service, "active")
 
     # A service manager that remembers the reader. RESTART says what a restart does.
-    def manager(self, restart):
-        self.program("systemctl", f'''shift
+    def manager(self, restart: str) -> None:
+        self.program(
+            "systemctl",
+            f"""shift
 case "$1" in
   is-active) [ "$(cat "$HOME/service")" = active ] ;;
   is-failed) [ "$(cat "$HOME/service")" = failed ] ;;
   restart) {restart} ;;
-esac''')
+esac""",
+        )
 
     # Daniela cannot start, and the reader comes back with the voice that needs nothing else.
-    def test_a_reader_that_does_not_start_with_daniela_speaks_again(self):
-        self.manager('''case "$(cat "$HOME/voice")" in
+    def test_a_reader_that_does_not_start_with_daniela_speaks_again(self) -> None:
+        self.manager("""case "$(cat "$HOME/voice")" in
     espeak) echo active >"$HOME/service" ;;
     *) echo failed >"$HOME/service"; exit 1 ;;
-  esac''')
+  esac""")
         output = self.run_script(self.package / "instalar.sh", status=1)
         self.assertIn("volvió a hablar con eSpeak", output)
         self.assertEqual(self.service.read_text().strip(), "active")
 
     # Removing the voice also starts a reader that had failed, but not one that was stopped.
-    def test_removing_daniela_brings_back_a_failed_reader(self):
+    def test_removing_daniela_brings_back_a_failed_reader(self) -> None:
         self.manager('echo active >"$HOME/service"')
         for before, after in (("failed", "active"), ("active", "active"), ("inactive", "inactive")):
             self.write(self.service, before)
@@ -1495,12 +1783,15 @@ esac''')
         self.assertEqual(self.voice.read_text().strip(), "espeak")
 
     # A folder that somebody put in the place of a file is not of the voice.
-    def test_a_folder_in_the_place_of_a_file_stays(self):
+    def test_a_folder_in_the_place_of_a_file_stays(self) -> None:
         self.manager("exit 0")
         state = ".local/state/blindtext/voices/es_AR-daniela-high"
-        for place, status in ((".local/lib/blindtext/libonnxruntime.so", 0),
-                              (f"{state}/hardware_profile.toml", 1), (f"{state}/measured.toml", 1),
-                              (".config/systemd/user/blindtext-voice-check.service", 0)):
+        for place, status in (
+            (".local/lib/blindtext/libonnxruntime.so", 0),
+            (f"{state}/hardware_profile.toml", 1),
+            (f"{state}/measured.toml", 1),
+            (".config/systemd/user/blindtext-voice-check.service", 0),
+        ):
             work = self.home / place / "work"
             self.write(work, "kept")
             with self.subTest(place=place):
@@ -1510,11 +1801,15 @@ esac''')
             shutil.rmtree(self.home / place)
 
     # A model that the user kept beside the voice is not of the package.
-    def test_the_files_of_the_user_stay_beside_the_voice(self):
+    def test_the_files_of_the_user_stay_beside_the_voice(self) -> None:
         self.manager("exit 0")
         voice = self.home / ".local/share/blindtext/voces/es_AR-daniela-high"
-        for name in ("es_AR-daniela-high.onnx.json", "transmision/es_AR-daniela-high.encoder.onnx",
-                     "transmision/es_AR-daniela-high.decoder.onnx", "transmision/mine"):
+        for name in (
+            "es_AR-daniela-high.onnx.json",
+            "transmision/es_AR-daniela-high.encoder.onnx",
+            "transmision/es_AR-daniela-high.decoder.onnx",
+            "transmision/mine",
+        ):
             self.write(voice / name, name)
         self.publish(*voice.rglob("*high*"))
         self.run_script(self.package / "desinstalar.sh", status=0)
@@ -1537,8 +1832,11 @@ esac''')
         line = subprocess.check_output(["sha256sum", library], text=True)
         self.assertIn(line, record.read_text().splitlines(keepends=True))
         # nobody knows whether the others need it, so it stays
-        self.program("grep", f"""[ "$1" != -qF ] || exit 2
-exec {shutil.which("grep")} "$@\"""")
+        self.program(
+            "grep",
+            f"""[ "$1" != -qF ] || exit 2
+exec {shutil.which("grep")} "$@\"""",
+        )
         self.run_script(self.package / "desinstalar.sh", status=1)
         self.assertTrue(library.exists())
         record.unlink()
@@ -1549,7 +1847,8 @@ exec {shutil.which("grep")} "$@\"""")
     # Take these files for the ones of a version that had no record.
     def publish(self, *paths: Path) -> None:
         older = "".join(
-            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in paths)
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in paths
+        )
         self.write(self.package / "older-files", older)
 
     # Note a file as the installer of the voice does.
@@ -1563,9 +1862,13 @@ exec {shutil.which("grep")} "$@\"""")
         self.manager("exit 0")
         library = self.home / ".local/lib/blindtext"
         for recorded in (False, True):
-            names = ("daniela/hardware_profile.py", "daniela/piper_benchmark",
-                     "openvino/libopenvino.so.2651",
-                     "openvino/libonnxruntime_providers_openvino_plugin.so", "libonnxruntime.so")
+            names = (
+                "daniela/hardware_profile.py",
+                "daniela/piper_benchmark",
+                "openvino/libopenvino.so.2651",
+                "openvino/libonnxruntime_providers_openvino_plugin.so",
+                "libonnxruntime.so",
+            )
             for name in (*names, "daniela/notes", "daniela/.daniela-stage-a/old", "openvino/mine"):
                 self.write(library / name, name)
             expected = {"daniela/notes", "daniela/.daniela-stage-a/old", "openvino/mine"}
@@ -1609,8 +1912,11 @@ exec {shutil.which("grep")} "$@\"""")
         for name in ("libRHVoice.so.5", "libRHVoice_core.so.10", "libonnxruntime.so", "LEEME.txt"):
             self.write(source / name, "of the reader")
         script = self.home / "voices-test.sh"
-        self.write(script, f'. "{DEBIAN}/recorded-files.sh"\n. "{DEBIAN}/voices.sh"\n'
-                   f'"$1"_voice_support "{source}"\n')
+        self.write(
+            script,
+            f'. "{DEBIAN}/recorded-files.sh"\n. "{DEBIAN}/voices.sh"\n'
+            f'"$1"_voice_support "{source}"\n',
+        )
         orders = (("install", "daniela", "install"), ("daniela", "install"), ("install", "daniela"))
         for order in orders:
             for changed in (False, True):
@@ -1631,7 +1937,7 @@ exec {shutil.which("grep")} "$@\"""")
                     library.unlink(missing_ok=True)
 
     # A preference that cannot be written is told, and it is not a success.
-    def test_a_removal_that_does_not_end_says_so(self):
+    def test_a_removal_that_does_not_end_says_so(self) -> None:
         self.manager("exit 1")
         self.write(self.home / "locked", "")
         output = self.run_script(self.package / "desinstalar.sh", status=1)
@@ -1644,8 +1950,13 @@ class VoiceSupportTests(ScriptTests):
     def setUp(self) -> None:
         super().setUp()
         self.package = self.home / "package"
-        for name in ("libRHVoice.so.5", "libRHVoice_core.so.10", "libonnxruntime.so",
-                     "RHVoice-language-Spanish/language.info", "LEEME.txt"):
+        for name in (
+            "libRHVoice.so.5",
+            "libRHVoice_core.so.10",
+            "libonnxruntime.so",
+            "RHVoice-language-Spanish/language.info",
+            "LEEME.txt",
+        ):
             self.write(self.package / name, f"new {name}")
         self.libraries = self.home / ".local/lib/blindtext"
         self.language = self.home / ".local/share/blindtext/voces/RHVoice-language-Spanish"
@@ -1654,8 +1965,11 @@ class VoiceSupportTests(ScriptTests):
     # Run one of the functions with the package.
     def support(self, action: str, status: int = 0, **environment: str) -> None:
         script = self.home / "voices-test.sh"
-        self.write(script, f'. "{DEBIAN}/recorded-files.sh"\n. "{DEBIAN}/voices.sh"\n'
-                   f'{action}_voice_support "{self.package}"\n')
+        self.write(
+            script,
+            f'. "{DEBIAN}/recorded-files.sh"\n. "{DEBIAN}/voices.sh"\n'
+            f'{action}_voice_support "{self.package}"\n',
+        )
         self.run_script(script, status=status, **environment)
 
     # An update replaces everything, and nothing of the version before stays in the language.
@@ -1669,8 +1983,10 @@ class VoiceSupportTests(ScriptTests):
         self.support("install")
         self.assertEqual(set(contents(self.language)), {"language.info"})
         self.assertEqual((self.libraries / "libRHVoice.so.5").read_text(), "new libRHVoice.so.5")
-        self.assertEqual(set(contents(self.libraries)),
-                         {"libRHVoice.so.5", "libRHVoice_core.so.10", "libonnxruntime.so"})
+        self.assertEqual(
+            set(contents(self.libraries)),
+            {"libRHVoice.so.5", "libRHVoice_core.so.10", "libonnxruntime.so"},
+        )
         self.assertEqual(set(contents(self.folder)), {"LEEME.txt"})
 
     # The removal leaves the voices of the user, a changed note and the library of Daniela.
@@ -1691,8 +2007,11 @@ class VoiceSupportTests(ScriptTests):
     # A note and a dictionary of the user are not replaced by an installation, nor removed after it.
     def test_an_installation_replaces_nothing_of_the_user(self) -> None:
         names = ("userdict/mine.txt", "language.info")
-        own = [self.folder / "LEEME.txt", *(self.language / name for name in names),
-               self.libraries / "libRHVoice.so.5"]
+        own = [
+            self.folder / "LEEME.txt",
+            *(self.language / name for name in names),
+            self.libraries / "libRHVoice.so.5",
+        ]
         # one with the same bytes, or a link to them, was there too
         same = self.libraries / "libonnxruntime.so"
         for text in ("mine", None):
@@ -1777,9 +2096,46 @@ class VoiceSupportTests(ScriptTests):
         self.assertFalse(self.libraries.exists())
 
 
+class AccessibilityScriptTests(ScriptTests):
+    # Both programs change or none does: Orca with the libraries of another version proves nothing.
+    def test_a_failure_leaves_the_version_before(self) -> None:
+        prefix = self.home / ".local/opt/blindtext"
+        self.program("uname", "echo Linux")
+        for name in ("pkg-config", "ninja", "curl", "sha256sum", "tar"):
+            self.program(name, "exit 0")
+        for name in ("paste", "find", "python3"):
+            (self.programs / name).unlink(missing_ok=True)
+            (self.programs / name).symlink_to(shutil.which(name))
+        self.program("awk", "echo sum")
+        self.program(
+            "meson",
+            f"""case "$*" in
+  "install "*atspi*) mkdir -p '{prefix}/lib'; echo new >'{prefix}/lib/atspi' ;;
+  "install "*orca*) echo new >'{prefix}/orca' ;;
+  "setup "*orca*) [ ! -e "$HOME/broken" ] ;;
+esac""",
+        )
+        script = ROOT / "scripts/prepare-accessibility.sh"
+        broken = self.home / "broken"
+        broken.touch()
+        output = self.run_script(script, status=1, shell="bash")  # noqa: S604 # the name of the interpreter
+        self.assertNotIn("falta", output)
+        self.assertFalse(prefix.exists())
+        self.write(prefix / "lib/atspi", "old")
+        self.write(prefix / "orca", "old")
+        for is_broken, expected in ((True, "old"), (False, "new\n")):
+            broken.touch() if is_broken else broken.unlink()
+            with self.subTest(is_broken=is_broken):
+                status = 1 if is_broken else 0
+                self.run_script(script, status=status, shell="bash")  # noqa: S604 # the name of the interpreter
+                texts = [(prefix / name).read_text() for name in ("lib/atspi", "orca")]
+                self.assertEqual(texts, [expected] * 2)
+                self.assertEqual([path.name for path in prefix.parent.iterdir()], ["blindtext"])
+
+
 class ServiceScriptTests(ScriptTests):
     # The uninstaller of the development service only says that it ended when it did.
-    def test_each_step_of_the_removal_is_checked(self):
+    def test_each_step_of_the_removal_is_checked(self) -> None:
         script = ROOT / "scripts/install-service.sh"
         self.program("uname", "echo Linux")
         unit = self.home / ".config/systemd/user/blindtext.service"
@@ -1788,7 +2144,11 @@ class ServiceScriptTests(ScriptTests):
         self.write(source, "reader", mode=0o755)
         self.write(source_unit, "unit")
         options = ("--binario", str(source), "--unidad", str(source_unit))
-        for failing, status, remains in (("disable", 1, True), ("daemon-reload", 1, False), ("none", 0, False)):
+        for failing, status, remains in (
+            ("disable", 1, True),
+            ("daemon-reload", 1, False),
+            ("none", 0, False),
+        ):
             self.program("systemctl", "exit 0")
             self.run_script(script, *options, status=0)
             self.program("systemctl", f'[ "$2" != {failing} ]')
@@ -1803,6 +2163,17 @@ class ServiceScriptTests(ScriptTests):
         self.run_script(script, *options, status=0)
         self.program("rm", "exit 1")
         self.assertIn("no se pudieron borrar", self.run_script(script, "--desinstalar", status=1))
+
+    # A pipe that can be run is not a program, and nobody waits for who writes it.
+    def test_a_pipe_is_not_installed(self) -> None:
+        self.program("uname", "echo Linux")
+        self.program("systemctl", "exit 0")
+        source, unit = self.home / "pipe", self.home / "unit"
+        os.mkfifo(source, 0o755)
+        self.write(unit, "unit")
+        options = ("--binario", str(source), "--unidad", str(unit))
+        self.run_script(ROOT / "scripts/install-service.sh", *options, status=2)
+        self.assertFalse((self.home / ".local/bin/blindtext").exists())
 
     # The package uses the same places, and its reader is not of this script.
     def test_the_reader_of_the_package_stays(self) -> None:
@@ -1834,8 +2205,12 @@ class ServiceScriptTests(ScriptTests):
         binary, unit, command = self.prepare_update()
         self.run_script(*command, status=0)
         record = self.home / ".local/state/blindtext/service-files"
-        for pipe, arguments in ((record, ("--desinstalar",)), (record, command[1:]),
-                                (unit, command[1:]), (binary, command[1:])):
+        for pipe, arguments in (
+            (record, ("--desinstalar",)),
+            (record, command[1:]),
+            (unit, command[1:]),
+            (binary, command[1:]),
+        ):
             kept = pipe.read_bytes()
             others = {path: path.read_bytes() for path in (binary, unit, record) if path != pipe}
             pipe.unlink()
@@ -1869,7 +2244,8 @@ class ServiceScriptTests(ScriptTests):
                 left = [*binary.parent.iterdir(), *unit.parent.iterdir()]
                 self.assertEqual(len(left), 2)
 
-    # A link goes back as a link, also one that leads nowhere, and nothing is left without its record.
+    # A link goes back as a link, also one that leads nowhere, and nothing is left without its
+    # record.
     def test_a_link_goes_back_as_a_link(self) -> None:
         binary, unit, command = self.prepare_update()
         versioned = self.home / "versions/blindtext-1"
@@ -1878,8 +2254,11 @@ class ServiceScriptTests(ScriptTests):
             path.unlink()
             path.symlink_to(target)
         record = self.home / ".local/state/blindtext/service-files"
-        self.program("mv", f"""case "$*" in *service-files) exit 1 ;; esac
-exec {shutil.which("mv")} "$@\"""")
+        self.program(
+            "mv",
+            f"""case "$*" in *service-files) exit 1 ;; esac
+exec {shutil.which("mv")} "$@\"""",
+        )
         refused = ("systemctl", '[ "$2" != enable ]')
         for program, body in (("mv", None), refused, ("sha256sum", "exit 1")):
             if body:
@@ -1910,8 +2289,11 @@ exec {shutil.which("mv")} "$@\"""")
     # A signal between both files does not leave one of each version.
     def test_an_update_that_is_interrupted_goes_back(self) -> None:
         binary, unit, command = self.prepare_update()
-        self.program("mv", f"""{shutil.which("mv")} "$@"
-[ -e "$HOME/sent" ] || {{ : >"$HOME/sent"; kill -TERM "$PPID"; }}""")
+        self.program(
+            "mv",
+            f"""{shutil.which("mv")} "$@"
+[ -e "$HOME/sent" ] || {{ : >"$HOME/sent"; kill -TERM "$PPID"; }}""",
+        )
         self.assertIn("quedó lo que había antes", self.run_script(*command, status=143))
         self.assertEqual((binary.read_text(), unit.read_text()), ("old", "old"))
         self.assertEqual(len([*binary.parent.iterdir(), *unit.parent.iterdir()]), 2)
@@ -1920,8 +2302,11 @@ exec {shutil.which("mv")} "$@\"""")
     def test_a_copy_that_cannot_go_back_stays(self) -> None:
         binary, _, command = self.prepare_update()
         self.program("systemctl", '[ "$2" != enable ]')
-        self.program("mv", f"""case "$*" in *blindtext.old.*) exit 1 ;; esac
-{shutil.which("mv")} "$@" || exit 1""")
+        self.program(
+            "mv",
+            f"""case "$*" in *blindtext.old.*) exit 1 ;; esac
+{shutil.which("mv")} "$@" || exit 1""",
+        )
         output = self.run_script(*command, status=1)
         self.assertNotIn("quedó lo que había antes", output)
         [copy] = binary.parent.glob("blindtext.old.*")
@@ -1933,14 +2318,18 @@ exec {shutil.which("mv")} "$@\"""")
         binary, _, command = self.prepare_update()
         self.program("install", "exit 1")
         script = self.home / "same-number.sh"
-        self.write(script, """echo before >"$HOME/.local/bin/blindtext.old.$$"
+        self.write(
+            script,
+            """echo before >"$HOME/.local/bin/blindtext.old.$$"
 exec sh "$@"
-""")
+""",
+        )
         self.run_script(script, *map(str, command), status=1)
         [copy] = binary.parent.glob("blindtext.old.*")
         self.assertEqual(copy.read_text(), "before\n")
-        self.assertEqual(sorted(path.name for path in binary.parent.iterdir()),
-                         ["blindtext", copy.name])
+        self.assertEqual(
+            sorted(path.name for path in binary.parent.iterdir()), ["blindtext", copy.name]
+        )
 
     # A removal that ends half way can be tried again, and what somebody has put there since stays.
     def test_half_a_removal_can_be_finished(self) -> None:
@@ -1954,10 +2343,13 @@ exec sh "$@"
                 orders.unlink(missing_ok=True)
                 refusal = f"[ \"$2\" != disable ] || [ -e '{unit}' ]"
                 self.program("systemctl", f'echo "$2" >>"$HOME/orders"; {refusal}')
-                self.program("rm", f"""for path; do
+                self.program(
+                    "rm",
+                    f"""for path; do
   [ "$path" != '{stuck}' ] || [ -e "$HOME/free" ] || continue
   case "$path" in -*) ;; *) {shutil.which("rm")} -f -- "$path" ;; esac
-done""")
+done""",
+                )
                 (self.home / "free").unlink(missing_ok=True)
                 with self.subTest(stuck=stuck.name, changed=changed):
                     self.run_script(command[0], "--desinstalar", status=1)
@@ -1975,18 +2367,24 @@ done""")
     def test_a_signal_does_not_cut_the_way_back(self) -> None:
         binary, unit, command = self.prepare_update()
         self.program("systemctl", '[ "$2" != daemon-reload ]')
-        self.program("mv", f"""{shutil.which("mv")} "$@" || exit 1
-case "$*" in *blindtext.old.*) kill -TERM "$PPID" ;; esac""")
+        self.program(
+            "mv",
+            f"""{shutil.which("mv")} "$@" || exit 1
+case "$*" in *blindtext.old.*) kill -TERM "$PPID" ;; esac""",
+        )
         self.assertIn("quedó lo que había antes", self.run_script(*command, status=1))
         self.assertEqual((binary.read_text(), unit.read_text()), ("old", "old"))
 
     # A manager that keeps the new unit is told, although both files went back.
     def test_a_manager_that_does_not_reload_is_told(self) -> None:
         binary, unit, command = self.prepare_update()
-        self.program("systemctl", """case "$2" in
+        self.program(
+            "systemctl",
+            """case "$2" in
   enable) exit 1 ;;
   daemon-reload) [ ! -e "$HOME/loaded" ] || exit 1; : >"$HOME/loaded" ;;
-esac""")
+esac""",
+        )
         output = self.run_script(*command, status=1)
         self.assertNotIn("quedó lo que había antes", output)
         self.assertIn("systemctl --user daemon-reload", output)
@@ -2017,7 +2415,7 @@ esac""")
 
 class LoginInstallerTests(ScriptTests):
     # Prepare a system with SDDM and a package of this version.
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.system = self.home / "system"
         for folder in ("run/lock", "usr/share/sddm", "etc/lightdm"):
@@ -2055,7 +2453,7 @@ class LoginInstallerTests(ScriptTests):
         self.assertEqual(contents(self.system), before)
 
     # Wherever an update fails, the installation that worked is still there.
-    def test_a_failed_update_keeps_the_previous_installation(self):
+    def test_a_failed_update_keeps_the_previous_installation(self) -> None:
         self.install("first")
         before = contents(self.system)
         self.assertEqual(before["usr/local/libexec/blindtext-login/blindtext"], b"first")
@@ -2076,8 +2474,11 @@ class LoginInstallerTests(ScriptTests):
         self.install("first")
         self.program("ln", "exit 1")
         for broken in ("lightdm-greeter.sh", "login-reader.sh", "blindtext"):
-            self.program("cp", f"""case "$*" in */{broken}.??????) exit 1 ;; esac
-exec {shutil.which("cp")} "$@\"""")
+            self.program(
+                "cp",
+                f"""case "$*" in */{broken}.??????) exit 1 ;; esac
+exec {shutil.which("cp")} "$@\"""",
+            )
             with self.subTest(broken=broken):
                 output = self.install("second", status=1)
                 self.assertNotIn("Nothing was changed", output)
@@ -2137,6 +2538,30 @@ exec {shutil.which("cp")} "$@\"""")
         self.install("first", "1000")
         self.assertEqual(set(self.disable("all")), {"run/lock/blindtext-login.lock"})
 
+    # A list that was cut while it was written says nothing of who asked, so the voice stays.
+    def test_an_empty_list_of_accounts_takes_nothing_away(self) -> None:
+        self.install("first", "1000")
+        accounts = self.system / "usr/local/libexec/blindtext-login/accounts"
+        accounts.write_text("")
+        everything = set(contents(self.system))
+        self.assertEqual(set(self.disable("1000")), everything)
+        self.install("first", "1001")
+        self.assertEqual(set(self.disable("1001")), everything)
+        self.assertEqual(set(self.disable("all")), {"run/lock/blindtext-login.lock"})
+
+    # The new list takes the place of the one before at once: one that fails leaves it whole.
+    def test_a_list_of_accounts_that_cannot_be_written_stays(self) -> None:
+        self.install("first", "1000")
+        before = contents(self.system)
+        self.program("chmod", "exit 1")
+        self.run_script(
+            self.package / "install-login-reader.sh",
+            *("enable", str(self.home / "reader"), "1001"),
+            status=1,
+            DESTDIR=str(self.system),
+        )
+        self.assertEqual(contents(self.system), before)
+
     # An account that cannot be read now is still one that asked for it.
     def test_accounts_that_cannot_be_read_are_not_lost(self) -> None:
         self.install("first", "1000")
@@ -2145,8 +2570,11 @@ exec {shutil.which("cp")} "$@\"""")
         script = self.package / "install-login-reader.sh"
         for program, action in (("cat", "enable"), ("cat", "disable"), ("grep", "disable")):
             question = '"$*" = "-- ' + str(accounts) + '"' if program == "cat" else '"$1" = -vxF'
-            self.program(program, f"""[ ! {question} ] || exit 2
-exec {shutil.which(program)} "$@\"""")
+            self.program(
+                program,
+                f"""[ ! {question} ] || exit 2
+exec {shutil.which(program)} "$@\"""",
+            )
             options = ("disable", "1000")
             if action == "enable":
                 options = ("enable", str(self.home / "reader"), "1001")
@@ -2157,7 +2585,7 @@ exec {shutil.which(program)} "$@\"""")
             (self.programs / program).symlink_to(shutil.which(program))
 
     # A first installation that fails leaves nothing.
-    def test_a_failed_installation_leaves_nothing(self):
+    def test_a_failed_installation_leaves_nothing(self) -> None:
         before = contents(self.system)
         self.program("ln", "exit 1")
         self.install("first", status=1)
@@ -2165,10 +2593,9 @@ exec {shutil.which(program)} "$@\"""")
         after.pop("run/lock/blindtext-login.lock")
         self.assertEqual(after, before)
 
-
     # Without SDDM a file of the administrator with that name is not of the package, and with it the
     # installation stops before it.
-    def test_the_files_of_the_administrator_stay(self):
+    def test_the_files_of_the_administrator_stay(self) -> None:
         (self.system / "usr/share/sddm").rmdir()
         settings = self.system / "etc/sddm.conf.d/90-blindtext.conf"
         self.write(settings, "own")
@@ -2206,10 +2633,13 @@ exec {shutil.which(program)} "$@\"""")
         (self.programs / "sleep").symlink_to(shutil.which("sleep"))
         for path in (self.system / "usr/local/libexec/blindtext-login").glob("*.sh"):
             path.write_text(path.read_text().replace("=/usr/", f"={self.system}/usr/"))
-        form = self.write_program("form", """until [ -e "$HOME/read" ]; do sleep 0.05; done
+        form = self.write_program(
+            "form",
+            """until [ -e "$HOME/read" ]; do sleep 0.05; done
 read -r line
 echo "$1|$2|$line|$XDG_SESSION_CLASS|$FROM_MINT" >"$HOME/said"
-exit 7""")
+exit 7""",
+        )
         wrapper = self.system / "usr/local/libexec/blindtext-login/lightdm-greeter.sh"
         session = self.system / "usr/lib/lightdm/lightdm-greeter-session"
         for from_mint in ("", "yes"):
@@ -2218,8 +2648,14 @@ exit 7""")
             for left in ("read", "said"):
                 (self.home / left).unlink(missing_ok=True)
             environment = {"HOME": str(self.home), "PATH": str(self.programs)}
-            result = subprocess.run([wrapper, form, "one argument", "two"], check=False, timeout=30,
-                                    text=True, input="typed\n", env=environment)
+            result = subprocess.run(
+                [wrapper, form, "one argument", "two"],
+                check=False,
+                timeout=30,
+                text=True,
+                input="typed\n",
+                env=environment,
+            )
             self.assertEqual(result.returncode, 7)
             said = (self.home / "said").read_text()
             self.assertEqual(said, f"one argument|two|typed|greeter|{from_mint}\n")
@@ -2239,7 +2675,8 @@ exit 7""")
         shutil.copytree(self.system, self.home / "whole", symlinks=True)
         # the first line is the entry of LightDM, without the program that it calls
         for listed, changed, stays in (
-            (None, False, False), (None, True, True),
+            (None, False, False),
+            (None, True, True),
             (whole.partition("\n")[0] + "\n", False, False),
         ):
             with self.subTest(listed=bool(listed), changed=changed):
@@ -2250,8 +2687,9 @@ exit 7""")
                     (runtime / "installed-files").write_text(listed)
                 if changed:
                     entry.write_text(entry.read_text() + "# mine\n")
-                self.run_script(script, "disable", "all", status=int(stays),
-                                DESTDIR=str(self.system))
+                self.run_script(
+                    script, "disable", "all", status=int(stays), DESTDIR=str(self.system)
+                )
                 # an entry that stays has its programs, and one that goes away leaves nothing
                 self.assertEqual(entry.exists(), stays)
                 self.assertEqual((runtime / "lightdm-greeter.sh").exists(), stays)
@@ -2260,25 +2698,30 @@ exit 7""")
     # The list is whole before a login screen can call the reader.
     def test_the_list_goes_before_the_entries(self) -> None:
         listed = self.system / "usr/local/libexec/blindtext-login/installed-files"
-        self.program("mv", f"""case "$*" in *90-blindtext.conf)
+        self.program(
+            "mv",
+            f"""case "$*" in *90-blindtext.conf)
   cp "{listed}" "$HOME/seen" || exit 1 ;; esac
-exec {shutil.which("mv")} "$@\"""")
+exec {shutil.which("mv")} "$@\"""",
+        )
         self.install("first")
         self.assertEqual((self.home / "seen").read_text(), listed.read_text())
 
     # An installation from before has no list, and it is still removed whole.
-    def test_an_installation_without_a_list_is_removed(self):
+    def test_an_installation_without_a_list_is_removed(self) -> None:
         shutil.rmtree(self.system / "etc/lightdm")
         self.install("first")
         for name in ("installed-files", "accounts"):
             (self.system / "usr/local/libexec/blindtext-login" / name).unlink()
-        self.run_script(self.package / "install-login-reader.sh", "disable", status=0, DESTDIR=str(self.system))
+        self.run_script(
+            self.package / "install-login-reader.sh", "disable", status=0, DESTDIR=str(self.system)
+        )
         self.assertEqual(set(contents(self.system)), {"run/lock/blindtext-login.lock"})
 
 
 class LoginStopTests(ScriptTests):
     # Prepare both login screens, with real naps.
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         (self.programs / "sleep").unlink()
         (self.programs / "sleep").symlink_to(shutil.which("sleep"))
@@ -2290,12 +2733,18 @@ class LoginStopTests(ScriptTests):
 
     # Start a login screen with this reader, ask it to end, and give the seconds that it took. The
     # processes of its session that stay are given too.
-    def stop(self, reader, *command, wait=0, **environment):
-        self.write(self.folder / "blindtext", f'#!/bin/sh\n{reader}\n', mode=0o755)
+    def stop(
+        self, reader: str, *command: str, wait: int = 0, **environment: str
+    ) -> tuple[Any, Any]:
+        self.write(self.folder / "blindtext", f"#!/bin/sh\n{reader}\n", mode=0o755)
         ready = self.home / "ready"
         ready.unlink(missing_ok=True)
-        wrapper = subprocess.Popen(["sh", *command], cwd=self.folder, start_new_session=True,
-                                   env={"HOME": str(self.home), "PATH": str(self.programs), **environment})
+        wrapper = subprocess.Popen(
+            ["sh", *command],
+            cwd=self.folder,
+            start_new_session=True,
+            env={"HOME": str(self.home), "PATH": str(self.programs), **environment},
+        )
         self.addCleanup(self.end_session, wrapper)
         for _ in range(200):
             if ready.exists():
@@ -2316,10 +2765,11 @@ class LoginStopTests(ScriptTests):
         wrapper.wait(timeout=10)
 
     # What stays of a session. The last nap of a reader that was killed is given its time.
-    def left(self, session):
+    def left(self, session: int) -> str:
         for _ in range(20):
-            found = subprocess.run(["pgrep", "-a", "-s", str(session)], check=False,
-                                   capture_output=True, text=True)
+            found = subprocess.run(
+                ["pgrep", "-a", "-s", str(session)], check=False, capture_output=True, text=True
+            )
             if found.returncode == 1:
                 return ""
             self.assertEqual(found.returncode, 0, found.stderr)
@@ -2327,7 +2777,7 @@ class LoginStopTests(ScriptTests):
         return found.stdout
 
     # A reader that ends does not leave anything waiting, and the login goes on at once.
-    def test_a_reader_that_ends_holds_nothing(self):
+    def test_a_reader_that_ends_holds_nothing(self) -> None:
         for command in (["greeter-start.sh"], ["login-reader.sh", "./greeter"]):
             for _ in range(6):
                 with self.subTest(command=command[0]):
@@ -2335,26 +2785,27 @@ class LoginStopTests(ScriptTests):
                     self.assertLess(seconds, 1)
                     self.assertEqual(left, "")
 
-    # Both readers failed while the login screen is there, so the reader starts again. One that ended
+    # Both readers failed while the login screen is there, so the reader starts again. One that
+    # ended
     # well does not.
-    def test_a_login_screen_gets_its_reader_back(self):
+    def test_a_login_screen_gets_its_reader_back(self) -> None:
         script = self.folder / "login-reader.sh"
         script.write_text(script.read_text().replace("/usr/bin/orca", str(self.programs / "orca")))
         self.program("orca", "exit 1")
         runs = self.home / "runs"
-        for failures, ready in ((2, 'exec sleep 60'), (0, 'sleep 2; exit 0')):
+        for failures, ready in ((2, "exec sleep 60"), (0, "sleep 2; exit 0")):
             runs.unlink(missing_ok=True)
-            reader = f'''echo run >>"$HOME/runs"
+            reader = f"""echo run >>"$HOME/runs"
 [ "$(sed -n '$=' "$HOME/runs")" -gt {failures} ] || exit 1
 : >"$HOME/ready"
-{ready}'''
+{ready}"""
             with self.subTest(failures=failures):
                 _, left = self.stop(reader, "login-reader.sh", "./greeter", wait=2.5)
                 self.assertEqual(left, "")
                 self.assertEqual(len(runs.read_text().split()), failures + 1)
 
     # A process that the login screen did not start keeps running, whatever its environment says.
-    def test_only_its_own_reader_is_stopped(self):
+    def test_only_its_own_reader_is_stopped(self) -> None:
         stranger = subprocess.Popen(["sleep", "60"])
         self.addCleanup(stranger.wait)
         self.addCleanup(stranger.kill)
@@ -2364,7 +2815,7 @@ class LoginStopTests(ScriptTests):
         self.assertIsNone(stranger.poll())
 
     # A reader that ignores the end of the login does not hold it.
-    def test_a_hung_reader_does_not_hold_the_login(self):
+    def test_a_hung_reader_does_not_hold_the_login(self) -> None:
         hung = 'trap "" TERM; : >"$HOME/ready"; while :; do sleep 0.2; done'
         for command in (["greeter-start.sh"], ["login-reader.sh", "./greeter"]):
             with self.subTest(command=command[0]):
@@ -2373,27 +2824,34 @@ class LoginStopTests(ScriptTests):
                 self.assertEqual(left, "")
 
     # The checks of this class notice a login screen that starts no reader, or leaves it there.
-    def test_a_login_screen_that_fails_is_noticed(self):
+    def test_a_login_screen_that_fails_is_noticed(self) -> None:
         # it does not end when it is asked to either, and nothing of it stays
-        self.write(self.folder / "mute.sh", '''trap "" TERM
+        self.write(
+            self.folder / "mute.sh",
+            """trap "" TERM
 echo "$$" >"$HOME/mute"
 while :; do sleep 0.2; done
-''')
+""",
+        )
         with self.assertRaisesRegex(AssertionError, "the reader did not start"):
             self.stop(': >"$HOME/ready"', "mute.sh")
         self.assertEqual(self.left(int((self.home / "mute").read_text())), "")
         failure = subprocess.CompletedProcess([], 2, "", "bad question")
-        with (unittest.mock.patch.object(subprocess, "run", return_value=failure),
-              self.assertRaisesRegex(AssertionError, "bad question")):
+        with (
+            unittest.mock.patch.object(subprocess, "run", return_value=failure),
+            self.assertRaisesRegex(AssertionError, "bad question"),
+        ):
             self.left(1)
         self.write(self.folder / "leaving.sh", './blindtext &\ntrap "exit 0" TERM\nwait\n')
-        _, left = self.stop('trap "" TERM; : >"$HOME/ready"; while :; do sleep 0.2; done', "leaving.sh")
+        _, left = self.stop(
+            'trap "" TERM; : >"$HOME/ready"; while :; do sleep 0.2; done', "leaving.sh"
+        )
         self.assertIn("blindtext", left)
 
 
 class GreeterInstallerTests(ScriptTests):
     # Prepare a Debian whose login screen already has another version.
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.system = self.home / "system"
         self.entry = self.system / "usr/share/gdm/greeter/autostart/orca-autostart.desktop"
@@ -2403,20 +2861,31 @@ class GreeterInstallerTests(ScriptTests):
         self.write(self.system / "etc/os-release", 'ID=debian\nVERSION_ID="13"\n')
         self.write(Path(f"{self.entry}.blindtext-distrib"), "Orca")
         self.write(self.entry, "installed")
-        for name, text in (("greeter.desktop", "installed"), ("blindtext", "old"), ("greeter-start.sh", "")):
+        for name, text in (
+            ("greeter.desktop", "installed"),
+            ("blindtext", "old"),
+            ("greeter-start.sh", ""),
+        ):
             self.write(self.runtime / name, text)
-        for name, text in (("blindtext-generico", "new"), ("greeter-start.sh", ""),
-                           ("blindtext-greeter.desktop", ""), ("package-release.txt", "debian13")):
+        for name, text in (
+            ("blindtext-generico", "new"),
+            ("greeter-start.sh", ""),
+            ("blindtext-greeter.desktop", ""),
+            ("package-release.txt", "debian13"),
+        ):
             self.write(self.package / name, text)
         shutil.copy(DEBIAN / "install-greeter.sh", self.package)
         self.program("id", "echo 0")
-        self.program("dpkg-divert", """case "$1" in
+        self.program(
+            "dpkg-divert",
+            """case "$1" in
   --truename) echo "$2.blindtext-distrib" ;;
   --listpackage) echo LOCAL ;;
   *) exit 1 ;;
-esac""")
+esac""",
+        )
 
-    def refuse(self, action):
+    def refuse(self, action: str) -> str:
         before = contents(self.system)
         script = self.package / "install-greeter.sh"
         output = self.run_script(script, action, status=1, DESTDIR=str(self.system))
@@ -2425,7 +2894,7 @@ esac""")
         return output
 
     # Each refusal says its reason and changes nothing.
-    def test_each_refusal_has_a_reason(self):
+    def test_each_refusal_has_a_reason(self) -> None:
         self.assertIn("Ya hay otra versión instalada", self.refuse("enable"))
         self.entry.write_text("edited")
         self.assertIn("La entrada cambió", self.refuse("disable"))
@@ -2438,13 +2907,16 @@ esac""")
         Path(f"{self.entry}.blindtext-distrib").unlink()
         shutil.rmtree(self.runtime)
         shutil.copy(DEBIAN.parent / "live/blindtext-greeter.desktop", self.package)
-        self.program("dpkg-divert", """for last; do :; done
+        self.program(
+            "dpkg-divert",
+            """for last; do :; done
 case "$*" in
   *--rename*--add*) mv "$last" "$last.blindtext-distrib" ;;
   *--rename*--remove*) mv "$last.blindtext-distrib" "$last" ;;
   --truename*) [ ! -e "$last.blindtext-distrib" ] || last=$last.blindtext-distrib; echo "$last" ;;
   --listpackage*) echo LOCAL ;;
-esac""")
+esac""",
+        )
         for _ in range(2):
             self.run_script(script, "enable", status=0, DESTDIR=str(self.system))
             self.assertIn("screen-reader-enabled=true", switch.read_text())
@@ -2476,9 +2948,12 @@ esac""")
             self.assertEqual((switch.read_text(), beside.read_text()), ("mine", "mine"))
 
     # A removal that is cut after deleting the entry leaves the reader of the login screen.
-    def test_an_interrupted_removal_keeps_a_voice(self):
-        self.program("rm", f"""{shutil.which("rm")} "$@"
-kill -TERM "$PPID" """)
+    def test_an_interrupted_removal_keeps_a_voice(self) -> None:
+        self.program(
+            "rm",
+            f"""{shutil.which("rm")} "$@"
+kill -TERM "$PPID" """,
+        )
         script = self.package / "install-greeter.sh"
         self.run_script(script, "disable", status=143, DESTDIR=str(self.system))
         self.assertEqual(self.entry.read_text(), "installed")

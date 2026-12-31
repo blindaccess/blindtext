@@ -406,13 +406,13 @@ mod test_suite {
     fn desktop_notifications_do_not_enter_window_event_channel() {
         let (mut emitter, mut receiver) = create_channel_events(4).unwrap();
         for member in ["DesktopCreate", "DesktopDestroy"] {
-            let bytes = input_event("Window", ":1.9", "/objeto", member, "", 0, None);
+            let bytes = input_event(["Window", member], [":1.9", "/objeto"], "", 0, None);
             let correspondence = MessageText::decode_message(&bytes).unwrap();
             for _ in 0..100 {
                 emitter.publish_value(&correspondence);
             }
         }
-        let bytes = input_event("Window", ":1.9", "/objeto", "Minimize", "", 0, None);
+        let bytes = input_event(["Window", "Minimize"], [":1.9", "/objeto"], "", 0, None);
         emitter.publish_value(&MessageText::decode_message(&bytes).unwrap());
         assert_eq!((receiver.incoming(), receiver.discarded_items()), (1, 0));
         assert_eq!(receiver.receive().unwrap().bytes(), bytes.as_slice());

@@ -64,7 +64,9 @@ Mint 27, de 64 bits.
 3. Escribí `./instalar.sh` y apretá Enter. Si falta algún paquete, te pide la contraseña.
 4. En Cinnamon y en Xfce, reiniciá la computadora al final.
 
-Para volver atrás, `./desinstalar.sh`: no apaga BlindText hasta que Orca esté hablando.
+Para volver atrás, `./desinstalar.sh`: deja Orca como estaba antes de instalar. Si estaba encendido, no apaga
+BlindText hasta que Orca arranque y siga abierto unos segundos. Si estaba apagado, no lo enciende, y te lo dice.
+Si dependés de la voz, antes apretá Alt+F2, escribí `orca --replace` y comprobá que se oiga.
 
 En Fedora 45 y en Arch Linux el paquete se arma en una máquina con ese sistema y Rust:
 

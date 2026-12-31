@@ -117,8 +117,7 @@ mod test_suite {
 
     fn write_message<'a>(
         buffer_data: &'a mut [u8],
-        order: OrderBytes,
-        value_type: TypeMessage,
+        (order, value_type): (OrderBytes, TypeMessage),
         signature: MethodSignature<'_>,
         name_error: Option<StringValue<'_>>,
         write_body: impl FnOnce(&mut Writer<'_>),
@@ -146,8 +145,7 @@ mod test_suite {
             let mut buffer_data = [0_u8; 256];
             let bytes = write_message(
                 &mut buffer_data,
-                order,
-                TypeMessage::ReturnMethod,
+                (order, TypeMessage::ReturnMethod),
                 MethodSignature::EMPTIES,
                 None,
                 |_| {},
@@ -166,8 +164,7 @@ mod test_suite {
         let mut buffer_data = [0_u8; 256];
         let bytes = write_message(
             &mut buffer_data,
-            OrderBytes::Small,
-            TypeMessage::ReturnMethod,
+            (OrderBytes::Small, TypeMessage::ReturnMethod),
             MethodSignature::new(b"u").unwrap(),
             None,
             |message_body| message_body.write_u32(9).unwrap(),
@@ -187,8 +184,7 @@ mod test_suite {
         let mut buffer_data = [0_u8; 256];
         let bytes = write_message(
             &mut buffer_data,
-            OrderBytes::Large,
-            TypeMessage::Error,
+            (OrderBytes::Large, TypeMessage::Error),
             MethodSignature::EMPTIES,
             Some(StringValue::of_text("org.example.Error")),
             |_| {},

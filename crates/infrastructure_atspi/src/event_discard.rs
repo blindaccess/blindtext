@@ -185,8 +185,8 @@ mod test_suite {
             ("Mouse", "Button", "1p", Priority::Normal, false),
             ("Keyboard", "Modifiers", "", Priority::Normal, false),
         ] {
-            let first = input_event(class, ":1.7", OBJECT, member, detail, 10, None);
-            let second = input_event(class, ":1.7", OBJECT, member, detail, 20, None);
+            let first = input_event([class, member], [":1.7", OBJECT], detail, 10, None);
+            let second = input_event([class, member], [":1.7", OBJECT], detail, 20, None);
             let prior = key_of(&first);
             let current = key_of(&second);
             assert_eq!(precedence(&current), expected_priority);
@@ -210,8 +210,20 @@ mod test_suite {
 
     #[test]
     fn latest_state_for_same_object_replaces_previous() {
-        let former = input_event("Object", ":1.7", OBJECT, "StateChanged", "focused", 1, None);
-        let new_item = input_event("Object", ":1.7", OBJECT, "StateChanged", "focused", 0, None);
+        let former = input_event(
+            ["Object", "StateChanged"],
+            [":1.7", OBJECT],
+            "focused",
+            1,
+            None,
+        );
+        let new_item = input_event(
+            ["Object", "StateChanged"],
+            [":1.7", OBJECT],
+            "focused",
+            0,
+            None,
+        );
         let mut pending_queue = [Pending {
             keycode: key_of(&former),
             current_state: true,
@@ -225,10 +237,8 @@ mod test_suite {
     fn the_start_and_the_end_of_a_load_are_both_kept() {
         let busy = |value| {
             input_event(
-                "Object",
-                ":1.7",
-                OBJECT,
-                "StateChanged",
+                ["Object", "StateChanged"],
+                [":1.7", OBJECT],
                 "busy",
                 value,
                 None,
@@ -254,12 +264,13 @@ mod test_suite {
             ("Lower", ""),
             ("uUshade", ""),
         ] {
-            let former = input_event("Window", ":1.7", OBJECT, value_type, detail, 0, None);
-            let new_item = input_event("Window", ":1.7", OBJECT, value_type, detail, 1, None);
-            let other_object = input_event("Window", ":1.7", "/otro", value_type, detail, 1, None);
+            let former = input_event(["Window", value_type], [":1.7", OBJECT], detail, 0, None);
+            let new_item = input_event(["Window", value_type], [":1.7", OBJECT], detail, 1, None);
+            let other_object =
+                input_event(["Window", value_type], [":1.7", "/otro"], detail, 1, None);
             let other_application =
-                input_event("Window", ":1.8", OBJECT, value_type, detail, 1, None);
-            let different = input_event("Window", ":1.7", OBJECT, "Restore", detail, 1, None);
+                input_event(["Window", value_type], [":1.8", OBJECT], detail, 1, None);
+            let different = input_event(["Window", "Restore"], [":1.7", OBJECT], detail, 1, None);
             let new_item = key_of(&new_item);
             assert_eq!(precedence(&new_item), Priority::Maximum);
             assert!(voids(&new_item, &key_of(&former)));
@@ -271,10 +282,20 @@ mod test_suite {
 
     #[test]
     fn discarding_document_attributes_preserves_object_attributes() {
-        let document_value =
-            input_event("Document", ":1.7", OBJECT, "AttributesChanged", "", 0, None);
-        let accessible_object =
-            input_event("Object", ":1.7", OBJECT, "AttributesChanged", "", 0, None);
+        let document_value = input_event(
+            ["Document", "AttributesChanged"],
+            [":1.7", OBJECT],
+            "",
+            0,
+            None,
+        );
+        let accessible_object = input_event(
+            ["Object", "AttributesChanged"],
+            [":1.7", OBJECT],
+            "",
+            0,
+            None,
+        );
         let keycode = key_of(&document_value);
         assert_eq!(precedence(&keycode), Priority::Normal);
         assert!(voids(&keycode, &key_of(&document_value)));
@@ -289,9 +310,9 @@ mod test_suite {
             ("LoadStopped", Priority::Normal),
             ("LoadComplete", Priority::Normal),
         ] {
-            let bytes = input_event("Document", ":1.7", OBJECT, value_type, "", 0, None);
-            let other_item = input_event("Document", ":1.7", "/otro", value_type, "", 0, None);
-            let page = input_event("Document", ":1.7", OBJECT, "PageChanged", "", 0, None);
+            let bytes = input_event(["Document", value_type], [":1.7", OBJECT], "", 0, None);
+            let other_item = input_event(["Document", value_type], [":1.7", "/otro"], "", 0, None);
+            let page = input_event(["Document", "PageChanged"], [":1.7", OBJECT], "", 0, None);
             let keycode = key_of(&bytes);
             assert_eq!(precedence(&keycode), tier);
             assert!(voids(&keycode, &key_of(&bytes)));
@@ -302,10 +323,8 @@ mod test_suite {
 
     fn descendant(file_path: &str, item_index: i32) -> Vec<u8> {
         input_event(
-            "Object",
-            ":1.7",
-            file_path,
-            "ActiveDescendantChanged",
+            ["Object", "ActiveDescendantChanged"],
+            [":1.7", file_path],
             "",
             item_index,
             None,
@@ -324,28 +343,22 @@ mod test_suite {
     #[test]
     fn latest_change_to_same_attribute_replaces_previous_change() {
         let former = input_event(
-            "Object",
-            ":1.7",
-            OBJECT,
-            "AttributesChanged",
+            ["Object", "AttributesChanged"],
+            [":1.7", OBJECT],
             "class",
             0,
             None,
         );
         let new_item = input_event(
-            "Object",
-            ":1.7",
-            OBJECT,
-            "AttributesChanged",
+            ["Object", "AttributesChanged"],
+            [":1.7", OBJECT],
             "class",
             0,
             None,
         );
         let other_item = input_event(
-            "Object",
-            ":1.7",
-            OBJECT,
-            "AttributesChanged",
+            ["Object", "AttributesChanged"],
+            [":1.7", OBJECT],
             "level",
             0,
             None,
@@ -357,21 +370,22 @@ mod test_suite {
 
     #[test]
     fn other_object_detail_or_inserted_text_does_not_cancel() {
-        let former = input_event("Object", ":1.7", OBJECT, "StateChanged", "focused", 1, None);
-        let other_object = input_event(
-            "Object",
-            ":1.7",
-            "/org/a11y/atspi/accessible/4",
-            "StateChanged",
-            "focused",
-            1,
-            None,
-        );
-        let other_detail =
-            input_event("Object", ":1.7", OBJECT, "StateChanged", "checked", 1, None);
-        let other_app = input_event("Object", ":1.8", OBJECT, "StateChanged", "focused", 1, None);
-        let text_old = input_event("Object", ":1.7", OBJECT, "TextChanged", "insert", 0, None);
-        let text_new = input_event("Object", ":1.7", OBJECT, "TextChanged", "insert", 0, None);
+        let state =
+            |source, detail| input_event(["Object", "StateChanged"], source, detail, 1, None);
+        let text = || {
+            input_event(
+                ["Object", "TextChanged"],
+                [":1.7", OBJECT],
+                "insert",
+                0,
+                None,
+            )
+        };
+        let former = state([":1.7", OBJECT], "focused");
+        let other_object = state([":1.7", "/org/a11y/atspi/accessible/4"], "focused");
+        let other_detail = state([":1.7", OBJECT], "checked");
+        let other_app = state([":1.8", OBJECT], "focused");
+        let (text_old, text_new) = (text(), text());
         let mut pending_queue = [
             Pending {
                 keycode: key_of(&former),
@@ -391,24 +405,20 @@ mod test_suite {
     #[test]
     fn text_selection_merges_repeats_and_goes_before_the_caret() {
         let former = input_event(
-            "Object",
-            ":1.7",
-            OBJECT,
-            "TextSelectionChanged",
+            ["Object", "TextSelectionChanged"],
+            [":1.7", OBJECT],
             "",
             0,
             None,
         );
         let new_item = input_event(
-            "Object",
-            ":1.7",
-            OBJECT,
-            "TextSelectionChanged",
+            ["Object", "TextSelectionChanged"],
+            [":1.7", OBJECT],
             "",
             0,
             None,
         );
-        let caret = input_event("Object", ":1.7", OBJECT, "TextCaretMoved", "", 3, None);
+        let caret = input_event(["Object", "TextCaretMoved"], [":1.7", OBJECT], "", 3, None);
         assert!(voids(&key_of(&new_item), &key_of(&former)));
         assert!(!voids(&key_of(&caret), &key_of(&former)));
         assert!(precedence(&key_of(&new_item)) > precedence(&key_of(&caret)));
@@ -416,8 +426,8 @@ mod test_suite {
 
     #[test]
     fn announcements_are_never_merged_and_assertive_ones_go_first() {
-        let polite = input_event("Object", ":1.7", OBJECT, "Announcement", "", 1, None);
-        let assertive = input_event("Object", ":1.7", OBJECT, "Announcement", "", 2, None);
+        let polite = input_event(["Object", "Announcement"], [":1.7", OBJECT], "", 1, None);
+        let assertive = input_event(["Object", "Announcement"], [":1.7", OBJECT], "", 2, None);
         let mut pending_queue = [Pending {
             keycode: key_of(&polite),
             current_state: true,
@@ -434,8 +444,8 @@ mod test_suite {
 
     #[test]
     fn discarded_pending_item_is_not_counted_twice() {
-        let a = input_event("Object", ":1.7", OBJECT, "TextCaretMoved", "", 1, None);
-        let b = input_event("Object", ":1.7", OBJECT, "TextCaretMoved", "", 2, None);
+        let a = input_event(["Object", "TextCaretMoved"], [":1.7", OBJECT], "", 1, None);
+        let b = input_event(["Object", "TextCaretMoved"], [":1.7", OBJECT], "", 2, None);
         let mut pending_queue = [Pending {
             keycode: key_of(&a),
             current_state: true,
@@ -446,9 +456,9 @@ mod test_suite {
 
     #[test]
     fn page_change_preserves_latest_value_for_each_document() {
-        let former = input_event("Document", ":1.7", OBJECT, "PageChanged", "", 3, None);
-        let new_item = input_event("Document", ":1.7", OBJECT, "PageChanged", "", 4, None);
-        let other_item = input_event("Document", ":1.7", "/otro", "PageChanged", "", 5, None);
+        let former = input_event(["Document", "PageChanged"], [":1.7", OBJECT], "", 3, None);
+        let new_item = input_event(["Document", "PageChanged"], [":1.7", OBJECT], "", 4, None);
+        let other_item = input_event(["Document", "PageChanged"], [":1.7", "/otro"], "", 5, None);
         let new_item = key_of(&new_item);
         let mut pending_queue = [
             Pending {
@@ -468,9 +478,14 @@ mod test_suite {
 
     #[test]
     fn legacy_focus_preserves_priority_without_cancelling_other_events() {
-        let legacy = input_event("Focus", ":1.7", OBJECT, "Focus", "", 0, None);
-        let current_item =
-            input_event("Object", ":1.7", OBJECT, "StateChanged", "focused", 1, None);
+        let legacy = input_event(["Focus", "Focus"], [":1.7", OBJECT], "", 0, None);
+        let current_item = input_event(
+            ["Object", "StateChanged"],
+            [":1.7", OBJECT],
+            "focused",
+            1,
+            None,
+        );
         let legacy = key_of(&legacy);
         assert_eq!(precedence(&legacy), Priority::Addition);
         assert!(!voids(&legacy, &legacy));
@@ -479,9 +494,9 @@ mod test_suite {
 
     #[test]
     fn link_selection_replaces_only_same_index() {
-        let hyperlink = input_event("Object", ":1.7", OBJECT, "LinkSelected", "", 4, None);
-        let different = input_event("Object", ":1.7", OBJECT, "LinkSelected", "", 3, None);
-        let other_object = input_event("Object", ":1.7", "/otro", "LinkSelected", "", 4, None);
+        let hyperlink = input_event(["Object", "LinkSelected"], [":1.7", OBJECT], "", 4, None);
+        let different = input_event(["Object", "LinkSelected"], [":1.7", OBJECT], "", 3, None);
+        let other_object = input_event(["Object", "LinkSelected"], [":1.7", "/otro"], "", 4, None);
         let hyperlink = key_of(&hyperlink);
 
         assert_eq!(precedence(&hyperlink), Priority::Normal);
@@ -492,13 +507,18 @@ mod test_suite {
 
     #[test]
     fn geometry_and_view_notices_replace_only_matching_notifier() {
-        let navigation_target =
-            input_event("Object", ":1.7", OBJECT, "StateChanged", "focused", 1, None);
+        let navigation_target = input_event(
+            ["Object", "StateChanged"],
+            [":1.7", OBJECT],
+            "focused",
+            1,
+            None,
+        );
         for value_type in ["BoundsChanged", "TextBoundsChanged", "VisibleDataChanged"] {
-            let former = input_event("Object", ":1.7", OBJECT, value_type, "", 0, None);
-            let new_item = input_event("Object", ":1.7", OBJECT, value_type, "", 1, None);
-            let other_item = input_event("Object", ":1.7", "/otro", value_type, "", 1, None);
-            let other_app = input_event("Object", ":1.8", OBJECT, value_type, "", 1, None);
+            let former = input_event(["Object", value_type], [":1.7", OBJECT], "", 0, None);
+            let new_item = input_event(["Object", value_type], [":1.7", OBJECT], "", 1, None);
+            let other_item = input_event(["Object", value_type], [":1.7", "/otro"], "", 1, None);
+            let other_app = input_event(["Object", value_type], [":1.8", OBJECT], "", 1, None);
             let new_item = key_of(&new_item);
             assert_eq!(precedence(&new_item), Priority::Removal);
             assert!(voids(&new_item, &key_of(&former)));
@@ -511,10 +531,12 @@ mod test_suite {
     #[test]
     fn terminal_geometry_groups_by_object_type_and_emitter() {
         for value_type in ["ColumncountChanged", "LinecountChanged", "CharwidthChanged"] {
-            let current_item = input_event("Terminal", ":1.7", OBJECT, value_type, "", 30, None);
-            let previous = input_event("Terminal", ":1.7", OBJECT, value_type, "", 25, None);
-            let unrelated = input_event("Terminal", ":1.8", OBJECT, value_type, "", 25, None);
-            let spoken_text = input_event("Terminal", ":1.7", OBJECT, "LineChanged", "", 25, None);
+            let current_item =
+                input_event(["Terminal", value_type], [":1.7", OBJECT], "", 30, None);
+            let previous = input_event(["Terminal", value_type], [":1.7", OBJECT], "", 25, None);
+            let unrelated = input_event(["Terminal", value_type], [":1.8", OBJECT], "", 25, None);
+            let spoken_text =
+                input_event(["Terminal", "LineChanged"], [":1.7", OBJECT], "", 25, None);
             let keycode = key_of(&current_item);
             assert_eq!(precedence(&keycode), Priority::Removal);
             assert!(voids(&keycode, &key_of(&previous)));
@@ -527,10 +549,8 @@ mod test_suite {
     fn line_changes_merge_by_position() {
         let change_event = |text_line| {
             input_event(
-                "Terminal",
-                ":1.7",
-                OBJECT,
-                "LineChanged",
+                ["Terminal", "LineChanged"],
+                [":1.7", OBJECT],
                 "",
                 text_line,
                 None,
@@ -548,10 +568,8 @@ mod test_suite {
     fn application_changes_merge_by_terminal() {
         let change_event = |file_path| {
             input_event(
-                "Terminal",
-                ":1.7",
-                file_path,
-                "ApplicationChanged",
+                ["Terminal", "ApplicationChanged"],
+                [":1.7", file_path],
                 "",
                 0,
                 None,
@@ -577,7 +595,7 @@ mod test_suite {
             "ColumnReordered",
             "ColumnDeleted",
         ] {
-            let bytes = input_event("Object", ":1.7", OBJECT, value_type, "", 3, None);
+            let bytes = input_event(["Object", value_type], [":1.7", OBJECT], "", 3, None);
             let keycode = key_of(&bytes);
             let mut pending_queue = [Pending {
                 keycode,
@@ -596,7 +614,13 @@ mod test_suite {
     #[test]
     fn priorities_follow_orca_table() {
         let p = |class_kind, value_type, detail, data1| {
-            let bytes = input_event(class_kind, ":1.7", OBJECT, value_type, detail, data1, None);
+            let bytes = input_event(
+                [class_kind, value_type],
+                [":1.7", OBJECT],
+                detail,
+                data1,
+                None,
+            );
             precedence(&key_of(&bytes))
         };
         assert_eq!(p("Window", "Activate", "", 0), Priority::Maximum);

@@ -3,7 +3,6 @@
 
 #[cfg(target_os = "linux")]
 #[path = "keyboard_common/mod.rs"]
-#[allow(dead_code)]
 mod keyboard_common;
 
 #[cfg(target_os = "linux")]
@@ -21,6 +20,7 @@ static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 #[cfg(target_os = "linux")]
 mod linux {
     use crate::keyboard_common;
+    use crate::protocol_cutoff::{Codes, EVENTS_CUTOFF, EventCutoff, require_cut};
     use application_layer::{AudioOutput, CutoffImmediate, SpeechEngine};
     use domain::{PolicyCutoffKeyboard, Priority};
     use ffi_espeak::PreparationEspeak;
@@ -29,11 +29,11 @@ mod linux {
     };
     use infrastructure_speech::{ConfigurationEspeak, ControlSpeech, ErrorControlSpeech, Espeak};
     use infrastructure_wayland::{
-        ClientInput, ConfigurationMonitor, ConfigurationServiceInput, EventWithCutoff,
-        ReasonEndInput, ThreadInput, start_service_input,
+        ClientInput, ConfigurationMonitor, ConfigurationServiceInput, EventWithCutoff, ThreadInput,
+        start_service_input,
     };
     use std::error::Error;
-    use std::io::Write;
+    use std::io;
     use std::os::fd::AsFd;
     use std::sync::{
         Arc,
@@ -111,11 +111,43 @@ mod linux {
         producer: ProducerAudio<4>,
         processor: ProcessorAudio<4>,
         trace: Arc<Trace>,
-        codes: [u16; 4],
+        codes: Codes,
         cuts: usize,
         effect_verified: bool,
     }
 
+    /// The cut of one event reaches both controls without reserving.
+    fn check_cut_of_event(control: &ControlSpeech, audio: &ControlAudio) -> Result<(), io::Error> {
+        let event = domain::KeyEvent {
+            released_resource: false,
+            symbol: 0xFFE3,
+            current_status: 0,
+            unichar: 0,
+            source_code: 37,
+        };
+        let policy = PolicyCutoffKeyboard::OnlyControl;
+        let cutoff = keyboard_common::without_reserving("entrada.helper_reservo", || {
+            infrastructure_wayland::input_cutoff::cut_per_event(event, policy, control, audio)
+        })?;
+        let worked = cutoff.result_cutoff == Some(Ok(()));
+        keyboard_common::require(worked, "entrada.control_positivo_o_helper")
+    }
+
+    impl Trace {
+        /// A trace whose control thread is the current one.
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                control: thread::current().id(),
+                order: [const { AtomicU8::new(0) }; 8],
+                following: AtomicUsize::new(0),
+                cutoff_in_control: AtomicBool::new(false),
+                drop_in_other_thread: AtomicBool::new(false),
+                destroyed: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    /// A voice and an audio with something pending, which the first cut must remove.
     fn prepare() -> Result<(Trial, SpeechInstrumented, AudioInstrumented), Box<dyn Error>> {
         // The global cycle is prepared before opening the monitor or creating its threads.
         let preparation = PreparationEspeak::new()?;
@@ -123,38 +155,14 @@ mod linux {
         let (audio, mut producer, processor) = create_stream_audio::<4>(2)?;
         let control_speech = engine.control();
         keyboard_common::control_positive();
-        let input_event = domain::KeyEvent {
-            released_resource: false,
-            symbol: 0xFFE3,
-            current_status: 0,
-            unichar: 0,
-            source_code: 37,
-        };
-        let (cutoff, reservations) = ffi_linux::count_reservations(|| {
-            infrastructure_wayland::input_cutoff::cut_per_event(
-                input_event,
-                PolicyCutoffKeyboard::OnlyControl,
-                &control_speech,
-                &audio,
-            )
-        });
-        if reservations != 0 || cutoff.result_cutoff != Some(Ok(())) {
-            return Err(keyboard_common::failure("entrada.control_positivo_o_helper").into());
-        }
+        check_cut_of_event(&control_speech, &audio)?;
         let mark = audio
             .current_item()
             .ok_or_else(|| keyboard_common::failure("entrada.sin_marca"))?;
         producer.prepare_generation(&mark)?;
         producer.author(&[0.5, 0.25])?;
         engine.launch("anuncio anterior al corte", Priority::Enqueue)?;
-        let trace = Arc::new(Trace {
-            control: thread::current().id(),
-            order: [const { AtomicU8::new(0) }; 8],
-            following: AtomicUsize::new(0),
-            cutoff_in_control: AtomicBool::new(false),
-            drop_in_other_thread: AtomicBool::new(false),
-            destroyed: AtomicUsize::new(0),
-        });
+        let trace = Trace::new();
         let voice = SpeechInstrumented {
             real: control_speech,
             trace: Arc::clone(&trace),
@@ -163,19 +171,16 @@ mod linux {
             real: audio,
             trace: Arc::clone(&trace),
         };
-        Ok((
-            Trial {
-                engine,
-                producer,
-                processor,
-                trace,
-                codes: [0; 4],
-                cuts: 0,
-                effect_verified: false,
-            },
-            voice,
-            audio,
-        ))
+        let trial = Trial {
+            engine,
+            producer,
+            processor,
+            trace,
+            codes: Codes::default(),
+            cuts: 0,
+            effect_verified: false,
+        };
+        Ok((trial, voice, audio))
     }
 
     fn receive(
@@ -244,37 +249,15 @@ mod linux {
 
         fn inspect_state(
             &mut self,
-            delivered_value: &EventValue,
-            project_data: (u32, u32, bool, usize),
+            delivered: &EventValue,
+            expected: EventCutoff,
             policy: PolicyCutoffKeyboard,
         ) -> Result<(), Box<dyn Error>> {
-            let (symbol, unichar, released_resource, index_key) = project_data;
-            let must_cut = !released_resource
-                && (policy == PolicyCutoffKeyboard::AnyKeystroke
-                    || matches!(symbol, 0xFFE3 | 0xFFE4));
-            match (must_cut, &delivered_value.result_cutoff) {
-                (true, Some(Ok(()))) | (false, None) => {}
-                _ => return Err(keyboard_common::failure("entrada.resultado_corte").into()),
-            }
-            if must_cut {
-                self.cuts += 1;
-            }
+            let must_cut = expected.must_cut(policy);
+            require_cut(must_cut, delivered.result_cutoff.as_ref())?;
+            self.cuts += usize::from(must_cut);
             self.check_trace()?;
-            let input_event = delivered_value.input_event;
-            if input_event.symbol != symbol
-                || input_event.unichar != unichar
-                || input_event.released_resource != released_resource
-                || input_event.source_code == 0
-            {
-                return Err(keyboard_common::failure("entrada.evento_diferente").into());
-            }
-            if released_resource {
-                if self.codes[index_key] != input_event.source_code {
-                    return Err(keyboard_common::failure("entrada.codigo_diferente").into());
-                }
-            } else {
-                self.codes[index_key] = input_event.source_code;
-            }
+            expected.validate(delivered.input_event, &mut self.codes)?;
             if must_cut && !self.effect_verified {
                 self.check_effect()?;
             }
@@ -290,17 +273,11 @@ mod linux {
     ) -> Result<(), Box<dyn Error>> {
         let mut wait_period = ffi_linux::WaitEpoll::new()?;
         wait_period.add_to_end(client.descriptor_notice().as_fd(), 1, false)?;
-        println!("preparado");
-        std::io::stdout().flush()?;
-        for (item_index, project_data) in crate::protocol_cutoff::EVENTS_CUTOFF
-            .iter()
-            .copied()
-            .enumerate()
-        {
+        keyboard_common::say("preparado")?;
+        for (item_index, project_data) in EVENTS_CUTOFF.into_iter().enumerate() {
             let delivered_value = receive(client, &mut wait_period, upper_bound)?;
             trial.inspect_state(&delivered_value, project_data, policy)?;
-            println!("evento {item_index}");
-            std::io::stdout().flush()?;
+            keyboard_common::say(&format!("evento {item_index}"))?;
         }
         if !trial.effect_verified {
             return Err(keyboard_common::failure("entrada.sin_cortes").into());
@@ -309,35 +286,26 @@ mod linux {
     }
 
     fn shut(threadlet: Strand, trace: &Trace) -> Result<(), Box<dyn Error>> {
-        threadlet.request_stop()?;
-        let end_point = threadlet.wait_until_ready()?;
-        if end_point.reason_code != ReasonEndInput::Stop
-            || end_point.detail.is_some()
-            || end_point.event_no_published.is_some()
-            || end_point.request_shutdown.0.is_some()
-            || end_point.request_shutdown.1.is_some()
-            || end_point.error_shutdown.is_some()
-            || end_point.error_notice_final.is_some()
-            || end_point.crash.is_some()
-        {
-            return Err(keyboard_common::failure("entrada.cierre_no_limpio").into());
+        keyboard_common::stop_cleanly(threadlet)?;
+        let dropped_here = !trace.drop_in_other_thread.load(Ordering::Acquire)
+            && trace.destroyed.load(Ordering::Acquire) == 2;
+        Ok(keyboard_common::require(
+            dropped_here,
+            "entrada.drop_fuera_control",
+        )?)
+    }
+
+    fn policy_of_the_test() -> Result<PolicyCutoffKeyboard, Box<dyn Error>> {
+        match std::env::var("BLINDTEXT_PRUEBA_CAPTURA")?.as_str() {
+            "corte-todas" => Ok(PolicyCutoffKeyboard::AnyKeystroke),
+            "corte-control" => Ok(PolicyCutoffKeyboard::OnlyControl),
+            _ => Err(keyboard_common::failure("entrada.modo_invalido").into()),
         }
-        drop(end_point);
-        if trace.drop_in_other_thread.load(Ordering::Acquire)
-            || trace.destroyed.load(Ordering::Acquire) != 2
-        {
-            return Err(keyboard_common::failure("entrada.drop_fuera_control").into());
-        }
-        Ok(())
     }
 
     pub fn execute() -> Result<(), Box<dyn Error>> {
         let (mut trial, voice, audio) = prepare()?;
-        let policy = match std::env::var("BLINDTEXT_PRUEBA_CAPTURA")?.as_str() {
-            "corte-todas" => PolicyCutoffKeyboard::AnyKeystroke,
-            "corte-control" => PolicyCutoffKeyboard::OnlyControl,
-            _ => return Err(keyboard_common::failure("entrada.modo_invalido").into()),
-        };
+        let policy = policy_of_the_test()?;
         let runtime = keyboard_common::validate_session_private()?;
         let direction_value = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
         let upper_bound = Instant::now() + Duration::from_secs(20);

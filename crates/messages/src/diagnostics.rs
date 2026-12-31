@@ -104,55 +104,75 @@ pub fn state_unknown(item_index: u32) -> String {
     format!("desconocido_{item_index}")
 }
 
+/// States that at-spi defines today.
+const STATE_COUNT: usize = State::OnlyReading.item_index() as usize + 1;
+
+/// One lowercase word for each state, without spaces.
+const STATE_WORDS: [(State, &str); STATE_COUNT] = [
+    (State::Invalid, "invalido"),
+    (State::ActiveState, "activo"),
+    (State::Armed, "armado"),
+    (State::Busy, "ocupado"),
+    (State::Marked, "marcado"),
+    (State::Collapsed, "contraido"),
+    (State::Obsolete, "obsoleto"),
+    (State::Editable, "editable"),
+    (State::EnabledState, "habilitado"),
+    (State::Expandable, "expandible"),
+    (State::ExpandedState, "expandido"),
+    (State::Focusable, "enfocable"),
+    (State::Focused, "enfocado"),
+    (State::HasHelpPopup, "tiene_ayuda_emergente"),
+    (State::Horizontal, "horizontal"),
+    (State::Minimized, "minimizado"),
+    (State::Modal, "modal"),
+    (State::SeveralLines, "varias_lineas"),
+    (State::SelectionMultiple, "seleccion_multiple"),
+    (State::Opaque, "opaco"),
+    (State::Pressed, "presionado"),
+    (State::Resizable, "redimensionable"),
+    (State::Selectable, "seleccionable"),
+    (State::Picked, "seleccionado"),
+    (State::Sensitive, "sensible"),
+    (State::VisibleInScreen, "visible_en_pantalla"),
+    (State::ALine, "una_linea"),
+    (State::Stale, "desactualizado"),
+    (State::Transient, "transitorio"),
+    (State::Vertical, "vertical"),
+    (State::Visible, "visible"),
+    (State::ManagesDescendants, "gestiona_descendientes"),
+    (State::Indeterminate, "indeterminado"),
+    (State::Mandatory, "obligatorio"),
+    (State::Truncated, "truncado"),
+    (State::Animated, "animado"),
+    (State::InputInvalidates, "entrada_invalida"),
+    (State::AllowsAutocomplete, "admite_autocompletado"),
+    (State::TextSelectable, "texto_seleccionable"),
+    (State::Defaulted, "predeterminado"),
+    (State::Visited, "visitado"),
+    (State::Verifiable, "verificable"),
+    (State::HasMenuPopup, "tiene_menu_emergente"),
+    (State::OnlyReading, "solo_lectura"),
+];
+
+/// The words by state number. A state without one, or with two, does not compile.
+const WORD_BY_NUMBER: [&str; STATE_COUNT] = {
+    let mut words = [""; STATE_COUNT];
+    let mut entry = 0;
+    while entry < STATE_COUNT {
+        let (state, word) = STATE_WORDS[entry];
+        let number = state.item_index() as usize;
+        assert!(words[number].is_empty() && !word.is_empty());
+        words[number] = word;
+        entry += 1;
+    }
+    words
+};
+
 /// Name of a state for the diagnostic dumps: one lowercase word, no spaces.
 #[must_use]
-pub const fn name_state(current_status: State) -> &'static str {
-    match current_status {
-        State::Invalid => "invalido",
-        State::ActiveState => "activo",
-        State::Armed => "armado",
-        State::Busy => "ocupado",
-        State::Marked => "marcado",
-        State::Collapsed => "contraido",
-        State::Obsolete => "obsoleto",
-        State::Editable => "editable",
-        State::EnabledState => "habilitado",
-        State::Expandable => "expandible",
-        State::ExpandedState => "expandido",
-        State::Focusable => "enfocable",
-        State::Focused => "enfocado",
-        State::HasHelpPopup => "tiene_ayuda_emergente",
-        State::Horizontal => "horizontal",
-        State::Minimized => "minimizado",
-        State::Modal => "modal",
-        State::SeveralLines => "varias_lineas",
-        State::SelectionMultiple => "seleccion_multiple",
-        State::Opaque => "opaco",
-        State::Pressed => "presionado",
-        State::Resizable => "redimensionable",
-        State::Selectable => "seleccionable",
-        State::Picked => "seleccionado",
-        State::Sensitive => "sensible",
-        State::VisibleInScreen => "visible_en_pantalla",
-        State::ALine => "una_linea",
-        State::Stale => "desactualizado",
-        State::Transient => "transitorio",
-        State::Vertical => "vertical",
-        State::Visible => "visible",
-        State::ManagesDescendants => "gestiona_descendientes",
-        State::Indeterminate => "indeterminado",
-        State::Mandatory => "obligatorio",
-        State::Truncated => "truncado",
-        State::Animated => "animado",
-        State::InputInvalidates => "entrada_invalida",
-        State::AllowsAutocomplete => "admite_autocompletado",
-        State::TextSelectable => "texto_seleccionable",
-        State::Defaulted => "predeterminado",
-        State::Visited => "visitado",
-        State::Verifiable => "verificable",
-        State::HasMenuPopup => "tiene_menu_emergente",
-        State::OnlyReading => "solo_lectura",
-    }
+pub const fn name_state(state: State) -> &'static str {
+    WORD_BY_NUMBER[state.item_index() as usize]
 }
 
 /// Error that stops the command.

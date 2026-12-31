@@ -2,17 +2,23 @@
 //! between calls; native calls may block. Integrate this module only under `cfg(target_os =
 //! "linux")`.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ffi_pipewire::{
     ConfigurationOutput, ErrorStream, FailureOutput, LibraryPipewire, ProcessAudio, StateOutput,
     StreamOutput, TimeOutput,
 };
 
+mod errors;
 mod progress;
 mod retries;
+mod window;
 
+pub use errors::ErrorRecovery;
+use errors::{error_failure, irreparable};
 pub use retries::{allows_retry, needs_direct_output};
+pub use window::PolicyRecovery;
+use window::{Pane, Step};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateRecovery {
@@ -22,148 +28,12 @@ pub enum StateRecovery {
     Terminal,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum ErrorRecovery {
-    #[error("audio.politica_recuperacion_invalida")]
-    PolicyInvalidates,
-    #[error("audio.reloj_recuperacion_invalido")]
-    ClockInvalid,
-    #[error("audio.plazo_recuperacion_agotado")]
-    TimeoutExhausted,
-    #[error("audio.intentos_recuperacion_agotados")]
-    AttemptsExhausted,
-    #[error("audio.fallos_salida_persistentes: {cause:?}")]
-    FailuresPersistent { cause: Option<FailureOutput> },
-    #[error("audio.procesador_no_recuperable")]
-    ProcessorNoRecoverable,
-    #[error("audio.procesador_en_cuarentena: {0}")]
-    Quarantine(#[source] ErrorStream),
-    #[error(transparent)]
-    Backend(#[from] ErrorStream),
-}
-
-fn error_failure(cause: FailureOutput) -> ErrorStream {
-    match cause {
-        FailureOutput::Processor { faults } => ErrorStream::Processor { faults },
-        another_item => ErrorStream::FailureOutput(another_item),
-    }
-}
-
 /// An error notification may be transient: always check `current_status`. In terminal state, later calls do
 /// not repeat the error nor rebuild.
 #[derive(Debug)]
 pub struct UpdateRecovery {
     pub current_status: StateRecovery,
     pub error: Option<ErrorRecovery>,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct PolicyRecovery {
-    spacing_interval: Duration,
-    timeout_total: Duration,
-    timeout_connection: Duration,
-    maximum_attempts: u32,
-}
-
-impl PolicyRecovery {
-    /// # Errors
-    /// Rejects zero durations or a maximum of zero attempts.
-    pub fn new(
-        spacing_interval: Duration,
-        timeout_total: Duration,
-        timeout_connection: Duration,
-        maximum_attempts: u32,
-    ) -> Result<Self, ErrorRecovery> {
-        if spacing_interval.is_zero()
-            || timeout_total.is_zero()
-            || timeout_connection.is_zero()
-            || maximum_attempts == 0
-        {
-            return Err(ErrorRecovery::PolicyInvalidates);
-        }
-        Ok(Self {
-            spacing_interval,
-            timeout_total,
-            timeout_connection,
-            maximum_attempts,
-        })
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Step {
-    Wait,
-    Attempt,
-    ExpireConnection,
-}
-
-struct Pane {
-    expires: Instant,
-    upcoming: Instant,
-    connection: Option<Instant>,
-    attempts: u32,
-    action_executed: bool,
-}
-
-impl Pane {
-    fn new(currently: Instant, policy: PolicyRecovery) -> Result<Self, ErrorRecovery> {
-        Ok(Self {
-            expires: currently
-                .checked_add(policy.timeout_total)
-                .ok_or(ErrorRecovery::ClockInvalid)?,
-            upcoming: currently,
-            connection: None,
-            attempts: 0,
-            action_executed: false,
-        })
-    }
-
-    fn check_timeout(&self, currently: Instant) -> Result<(), ErrorRecovery> {
-        if currently >= self.expires {
-            Err(ErrorRecovery::TimeoutExhausted)
-        } else {
-            Ok(())
-        }
-    }
-
-    fn step(&self, currently: Instant, policy: PolicyRecovery) -> Result<Step, ErrorRecovery> {
-        self.check_timeout(currently)?;
-        if let Some(expires) = self.connection {
-            return Ok(if currently >= expires {
-                Step::ExpireConnection
-            } else {
-                Step::Wait
-            });
-        }
-        if self.attempts >= policy.maximum_attempts {
-            return Err(ErrorRecovery::AttemptsExhausted);
-        }
-        Ok(if currently >= self.upcoming {
-            Step::Attempt
-        } else {
-            Step::Wait
-        })
-    }
-
-    fn start_attempt(
-        &mut self,
-        currently: Instant,
-        policy: PolicyRecovery,
-    ) -> Result<(), ErrorRecovery> {
-        let upcoming = currently
-            .checked_add(policy.spacing_interval)
-            .ok_or(ErrorRecovery::ClockInvalid)?;
-        let connection = currently
-            .checked_add(policy.timeout_connection)
-            .ok_or(ErrorRecovery::ClockInvalid)?;
-        self.attempts = self
-            .attempts
-            .checked_add(1)
-            .ok_or(ErrorRecovery::AttemptsExhausted)?;
-        self.upcoming = upcoming;
-        self.connection = Some(connection);
-        Ok(())
-    }
 }
 
 /// Keeps the same consumer and its queue between attempts, never two callbacks with `P`.
@@ -308,28 +178,10 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         notify_if_no_there_is_cause: bool,
         currently: Instant,
     ) -> UpdateRecovery {
-        if let Some(cause) = cause
-            && !cause.recoverable()
-        {
-            return self.complete(error_failure(cause).into());
-        }
-        if let Err(error) = self.open_window(currently) {
+        if let Some(error) = irreparable(cause) {
             return self.complete(error);
         }
-        // The first loss after a healthy pause starts the recovery deadline, but not the next
-        // attempt. Later pauses without delivery do not reopen it.
-        if self.current_status == StateRecovery::AvailableStatus
-            && let Some(pane) = &mut self.pane
-            && !pane.action_executed
-        {
-            let Some(expires) = currently.checked_add(self.policy.timeout_total) else {
-                return self.complete(ErrorRecovery::ClockInvalid);
-            };
-            pane.expires = expires;
-        }
-        if let Some(pane) = &self.pane
-            && let Err(error) = pane.check_timeout(currently)
-        {
+        if let Err(error) = self.continue_episode(currently) {
             return self.complete(error);
         }
         // If the closing or the action panics, another connection is never continued.
@@ -339,28 +191,47 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
             Err(error) => return self.complete(error),
         };
         self.observe_progress(StateOutput::ClosedItem, provided, currently);
-        if let Some(cause) = cause_final
-            && !cause.recoverable()
-        {
-            return self.complete(error_failure(cause).into());
+        if let Some(error) = irreparable(cause_final) {
+            return self.complete(error);
         }
         let cause = cause_final.or(cause);
         if self.failures_without_progress >= self.policy.maximum_attempts {
             return self.complete(ErrorRecovery::FailuresPersistent { cause });
         }
         self.failures_without_progress += 1;
-        if let (Some(pane), Some(processor)) = (&mut self.pane, &mut self.processor) {
-            pane.connection = None;
-            if !pane.action_executed {
-                pane.action_executed = true;
-                (self.action_to_the_lose)(processor);
-            }
-        }
+        self.act_on_the_loss();
         self.current_status = StateRecovery::Waiting;
         let error = cause
             .map(error_failure)
             .or_else(|| notify_if_no_there_is_cause.then_some(ErrorStream::NoAvailable));
         self.newness(error.map(Into::into))
+    }
+
+    // The first loss after a healthy pause starts the recovery deadline, but not the next attempt.
+    // Later pauses without delivery do not reopen it.
+    fn continue_episode(&mut self, currently: Instant) -> Result<(), ErrorRecovery> {
+        self.open_window(currently)?;
+        let Some(pane) = &mut self.pane else {
+            return Ok(());
+        };
+        if self.current_status == StateRecovery::AvailableStatus && !pane.action_executed {
+            pane.expires = currently
+                .checked_add(self.policy.timeout_total)
+                .ok_or(ErrorRecovery::ClockInvalid)?;
+        }
+        pane.check_timeout(currently)
+    }
+
+    // Tells the owner of the processor, once per episode, that its output was lost.
+    fn act_on_the_loss(&mut self) {
+        let (Some(pane), Some(processor)) = (&mut self.pane, &mut self.processor) else {
+            return;
+        };
+        pane.connection = None;
+        if !pane.action_executed {
+            pane.action_executed = true;
+            (self.action_to_the_lose)(processor);
+        }
     }
 
     // In production it is invoked only with the state of a transport that actually exists.
@@ -411,30 +282,11 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
         if self.current_status == StateRecovery::Terminal {
             return self.newness(None);
         }
-        if self
-            .last_update
-            .is_some_and(|previous| currently < previous)
-        {
-            return self.complete(ErrorRecovery::ClockInvalid);
-        }
-        self.last_update = Some(currently);
-        if self.current_status != StateRecovery::AvailableStatus
-            && let Some(pane) = &self.pane
-            && let Err(error) = pane.check_timeout(currently)
-        {
+        if let Err(error) = self.note_time(currently) {
             return self.complete(error);
         }
-        // The count goes first: a stream that has given something is already past its connection, and
-        // the other way round it could start between both looks.
-        let provided = self.audio_stream.as_ref().map_or(0, StreamOutput::provided);
-        if let Some(current_status) = self.audio_stream.as_ref().map(StreamOutput::current_status) {
-            let cause = self
-                .audio_stream
-                .as_ref()
-                .and_then(StreamOutput::cause_failure);
-            if let Some(outcome) = self.handle_state(current_status, cause, provided, currently) {
-                return outcome;
-            }
+        if let Some(outcome) = self.look_at_the_stream(currently) {
+            return outcome;
         }
         if let Err(error) = self.open_window(currently) {
             return self.complete(error);
@@ -447,6 +299,33 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
             Some(Err(error)) => self.complete(error),
             None => self.complete(ErrorRecovery::ProcessorNoRecoverable),
         }
+    }
+
+    // The clock never goes back, and an episode that is not available has a deadline.
+    fn note_time(&mut self, currently: Instant) -> Result<(), ErrorRecovery> {
+        if self
+            .last_update
+            .is_some_and(|previous| currently < previous)
+        {
+            return Err(ErrorRecovery::ClockInvalid);
+        }
+        self.last_update = Some(currently);
+        match &self.pane {
+            Some(pane) if self.current_status != StateRecovery::AvailableStatus => {
+                pane.check_timeout(currently)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    // The count goes first: a stream that has given something is already past its connection, and
+    // the other way round it could start between both looks.
+    fn look_at_the_stream(&mut self, currently: Instant) -> Option<UpdateRecovery> {
+        let stream = self.audio_stream.as_ref()?;
+        let provided = stream.provided();
+        let current_status = stream.current_status();
+        let cause = stream.cause_failure();
+        self.handle_state(current_status, cause, provided, currently)
     }
 
     fn try_action(&mut self, currently: Instant) -> UpdateRecovery {
@@ -498,6 +377,7 @@ impl<P: ProcessAudio> OutputRecoverable<P> {
 #[allow(clippy::unwrap_used)]
 mod test_suite {
     use super::*;
+    use std::time::Duration;
 
     fn policy() -> PolicyRecovery {
         PolicyRecovery {
@@ -795,6 +675,7 @@ mod test_suite {
         let mut output_result =
             OutputRecoverable::new(library, config, policy(), processor, count_loss);
         let startup_state = Instant::now();
+        let after = |millis| startup_state + Duration::from_millis(millis);
         output_result.open_window(startup_state).unwrap();
         output_result
             .pane
@@ -802,42 +683,17 @@ mod test_suite {
             .unwrap()
             .start_attempt(startup_state, policy())
             .unwrap();
-        output_result.handle_state(
-            StateOutput::Paused,
-            None,
-            0,
-            startup_state + Duration::from_millis(100),
-        );
-        let lost = output_result.handle_loss(
-            Some(FailureOutput::Queue(-32)),
-            true,
-            startup_state + Duration::from_millis(200),
-        );
+        output_result.handle_state(StateOutput::Paused, None, 0, after(100));
+        let lost = output_result.handle_loss(Some(FailureOutput::Queue(-32)), true, after(200));
         assert_eq!(lost.current_status, StateRecovery::Waiting);
         let expires = output_result.pane.as_ref().unwrap().expires;
-        assert_eq!(
-            output_result.pane.as_ref().unwrap().upcoming,
-            startup_state + policy().spacing_interval
-        );
-        assert_eq!(
-            output_result
-                .refresh_configuration(startup_state + Duration::from_millis(300))
-                .current_status,
-            StateRecovery::Waiting
-        );
+        let upcoming = output_result.pane.as_ref().unwrap().upcoming;
+        assert_eq!(upcoming, startup_state + policy().spacing_interval);
+        let update = output_result.refresh_configuration(after(300));
+        assert_eq!(update.current_status, StateRecovery::Waiting);
         assert_eq!(output_result.pane.as_ref().unwrap().attempts, 1);
-        output_result.handle_state(
-            StateOutput::Paused,
-            None,
-            0,
-            startup_state + Duration::from_millis(400),
-        );
-        output_result.handle_state(
-            StateOutput::ClosedItem,
-            None,
-            0,
-            startup_state + Duration::from_millis(500),
-        );
+        output_result.handle_state(StateOutput::Paused, None, 0, after(400));
+        output_result.handle_state(StateOutput::ClosedItem, None, 0, after(500));
         assert_eq!(output_result.pane.as_ref().unwrap().expires, expires);
         assert_eq!(count_value.load(Ordering::SeqCst), 1);
         // A healthy pause may last without a sink; a new loss does not extend its deadline.

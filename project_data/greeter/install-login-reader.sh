@@ -135,7 +135,7 @@ leave_account() { # ACCOUNT
   echo "The login screen goes on speaking for the others who asked for it."
 }
 
-# Write the accounts through a copy of its own, and remove only that one if it fails.
+# Write the accounts through a copy of its own, where each one looks for its own number, and remove only that one if it fails.
 replace_accounts() { # ACCOUNTS
   temporary=$(mktemp "$root$accounts.XXXXXX") || return 1
   if ! { printf '%s\n' "$1" >"$temporary" && chmod 644 "$temporary" &&
@@ -146,9 +146,10 @@ replace_accounts() { # ACCOUNTS
   temporary=
 }
 
-# Print who asks for the reader now. An installation without a note was made by hand.
+# Print who asks for the reader now. An installation without a note was made by hand, and an empty one was
+# cut while it was written: the reader stays for whoever it was until somebody takes it away for everybody.
 asking_accounts() { # ACCOUNT
-  if [ -e "$root$accounts" ]; then
+  if [ -s "$root$accounts" ]; then
     cat -- "$root$accounts" || return 1
   elif [ -n "$installed" ]; then
     echo computer
@@ -286,9 +287,8 @@ enable_reader() { # [READER_BINARY [ACCOUNT]]
   place 755 "$directory/login-reader.sh" "$runtime/login-reader.sh"
   [ ! -d "$root/usr/share/sddm" ] || enable_sddm
   [ ! -d "$root/etc/lightdm" ] || enable_lightdm
-  printf '%s\n' "$asking" | sort -u >"$root$accounts"
-  # each account looks here for its own number
-  chmod 644 "$root$accounts"
+  # at once, because half a list would forget who needs the voice
+  replace_accounts "$(printf '%s\n' "$asking" | sort -u)"
   if [ -f "$root/etc/greetd/config.toml" ]; then
     echo "For greetd, put this before the greeter command in /etc/greetd/config.toml:"
     echo "  $runtime/login-reader.sh"

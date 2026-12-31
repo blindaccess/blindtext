@@ -45,9 +45,10 @@ def alerts(session: Session, browser: str) -> None:
 
 # A page is read from its first line to the last one, in order and without repeating any.
 def page_reading(session: Session) -> None:
-    said = session.texts()
+    # the page was already read once before it is loaded again
+    said = session.during("reload")
     loads = [place for place, text in enumerate(said) if "Documento cargado" in text]
-    require(loads, f"the page was not loaded: {said}")
+    require(loads, f"the page was not loaded again: {said}")
     lines = [text for text in said[loads[-1] :] if text.startswith("Renglón ")]
     expected = [f"Renglón {name}." for name in NUMBERS_TO_SIXTY]
     pairs = enumerate(zip(lines, expected))
@@ -128,7 +129,48 @@ def web_frame(session: Session) -> None:
     spoken = "\n".join(session.texts())
     pattern = "|".join(map(re.escape, expected))
     require(re.findall(pattern, spoken) == expected, f"the frame was read as {spoken!r}")
+    # each key moves one line, and the entrance and the exit go with the line that they are beside
+    for number, lines in enumerate((expected[:1], expected[1:3], expected[3:4], expected[4:])):
+        said = re.findall(pattern, "\n".join(session.during(f"frame-line-{number}")))
+        require(said == lines, f"the key {number} read {said}")
     require(spoken.count("River forecast") == 2, "the name of the frame was repeated")
+    require(session.texts()[-1] == CLOSED, "the reader did not close")
+
+
+# The option is said when it takes the focus, with its place, although the page was already read.
+def web_context(session: Session) -> None:
+    said = "\n".join(session.answers("virtual-option"))
+    require("Valle virtual" in said, f"the option was not said with its focus: {said!r}")
+    place = "veintitrés de noventa" in said or "23 de 90" in said
+    require(place, f"the place of the option was not said with its focus: {said!r}")
+
+
+# Each key of a category goes to its element, and each arrow of the list to its place in it.
+def web_categories(session: Session) -> None:
+    for category, first, second, before in (
+        ("heading", "First heading, título", "Second heading, título", ()),
+        ("link", "First link, enlace", "Second link, enlace", ()),
+        (
+            "form",
+            "First field, campo de texto",
+            "Second field, campo de texto",
+            ("Start category review, botón",),
+        ),
+        ("table", "First timetable, tabla", "Second timetable, tabla", ()),
+    ):
+        listed = [*before, first, second]
+        places = [f"{name}, {place} de {len(listed)}" for place, name in enumerate(listed, 1)]
+        expected = {
+            "next-1": first,
+            "next-2": second,
+            "previous": first,
+            "list": places[0],
+            **{f"down-{place}": text for place, text in enumerate(places[1:], 1)},
+            "close": "Lista del documento cerrada.",
+        }
+        for step, phrase in expected.items():
+            said = session.answers(f"{category}-{step}")
+            require(said == [phrase], f"{category}-{step}: {said}")
     require(session.texts()[-1] == CLOSED, "the reader did not close")
 
 
@@ -155,5 +197,7 @@ CHECKS = {
     "page-reading": page_reading,
     "password-web": password_web,
     "pause": pause,
+    "web-categories": web_categories,
+    "web-context": web_context,
     "web-frame": web_frame,
 }

@@ -18,11 +18,22 @@ list_voice_files() { # FOLDER
   printf '%s\n' "$voice_sums" | sed 's|  \./|  |' | sort -k 2 >"$1/$voice_list"
 }
 
+# Tell whether everything in a list is a file: a pipe would be waited for without an end.
+are_files() { # FOLDER SUMS
+  voice_wanted=$(voice_names "$2")
+  while read -r voice_file; do
+    [ -f "$1/$voice_file" ] || return 1
+  done <<NAMES
+$voice_wanted
+NAMES
+}
+
 # Tell whether a folder has every file that is needed, as a list says.
 check_voice_files() { # FOLDER SUMS
   [ -n "$2" ] && [ -d "$1" ] || return 1
-  (cd -- "$1" && printf '%s\n' "$2" | sha256sum --check --strict --status -) || return 1
   ! voice_names "$2" | grep -qE '^/|(^|/)\.\.(/|$)' || return 1
+  are_files "$1" "$2" || return 1
+  (cd -- "$1" && printf '%s\n' "$2" | sha256sum --check --strict --status -) || return 1
   for voice_file in $voice_needed; do
     voice_names "$2" | grep -qxF -- "$voice_file" || return 1
   done
@@ -30,6 +41,7 @@ check_voice_files() { # FOLDER SUMS
 
 # Copy the files of a list and nothing else.
 copy_voice_files() { # FOLDER SUMS DESTINATION
+  are_files "$1" "$2" || return 1
   voice_wanted=$(voice_names "$2")
   while read -r voice_file; do
     install -D -m 644 -- "$1/$voice_file" "$3/$voice_file" || return 1

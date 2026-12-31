@@ -1,7 +1,7 @@
 //! The lines of what a run tells besides its marks.
 
 use infrastructure_audio::CutsAudio;
-use messages::latency::{TYPE_CUTS_AUDIO, TYPE_OVERLOAD, TYPE_POLICY_AUDIO};
+use messages::latency::{TYPE_CUTS_AUDIO, TYPE_OVERLOAD, TYPE_POLICY_AUDIO, TYPE_UNATTRIBUTED};
 
 use super::reading::PolicyRead;
 use super::report::{Extras, integer};
@@ -22,6 +22,13 @@ pub fn extra_lines(extras: &Extras<'_>, value_format: Format) -> Vec<String> {
             value_format,
             TYPE_OVERLOAD,
             &[("descartes", integer(drops))],
+        ));
+    }
+    if extras.unattributed > 0 {
+        line_count.push(assemble(
+            value_format,
+            TYPE_UNATTRIBUTED,
+            &[("cantidad", integer(extras.unattributed))],
         ));
     }
     line_count

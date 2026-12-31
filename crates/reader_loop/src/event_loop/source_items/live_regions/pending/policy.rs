@@ -3,7 +3,7 @@
 use crate::applications::RequestText;
 use crate::applications::Service;
 use accessible_mirror::live_attributes::LiveAttributes;
-use domain::{LivePoliteness, ObjectId};
+use domain::{LiveChange, LivePoliteness, ObjectId};
 
 use super::{Outcome, Step, Target, read_object};
 use application_layer::live_regions::sources::{EMBEDDED, RegionChange};
@@ -80,8 +80,10 @@ fn read_change(
     if !event.text.is_empty() && !has_objects {
         return Outcome::Ready(event.source, politeness, event.text);
     }
-    // The text of the source begins with the change, so each object can be read in its place.
-    let whole = (has_objects && event.from_start).then_some(event.source);
+    // The text of the source begins with the change, so each object can be read in its place. After a
+    // removal it begins with what is left, which nobody has to hear.
+    let is_there = event.kind != LiveChange::Removal;
+    let whole = (has_objects && event.from_start && is_there).then_some(event.source);
     let outcome = match event.child.or(whole) {
         Some(object) => read_object(service, request, object, politeness),
         None => Outcome::Discard,

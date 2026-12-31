@@ -100,7 +100,9 @@ def validate_record(r: Record, sequence_chain: int, earlier_end: int) -> None:
     if r.phase != ("calentamiento" if r.couple <= PAIRS_WARMUP else "medicion"):
         raise ValueError("fase inválida")
     source_code = CODES[(r.couple - 1) % len(CODES)]
-    if r.source_code != source_code or r.input_value != (1 if (sequence_chain - 1) // 2 % 2 == 0 else 0):
+    if r.source_code != source_code or r.input_value != (
+        1 if (sequence_chain - 1) // 2 % 2 == 0 else 0
+    ):
         raise ValueError("código o valor fuera de la secuencia")
     item_position = (sequence_chain - 1) % 4
     first_traversal = "directo" if r.couple % 2 else "reinyectado"
@@ -134,11 +136,7 @@ def analyze_series(series: list[tuple[Record, ...]]) -> dict[str, object]:
     for item_index, records in enumerate(series, start=1):
         per_path = {
             file_path: summary_integers(
-                [
-                    r.delta_ns
-                    for r in records
-                    if r.phase == "medicion" and r.traversal == file_path
-                ]
+                [r.delta_ns for r in records if r.phase == "medicion" and r.traversal == file_path]
             )
             for file_path in ("directo", "reinyectado")
         }
@@ -156,17 +154,20 @@ def analyze_series(series: list[tuple[Record, ...]]) -> dict[str, object]:
             {
                 "proceso": item_index,
                 "rutas": per_path,
-                "diferencia_pareada_reinyectado_menos_directo_ns": summary_integers(
-                    differences
-                ),
+                "diferencia_pareada_reinyectado_menos_directo_ns": summary_integers(differences),
             }
         )
     return {
         "unidad": "ns",
         "medicion": "emisión antes de encolar uinput hasta lectura del informe de dos eventos",
-        "rutas": "directo y reinyección medidos en el mismo hilo con Instant; no son marcas input_event",
+        "rutas": (
+            "directo y reinyección medidos en el mismo hilo con Instant; no son marcas input_event"
+        ),
         "percentiles": "rango más cercano, sin interpolación",
-        "interpretacion": "comparación de software en el entorno ensayado; no mide latencia física ni de aplicación",
+        "interpretacion": (
+            "comparación de software en el entorno ensayado; no mide latencia "
+            "física ni de aplicación"
+        ),
         "orden": "los órdenes alternados son observaciones y no demuestran causalidad",
         "series": processed_items,
     }

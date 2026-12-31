@@ -57,6 +57,11 @@ fn property_readable(output_result: &mut String, interface: &Interface, property
             "/// description of the reference: {spoken_text}"
         );
     }
+    read_property(output_result, &id, property);
+}
+
+/// Writes the function that reads the reply: the simple value, or the variant if it is compound.
+fn read_property(output_result: &mut String, id: &str, property: &Property) {
     if let Some((value_type, branch)) = extraction(property) {
         let life = if value_type.contains("'a") {
             ("<'a>", "'a")

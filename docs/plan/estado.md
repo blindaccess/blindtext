@@ -26,8 +26,10 @@ de lo que hace falta para el uso diario. No dice que no haya errores.
 
 ## Cómo se revisó
 
-El código entero pasó por varias lecturas estrictas en diciembre de 2026, con más de mil hallazgos.
-La última terminó el 30 de diciembre, con 234. Los 35 graves están corregidos; quedan 101 medios y bajos de esa
-lectura y cerca de cien arreglos de pruebas y mediciones de las anteriores. Otra lectura, de la 1.08.23, está en curso: lo grave y lo medio que
-encontró hasta ahora está corregido en la 1.08.25, y quedan unos cuarenta bajos, casi todos de pruebas. Las reglas que dejaron están en la
-[decisión 0133](../decisiones/0133-what-the-strict-audit-changed.md).
+El código entero pasó por varias lecturas estrictas en diciembre de 2026, con más de mil hallazgos. Lo grave de todas
+está corregido, y también lo medio del programa y de los instaladores. Quedan unos doscientos hallazgos medios y bajos,
+casi todos de pruebas y mediciones que podían aprobar sin haber comprobado algo. La lectura de la 1.08.23 no terminó.
+Las reglas que dejaron están en la [decisión 0133](../decisiones/0133-what-the-strict-audit-changed.md).
+
+Ya no hay deuda congelada: ninguna función pasa los topes y ningún guion tiene avisos, según la
+[decisión 0141](../decisiones/0141-no-frozen-debt.md).

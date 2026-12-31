@@ -12,6 +12,7 @@ import sys
 import tempfile
 import tomllib
 from pathlib import Path
+from typing import Any
 
 from openvino_devices import PREFERENCES
 from piper_profile_metadata import VOICE_NAME, measurement_turn, production_metadata
@@ -25,31 +26,45 @@ NAVIGATION_LIMIT_US = 60_000
 
 
 # Accept an XDG folder only if it is absolute, as the reader does.
-def user_folder(variable, default):
+def user_folder(variable: str, default: str) -> Path:
     folder = Path(os.environ.get(variable, ""))
     return folder if folder.is_absolute() else Path.home() / default
 
 
 # Locate the installed voice, runtime and optional plugin.
-def installation(benchmark):
+def installation(benchmark: Path) -> argparse.Namespace:
     library = Path.home() / ".local/lib/blindtext"
     plugin = library / PLUGIN
     return argparse.Namespace(
         benchmark_executable=benchmark,
         runtime=library / "libonnxruntime.so",
-        voice_directory=user_folder("XDG_DATA_HOME", ".local/share") / "blindtext/voces" / VOICE_NAME,
+        voice_directory=user_folder("XDG_DATA_HOME", ".local/share")
+        / "blindtext/voces"
+        / VOICE_NAME,
         openvino=plugin if plugin.is_file() else None,
         repetitions=REPETITIONS,
     )
 
 
 # Measure every device; the exit status says whether one of them is fast enough.
-def measure(args, output):
+def measure(args: argparse.Namespace, output: Path) -> int:
     command = [
-        sys.executable, "-E", "-B", str(TOOLS / "measure-piper-profile.py"),
-        "--benchmark-executable", str(args.benchmark_executable), "--runtime", str(args.runtime),
-        "--voice-directory", str(args.voice_directory), "--output", str(output),
-        "--repetitions", str(REPETITIONS), "--max-rtf-ppm", str(MAX_RTF_PPM),
+        sys.executable,
+        "-E",
+        "-B",
+        str(TOOLS / "measure-piper-profile.py"),
+        "--benchmark-executable",
+        str(args.benchmark_executable),
+        "--runtime",
+        str(args.runtime),
+        "--voice-directory",
+        str(args.voice_directory),
+        "--output",
+        str(output),
+        "--repetitions",
+        str(REPETITIONS),
+        "--max-rtf-ppm",
+        str(MAX_RTF_PPM),
     ]
     if args.openvino is not None:
         command += ["--openvino", str(args.openvino)]
@@ -57,7 +72,7 @@ def measure(args, output):
 
 
 # Replace a file completely or not at all.
-def publish(source, destination):
+def publish(source: Path, destination: Path) -> None:
     # a name of its own, which nobody else has nor can link to another file
     with tempfile.NamedTemporaryFile(
         dir=destination.parent, prefix=f"{destination.name}.", delete=False
@@ -72,12 +87,12 @@ def publish(source, destination):
             raise
 
 
-def read_profile(path):
+def read_profile(path: Path) -> dict[str, Any]:
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
 # Save the winner's device and, if asked, who speaks while navigating.
-def save_preferences(profile, blindtext, choose_voice):
+def save_preferences(profile: dict[str, Any], blindtext: Path, choose_voice: bool) -> None:
     winner = next(row for row in profile["candidates"] if row["id"] == profile["winner"])
     device = winner["id"] if winner["id"] in PREFERENCES else "cpu"
     slow = winner["navigation_p99_us"] > NAVIGATION_LIMIT_US
@@ -85,23 +100,27 @@ def save_preferences(profile, blindtext, choose_voice):
     if choose_voice:
         changes.append(("voz", "mixta" if slow else "daniela"))
     for name, value in changes:
-        subprocess.run([str(blindtext), "config", "set", name, value], stdout=subprocess.DEVNULL, check=True)
-    print(f"Daniela va a usar {device} desde el próximo arranque del lector. En 99 de cada 100 "
-          f"frases empieza a hablar en {math.ceil(winner['navigation_p99_us'] / 1000)} ms o menos.")
+        subprocess.run(
+            [str(blindtext), "config", "set", name, value], stdout=subprocess.DEVNULL, check=True
+        )
+    print(
+        f"Daniela va a usar {device} desde el próximo arranque del lector. En 99 de cada 100 "
+        f"frases empieza a hablar en {math.ceil(winner['navigation_p99_us'] / 1000)} ms o menos."
+    )
     if choose_voice and slow:
         print("Acá Daniela es más lenta: eSpeak habla mientras navegás y Daniela lee.")
         print("Para escucharla en todo: blindtext config poner voz daniela")
 
 
 # Tell that Daniela stays as she was.
-def without_winner():
+def without_winner() -> int:
     print("Ningún dispositivo llega a la velocidad que Daniela necesita.")
     return 1
 
 
 # Measure again only if it is needed, and keep the previous profile after a failure. The mark of
 # what was measured goes last, so that anything that fails before is tried again next time.
-def choose(options):
+def choose(options: argparse.Namespace) -> int:
     state = user_folder("XDG_STATE_HOME", ".local/state") / "blindtext/voices" / VOICE_NAME
     with measurement_turn(state):
         # another process may have changed the installation until now
@@ -110,7 +129,9 @@ def choose(options):
 
 def choose_alone(options: argparse.Namespace, args: argparse.Namespace, state: Path) -> int:
     profile, measured = state / "hardware_profile.toml", state / "measured.toml"
-    unchanged = measured.is_file() and measured.read_text(encoding="utf-8") == production_metadata(args)
+    unchanged = measured.is_file() and measured.read_text(encoding="utf-8") == production_metadata(
+        args
+    )
     if options.if_changed and unchanged:
         if not options.choose_voice:
             print("No cambió nada desde la última medición.")
@@ -141,11 +162,14 @@ def choose_alone(options: argparse.Namespace, args: argparse.Namespace, state: P
     return without_winner() if status == 1 else 0
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--if-changed", action="store_true", help="measure only after a change")
-    parser.add_argument("--choose-voice", action="store_true",
-                        help="also choose whether Daniela speaks while navigating")
+    parser.add_argument(
+        "--choose-voice",
+        action="store_true",
+        help="also choose whether Daniela speaks while navigating",
+    )
     parser.add_argument("--benchmark", type=Path, default=TOOLS / "piper_benchmark")
     parser.add_argument("--blindtext", type=Path, default=Path.home() / ".local/bin/blindtext")
     try:

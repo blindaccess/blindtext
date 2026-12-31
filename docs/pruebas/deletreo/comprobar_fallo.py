@@ -4,6 +4,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 from comprobar_traza import leer_llamada, leer_preparacion
 
@@ -25,7 +26,7 @@ FIN_PCM = re.compile(
 )
 
 
-def analizar(texto):
+def analizar(texto: str) -> dict[str, Any]:
     if len(texto.encode()) > 1_048_576:
         raise ValueError("traza excesiva")
     pasos = []
@@ -61,9 +62,7 @@ def analizar(texto):
     }
 
 
-
-
-def main(argumentos):
+def main(argumentos: list[str]) -> None:
     if len(argumentos) != 1:
         raise ValueError("uso: comprobar_fallo.py ARCHIVO")
     with Path(argumentos[0]).open("rb") as archivo:
@@ -71,8 +70,6 @@ def main(argumentos):
     if len(datos) > 1_048_576:
         raise ValueError("archivo excesivo")
     print(json.dumps(analizar(datos.decode("utf-8")), ensure_ascii=False, indent=2))
-
-
 
 
 if __name__ == "__main__":

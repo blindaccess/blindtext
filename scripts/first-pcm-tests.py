@@ -1,13 +1,15 @@
 import csv
 import importlib
 import io
+import json
 import unittest
+from typing import Any
 from unittest.mock import patch
 
 import first_pcm as p
 
 
-def valid_state():
+def valid_state() -> list[Any]:
     rows = []
     for i in range(1, 26):
         phase = "inicial" if i == 1 else "calentamiento" if i <= 5 else "medicion"
@@ -15,7 +17,7 @@ def valid_state():
     return rows
 
 
-def spoken_text(rows, header_state=p.HEADER):
+def spoken_text(rows: list[Any], header_state: tuple[Any, ...] = p.HEADER) -> str:
     output_result = io.StringIO()
     output_writer = csv.writer(output_result)
     output_writer.writerow(header_state)
@@ -24,10 +26,10 @@ def spoken_text(rows, header_state=p.HEADER):
 
 
 class Tests(unittest.TestCase):
-    def test_analyzes_a_record_of_preparation(self):
+    def test_analyzes_a_record_of_preparation(self) -> None:
         self.assertEqual(p.analyze_preparation("BT_PREPARACION_NS=123\n"), 123)
 
-    def test_rejects_record_of_preparation_absent_or_duplicate(self):
+    def test_rejects_record_of_preparation_absent_or_duplicate(self) -> None:
         for stderr in (
             "sin marcador\n",
             "BT_PREPARACION_NS=1\nBT_PREPARACION_NS=2\n",
@@ -35,7 +37,7 @@ class Tests(unittest.TestCase):
             with self.subTest(stderr=stderr), self.assertRaises(ValueError):
                 p.analyze_preparation(stderr)
 
-    def test_rejects_record_of_preparation_invalid(self):
+    def test_rejects_record_of_preparation_invalid(self) -> None:
         for stderr in (
             "BT_PREPARACION_NS=\n",
             "BT_PREPARACION_NS=abc\n",
@@ -47,59 +49,118 @@ class Tests(unittest.TestCase):
             with self.subTest(stderr=stderr), self.assertRaises(ValueError):
                 p.analyze_preparation(stderr)
 
-    def test_count_and_percentiles_without_interpolate(self):
+    def test_count_and_percentiles_without_interpolate(self) -> None:
         r = p.summarize(p.analyze(spoken_text(valid_state())))
         self.assertEqual(
-            (r.measurements, r.initial_ns, r.minimum_ns, r.p50_ns, r.p95_ns, r.p99_ns, r.maximum_ns),
+            (
+                r.measurements,
+                r.initial_ns,
+                r.minimum_ns,
+                r.p50_ns,
+                r.p95_ns,
+                r.p99_ns,
+                r.maximum_ns,
+            ),
             (20, 1, 6, 15, 24, 25, 25),
         )
 
-    def test_partial_no_accepts_as_series(self):
+    def test_partial_no_accepts_as_series(self) -> None:
         with self.assertRaises(ValueError):
             p.analyze(spoken_text(valid_state()[:-1]))
 
-    def test_no_mix_ranges_of_clock(self):
+    def test_no_mix_ranges_of_clock(self) -> None:
         for table_column, input_value in [(2, 999999), (3, 0), (4, 999)]:
             rows = valid_state()
             rows[8][table_column] = input_value
             with self.subTest(table_column=table_column), self.assertRaises(ValueError):
                 p.analyze(spoken_text(rows))
 
-    def test_no_accepts_audio_lost_or_without_signal(self):
+    def test_no_accepts_audio_lost_or_without_signal(self) -> None:
         for table_column, input_value in [(6, 0), (7, 99), (8, 101)]:
             rows = valid_state()
             rows[12][table_column] = input_value
             with self.subTest(table_column=table_column), self.assertRaises(ValueError):
                 p.analyze(spoken_text(rows))
 
-    def test_rejects_duplicate_and_phase_incorrect(self):
+    def test_rejects_duplicate_and_phase_incorrect(self) -> None:
         for table_column, input_value in [(0, 1), (1, "medicion")]:
             rows = valid_state()
             rows[1][table_column] = input_value
             with self.subTest(table_column=table_column), self.assertRaises(ValueError):
                 p.analyze(spoken_text(rows))
 
-    def test_header_extra_no_ignores(self):
+    def test_header_extra_no_ignores(self) -> None:
         with self.assertRaises(ValueError):
             p.analyze(spoken_text(valid_state(), p.HEADER + ("extra",)))
 
-    def test_numbers_no_finite_negative_and_overflowed(self):
+    # A request starts after the one before gave its first sound, whatever it took itself.
+    def test_two_requests_never_overlap(self) -> None:
+        for later, is_right in ((-1, False), (0, False), (1, True)):
+            rows = valid_state()
+            took = rows[8][4]
+            start = rows[7][3] + later
+            rows[8][2:4] = [start, start + took]
+            with self.subTest(later=later):
+                if is_right:
+                    p.analyze(spoken_text(rows))
+                else:
+                    with self.assertRaisesRegex(ValueError, "superpuestos"):
+                        p.analyze(spoken_text(rows))
+
+    def test_numbers_no_finite_negative_and_overflowed(self) -> None:
         for input_value in ("NaN", "-1", "1e4", "inf", str(2**64)):
             rows = valid_state()
             rows[9][4] = input_value
             with self.subTest(input_value=input_value), self.assertRaises(ValueError):
                 p.analyze(spoken_text(rows))
 
-    def test_frequency_no_can_change_between_requests(self):
+    def test_frequency_no_can_change_between_requests(self) -> None:
         rows = valid_state()
         rows[16][5] = 48000
         with self.assertRaises(ValueError):
             p.analyze(spoken_text(rows))
 
 
-
 class TestsLink(unittest.TestCase):
-    def test_configures_only_nodes_with_ports_missing(self):
+    # Two ports of the same side are not a stereo output.
+    def test_each_side_has_its_port(self) -> None:
+        meter = importlib.import_module("link-null-stream").load_meter()
+
+        def port(number: int, node: int, direction: str, channel: str) -> dict[str, Any]:
+            properties = {"node.id": node, "audio.channel": channel}
+            info = {"direction": direction, "props": properties}
+            return {"id": number, "type": "PipeWire:Interface:Port", "info": info}
+
+        def node(number: int, **properties: object) -> dict[str, Any]:
+            return {"id": number, "type": "PipeWire:Interface:Node", "info": {"props": properties}}
+
+        client = {
+            "id": 9,
+            "type": "PipeWire:Interface:Client",
+            "info": {"props": {"pipewire.sec.pid": 7}},
+        }
+        sink = {"node.name": "blindtext.audio.nulo", "media.class": "Audio/Sink"}
+        for second, is_right in (("FR", True), ("FL", False)):
+            listing = [
+                client,
+                node(1, **{"client.id": 9}),
+                node(2, **sink),
+                port(3, 1, "output", "MONO"),
+                port(4, 2, "input", "FL"),
+                port(5, 2, "input", second),
+            ]
+            graph = json.dumps(listing)
+            with (
+                self.subTest(second=second),
+                patch.object(meter, "reader_command", return_value=graph),
+            ):
+                if is_right:
+                    self.assertEqual(meter.select_item(7).entries, (4, 5))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "ambiguos"):
+                        meter.select_item(7)
+
+    def test_configures_only_nodes_with_ports_missing(self) -> None:
         meter = importlib.import_module("link-null-stream").load_meter()
         for output_result, entries, expected_values in (
             (3, (4, 5), []),
@@ -113,7 +174,9 @@ class TestsLink(unittest.TestCase):
                 with patch.object(meter, "reader_command") as reader_command:
                     meter.configure(selection, configured_values)
                     meter.configure(selection, configured_values)
-                self.assertEqual([call.args[0][2] for call in reader_command.call_args_list], expected_values)
+                self.assertEqual(
+                    [call.args[0][2] for call in reader_command.call_args_list], expected_values
+                )
 
 
 if __name__ == "__main__":

@@ -222,7 +222,13 @@ mod test_suite {
         // what is around the focus may be a password once its role has changed
         for path in ["/public", "/secret"] {
             let detail = "accessible-role";
-            let bytes = input_event("Object", ":1.1", path, "PropertyChange", detail, 0, None);
+            let bytes = input_event(
+                ["Object", "PropertyChange"],
+                [":1.1", path],
+                detail,
+                0,
+                None,
+            );
             let message = MessageText::decode_message(&bytes).unwrap();
             mirror.apply_event(&decode_event(&message).unwrap());
         }

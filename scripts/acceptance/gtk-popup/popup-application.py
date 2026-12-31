@@ -1,5 +1,7 @@
 """Expose a GTK3 popover and a native tree in the same window."""
 
+from __future__ import annotations
+
 import os
 import time
 from pathlib import Path
@@ -43,12 +45,15 @@ content.pack_end(tree, True, True, 0)
 
 
 # Open the help and unrelated panel from the test keyboard.
-def handle_key(_window, event):
+def handle_key(_window: Gtk.Window, event: Gdk.EventKey) -> bool:
     if event.keyval == Gdk.KEY_F8:
         popup.popup()
         relation = accessible.ref_relation_set().get_relation_by_type(Atk.RelationType.POPUP_FOR)
-        print(f"popup role={accessible.get_role().value_nick} "
-              f"related={int(relation is not None)} focused={int(entry.has_focus())}", flush=True)
+        print(
+            f"popup role={accessible.get_role().value_nick} "
+            f"related={int(relation is not None)} focused={int(entry.has_focus())}",
+            flush=True,
+        )
     elif event.keyval == Gdk.KEY_F9:
         popup.popdown()
         plain.show()

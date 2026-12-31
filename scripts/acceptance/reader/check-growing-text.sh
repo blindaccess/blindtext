@@ -54,6 +54,8 @@ PY
 timeout -k 10s 170s "$lab/measure-text.sh" --modo pasos --tecla-lector "$profile" \
     --binario "${READER:-$code/target/debug/blindtext}" --salida "$output/document" >"$output/document.log" 2>&1 ||
     { tail -5 "$output/document.log"; exit 1; }
+# a reader that fails while it closes has said the same
+grep -Fxq 0 "$output/document.estado" || { echo "the reader did not end well"; exit 1; }
 
 python3 - "$BLINDTEXT_REGISTRAR_DICHOS" "$output/document.app.log" <<'PY'
 from pathlib import Path

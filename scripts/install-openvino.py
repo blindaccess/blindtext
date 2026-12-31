@@ -74,7 +74,9 @@ def check_pair(libraries: Path) -> None:
 
 def main(call_arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description=f"Instala el complemento de OpenVINO {VERSION} para ONNX Runtime {RUNTIME_VERSION}."
+        description=(
+            f"Instala el complemento de OpenVINO {VERSION} para ONNX Runtime {RUNTIME_VERSION}."
+        )
     )
     parser.add_argument("wheel", type=Path, help="Ruta a la rueda oficial fijada.", metavar="rueda")
     parser.add_argument(

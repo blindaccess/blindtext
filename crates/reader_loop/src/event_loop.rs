@@ -34,6 +34,7 @@ use application_layer::{
     minimized_window::MinimizedWindow,
     pending_phrase::PendingPhrase,
     queries::ApplicationLink,
+    shell_overview::OverviewOpening,
     voice_port::VoiceOutput,
     window_notice::WindowNotice,
 };
@@ -302,17 +303,12 @@ impl ReaderLoop {
         self.note_window_activated();
         self.save_echo_of_the_batch();
         let (changes, received_bus, cropped) = self.save_last_focus();
-        self.handle_rescue_of_focus(delivered_value, changes > 0);
+        if self.handle_rescue_of_focus(delivered_value, changes > 0) {
+            return self.meet_unreadable_focus();
+        }
         let opening = self.announcement.overview.take_opening();
         if changes == 0 {
-            if let Some(opening) = opening {
-                self.announce_view_general(delivered_value, opening)?;
-                return Ok(true);
-            }
-            self.handle_cursor_of_the_batch()?;
-            self.handle_states_of_the_batch(delivered_value)?;
-            self.manage_the_focus_changes(delivered_value, None);
-            return Ok(false);
+            return self.handle_batch_without_focus(delivered_value, opening);
         }
         self.counters.replaced = self
             .counters
@@ -329,6 +325,22 @@ impl ReaderLoop {
         // a cursor of the new focus in the same batch is also handled
         self.handle_cursor_of_the_batch()?;
         Ok(true)
+    }
+
+    // Handle what a batch brings when nothing in it took the focus. Tells whether something else did.
+    fn handle_batch_without_focus(
+        &mut self,
+        delivered_value: u64,
+        opening: Option<OverviewOpening>,
+    ) -> Result<bool, LoopError> {
+        if let Some(opening) = opening {
+            self.announce_view_general(delivered_value, opening)?;
+            return Ok(true);
+        }
+        self.handle_cursor_of_the_batch()?;
+        self.handle_states_of_the_batch(delivered_value)?;
+        self.manage_the_focus_changes(delivered_value, None);
+        Ok(false)
     }
 
     fn manage_the_focus_changes(&mut self, delivered_value: u64, focus_from: Option<Instant>) {

@@ -29,7 +29,8 @@ Date: 2026-12-28.
 - A card with several speakers needs a graph that can choose among them. Without it, every name would be one voice.
 - If eSpeak does not have the language of a voice, that voice is not used: it would say other words.
 - A graph with another width of the latent, as the `x_low` ones have, is refused.
-- `vowel_clusters` of the configuration joins two vowels in one sound, the longest first, as `libpiper` does.
+- `vowel_clusters` of the configuration joins two vowels in one sound, the longest first, as `libpiper` does. A cluster
+  that has no identifier in the voice is said vowel by vowel.
 
 ## The files that come from outside
 

@@ -16,12 +16,10 @@ fn file_path(spoken_text: &str) -> DirectoryPath<'_> {
     DirectoryPath::new(spoken_text.as_bytes()).unwrap()
 }
 
-/// event `siiva{sv}`; with `child` the value is a reference `(so)`, without it an integer.
+/// event `siiva{sv}`, with its class and its type, its application and its object; with `child` the value is a reference `(so)`, without it an integer.
 pub(crate) fn input_event(
-    class_kind: &str,
-    sender: &str,
-    accessible_object: &str,
-    value_type: &str,
+    [class_kind, value_type]: [&str; 2],
+    [sender, accessible_object]: [&str; 2],
     detail: &str,
     data1: i32,
     child: Option<(&str, &str)>,

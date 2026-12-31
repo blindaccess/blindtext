@@ -18,6 +18,8 @@ const OPENING_GRACE: Duration = Duration::from_secs(5);
 struct DeferredLoad {
     origin: ObjectAddress,
     observed: Instant,
+    /// It is known to be a part of another page.
+    is_frame: bool,
 }
 
 impl DeferredLoad {
@@ -35,21 +37,29 @@ impl DeferredLoads {
         self.0.is_empty()
     }
 
-    // Forget what was known of a page, and keep its end if it has ended now.
-    pub(super) fn note(&mut self, origin: ReferenceObject<'_>, has_ended: bool, now: Instant) {
+    // Forget what was known of a page, and keep its end if it has ended now. Without room the oldest
+    // frame leaves its place, because the focus of a page that opens goes to the page.
+    pub(super) fn note(
+        &mut self,
+        origin: ReferenceObject<'_>,
+        (has_ended, is_frame): (bool, bool),
+        now: Instant,
+    ) {
         self.0
             .retain(|load| !load.is_of(origin.sender, origin.path));
         if !has_ended {
             return;
         }
         if self.0.len() == MAXIMUM_DEFERRED_LOADS {
-            self.0.pop_front();
+            let frame = self.0.iter().position(|load| load.is_frame);
+            self.0.remove(frame.unwrap_or_default());
         }
         // A page whose name does not fit is no page that the focus can be in.
         let origin = ObjectAddress::from_reference(origin);
         self.0.extend(origin.map(|origin| DeferredLoad {
             origin,
             observed: now,
+            is_frame,
         }));
     }
 
@@ -91,15 +101,15 @@ mod tests {
         let now = Instant::now();
         let later = now + Duration::from_secs(2);
         let mut loads = DeferredLoads::default();
-        loads.note(page("/frame"), true, now);
-        loads.note(page("/page"), true, now);
+        loads.note(page("/frame"), (true, true), now);
+        loads.note(page("/page"), (true, false), now);
         loads.expire(later);
         // another application says nothing about the pages of this one
         assert!(!loads.take(":1.9", "/page", later));
         assert!(loads.take(BROWSER, "/page", later));
         assert!(!loads.take(BROWSER, "/page", later));
         assert!(!loads.take(BROWSER, "/frame", later));
-        loads.note(page("/page"), true, now);
+        loads.note(page("/page"), (true, false), now);
         loads.expire(now + OPENING_GRACE);
         assert!(loads.is_empty());
     }
@@ -110,12 +120,12 @@ mod tests {
         let now = Instant::now();
         let mut loads = DeferredLoads::default();
         for has_ended in [true, true, false] {
-            loads.note(page("/page"), has_ended, now);
+            loads.note(page("/page"), (has_ended, false), now);
         }
         assert!(loads.is_empty());
-        loads.note(page("/page"), true, now);
-        for frame in 1..MAXIMUM_DEFERRED_LOADS {
-            loads.note(page(&format!("/frame/{frame}")), true, now);
+        loads.note(page("/page"), (true, false), now);
+        for frame in 0..MAXIMUM_DEFERRED_LOADS * 2 {
+            loads.note(page(&format!("/frame/{frame}")), (true, true), now);
         }
         assert!(loads.take(BROWSER, "/page", now));
     }

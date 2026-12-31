@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Enlaza un único stream propio en el grafo privado y conserva dos series completas."""
+
 from __future__ import annotations
 
 import dataclasses
@@ -10,6 +11,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from first_pcm import analyze_preparation, read_from
 
@@ -23,8 +25,8 @@ class Disambiguation:
     links: tuple[tuple[int, int, str], ...]
 
 
-def reader_command(args):
-    r = subprocess.run(args, capture_output=True, timeout=3)
+def reader_command(args: list[str]) -> bytes:
+    r = subprocess.run(args, capture_output=True, timeout=3, check=False)
     if r.returncode or len(r.stdout) > 4 * 1024 * 1024:
         raise RuntimeError(
             "falló herramienta " + args[0] + ": " + r.stderr.decode(errors="replace")
@@ -32,11 +34,11 @@ def reader_command(args):
     return r.stdout
 
 
-def props(o):
+def props(o: dict[str, Any]) -> dict[str, Any]:
     return o.get("info", {}).get("props", {})
 
 
-def number(v):
+def number(v: object) -> int | None:
     if isinstance(v, bool):
         return None
     try:
@@ -46,7 +48,7 @@ def number(v):
         return None
 
 
-def select_item(pid):
+def select_item(pid: int) -> Disambiguation | None:
     listing = json.loads(reader_command(["pw-dump"]))
     if not isinstance(listing, list) or not all(isinstance(o, dict) for o in listing):
         raise RuntimeError("grafo ilegible")
@@ -75,13 +77,13 @@ def select_item(pid):
         and o.get("info", {}).get("direction") == "output"
         and props(o).get("audio.channel") == "MONO"
     ]
-    entries = tuple(
-        o["id"]
+    entries = {
+        o["id"]: props(o)["audio.channel"]
         for o in ports
         if number(props(o).get("node.id")) == sinks[0]
         and o.get("info", {}).get("direction") == "input"
         and props(o).get("audio.channel") in ("FL", "FR")
-    )
+    }
     links = tuple(
         (
             number(o["info"].get("output-port-id")),
@@ -91,15 +93,27 @@ def select_item(pid):
         for o in listing
         if o.get("type") == "PipeWire:Interface:Link" and "info" in o
     )
-    if len(outputs) > 1 or len(entries) > 2:
+    if len(outputs) > 1 or len(set(entries.values())) != len(entries):
         raise RuntimeError("puertos ambiguos")
-    return Disambiguation(source_items[0], sinks[0], outputs[0] if outputs else None, entries, links)
+    return Disambiguation(
+        source_items[0], sinks[0], outputs[0] if outputs else None, tuple(entries), links
+    )
 
 
-def configure(selection, configured_values):
+def configure(selection: Disambiguation, configured_values: set[Any]) -> None:
     for node, direction_value, channels, lacks in [
-        (selection.source_object, "Output", "channels = 1 position = [ MONO ]", selection.output_result is None),
-        (selection.output_sink, "Input", "channels = 2 position = [ FL FR ]", len(selection.entries) != 2),
+        (
+            selection.source_object,
+            "Output",
+            "channels = 1 position = [ MONO ]",
+            selection.output_result is None,
+        ),
+        (
+            selection.output_sink,
+            "Input",
+            "channels = 2 position = [ FL FR ]",
+            len(selection.entries) != 2,
+        ),
     ]:
         # Reconfiguring a ready sink may remove its monitor ports.
         if not lacks or node in configured_values:
@@ -112,7 +126,10 @@ def configure(selection, configured_values):
                 "PortConfig",
                 "{ direction = "
                 + direction_value
-                + " mode = dsp format = { mediaType = audio mediaSubtype = raw format = F32P rate = 48000 "
+                + (
+                    " mode = dsp format = { mediaType = audio mediaSubtype = raw format = "
+                    "F32P rate = 48000 "
+                )
                 + channels
                 + " } }",
             ]
@@ -120,7 +137,7 @@ def configure(selection, configured_values):
         configured_values.add(node)
 
 
-def associate(child):
+def associate(child: subprocess.Popen[bytes]) -> Disambiguation:
     upper_bound = time.monotonic() + 10
     configured_values = set()
     while time.monotonic() < upper_bound:
@@ -144,9 +161,12 @@ def associate(child):
     raise RuntimeError("no se activó el enlace en diez segundos")
 
 
-def sequence_set(binary, destination, item_index):
+def sequence_set(binary: Path, destination: Path, item_index: int) -> int:
     csv = destination / f"serie-{item_index}.csv"
-    with csv.open("xb") as output_result, (destination / f"serie-{item_index}.log").open("xb") as faults:
+    with (
+        csv.open("xb") as output_result,
+        (destination / f"serie-{item_index}.log").open("xb") as faults,
+    ):
         child = subprocess.Popen(
             [str(binary)], stdin=subprocess.PIPE, stdout=output_result, stderr=faults
         )
@@ -188,7 +208,7 @@ def sequence_set(binary, destination, item_index):
                     child.wait()
 
 
-def main():
+def main() -> None:
     runtime = Path(os.environ["XDG_RUNTIME_DIR"]).resolve()
     if runtime.name != "runtime" or not runtime.parent.name.startswith("blindtext-sesion-audio."):
         raise RuntimeError("requiere audio-null.sh privado")

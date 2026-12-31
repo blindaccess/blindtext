@@ -23,65 +23,83 @@ pub fn write_repetitions(
         return destination.write_str(spoken_text);
     }
 
-    let mut spans = spoken_text.chars().peekable();
-    let mut there_is_output = false;
-    let mut separate_literal = false;
-    let mut last_is_space = false;
-    while let Some(character) = spans.next() {
+    let mut characters = spoken_text.chars().peekable();
+    let mut output = SpanWriter::new(destination);
+    while let Some(character) = characters.next() {
         let mut quantity = 1usize;
-        while spans.peek() == Some(&character) {
-            spans.next();
+        while characters.next_if_eq(&character).is_some() {
             quantity += 1;
         }
-
         if quantity < threshold {
-            write_literal(
-                character,
-                quantity,
-                destination,
-                &mut there_is_output,
-                &mut separate_literal,
-                &mut last_is_space,
-            )?;
-            continue;
-        }
-
-        if let Some(object_name) = name_space(character) {
-            write_phrase_repetition(
-                object_name,
-                quantity,
-                destination,
-                &mut there_is_output,
-                &mut separate_literal,
-                &mut last_is_space,
-            )?;
-        } else if let Some(object_name) = name_symbol(character, tier) {
-            write_phrase_repetition(
-                object_name,
-                quantity,
-                destination,
-                &mut there_is_output,
-                &mut separate_literal,
-                &mut last_is_space,
-            )?;
-        } else if !is_symbol_known(character) {
-            let mut object_name = [0; 4];
-            let object_name = character.encode_utf8(&mut object_name);
-            write_phrase_repetition(
-                object_name,
-                quantity,
-                destination,
-                &mut there_is_output,
-                &mut separate_literal,
-                &mut last_is_space,
-            )?;
+            output.write_literal(character, quantity)?;
         } else {
-            // Omitting a sign must not join the words it separated.
-            separate_literal |= there_is_output && !last_is_space;
+            output.write_span(character, quantity, tier)?;
+        }
+    }
+    Ok(())
+}
+
+/// Writes the spans and remembers which separation the next one needs.
+struct SpanWriter<'a, W> {
+    destination: &'a mut W,
+    there_is_output: bool,
+    separate_literal: bool,
+    last_is_space: bool,
+}
+
+impl<'a, W: Write> SpanWriter<'a, W> {
+    const fn new(destination: &'a mut W) -> Self {
+        Self {
+            destination,
+            there_is_output: false,
+            separate_literal: false,
+            last_is_space: false,
         }
     }
 
-    Ok(())
+    /// Writes a short span as it is.
+    fn write_literal(&mut self, character: char, quantity: usize) -> fmt::Result {
+        for _ in 0..quantity {
+            if self.separate_literal && !character.is_whitespace() {
+                self.destination.write_char(' ')?;
+            }
+            self.destination.write_char(character)?;
+            self.there_is_output = true;
+            self.separate_literal = false;
+            self.last_is_space = character.is_whitespace();
+        }
+        Ok(())
+    }
+
+    /// Names a long span, or omits it if the level suppresses its symbol.
+    fn write_span(
+        &mut self,
+        character: char,
+        quantity: usize,
+        tier: PunctuationLevel,
+    ) -> fmt::Result {
+        if let Some(name) = name_space(character).or_else(|| name_symbol(character, tier)) {
+            return self.write_phrase(name, quantity);
+        }
+        if is_symbol_known(character) {
+            // Omitting a sign must not join the words it separated.
+            self.separate_literal |= self.there_is_output && !self.last_is_space;
+            return Ok(());
+        }
+        self.write_phrase(character.encode_utf8(&mut [0; 4]), quantity)
+    }
+
+    /// Writes the name of a span and how many times it is repeated.
+    fn write_phrase(&mut self, name: &str, quantity: usize) -> fmt::Result {
+        if self.there_is_output && !self.last_is_space {
+            self.destination.write_char(' ')?;
+        }
+        write_repetition_name(name, quantity, self.destination)?;
+        self.there_is_output = true;
+        self.separate_literal = true;
+        self.last_is_space = false;
+        Ok(())
+    }
 }
 
 fn name_space(character: char) -> Option<&'static str> {
@@ -91,44 +109,6 @@ fn name_space(character: char) -> Option<&'static str> {
         '\n' | '\r' => Some("salto de línea"),
         _ => None,
     }
-}
-
-fn write_literal(
-    character: char,
-    quantity: usize,
-    destination: &mut impl Write,
-    there_is_output: &mut bool,
-    separate_literal: &mut bool,
-    last_is_space: &mut bool,
-) -> fmt::Result {
-    for _ in 0..quantity {
-        if *separate_literal && !character.is_whitespace() {
-            destination.write_char(' ')?;
-        }
-        destination.write_char(character)?;
-        *there_is_output = true;
-        *separate_literal = false;
-        *last_is_space = character.is_whitespace();
-    }
-    Ok(())
-}
-
-fn write_phrase_repetition(
-    object_name: &str,
-    quantity: usize,
-    destination: &mut impl Write,
-    there_is_output: &mut bool,
-    separate_literal: &mut bool,
-    last_is_space: &mut bool,
-) -> fmt::Result {
-    if *there_is_output && !*last_is_space {
-        destination.write_char(' ')?;
-    }
-    write_repetition_name(object_name, quantity, destination)?;
-    *there_is_output = true;
-    *separate_literal = true;
-    *last_is_space = false;
-    Ok(())
 }
 
 /// Writes the same description for an already-resolved name, without outer separators.

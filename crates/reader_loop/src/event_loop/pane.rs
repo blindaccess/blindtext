@@ -84,10 +84,10 @@ impl ReaderLoop {
         self.leave_title_of_window();
     }
 
-    // Leave the notice of a window that is not in front any more.
+    // Leave the notice of a window that is not in front any more. Its next activation brings it back.
     fn cancel_notice_of_window_inactive(&mut self) {
         for (event, _) in self.events.told() {
-            if matches!(event.what, Happening::Window(change, _) if change.goes_away()) {
+            if matches!(event.what, Happening::Window(change, _) if change.leaves()) {
                 self.window_notice.leave(event.source);
             }
         }

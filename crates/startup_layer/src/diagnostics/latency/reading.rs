@@ -41,6 +41,8 @@ pub struct Reading {
     /// the greatest cause of the runs that ended, and of all the marks.
     causes_before: u32,
     last_cause: u32,
+    /// marks of voice orders that no key or event asked for: they are of no cause.
+    pub unattributed: u64,
     /// marks that the ring reported as lost.
     pub losses: u64,
     /// the audio defects reported by the callback, if the input brings them.
@@ -153,6 +155,10 @@ fn note_mark(reading: &mut Reading, text_line: &str) -> io::Result<()> {
     };
     let object_name = data_field(text_line, "nombre").unwrap_or_default();
     reading.names.insert(stage, object_name.into_owned());
+    if cause == 0 {
+        reading.unattributed += 1;
+        return Ok(());
+    }
     // each run counts its causes from one, and those of two runs are not the same
     let cause = cause
         .checked_add(reading.causes_before)
@@ -363,6 +369,26 @@ mod test_suite {
     }
 
     // A clean run at the end does not hide what the others lost.
+    #[test]
+    fn orders_without_a_cause_are_only_counted() {
+        let marks = |cause: u32, stage: u8, nanos: u64| {
+            format!("marca: etapa={stage} nombre=voz causa={cause} nanos={nanos}\n")
+        };
+        let text = [
+            marks(4, 131, 10),
+            marks(4, 132, 20),
+            "hablar_foco_fin: estado=bien\n".to_owned(),
+            marks(0, 131, 30),
+            marks(0, 132, 40),
+            marks(0, 133, 50),
+        ]
+        .concat();
+        let reading = read_from(text.as_bytes()).unwrap();
+        assert_eq!(reading.unattributed, 3);
+        let read: Vec<_> = reading.marks.iter().map(|mark| mark.cause).collect();
+        assert_eq!(read, [4, 4]);
+    }
+
     #[test]
     fn losses_of_several_runs_add_up() {
         let text = |losses: u64, end: &str| {

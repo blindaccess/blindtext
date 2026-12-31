@@ -1,5 +1,9 @@
 //! Light lexical segmentation that keeps all the text and allocates no memory.
 
+mod special_tokens;
+
+use special_tokens::start_segment_special;
+
 /// Punctuation segmentation level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeSegmentation {
@@ -30,49 +34,51 @@ impl<'a> Segmenter<'a> {
     }
 }
 
+impl Segmenter<'_> {
+    /// Whether the separator at this place ends a fragment.
+    fn is_cut(&self, token: CacheToken, position: usize, character: char) -> bool {
+        !is_decimal(self.spoken_text, position, character)
+            && !is_abbreviation_continued(self.spoken_text, position, character)
+            && !token.is_score_internal(position)
+            && is_point_final_or_following_of_space(self.spoken_text, position, character)
+    }
+
+    /// Where the separators that start at this place end.
+    fn end_of_separators(&self, position: usize) -> usize {
+        let rest = &self.spoken_text[position..];
+        rest.find(|character| !is_separator(character, self.value_type))
+            .map_or(self.spoken_text.len(), |length| position + length)
+    }
+}
+
 impl<'a> Iterator for Segmenter<'a> {
     type Item = &'a str;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.following >= self.spoken_text.len() {
+        let start = self.following;
+        if start >= self.spoken_text.len() {
             return None;
         }
 
-        let startup_state = self.following;
         let mut token = self.token;
-        for (item_index, character) in self.spoken_text[startup_state..].char_indices() {
-            let item_position = startup_state + item_index;
-            if is_separator(character, self.value_type) {
-                if item_position >= token.end_point {
-                    token = CacheToken::calculate(self.spoken_text, item_position);
-                }
-                if !is_decimal(self.spoken_text, item_position, character)
-                    && !is_abbreviation_continued(self.spoken_text, item_position, character)
-                    && !token.is_score_internal(item_position)
-                    && is_point_final_or_following_of_space(
-                        self.spoken_text,
-                        item_position,
-                        character,
-                    )
-                {
-                    let mut end_point = item_position + character.len_utf8();
-                    while let Some(following) = self.spoken_text[end_point..].chars().next() {
-                        if is_separator(following, self.value_type) {
-                            end_point += following.len_utf8();
-                        } else {
-                            break;
-                        }
-                    }
-                    self.following = end_point;
-                    self.token = token;
-                    return Some(&self.spoken_text[startup_state..end_point]);
-                }
+        let mut end = self.spoken_text.len();
+        for (offset, character) in self.spoken_text[start..].char_indices() {
+            if !is_separator(character, self.value_type) {
+                continue;
+            }
+            let position = start + offset;
+            if position >= token.end_point {
+                token = CacheToken::calculate(self.spoken_text, position);
+            }
+            if self.is_cut(token, position, character) {
+                end = self.end_of_separators(position);
+                break;
             }
         }
 
-        self.following = self.spoken_text.len();
+        self.following = end;
         self.token = token;
-        Some(&self.spoken_text[startup_state..])
+        Some(&self.spoken_text[start..end])
     }
 }
 
@@ -236,118 +242,6 @@ fn is_end_of_token(character: char) -> bool {
             character,
             '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '\'' | '"'
         )
-}
-
-fn start_segment_special(token: &str) -> Option<usize> {
-    [
-        start_schema_url(token),
-        start_www(token),
-        start_mail(token),
-        start_path(token),
-    ]
-    .into_iter()
-    .flatten()
-    .min()
-}
-
-// Walks backward from `://` only over the characters allowed in an ASCII scheme.
-fn start_schema_url(token: &str) -> Option<usize> {
-    let bytes = token.as_bytes();
-    let mut lookup = 0;
-    while let Some(comparative_relation) = token[lookup..].find("://") {
-        let two_points = lookup + comparative_relation;
-        let mut startup_state = two_points;
-        while startup_state > 0 && is_character_schema(bytes[startup_state - 1]) {
-            startup_state -= 1;
-        }
-        if startup_state < two_points && bytes[startup_state].is_ascii_alphabetic() {
-            return Some(startup_state);
-        }
-        lookup = two_points + 3;
-        if lookup >= token.len() {
-            break;
-        }
-    }
-    None
-}
-
-fn is_character_schema(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-')
-}
-
-fn start_www(token: &str) -> Option<usize> {
-    let bytes = token.as_bytes();
-    bytes.windows(4).enumerate().find_map(|(item_index, pane)| {
-        (pane.eq_ignore_ascii_case(b"www.")
-            && (item_index == 0 || is_delimiter_special(bytes[item_index - 1])))
-        .then_some(item_index)
-    })
-}
-
-fn start_mail(token: &str) -> Option<usize> {
-    let bytes = token.as_bytes();
-    for (at_sign, byte) in bytes.iter().enumerate() {
-        if *byte != b'@' {
-            continue;
-        }
-        let mut startup_state = at_sign;
-        while startup_state > 0 && is_character_local_mail(bytes[startup_state - 1]) {
-            startup_state -= 1;
-        }
-        if startup_state == at_sign {
-            continue;
-        }
-        let mut end_domain = at_sign + 1;
-        let mut there_is_letter_or_digit = false;
-        while end_domain < bytes.len()
-            && (bytes[end_domain].is_ascii_alphanumeric()
-                || matches!(bytes[end_domain], b'.' | b'-'))
-        {
-            there_is_letter_or_digit |= bytes[end_domain].is_ascii_alphanumeric();
-            end_domain += 1;
-        }
-        if there_is_letter_or_digit {
-            return Some(startup_state);
-        }
-    }
-    None
-}
-
-fn is_character_local_mail(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'%' | b'+' | b'-')
-}
-
-fn start_path(token: &str) -> Option<usize> {
-    let bytes = token.as_bytes();
-    for item_index in 0..bytes.len() {
-        let upper_bound = item_index == 0 || is_delimiter_special(bytes[item_index - 1]);
-        if !upper_bound {
-            continue;
-        }
-        if bytes[item_index] == b'/'
-            || (item_index + 1 < bytes.len()
-                && bytes[item_index] == b'.'
-                && bytes[item_index + 1] == b'/')
-            || (item_index + 2 < bytes.len()
-                && bytes[item_index] == b'.'
-                && bytes[item_index + 1] == b'.'
-                && bytes[item_index + 2] == b'/')
-            || (item_index + 1 < bytes.len()
-                && bytes[item_index] == b'~'
-                && bytes[item_index + 1] == b'/')
-            || (item_index + 2 < bytes.len()
-                && bytes[item_index].is_ascii_alphabetic()
-                && bytes[item_index + 1] == b':'
-                && matches!(bytes[item_index + 2], b'/' | b'\\'))
-        {
-            return Some(item_index);
-        }
-    }
-    None
-}
-
-fn is_delimiter_special(byte: u8) -> bool {
-    !byte.is_ascii_alphanumeric() && byte != b'_'
 }
 
 /// Iterator over borrowed partitions of an identifier.

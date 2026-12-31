@@ -47,18 +47,13 @@ fn reports_pending_pcm_only_for_current_generation() {
     let mut current_status = shared.state(&mut producer, &generations);
     let mut startup_state = Some(1);
     let samples = [1.0; SAMPLES_PER_FRAME];
-    assert_eq!(
-        write_segment(
-            &samples,
-            &mut current_status,
-            mark,
-            1_000,
-            &mut startup_state
-        ),
-        AcceptancePcmPiper::Queued {
-            audio_pending: Duration::from_millis(256)
-        }
-    );
+    let queued = AcceptancePcmPiper::Queued {
+        audio_pending: Duration::from_millis(256),
+    };
+    let write = |state: &mut StateThread<'_>, mark, start: &mut Option<u64>| {
+        write_segment(&samples, state, mark, 1_000, start)
+    };
+    assert_eq!(write(&mut current_status, mark, &mut startup_state), queued);
     assert_eq!(startup_state, None);
     assert_eq!(reader.read_from(&mut [0.0], mark).unwrap(), 1);
     assert_eq!(reader.take_start(), Some(1));
@@ -66,27 +61,13 @@ fn reports_pending_pcm_only_for_current_generation() {
 
     let new_instance = generations.move_ahead().unwrap();
     assert_eq!(
-        write_segment(
-            &samples,
-            &mut current_status,
-            mark,
-            1_000,
-            &mut startup_state
-        ),
+        write(&mut current_status, mark, &mut startup_state),
         AcceptancePcmPiper::Denied
     );
     let mut startup_state = Some(1);
     assert_eq!(
-        write_segment(
-            &samples,
-            &mut current_status,
-            new_instance,
-            1_000,
-            &mut startup_state
-        ),
-        AcceptancePcmPiper::Queued {
-            audio_pending: Duration::from_millis(256)
-        }
+        write(&mut current_status, new_instance, &mut startup_state),
+        queued
     );
     assert_eq!(
         reader

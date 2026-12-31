@@ -82,7 +82,7 @@ log = Path(argv[2])
 attributes = next(json.loads(line)["virtual"] for line in log.read_text().splitlines()
                   if line.startswith('{"virtual":'))
 assert (attributes.get("posinset"), attributes.get("setsize")) == ("23", "90"), attributes
-assert any("veintitrés de noventa" in phrase or "23 de 90" in phrase for phrase in said), said
 log.with_name("position.json").write_text(json.dumps(attributes, ensure_ascii=False) + "\n")
 print("\n".join(said))
 PY
+python3 -I "$code/scripts/acceptance/lib/judge.py" web-context "$BLINDTEXT_REGISTRAR_DICHOS" "$output/context"

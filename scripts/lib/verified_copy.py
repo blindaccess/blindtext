@@ -32,4 +32,6 @@ def verified_copy(
 
     if pending_items != 0 or summed_total.hexdigest() != sha_expected:
         raise ErrorFileVerified(f"SHA-256 o tamaño incorrecto de {origin_state}.")
+
+
 # End of verified_copy.

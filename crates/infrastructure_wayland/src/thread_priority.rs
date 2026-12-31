@@ -94,6 +94,7 @@ impl PriorityBroker {
 struct PriorityBus {
     client: ClientLoop,
     thread: Option<ThreadLoop>,
+    calls: u64,
 }
 
 impl PriorityBus {
@@ -105,6 +106,7 @@ impl PriorityBus {
         let mut bus = Self {
             client,
             thread: Some(thread),
+            calls: 0,
         };
         bus.invoke(|buffer, serial| {
             RequestBus::Hello
@@ -120,17 +122,23 @@ impl PriorityBus {
         write: impl FnOnce(&mut [u8], u32) -> Result<usize, ErrorCable>,
     ) -> Result<(), ErrorWatcher> {
         let deadline = Instant::now() + TIMEOUT;
-        self.client.send_request(1, Some(TIMEOUT), write)?;
+        // a context of its own, so a late answer to an earlier call is never taken for this one
+        self.calls += 1;
+        let context = self.calls;
+        let request = self.client.send_request(context, Some(TIMEOUT), write)?;
         let mut read = Some(|_: &infrastructure_dbus::MessageText<'_>| Ok(()));
         let mut outcome = None;
         loop {
-            let pickup = self
-                .client
-                .gather(|finished| outcome = resolve_value(finished, 1, &mut read));
+            let pickup = self.client.gather(|finished| {
+                if let Some(answer) = resolve_value(finished, context, &mut read) {
+                    outcome = Some(answer);
+                }
+            });
             if let Some(outcome) = outcome.take() {
                 return outcome;
             }
             if pickup.closed_item || !self.client.wait_results(deadline)? {
+                self.client.abandon(request);
                 return Err(ErrorWatcher::Deadline);
             }
         }

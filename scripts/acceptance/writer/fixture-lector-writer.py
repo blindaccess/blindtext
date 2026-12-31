@@ -1,3 +1,4 @@
+import contextlib
 import os
 import shutil
 import signal
@@ -6,11 +7,14 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from types import FrameType
+from typing import Never
+
 import uno
 from com.sun.star.connection import NoConnectException
 
 
-def conectar(pipe):
+def conectar(pipe: str) -> object:
     contexto = uno.getComponentContext()
     resolver = contexto.ServiceManager.createInstanceWithContext(
         "com.sun.star.bridge.UnoUrlResolver", contexto
@@ -25,11 +29,11 @@ def conectar(pipe):
             time.sleep(0.2)
 
 
-def terminar(_senal, _marco):
+def terminar(_senal: int, _marco: FrameType | None) -> Never:
     raise SystemExit(0)
 
 
-def preparar_perfil(perfil):
+def preparar_perfil(perfil: str) -> None:
     usuario = Path(perfil) / "user"
     usuario.mkdir()
     (usuario / "registrymodifications.xcu").write_text(
@@ -38,12 +42,12 @@ def preparar_perfil(perfil):
         '<prop oor:name="WhatsNew" oor:op="fuse"><value>false</value></prop>'
         '</item><item oor:path="/org.openoffice.Office.Common/Misc">'
         '<prop oor:name="ShowTipOfTheDay" oor:op="fuse"><value>false</value></prop>'
-        '</item></oor:items>',
+        "</item></oor:items>",
         encoding="utf-8",
     )
 
 
-def main():
+def main() -> None:
     signal.signal(signal.SIGTERM, terminar)
     perfil = tempfile.mkdtemp(prefix="blindtext-writer-", dir=os.environ["XDG_RUNTIME_DIR"])
     preparar_perfil(perfil)
@@ -53,11 +57,18 @@ def main():
     entorno = os.environ.copy()
     entorno["SAL_USE_VCLPLUGIN"] = "gtk3"
     entorno["SAL_FORCE_ACCESSIBILITY"] = "1"
-    proceso = subprocess.Popen([
-        "/usr/bin/soffice", "--writer", "--norestore", "--nodefault", "--nologo",
-        f"-env:UserInstallation={uno.systemPathToFileUrl(perfil)}",
-        f"--accept={pipe};urp;StarOffice.ServiceManager",
-    ], env=entorno)
+    proceso = subprocess.Popen(
+        [
+            "/usr/bin/soffice",
+            "--writer",
+            "--norestore",
+            "--nodefault",
+            "--nologo",
+            f"-env:UserInstallation={uno.systemPathToFileUrl(perfil)}",
+            f"--accept={pipe};urp;StarOffice.ServiceManager",
+        ],
+        env=entorno,
+    )
     documento = None
     escritorio = None
     try:
@@ -73,7 +84,7 @@ def main():
         controlador = documento.CurrentController
         controlador.select(cursor)
         controlador.Frame.ComponentWindow.setFocus()
-        with open(os.environ["PASO_ARCHIVO"], "a", encoding="utf-8") as pasos:
+        with Path(os.environ["PASO_ARCHIVO"]).open("a", encoding="utf-8") as pasos:
             pasos.write(f"{time.monotonic_ns()} texto-ventana\n")
         while True:
             time.sleep(1)
@@ -84,15 +95,16 @@ def main():
                 cursor.gotoStart(False)
                 cursor.goRight(1, False)
                 cursor.goRight(1, True)
-                print(f"texto={documento.Text.String!r} peso-segundo={cursor.CharWeight}", flush=True)
+                print(
+                    f"texto={documento.Text.String!r} peso-segundo={cursor.CharWeight}", flush=True
+                )
                 documento.dispose()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 # any failure is told, and the rest goes on
                 print(f"error al inspeccionar documento: {error}", flush=True)
         if escritorio is not None:
-            try:
+            # Writer may have ended by itself
+            with contextlib.suppress(Exception):
                 escritorio.terminate()
-            except Exception:
-                pass
         if proceso.poll() is None:
             proceso.terminate()
         try:

@@ -153,6 +153,23 @@ fn reference<'a>(input_values: &mut Values<'a>) -> Result<ReferenceObject<'a>, E
     }
 }
 
+/// Reads the index in the parent and the number of children. The old format has the list of the
+/// children instead.
+fn place_and_children(
+    data_fields: &mut Values<'_>,
+    value_format: FormatCache,
+) -> Result<(Option<i32>, i32), ErrorCache> {
+    if value_format == FormatCache::Fresh {
+        return Ok((Some(integer(data_fields)?), integer(data_fields)?));
+    }
+    let mut quantity: usize = 0;
+    for child in listing(data_fields)? {
+        child?;
+        quantity = quantity.saturating_add(1);
+    }
+    Ok((None, i32::try_from(quantity).unwrap_or(i32::MAX)))
+}
+
 impl<'a> ElementCache<'a> {
     /// The object's states as a 64-bit set.
     ///
@@ -169,17 +186,8 @@ impl<'a> ElementCache<'a> {
         let reference_object = reference(&mut data_fields)?;
         let application_layer = reference(&mut data_fields)?;
         let parent_node = reference(&mut data_fields)?;
-        let (index_in_parent, amount_children) = match value_format {
-            FormatCache::Fresh => (Some(integer(&mut data_fields)?), integer(&mut data_fields)?),
-            FormatCache::Old => {
-                let mut quantity: usize = 0;
-                for child in listing(&mut data_fields)? {
-                    child?;
-                    quantity = quantity.saturating_add(1);
-                }
-                (None, i32::try_from(quantity).unwrap_or(i32::MAX))
-            }
-        };
+        let (index_in_parent, amount_children) =
+            place_and_children(&mut data_fields, value_format)?;
         Ok(Self {
             reference: reference_object,
             application_layer,

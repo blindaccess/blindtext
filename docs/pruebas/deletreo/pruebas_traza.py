@@ -5,11 +5,11 @@ import comprobar_fallo as f
 import comprobar_traza as c
 
 
-def preparacion():
+def preparacion() -> str:
     return "BT_CALL " + json.dumps({"operacion": "texto", "texto": "a", "hilo": "preparador"})
 
 
-def traza():
+def traza() -> str:
     lineas = [preparacion()]
     for fase in c.ORDEN:
         lineas.append("BT_PHASE_BEGIN " + fase)
@@ -22,11 +22,11 @@ def traza():
 
 
 class Traza(unittest.TestCase):
-    def test_traza_completa_y_combinante_conservado(self):
+    def test_traza_completa_y_combinante_conservado(self) -> None:
         resultado = c.analizar(traza())
         self.assertEqual(resultado["fases"]["ordinario"]["llamadas"][-1], ("tecla", "\u0301"))
 
-    def test_omite_duplica_o_cambia_llamada(self):
+    def test_omite_duplica_o_cambia_llamada(self) -> None:
         base = traza().splitlines()
         for mutada in (
             base[:2] + base[3:],
@@ -36,11 +36,11 @@ class Traza(unittest.TestCase):
             with self.assertRaises(ValueError):
                 c.analizar("\n".join(mutada))
 
-    def test_rechaza_hilo_ajeno(self):
+    def test_rechaza_hilo_ajeno(self) -> None:
         with self.assertRaises(ValueError):
             c.analizar(traza().replace('"hilo_voz"', '"main"', 1))
 
-    def test_rechaza_incompleta_y_pcm_invalido(self):
+    def test_rechaza_incompleta_y_pcm_invalido(self) -> None:
         for dato in (
             "\n".join(traza().splitlines()[1:]),
             traza().replace('"hilo": "preparador"', '"hilo": "hilo_voz"', 1),
@@ -53,7 +53,7 @@ class Traza(unittest.TestCase):
                 c.analizar(dato)
 
 
-def traza_fallo():
+def traza_fallo() -> str:
     pasos = []
     for paso in f.ESPERADO:
         if paso == "BT_PREPARACION":
@@ -69,10 +69,10 @@ def traza_fallo():
 
 
 class FalloIntermedio(unittest.TestCase):
-    def test_error_y_recuperacion_completos(self):
+    def test_error_y_recuperacion_completos(self) -> None:
         self.assertEqual(f.analizar(traza_fallo())["muestras_recuperacion"], 123)
 
-    def test_rechaza_sufijo_duplicados_y_error_distinto(self):
+    def test_rechaza_sufijo_duplicados_y_error_distinto(self) -> None:
         base = traza_fallo()
         c_extra = 'BT_CALL {"operacion":"tecla","texto":"c","hilo":"hilo_voz"}\n'
         for mutada in (
@@ -83,7 +83,7 @@ class FalloIntermedio(unittest.TestCase):
             with self.assertRaises(ValueError):
                 f.analizar(mutada)
 
-    def test_rechaza_sin_inyeccion_sin_fin_y_recuperacion_silenciosa(self):
+    def test_rechaza_sin_inyeccion_sin_fin_y_recuperacion_silenciosa(self) -> None:
         base = traza_fallo()
         for mutada in (
             "\n".join(base.splitlines()[1:]),

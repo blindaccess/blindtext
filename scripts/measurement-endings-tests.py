@@ -91,6 +91,10 @@ class EndingTests(DesktopTests):
     def test_each_start_waits_for_its_recorder(self) -> None:
         self.copy("measure-reader-startup.sh", "lib/session_processes.sh")
         clock = f"{sys.executable} -c 'import time; print(time.monotonic_ns())'"
+        # no start would pass with the record of another day
+        (self.folder / "run-0.hilos").write_text("reader\n")
+        for number in (0, -1):
+            self.measure("measure-reader-startup.sh", "--repeticiones", number, status=2)
         for number in (1, 2):
             (self.folder / f"run-{number}.grabador").write_text("listo\n")
         self.write(self.binary, ENDS.format(0))
@@ -130,7 +134,15 @@ class EndingTests(DesktopTests):
 esac""",
         )
         # the notice ends, and then neither a phrase nor the greeting goes over the other reader
-        for back, greeted, status in ((5, 1, 0), (1, 1, 1), (5, 2, 1)):
+        # nor is there a proof of the silence without the recording of that time
+        absent = "sin_correlacion correlacion=0.1"
+        unknown = "sin_datos (ventana fuera del audio)"
+        for back, greeted, answer, status in (
+            (5, 1, absent, 0),
+            (1, 1, absent, 1),
+            (5, 2, absent, 1),
+            (5, 1, unknown, 1),
+        ):
             block = self.folder / "block.py"
             block.write_text(
                 "import sys, time\n"
@@ -146,11 +158,11 @@ esac""",
   *fork-name.py*) echo "reclamado: $2 1"; {ENDS.format(0)} ;;
   *correlate-phrase.py*) echo >>"$HOME/asked"
     [ "$(wc -l <"$HOME/asked")" -gt {greeted} ] || {{ echo "inicio_ns=5 correlacion=0.9"; exit; }}
-    echo "sin_correlacion correlacion=0.1"; exit 1 ;;
+    echo "{answer}"; exit 1 ;;
 esac""",
             )
             (self.home / "asked").unlink(missing_ok=True)
-            with self.subTest(back=back, greeted=greeted):
+            with self.subTest(back=back, greeted=greeted, answer=answer):
                 output = self.measure("coexistence-tests.sh", status=status)
                 self.assertIn(f"justo antes de soltar: {int(back == 1)}", output)
 
@@ -243,6 +255,18 @@ while [ "$1" != --salida ]; do shift; done
         analyzer = self.scripts / "analyze-external-measurement.py"
         analyzer.write_text(f'print(\'{{"sujetos": {{"x": {figures}}}}}\')\n')
         results = self.folder / "results"
+        # there are forty rows, and the arrows start on the first one
+        arguments = ("measure-toolkit-round-trips.sh", results, "--binario", self.binary)
+        for traversal, keys in (("flecha", 40), ("tab", 0), ("tab", "x")):
+            with self.subTest(traversal=traversal, keys=keys):
+                options = ("--recorridos", traversal, "--teclas", keys)
+                self.run_script(*arguments, *options, status=2)
+        self.assertFalse(results.exists())
+        # the outer limit leaves room for every key
+        self.program("timeout", 'echo "$1" >>"$HOME/limits"\nshift\nexec "$@"')
+        options = ("--toolkits", "gtk4", "--recorridos", "tab", "--sujetos", "orca")
+        self.run_script(*arguments, *options, "--teclas", 100, status=0, RUN="good")
+        self.assertGreaterEqual(int((self.home / "limits").read_text()), 700)
         for run, status in (("good", 0), ("bad", 1)):
             with self.subTest(run=run):
                 self.run_script(
@@ -264,6 +288,7 @@ class RecoveryTests(unittest.TestCase):
         path = SCRIPTS / "pipewire-recovery-tests.py"
         spec = importlib.util.spec_from_file_location("recovery", path)
         module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
         spec.loader.exec_module(module)
         trial = object.__new__(module.TrialRecovery)
         whole = struct.pack("<ff", *VALUES_PHASE[0]) * 512

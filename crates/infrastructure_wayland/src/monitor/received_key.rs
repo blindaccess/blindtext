@@ -39,7 +39,7 @@ impl MonitorKeyboard {
         match self.events.receive() {
             Reading::Element(key) => {
                 // The answer may have come between the look above and this key.
-                if self.control_in_flight.is_some() {
+                if self.control.control_in_flight.is_some() {
                     self.collect_control()?;
                 }
                 Ok(Some(key))
@@ -58,6 +58,6 @@ impl MonitorKeyboard {
     /// The place among the answers of the last table that the compositor confirmed. A key after it was
     /// taken by that table.
     pub(crate) const fn last_confirmation(&self) -> u64 {
-        self.confirmed_at
+        self.control.confirmed_at
     }
 }

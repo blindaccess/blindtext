@@ -13,38 +13,36 @@
 //! notice for the same id. The adjustments keep exact results in a window of equal size; a recycled
 //! id is invalid. Their failures are notified once per pull.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::thread::{JoinHandle, Thread};
-use std::time::Instant;
 
-use crate::phonemes::{
-    ErrorPhonemes, ErrorValidationText, IdPhonemes, ModePhonemes, RequestPhonemes, StatePhonemes,
-    TextValidated, copy_result,
-};
+use crate::phonemes::RequestPhonemes;
 use application_layer::{ChunkSpeech, SpeechEngine};
 #[cfg(test)]
 use concurrency::create_ring;
-use concurrency::{
-    Consumer, CounterGeneration, ErrorCreationRing, ErrorSending, MarkGeneration, Producer, Reading,
-};
+use concurrency::{Consumer, ErrorSending, MarkGeneration, Producer, Reading};
 use domain::Priority;
-use ffi_espeak::{ErrorEspeak, SettingEspeak};
 
 pub(super) mod cache;
 mod configuration;
 mod consumer;
 mod control;
+mod control_speech;
 mod daniela_ipa;
 mod delivery;
 mod engine_error;
 mod engine_start;
+mod failures;
 mod hours;
 mod spelling;
 mod synthesis_failure;
 pub use daniela_ipa::request_ipa_daniela;
 mod output_synthesis;
+mod phoneme_requests;
 mod places;
+mod settings;
+mod shared_state;
 mod synthesis;
 mod worker;
 pub(crate) use engine_start::create_worker_rhvoice;
@@ -53,299 +51,21 @@ mod validity;
 
 pub use configuration::ConfigurationEspeak;
 pub use consumer::ErrorConsumerSpeech;
+pub use control_speech::{ControlSpeech, ErrorControlSpeech};
 use delivery::send_pcm;
 pub use engine_error::ErrorEngineSpeech;
+use failures::{publish_failure, recover_failure};
 pub use hours::{
     blocks_of_speech, hours_speech, take_new_order, take_start_order, without_activity,
 };
+use settings::apply_setting;
+use shared_state::{
+    CLOSED, Cutoff, FAILURE_PROTOCOL, FailureOrder, LIVE, MessageText, ModeSynthesis, Order,
+    OrderText, ProcessingBlock, SETTING_APPLIED, SETTING_FAILED, SETTING_PENDING, SIZE_BLOCK,
+    Shared,
+};
 pub use spelling::start_spelling;
 pub use synthesis_failure::FailureSynthesis;
-use thiserror::Error;
-
-const SIZE_BLOCK: usize = 256;
-const LIVE: u8 = 0;
-const FAILURE_SYNTHESIS: u8 = 2;
-const CLOSED: u8 = 3;
-const FAILURE_PROTOCOL: u8 = 4;
-
-// Inline text: all the capacity is reserved when the queue is created, never per order.
-#[allow(clippy::large_enum_variant)]
-enum Order {
-    TextContent(OrderText),
-    Phonemes(Arc<RequestPhonemes>),
-    Setting {
-        submission: u64,
-        setting: SettingEspeak,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ModeSynthesis {
-    TextContent,
-    Key,
-    Spelling(domain::SpellingMode),
-}
-
-struct OrderText {
-    operation_mode: ModeSynthesis,
-    id: u64,
-    epoch: MarkGeneration,
-    spoken_text: TextValidated,
-}
-
-impl OrderText {
-    fn new(
-        id: u64,
-        spoken_text: &str,
-        epoch: MarkGeneration,
-        operation_mode: ModeSynthesis,
-    ) -> Result<Self, ErrorEngineSpeech> {
-        if operation_mode == ModeSynthesis::Key && spoken_text.is_empty() {
-            return Err(ErrorEngineSpeech::NameKeyEmpty);
-        }
-        let contents_value = TextValidated::new(spoken_text).map_err(error_validation_text)?;
-        let order = Self {
-            operation_mode,
-            id,
-            epoch,
-            spoken_text: contents_value,
-        };
-        Ok(order)
-    }
-}
-
-fn error_validation_text(error: ErrorValidationText) -> ErrorEngineSpeech {
-    match error {
-        ErrorValidationText::Long => ErrorEngineSpeech::TextLong,
-        ErrorValidationText::Nul => ErrorEngineSpeech::TextWithNul,
-    }
-}
-
-#[derive(Clone, Debug)]
-struct ProcessingBlock {
-    id: u64,
-    epoch: MarkGeneration,
-    samples: [f32; SIZE_BLOCK],
-    sequence_length: usize,
-}
-
-// Inline PCM: reserving one box per block would break the fast-path contract.
-#[allow(clippy::large_enum_variant)]
-#[derive(Debug)]
-enum MessageText {
-    Pcm(ProcessingBlock),
-    End(u64, MarkGeneration),
-}
-
-#[derive(Default)]
-struct Cutoff {
-    until: u64,
-    preserve: u64,
-}
-
-impl Cutoff {
-    fn stops(&self, id: u64) -> bool {
-        id != 0 && id <= self.until && id != self.preserve
-    }
-}
-
-// The id is published after enqueuing and the pending state. The worker does not touch the slot
-// until it acquires that id; a pending slot is never recycled.
-#[derive(Default)]
-struct ResultSetting {
-    id: AtomicU64,
-    current_status: AtomicU8,
-}
-const SETTING_PENDING: u8 = 0;
-const SETTING_APPLIED: u8 = 1;
-const SETTING_FAILED: u8 = 2;
-
-#[derive(Debug)]
-enum FailureOrder {
-    Announcement {
-        id: u64,
-        source_object: ErrorEspeak,
-    },
-    Rhvoice {
-        id: u64,
-        source_object: ffi_rhvoice::ErrorRhvoice,
-    },
-    Setting {
-        submission: u64,
-        source_object: ErrorEspeak,
-    },
-}
-
-#[derive(Default)]
-struct Shared {
-    /// Blocks that found no place, for the test of the retry.
-    #[cfg(test)]
-    full_sends: std::sync::atomic::AtomicU32,
-    close_out: AtomicBool,
-    exhausted: AtomicBool,
-    epoch: CounterGeneration,
-    current_status: AtomicU8,
-    accepted: AtomicU64,
-    settings: Box<[ResultSetting]>,
-    setting_notified: AtomicU64,
-    audit: AtomicU64,
-    until: AtomicU64,
-    preserve: AtomicU64,
-    consumed_values: AtomicU64,
-    failure: Arc<OnceLock<ErrorEspeak>>,
-    processed: AtomicU64,
-    terminal_id: AtomicU64,
-    discarded_items: Box<[AtomicU64]>,
-    consumer: consumer::ConsumerWakeable,
-    /// Zero for the worker's times; `None` in tests without an engine.
-    base: Option<Instant>,
-    /// The fixed record of the worker's times per order.
-    hours: Box<[hours::HoursOrder]>,
-    /// Accumulated audio counters of the worker.
-    metrics: hours::MetricsSpeech,
-}
-
-impl Shared {
-    fn capacity_limited(buffer_capacity: usize) -> Result<Self, ErrorEngineSpeech> {
-        let mut discarded_items = Vec::new();
-        discarded_items
-            .try_reserve_exact(buffer_capacity)
-            .map_err(|_| ErrorEngineSpeech::Ring(ErrorCreationRing::ReserveFailed))?;
-        discarded_items.resize_with(buffer_capacity, || AtomicU64::new(0));
-        let mut settings = Vec::new();
-        settings
-            .try_reserve_exact(buffer_capacity)
-            .map_err(|_| ErrorEngineSpeech::Ring(ErrorCreationRing::ReserveFailed))?;
-        settings.resize_with(buffer_capacity, ResultSetting::default);
-        Ok(Self {
-            discarded_items: discarded_items.into_boxed_slice(),
-            settings: settings.into_boxed_slice(),
-            hours: hours::make(buffer_capacity)?,
-            base: Some(Instant::now()),
-            ..Self::default()
-        })
-    }
-
-    fn discard_notice(&self, id: u64) -> &AtomicU64 {
-        // Only as many non-recycled ids as preassigned slots are admitted.
-        let item_index = usize::try_from(id % self.discarded_items.len() as u64).unwrap_or(0);
-        &self.discarded_items[item_index]
-    }
-
-    fn setting(&self, submission: u64) -> &ResultSetting {
-        let item_index = usize::try_from(submission % self.settings.len() as u64).unwrap_or(0);
-        &self.settings[item_index]
-    }
-
-    fn discarded(&self, id: u64) -> bool {
-        !self.discarded_items.is_empty() && self.discard_notice(id).load(Ordering::Acquire) == id
-    }
-
-    fn current_state(&self, epoch: MarkGeneration) -> bool {
-        !self.close_out.load(Ordering::Acquire)
-            && !self.exhausted.load(Ordering::Acquire)
-            && self.epoch.is_current_item(epoch)
-            && !self.exhausted.load(Ordering::Acquire)
-            && !self.close_out.load(Ordering::Acquire)
-    }
-
-    // Single-writer seqlock. An unstable read does not cancel; the next callback queries again. The
-    // consumer uses its local copy, which is always coherent.
-    fn cancelled_request(&self, id: u64) -> bool {
-        let before = self.audit.load(Ordering::SeqCst);
-        if !before.is_multiple_of(2) {
-            return false;
-        }
-        let cutoff = Cutoff {
-            until: self.until.load(Ordering::SeqCst),
-            preserve: self.preserve.load(Ordering::SeqCst),
-        };
-        let after = self.audit.load(Ordering::SeqCst);
-        before == after && cutoff.stops(id)
-    }
-
-    fn publish_value(&self, cutoff: &Cutoff, audit: u64) {
-        self.audit.store(audit - 1, Ordering::SeqCst);
-        self.preserve.store(cutoff.preserve, Ordering::SeqCst);
-        self.until.store(cutoff.until, Ordering::SeqCst);
-        self.audit.store(audit, Ordering::SeqCst);
-    }
-
-    fn fail_operation(&self, error: ErrorEspeak) {
-        let _ = self.failure.set(error);
-        self.current_status
-            .store(FAILURE_SYNTHESIS, Ordering::Release);
-        self.consumer.wake();
-    }
-
-    fn error(&self) -> Option<ErrorEngineSpeech> {
-        if self.exhausted.load(Ordering::Acquire) {
-            return Some(ErrorEngineSpeech::GenerationExhausted);
-        }
-        if self.close_out.load(Ordering::Acquire) {
-            return Some(ErrorEngineSpeech::Disconnected);
-        }
-        match self.current_status.load(Ordering::Acquire) {
-            LIVE => None,
-            FAILURE_SYNTHESIS => Some(ErrorEngineSpeech::Synthesis(FailureSynthesis(Arc::clone(
-                &self.failure,
-            )))),
-            FAILURE_PROTOCOL => Some(ErrorEngineSpeech::Protocol),
-            _ => Some(ErrorEngineSpeech::Disconnected),
-        }
-    }
-}
-
-/// Independent cut control; it is created outside the input path.
-#[derive(Clone)]
-pub struct ControlSpeech {
-    shared_value: Arc<Shared>,
-    wake: Thread,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum ErrorControlSpeech {
-    #[error("voz.desconectado")]
-    ClosedItem,
-    #[error("voz.generacion_agotada")]
-    GenerationExhausted,
-}
-
-impl ControlSpeech {
-    /// Invalidates earlier work without calling c or waiting for the worker.
-    /// # Errors
-    /// Returns the worker's terminal close, or the terminal exhaustion of generations.
-    pub fn cut_off(&self) -> Result<(), ErrorControlSpeech> {
-        if self.shared_value.exhausted.load(Ordering::Acquire) {
-            return Err(ErrorControlSpeech::GenerationExhausted);
-        }
-        if self.shared_value.close_out.load(Ordering::Acquire)
-            || self.shared_value.current_status.load(Ordering::Acquire) != LIVE
-        {
-            return Err(ErrorControlSpeech::ClosedItem);
-        }
-        self.finish_progress(self.shared_value.epoch.move_ahead())
-    }
-
-    // Also centralizes the terminal failure: the last valid value stops being current.
-    fn finish_progress(&self, advance: Option<MarkGeneration>) -> Result<(), ErrorControlSpeech> {
-        if advance.is_none() {
-            self.shared_value.exhausted.store(true, Ordering::Release);
-            self.wake.unpark();
-            return Err(ErrorControlSpeech::GenerationExhausted);
-        }
-        self.wake.unpark();
-        Ok(())
-    }
-}
-
-impl application_layer::CutoffImmediate for ControlSpeech {
-    type Error = ErrorControlSpeech;
-
-    fn cut_off(&self) -> Result<(), Self::Error> {
-        ControlSpeech::cut_off(self)
-    }
-}
 
 /// Single front end: `&mut self` serializes acceptance and cancellation.
 ///
@@ -387,205 +107,6 @@ impl Espeak {
         self.frequency
     }
 
-    /// A clone for control from another thread; create and destroy outside input. It admits a
-    /// validated adjustment without calling c, reserving, or interrupting the current voice. It is
-    /// applied in FIFO order before the later texts and survives ordinary cuts. It does not change
-    /// a phrase in progress: the caller may cut explicitly if it needs to.
-    /// # Errors
-    /// Returns terminal state, full queue, or exhaustion of requests, without changing the cut.
-    pub fn adjust(&mut self, setting: SettingEspeak) -> Result<u64, ErrorEngineSpeech> {
-        if let Some(error) = self.shared_value.error() {
-            return Err(error);
-        }
-        let submission = self
-            .last_request_setting
-            .checked_add(1)
-            .ok_or(ErrorEngineSpeech::IdentifiersExhausted)?;
-        let slot_index = self.shared_value.setting(submission);
-        let previous = slot_index.id.load(Ordering::Acquire);
-        let current_status = slot_index.current_status.load(Ordering::Acquire);
-        if previous != 0
-            && (current_status == SETTING_PENDING
-                || (current_status == SETTING_FAILED
-                    && previous > self.shared_value.setting_notified.load(Ordering::Acquire)))
-        {
-            return Err(ErrorEngineSpeech::QueueFull);
-        }
-        self.orders
-            .transmit_message(Order::Setting {
-                submission,
-                setting,
-            })
-            .map_err(|error| error_sending_order(&error))?;
-        slot_index
-            .current_status
-            .store(SETTING_PENDING, Ordering::Relaxed);
-        slot_index.id.store(submission, Ordering::Release);
-        self.last_request_setting = submission;
-        self.wake.unpark();
-        Ok(submission)
-    }
-
-    /// Confirms successful application in c; admitting a request does not confirm it yet.
-    /// # Errors
-    /// Only queries the window of the last `orders + blocks_pcm + 2` requests. Rejects ids that
-    /// were not admitted or were recycled; a later success does not confirm a failure.
-    /// `SettingFailed` keeps the identity; its cause is delivered once per pull as `FailureSetting`,
-    /// even if this function has not been queried yet.
-    pub fn setting_applied(&self, submission: u64) -> Result<bool, ErrorEngineSpeech> {
-        if submission == 0 || submission > self.last_request_setting {
-            return Err(ErrorEngineSpeech::RequestSettingInvalidates);
-        }
-        if let Some(error) = self.shared_value.error() {
-            return Err(error);
-        }
-        let slot_index = self.shared_value.setting(submission);
-        if slot_index.id.load(Ordering::Acquire) != submission {
-            return Err(ErrorEngineSpeech::RequestSettingInvalidates);
-        }
-        match slot_index.current_status.load(Ordering::Acquire) {
-            SETTING_APPLIED => Ok(true),
-            SETTING_FAILED => Err(ErrorEngineSpeech::SettingFailed { submission }),
-            _ => Ok(false),
-        }
-    }
-
-    /// Admits a bounded request in `hilo_voz`; does not wait for the result. Every request reserves
-    /// its arc outside the real-time path.
-    ///
-    /// # Errors
-    /// Returns busy, validation, expired deadline, disconnection, full queue or exhausted id.
-    pub fn request_phonemes(
-        &mut self,
-        spoken_text: &str,
-        deadline: Instant,
-    ) -> Result<IdPhonemes, ErrorPhonemes> {
-        self.request_phonemes_mode(spoken_text, deadline, ModePhonemes::Original)
-    }
-
-    fn request_phonemes_mode(
-        &mut self,
-        spoken_text: &str,
-        deadline: Instant,
-        operation_mode: ModePhonemes,
-    ) -> Result<IdPhonemes, ErrorPhonemes> {
-        if self.phoneme_pending.is_some() {
-            return Err(ErrorPhonemes::Busy);
-        }
-        let contents_value = TextValidated::new(spoken_text).map_err(|error| match error {
-            ErrorValidationText::Long => ErrorPhonemes::TextLong,
-            ErrorValidationText::Nul => ErrorPhonemes::TextWithNul,
-        })?;
-        if deadline <= Instant::now() {
-            return Err(ErrorPhonemes::DeadlineExpired);
-        }
-        if self.phonemes_closed() {
-            return Err(ErrorPhonemes::Disconnected);
-        }
-        let id = IdPhonemes::new(
-            self.last_id_phonemes
-                .checked_add(1)
-                .ok_or(ErrorPhonemes::IdExhausted)?,
-        );
-        let submission = Arc::new(RequestPhonemes::with_mode(
-            id,
-            contents_value,
-            deadline,
-            self.shared_value.epoch.current_item(),
-            operation_mode,
-        ));
-        self.orders
-            .transmit_message(Order::Phonemes(Arc::clone(&submission)))
-            .map_err(|error| match error {
-                ErrorSending::Filled(_) => ErrorPhonemes::QueueFull,
-                ErrorSending::ConsumerClosed(_) => ErrorPhonemes::Disconnected,
-            })?;
-        self.last_id_phonemes = id.input_value();
-        self.phoneme_pending = Some(submission);
-        self.wake.unpark();
-        Ok(id)
-    }
-
-    /// Queries without waiting; keeps the result if the destination is small.
-    ///
-    /// # Errors
-    /// Returns terminal error, invalid id or insufficient capacity. When it returns an error due to
-    /// a cut during the copy, it erases the prefix written to the destination.
-    pub fn collect_phonemes(
-        &mut self,
-        id: IdPhonemes,
-        destination: &mut [u8],
-    ) -> Result<StatePhonemes, ErrorPhonemes> {
-        let Some(submission) = self.phoneme_pending.as_ref() else {
-            return Err(ErrorPhonemes::IdInvalid);
-        };
-        if submission.id != id {
-            return Err(ErrorPhonemes::IdInvalid);
-        }
-        let submission = Arc::clone(submission);
-        if let Some(error) = submission
-            .terminal(
-                Instant::now(),
-                self.phonemes_closed(),
-                self.shared_value.current_state(submission.epoch),
-            )
-            .map(|error| error.publicly_available())
-        {
-            submission.cancel.store(true, Ordering::Release);
-            self.phoneme_pending = None;
-            return Err(error);
-        }
-        let response = copy_result(submission.outcome.get(), destination);
-        match response {
-            Ok(StatePhonemes::Pending) => Ok(StatePhonemes::Pending),
-            Ok(StatePhonemes::Ready { sequence_length }) => {
-                if let Some(error) = submission
-                    .terminal(
-                        Instant::now(),
-                        self.phonemes_closed(),
-                        self.shared_value.current_state(submission.epoch),
-                    )
-                    .map(|error| error.publicly_available())
-                {
-                    submission.cancel.store(true, Ordering::Release);
-                    destination[..sequence_length].fill(0);
-                    self.phoneme_pending = None;
-                    Err(error)
-                } else {
-                    self.phoneme_pending = None;
-                    Ok(StatePhonemes::Ready { sequence_length })
-                }
-            }
-            Err(error @ ErrorPhonemes::BufferSmall { .. }) => Err(error),
-            Err(error) => {
-                self.phoneme_pending = None;
-                Err(error)
-            }
-        }
-    }
-
-    /// Cancels cooperatively and wakes the thread that owns eSpeak.
-    ///
-    /// # Errors
-    /// Returns `IdInvalid` if there is no longer a pending request with that id.
-    pub fn cancel_phonemes(&mut self, id: IdPhonemes) -> Result<(), ErrorPhonemes> {
-        let Some(submission) = self.phoneme_pending.as_ref() else {
-            return Err(ErrorPhonemes::IdInvalid);
-        };
-        if submission.id != id {
-            return Err(ErrorPhonemes::IdInvalid);
-        }
-        submission.cancel.store(true, Ordering::Release);
-        self.wake.unpark();
-        Ok(())
-    }
-
-    fn phonemes_closed(&self) -> bool {
-        self.shared_value.close_out.load(Ordering::Acquire)
-            || self.shared_value.exhausted.load(Ordering::Acquire)
-            || self.shared_value.current_status.load(Ordering::Acquire) != LIVE
-    }
-
     /// Admits a key name with the same queue, priority and epochs as the text. The C-specific API
     /// is only called in `hilo_voz`; it does not resolve the keyboard map nor guarantee translation
     /// of all names. The borrowed name is not retained.
@@ -611,16 +132,7 @@ impl Espeak {
             .ok_or(ErrorEngineSpeech::IdentifiersExhausted)?;
         let epoch = self.shared_value.epoch.current_item();
         let order = Order::TextContent(OrderText::new(id, spoken_text, epoch, operation_mode)?);
-        if let Some(error) = self.shared_value.error() {
-            return Err(error);
-        }
-        if precedence == Priority::Removal && !self.without_activity() {
-            return Err(ErrorEngineSpeech::Busy);
-        }
-        // Each discard keeps its id until no PCM of its own remains to consume.
-        if !self.place_for(id) {
-            return Err(ErrorEngineSpeech::QueueFull);
-        }
+        self.check_admission(id, precedence)?;
         let audit = self.next_review()?;
         let start_epoch = if self.last_epoch == Some(epoch) {
             self.start_epoch
@@ -630,20 +142,11 @@ impl Espeak {
         self.orders
             .transmit_message(order)
             .map_err(|error| error_sending_order(&error))?;
-        match precedence {
-            Priority::Interrupt => {
-                self.cutoff = Cutoff {
-                    until: self.last_entry,
-                    preserve: 0,
-                }
-            }
-            Priority::Replace => {
-                self.cutoff = Cutoff {
-                    until: self.last_entry,
-                    preserve: self.next_to_sound(start_epoch),
-                }
-            }
-            Priority::Enqueue | Priority::Removal => {}
+        if let Some(preserve) = self.kept_by(precedence, start_epoch) {
+            self.cutoff = Cutoff {
+                until: self.last_entry,
+                preserve,
+            };
         }
         self.last_entry = id;
         self.last_epoch = Some(epoch);
@@ -655,71 +158,78 @@ impl Espeak {
         self.wake.unpark();
         Ok(())
     }
+}
 
-    // Two bounded scans per call; the source arrives through another ring because pcm may be full.
-    // The cause notice replaces the discard of the same id.
-    fn collect_discard(&mut self) -> Option<ErrorEngineSpeech> {
-        let processed = self.shared_value.processed.load(Ordering::Acquire);
-        // The terminal id is published before being processed; only that invalidation is excluded,
-        // keeping the causes and timeouts of earlier orders.
-        let terminal_id = self.shared_value.terminal_id.load(Ordering::Acquire);
-        if self.failure_next.is_none()
-            && let Reading::Element(failure) = self.failures.receive()
-        {
-            self.failure_next = Some(failure);
-        }
-        if matches!(self.failure_next, Some(FailureOrder::Setting { .. }))
-            && let Some(FailureOrder::Setting {
-                submission,
-                source_object,
-            }) = self.failure_next.take()
-        {
-            self.shared_value
-                .setting_notified
-                .store(submission, Ordering::Release);
-            return Some(ErrorEngineSpeech::FailureSetting {
-                submission,
-                source_object,
-            });
-        }
-        let id = self
-            .shared_value
-            .discarded_items
-            .iter()
-            .map(|slot_index| slot_index.load(Ordering::Acquire))
-            .filter(|id| *id > self.last_discard_notified && *id <= processed && *id != terminal_id)
-            .min()?;
-        self.last_discard_notified = id;
-        Some(self.collect_failure_announcement(id))
-    }
-
-    fn collect_failure_announcement(&mut self, id: u64) -> ErrorEngineSpeech {
-        match self.failure_next.as_ref() {
-            Some(
-                FailureOrder::Announcement {
-                    id: delivered_value,
-                    ..
-                }
-                | FailureOrder::Rhvoice {
-                    id: delivered_value,
-                    ..
-                },
-            ) if *delivered_value == id => {}
-            _ => return ErrorEngineSpeech::AnnouncementDiscarded { id },
-        }
-        match self.failure_next.take() {
-            Some(FailureOrder::Announcement { source_object, .. }) => {
-                ErrorEngineSpeech::AnnouncementFailed { id, source_object }
-            }
-            Some(FailureOrder::Rhvoice { source_object, .. }) => {
-                ErrorEngineSpeech::AnnouncementRhvoice { id, source_object }
-            }
-            _ => ErrorEngineSpeech::Protocol,
-        }
-    }
+/// Why the drain of the ring stopped.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DrainEnd {
+    /// The destination is full, or the budget was spent.
+    Filled,
+    Blank,
+    Disconnected,
 }
 
 impl Espeak {
+    /// Whether the engine lives and has room for one more announcement.
+    fn check_admission(&mut self, id: u64, precedence: Priority) -> Result<(), ErrorEngineSpeech> {
+        if let Some(error) = self.shared_value.error() {
+            return Err(error);
+        }
+        if precedence == Priority::Removal && !self.without_activity() {
+            return Err(ErrorEngineSpeech::Busy);
+        }
+        // Each discard keeps its id until no PCM of its own remains to consume.
+        if self.place_for(id) {
+            Ok(())
+        } else {
+            Err(ErrorEngineSpeech::QueueFull)
+        }
+    }
+
+    /// The order that goes on sounding when a new one cuts the others; `None` if it cuts nothing.
+    fn kept_by(&self, precedence: Priority, start_epoch: u64) -> Option<u64> {
+        match precedence {
+            Priority::Interrupt => Some(0),
+            Priority::Replace => Some(self.next_to_sound(start_epoch)),
+            Priority::Enqueue | Priority::Removal => None,
+        }
+    }
+
+    /// Fixed budget: a producer that fills the ring does not lengthen the call.
+    fn drain(&mut self, destination: &mut [f32]) -> (usize, DrainEnd) {
+        let mut written_items = 0;
+        for _ in 0..self.budget {
+            if self.partial.is_some() {
+                if !self.process_partial(destination, &mut written_items) {
+                    break;
+                }
+                continue;
+            }
+            match self.take_message() {
+                Reading::Element(()) => {}
+                Reading::Blank => return (written_items, DrainEnd::Blank),
+                Reading::Disconnected => return (written_items, DrainEnd::Disconnected),
+            }
+        }
+        (written_items, DrainEnd::Filled)
+    }
+
+    /// Tells an error, after the samples that were already written if there are any.
+    fn tell_after(
+        &mut self,
+        written_items: usize,
+        error: ErrorEngineSpeech,
+    ) -> Result<ChunkSpeech, ErrorEngineSpeech> {
+        if written_items == 0 {
+            return Err(error);
+        }
+        self.error_pending = Some(error);
+        Ok(ChunkSpeech {
+            samples: written_items,
+            completed_record: false,
+        })
+    }
+
     /// Removes PCM without mixing orders; keeps the start of the delivered order.
     pub(crate) fn synthesize_per_order(
         &mut self,
@@ -785,42 +295,19 @@ impl SpeechEngine for Espeak {
             return Err(error);
         }
         self.discard_start_obsolete();
-        let mut written_items = 0;
-        let mut blank = false;
-        // Fixed budget: a producer that fills the ring does not lengthen the call.
-        for _ in 0..self.budget {
-            if self.partial.is_some() {
-                if !self.process_partial(destination, &mut written_items) {
-                    break;
-                }
-            } else {
-                match self.take_message() {
-                    Reading::Element(()) => {}
-                    Reading::Blank => {
-                        blank = true;
-                        break;
-                    }
-                    Reading::Disconnected => {
-                        // Acquiring the terminal before the second scan ensures that the earlier
-                        // causes published by the worker are observed.
-                        let terminal = self
-                            .shared_value
-                            .error()
-                            .unwrap_or(ErrorEngineSpeech::Disconnected);
-                        let error = self.collect_discard().unwrap_or(terminal);
-                        if written_items > 0 {
-                            self.error_pending = Some(error);
-                            return Ok(ChunkSpeech {
-                                samples: written_items,
-                                completed_record: false,
-                            });
-                        }
-                        return Err(error);
-                    }
-                }
-            }
+        let (written_items, end) = self.drain(destination);
+        if end == DrainEnd::Disconnected {
+            // Acquiring the terminal before the second scan ensures that the earlier causes
+            // published by the worker are observed.
+            let terminal = self
+                .shared_value
+                .error()
+                .unwrap_or(ErrorEngineSpeech::Disconnected);
+            let error = self.collect_discard().unwrap_or(terminal);
+            return self.tell_after(written_items, error);
         }
-        if blank && self.partial.is_none() {
+        let blank = end == DrainEnd::Blank;
+        if blank {
             self.last_end = self.last_end.max(processed);
         }
         // An error after a prefix is deferred to the next call, with no data. Capturing the
@@ -828,18 +315,11 @@ impl SpeechEngine for Espeak {
         // delivered before the engine's failure.
         let terminal = self.shared_value.error();
         if let Some(error) = self.collect_discard().or(terminal) {
-            if written_items == 0 {
-                return Err(error);
-            }
-            self.error_pending = Some(error);
-            return Ok(ChunkSpeech {
-                samples: written_items,
-                completed_record: false,
-            });
+            return self.tell_after(written_items, error);
         }
         Ok(ChunkSpeech {
             samples: written_items,
-            completed_record: blank && self.partial.is_none() && self.without_activity(),
+            completed_record: blank && self.without_activity(),
         })
     }
 }
@@ -861,61 +341,32 @@ fn error_sending_order(error: &ErrorSending<Order>) -> ErrorEngineSpeech {
     }
 }
 
-// A single attempt for engine states; keeps both causes if it fails.
-fn recover_failure(
-    engine: &mut ffi_espeak::EngineEspeak,
-    error: ErrorEspeak,
-) -> Result<ErrorEspeak, ErrorEspeak> {
-    if error.is_of_request() {
-        return Ok(error);
-    }
-    if !error.allows_restore() {
-        return Err(error);
-    }
-    match engine.restore_output() {
-        Ok(()) => Ok(error),
-        Err(recovery) => Err(ErrorEspeak::Recovery {
-            origin_state: Box::new(error),
-            recovery: Box::new(recovery),
-        }),
-    }
-}
-
-fn publish_failure(
-    failures: &mut Producer<FailureOrder>,
-    failure: FailureOrder,
-    shared_value: &Shared,
-) {
-    // Admission retains at most N failures per class until their notice is collected. Filling up
-    // would indicate a protocol violation, never a way to hide the result.
-    if failures.transmit_message(failure).is_err() {
-        shared_value
-            .current_status
-            .store(FAILURE_PROTOCOL, Ordering::Release);
-    }
-}
-
-fn apply_setting(
-    submission: u64,
-    setting: SettingEspeak,
-    shared_value: &Shared,
-    apply: impl FnOnce(SettingEspeak) -> Result<(), ErrorEspeak>,
-) -> Result<(), ErrorEspeak> {
-    apply(setting)?;
-    shared_value
-        .setting(submission)
-        .current_status
-        .store(SETTING_APPLIED, Ordering::Release);
-    Ok(())
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // the failures of the preparation have to fail the test.
 mod test_suite {
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
+    use concurrency::CounterGeneration;
+    use ffi_espeak::{ErrorEspeak, SettingEspeak};
+
+    use super::shared_state::FAILURE_SYNTHESIS;
     use super::*;
+    use crate::phonemes::{ErrorPhonemes, ModePhonemes, StatePhonemes};
+
+    // An engine failure that the restoration could not fix.
+    fn failed_recovery() -> ErrorEspeak {
+        ErrorEspeak::Recovery {
+            origin_state: Box::new(ErrorEspeak::State {
+                operation: "sintetizar",
+                current_status: 0x1000_04ff,
+            }),
+            recovery: Box::new(ErrorEspeak::State {
+                operation: "restablecer.salida",
+                current_status: 12,
+            }),
+        }
+    }
 
     // Tests the real front end and both rings without consuming the global cycle c.
     pub(super) fn scenario(
@@ -1259,15 +710,10 @@ mod test_suite {
             &engine.shared_value,
             Duration::ZERO
         ));
-        engine
-            .shared_value
-            .processed
-            .store(previous.id, Ordering::Release);
-        assert_eq!(
-            engine.shared_value.current_status.load(Ordering::Acquire),
-            LIVE
-        );
-        assert!(engine.shared_value.error().is_none());
+        let shared = &engine.shared_value;
+        shared.processed.store(previous.id, Ordering::Release);
+        assert_eq!(shared.current_status.load(Ordering::Acquire), LIVE);
+        assert!(shared.error().is_none());
         assert!(matches!(
             engine.synthesize(&mut [9.0]),
             Err(ErrorEngineSpeech::AnnouncementDiscarded { id: 1 })
@@ -1859,16 +1305,7 @@ mod test_suite {
             .discard_notice(2)
             .store(2, Ordering::Release);
         engine.shared_value.terminal_id.store(2, Ordering::Release);
-        engine.shared_value.fail_operation(ErrorEspeak::Recovery {
-            origin_state: Box::new(ErrorEspeak::State {
-                operation: "sintetizar",
-                current_status: 0x1000_04ff,
-            }),
-            recovery: Box::new(ErrorEspeak::State {
-                operation: "restablecer.salida",
-                current_status: 12,
-            }),
-        });
+        engine.shared_value.fail_operation(failed_recovery());
         engine.shared_value.processed.store(2, Ordering::Release);
         let mut destination = [9.0; 8];
         assert_eq!(
@@ -1899,20 +1336,21 @@ mod test_suite {
         );
     }
 
-    #[test]
-    fn terminal_state_does_not_hide_prior_setting_failure_or_timeout() {
-        let (mut engine, mut orders, mut pcm) = scenario(3);
-        let (mut send_failure, failures) = create_ring(6).unwrap();
-        engine.failures = failures;
+    // A change of the tone that the engine refuses.
+    fn fail_a_setting(
+        engine: &mut Espeak,
+        orders: &mut Consumer<Order>,
+        send_failure: &mut Producer<FailureOrder>,
+    ) {
         let submission = engine.adjust(SettingEspeak::tone(61).unwrap()).unwrap();
-        let _ = receive_setting(&mut orders);
+        let _ = receive_setting(orders);
         engine
             .shared_value
             .setting(submission)
             .current_status
             .store(SETTING_FAILED, Ordering::Release);
         publish_failure(
-            &mut send_failure,
+            send_failure,
             FailureOrder::Setting {
                 submission,
                 source_object: ErrorEspeak::State {
@@ -1922,6 +1360,14 @@ mod test_suite {
             },
             &engine.shared_value,
         );
+    }
+
+    #[test]
+    fn terminal_state_does_not_hide_prior_setting_failure_or_timeout() {
+        let (mut engine, mut orders, mut pcm) = scenario(3);
+        let (mut send_failure, failures) = create_ring(6).unwrap();
+        engine.failures = failures;
+        fail_a_setting(&mut engine, &mut orders, &mut send_failure);
         for spoken_text in ["timeout previo", "motor terminal"] {
             engine.launch(spoken_text, Priority::Enqueue).unwrap();
             let _ = receive_text(&mut orders);
@@ -1934,16 +1380,7 @@ mod test_suite {
         }
         pcm.transmit_message(block_segment(2, &[0.75])).unwrap();
         engine.shared_value.terminal_id.store(2, Ordering::Release);
-        engine.shared_value.fail_operation(ErrorEspeak::Recovery {
-            origin_state: Box::new(ErrorEspeak::State {
-                operation: "sintetizar",
-                current_status: 0x1000_04ff,
-            }),
-            recovery: Box::new(ErrorEspeak::State {
-                operation: "restablecer.salida",
-                current_status: 12,
-            }),
-        });
+        engine.shared_value.fail_operation(failed_recovery());
         engine.shared_value.processed.store(2, Ordering::Release);
         let mut destination = [9.0; 8];
         assert!(matches!(

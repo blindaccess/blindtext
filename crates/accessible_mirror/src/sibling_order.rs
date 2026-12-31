@@ -42,8 +42,11 @@ impl Mirror {
 
     // Tell whether the siblings changed their order after this index was learned.
     pub(super) fn index_outdated(&self, slot: &Slot) -> bool {
-        let parent = ObjectId::new(slot.parent_node).and_then(|parent| self.locate(parent));
-        parent.is_some_and(|(_, table, position)| {
+        let Some(parent) = ObjectId::new(slot.parent_node) else {
+            return false;
+        };
+        // what the parent knew of the order went away with it
+        self.locate(parent).is_none_or(|(_, table, position)| {
             slot.index_known < table.order_clock
                 && table
                     .slot_index(position)

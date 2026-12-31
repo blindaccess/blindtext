@@ -4,7 +4,6 @@
 
 #[cfg(target_os = "linux")]
 #[path = "keyboard_common/mod.rs"]
-#[allow(dead_code)] // shares helpers with the other manual probes.
 mod keyboard_common;
 
 #[cfg(target_os = "linux")]
@@ -14,19 +13,18 @@ static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 #[cfg(target_os = "linux")]
 mod linux {
     use application_layer::reader_keys::{
-        AssignmentModifier, AssociationShortcut, ProcessorShortcuts, ProfileKeyboard,
-        TableShortcuts, prepare_modifiers_reader,
+        AssignmentModifier, AssociationShortcut, EventResolved, ProcessorShortcuts,
+        ProfileKeyboard, TableShortcuts, prepare_modifiers_reader,
     };
     use domain::{KeyEvent, OperatingMode, ReaderCommand};
     use infrastructure_wayland::{
-        ClientInput, ConfigurationMonitor, ConfigurationServiceInput, ReasonEndInput,
-        start_service_input_with_shortcuts_exact,
+        ClientInput, ConfigurationMonitor, ConfigurationServiceInput,
+        start_service_input_with_shortcuts,
     };
     use std::error::Error;
-    use std::io::Write;
     use std::time::{Duration, Instant};
 
-    use super::keyboard_common;
+    use super::keyboard_common::{self, require, without_reserving};
 
     type Outcome<T> = Result<T, Box<dyn Error>>;
     type Client = ClientInput<std::convert::Infallible, std::convert::Infallible>;
@@ -195,180 +193,163 @@ mod linux {
         },
     ];
 
-    #[allow(clippy::too_many_lines)]
+    /// The service, the processor of its events and how long they may take.
+    struct Probe<'a> {
+        client: Client,
+        processor: ProcessorShortcuts<'a>,
+        wait: ffi_linux::WaitEpoll,
+        limit: Instant,
+        // The code of each modifier that is down.
+        codes: [Option<u16>; ASSIGNMENTS.len()],
+    }
+
     pub(super) fn execute() -> Outcome<()> {
         let runtime = keyboard_common::validate_session_private()?;
-        let direction_value = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
+        let address = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
         // The assignments are validated before claiming the name or installing captures.
         let preparation =
             prepare_modifiers_reader(ProfileKeyboard::Desktop, true, &ASSIGNMENTS[2..])?;
-        let mut processor = ProcessorShortcuts::new(
+        let processor = ProcessorShortcuts::new(
             TableShortcuts::new(&ASSOCIATIONS_SHORTCUTS)?,
             preparation,
             OperatingMode::Focus,
         );
-        let (threadlet, mut client) = start_service_input_with_shortcuts_exact(
+        let (service, client) = start_service_input_with_shortcuts(
             ConfigurationServiceInput {
-                direction_value: &direction_value,
+                direction_value: &address,
                 monitor: ConfigurationMonitor::default(),
                 capacity_output: 32,
                 policy_cutoff: domain::PolicyCutoffKeyboard::AnyKeystroke,
                 limit_opening: Instant::now() + Duration::from_secs(5),
             },
-            processor.symbols_captured(),
-            &[],
+            infrastructure_wayland::shortcuts::Shortcuts::exact(processor.symbols_captured(), &[]),
             ControlNull,
             ControlNull,
         )?;
-        let mut wait_period = ffi_linux::WaitEpoll::new()?;
-        wait_period.add_to_end(client.descriptor_notice(), 1, false)?;
-        keyboard_common::control_positive();
-        println!("preparado");
-        std::io::stdout().flush()?;
-        let upper_bound = Instant::now() + Duration::from_secs(20);
-        let mut marks = [None; STEPS.len() + 1];
-        let mut codes_own = [None; ASSIGNMENTS.len()];
-        for (item_index, step) in STEPS.into_iter().enumerate() {
-            let first_element = wait_event(
-                &mut client,
-                &mut processor,
-                step,
-                false,
-                upper_bound,
-                &mut wait_period,
-            )?;
-            if step.released_resource.is_none() {
-                let second_item = wait_event(
-                    &mut client,
-                    &mut processor,
-                    step,
-                    true,
-                    upper_bound,
-                    &mut wait_period,
-                )?;
-                if first_element.source_code != second_item.source_code
-                    || first_element.current_status != second_item.current_status
-                {
-                    return Err(
-                        keyboard_common::failure("teclado.virtual.pareja_no_coincide").into(),
-                    );
-                }
-            } else if let Some(pos) = ASSIGNMENTS.iter().position(|a| a.symbol == step.symbol) {
-                if step.released_resource == Some(true) {
-                    if codes_own[pos] != Some(first_element.source_code) {
-                        return Err(
-                            keyboard_common::failure("teclado.virtual.codigo_liberacion").into(),
-                        );
-                    }
-                    codes_own[pos] = None;
-                } else {
-                    codes_own[pos] = Some(first_element.source_code);
-                }
-            }
-            // The consumer sets the mode limit in order, without restarting held keys.
-            match item_index {
-                2 => processor.change_mode(OperatingMode::Navigation),
-                4 => processor.change_mode(OperatingMode::Sleeping),
-                6 => processor.change_mode(OperatingMode::Focus),
-                _ => {}
-            }
-            marks[item_index] = Some(Instant::now());
-            println!("{}", step.indicator);
-            std::io::stdout().flush()?;
-        }
-        keyboard_common::wait_marker(&runtime, "permitir-cierre")?;
-        threadlet.request_stop()?;
-        let end_point = threadlet.wait_until_ready()?;
-        if end_point.reason_code != ReasonEndInput::Stop
-            || end_point.error_shutdown.is_some()
-            || end_point.request_shutdown.0.is_some()
-            || end_point.request_shutdown.1.is_some()
-            || end_point.error_notice_final.is_some()
-            || end_point.crash.is_some()
-            || end_point.event_no_published.is_some()
-            || end_point.detail.is_some()
-        {
-            return Err(keyboard_common::failure("teclado.virtual.cierre_servicio").into());
-        }
-        drop(end_point);
-        drop(client);
-        processor.restart_service();
-        if processor.current_items() != 0 {
-            return Err(keyboard_common::failure("teclado.virtual.no_reiniciado").into());
-        }
-        marks[STEPS.len()] = Some(Instant::now());
-        // Local observations, without computing or publishing a latency.
-        std::hint::black_box(marks);
-        println!("virtuales cerrados");
-        std::io::stdout().flush()?;
-        Ok(())
+        let mut probe = Probe::new(client, processor)?;
+        probe.run_steps()?;
+        keyboard_common::close_service(service, &mut probe.processor, &runtime)?;
+        Ok(keyboard_common::say("virtuales cerrados")?)
     }
 
-    fn wait_event(
-        client: &mut Client,
-        processor: &mut ProcessorShortcuts<'_>,
-        step: Step,
-        second_entry: bool,
-        upper_bound: Instant,
-        wait_period: &mut ffi_linux::WaitEpoll,
-    ) -> Outcome<KeyEvent> {
-        while Instant::now() < upper_bound {
-            // The processor is measured apart, so that counters are not nested.
-            client.consume_notice()?;
-            let (delivered_value, reservations_getter) =
-                ffi_linux::count_reservations(|| client.next_event());
-            assert_eq!(reservations_getter, 0);
-            if let Some(delivered_value) = delivered_value? {
-                let original = delivered_value.input_event;
-                let (outcome, reservations) = ffi_linux::count_reservations(|| {
-                    processor.execute_processing(std::hint::black_box(original))
-                });
-                assert_eq!(
-                    reservations, 0,
-                    "procesar modificadores virtuales reservó memoria"
-                );
-                let presented = outcome?;
-                if presented.input_event.input_event != original {
-                    return Err(keyboard_common::failure("teclado.virtual.evento_alterado").into());
-                }
-                let released_resource = step.released_resource.unwrap_or(second_entry);
-                let unichar = if step.released_resource.is_none() {
-                    step.symbol
-                } else {
-                    0
-                };
-                if original.symbol != step.symbol
-                    || original.released_resource != released_resource
-                    || original.source_code == 0
-                    || original.unichar != unichar
-                    || presented.input_event.modifiers_virtual != step.virtual_devices
-                    || presented.operation_mode != step.operation_mode
-                    || presented.reader_command
-                        != if released_resource {
-                            None
-                        } else {
-                            step.reader_command
-                        }
-                {
-                    eprintln!(
-                        "paso={}, evento={original:?}, virtuales={}, esperado={}",
-                        step.indicator,
-                        presented.input_event.modifiers_virtual,
-                        step.virtual_devices
-                    );
-                    return Err(keyboard_common::failure(
-                        "teclado.virtual.evento_o_estado_incorrecto",
-                    )
-                    .into());
-                }
-                return Ok(original);
-            }
-            let remaining = upper_bound
-                .checked_duration_since(Instant::now())
-                .ok_or_else(|| keyboard_common::failure("teclado.virtual.secuencia_vencida"))?;
-            wait_period.wait_until_ready(Some(remaining))?;
+    impl<'a> Probe<'a> {
+        fn new(client: Client, processor: ProcessorShortcuts<'a>) -> Outcome<Self> {
+            let wait = ffi_linux::WaitEpoll::new()?;
+            wait.add_to_end(client.descriptor_notice(), 1, false)?;
+            keyboard_common::control_positive();
+            keyboard_common::say("preparado")?;
+            Ok(Self {
+                client,
+                processor,
+                wait,
+                limit: Instant::now() + Duration::from_secs(20),
+                codes: [None; ASSIGNMENTS.len()],
+            })
         }
-        Err(keyboard_common::failure("teclado.virtual.secuencia_vencida").into())
+
+        fn run_steps(&mut self) -> Outcome<()> {
+            for (index, step) in STEPS.into_iter().enumerate() {
+                match step.released_resource {
+                    None => self.check_letter(step)?,
+                    Some(released) => self.check_modifier(step, released)?,
+                }
+                // The consumer changes the mode in order, without restarting held keys.
+                match index {
+                    2 => self.processor.change_mode(OperatingMode::Navigation),
+                    4 => self.processor.change_mode(OperatingMode::Sleeping),
+                    6 => self.processor.change_mode(OperatingMode::Focus),
+                    _ => {}
+                }
+                keyboard_common::say(step.indicator)?;
+            }
+            Ok(())
+        }
+
+        /// The press and the release of a letter have the same code and the same state.
+        fn check_letter(&mut self, step: Step) -> Outcome<()> {
+            let press = self.wait_event(step, false)?;
+            let release = self.wait_event(step, true)?;
+            let is_pair = press.source_code == release.source_code
+                && press.current_status == release.current_status;
+            Ok(require(is_pair, "teclado.virtual.pareja_no_coincide")?)
+        }
+
+        /// A modifier is released with the code of its press.
+        fn check_modifier(&mut self, step: Step, released: bool) -> Outcome<()> {
+            let code = self.wait_event(step, released)?.source_code;
+            let slot = ASSIGNMENTS
+                .iter()
+                .zip(&mut self.codes)
+                .find(|(assignment, _)| assignment.symbol == step.symbol);
+            let Some((_, slot)) = slot else {
+                return Ok(());
+            };
+            if !released {
+                *slot = Some(code);
+                return Ok(());
+            }
+            let is_pair = slot.take() == Some(code);
+            Ok(require(is_pair, "teclado.virtual.codigo_liberacion")?)
+        }
+
+        fn wait_event(&mut self, step: Step, released: bool) -> Outcome<KeyEvent> {
+            loop {
+                self.client.consume_notice()?;
+                if let Some(resolved) = self.next_resolved()? {
+                    check_event(&resolved, step, released)?;
+                    return Ok(resolved.input_event.input_event);
+                }
+                let left = self
+                    .limit
+                    .checked_duration_since(Instant::now())
+                    .ok_or_else(|| keyboard_common::failure("teclado.virtual.secuencia_vencida"))?;
+                self.wait.wait_until_ready(Some(left))?;
+            }
+        }
+
+        /// The processor is measured apart from the getter, so that the counters are not nested.
+        fn next_resolved(&mut self) -> Outcome<Option<EventResolved>> {
+            let client = &mut self.client;
+            let event =
+                without_reserving("teclado.virtual.getter_reservo", || client.next_event())??;
+            let Some(event) = event else {
+                return Ok(None);
+            };
+            let processor = &mut self.processor;
+            let resolved = without_reserving("teclado.virtual.procesador_reservo", || {
+                processor.execute_processing(std::hint::black_box(event.input_event))
+            })??;
+            let is_same = resolved.input_event.input_event == event.input_event;
+            require(is_same, "teclado.virtual.evento_alterado")?;
+            Ok(Some(resolved))
+        }
+    }
+
+    /// The event is the one of the step, and carries its modifiers, its mode and its command.
+    fn check_event(
+        resolved: &EventResolved,
+        step: Step,
+        released: bool,
+    ) -> Result<(), std::io::Error> {
+        let received = resolved.input_event.input_event;
+        let is_letter = step.released_resource.is_none();
+        let is_key = received.symbol == step.symbol
+            && received.released_resource == released
+            && received.source_code != 0
+            && received.unichar == if is_letter { step.symbol } else { 0 };
+        let is_resolved = resolved.input_event.modifiers_virtual == step.virtual_devices
+            && resolved.operation_mode == step.operation_mode
+            && resolved.reader_command == step.reader_command.filter(|_| !released);
+        if !is_key || !is_resolved {
+            eprintln!(
+                "paso={}, evento={resolved:?}, esperado={}",
+                step.indicator, step.virtual_devices
+            );
+        }
+        require(
+            is_key && is_resolved,
+            "teclado.virtual.evento_o_estado_incorrecto",
+        )
     }
 }
 

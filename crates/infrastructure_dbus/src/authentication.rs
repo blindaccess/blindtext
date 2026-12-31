@@ -170,47 +170,35 @@ impl ClientAuthentication {
         output_result: &mut [u8],
     ) -> Result<Progress, ErrorCable> {
         let (reader_command, argument) = separate_command(text_line);
-        match (self.current_status, reader_command) {
+        let (reply, next_status) = match (self.current_status, reader_command) {
             (StateAuthentication::WaitingOk, b"OK") if is_guid(argument) => {
-                let (text_line, current_status) = self.after_of_ok();
-                let written_items = copy_contents(text_line, output_result)?;
+                let (reply, next_status) = self.after_of_ok();
+                let written_items = copy_contents(reply, output_result)?;
                 self.save_guid(argument);
-                Ok(self.pass_to(current_status, consumed_values, written_items))
+                return Ok(self.pass_to(next_status, consumed_values, written_items));
             }
             // There is only one mechanism: a rejection exhausts the list.
             (
                 StateAuthentication::WaitingOk | StateAuthentication::WaitingRejection,
                 b"REJECTED",
-            ) => Ok(self.fail_operation(ReasonFails::Declined, consumed_values)),
+            ) => return Ok(self.fail_operation(ReasonFails::Declined, consumed_values)),
             (StateAuthentication::WaitingOk, b"DATA" | b"ERROR") => {
-                let written_items = copy_contents(CANCEL, output_result)?;
-                Ok(self.pass_to(
-                    StateAuthentication::WaitingRejection,
-                    consumed_values,
-                    written_items,
-                ))
+                (CANCEL, StateAuthentication::WaitingRejection)
             }
-            (StateAuthentication::WaitingOk, _) => {
-                let written_items = copy_contents(ERROR, output_result)?;
-                Ok(self.pass_to(
-                    StateAuthentication::WaitingOk,
-                    consumed_values,
-                    written_items,
-                ))
-            }
+            (StateAuthentication::WaitingOk, _) => (ERROR, StateAuthentication::WaitingOk),
             (StateAuthentication::WaitingAgreementDescriptors, b"AGREE_UNIX_FD") => {
-                let written_items = copy_contents(BEGIN, output_result)?;
-                let current_status = StateAuthentication::Finished { descriptors: true };
-                Ok(self.pass_to(current_status, consumed_values, written_items))
+                (BEGIN, StateAuthentication::Finished { descriptors: true })
             }
             // An `ERROR` here is not a failure: the connection continues, without descriptors.
             (StateAuthentication::WaitingAgreementDescriptors, b"ERROR") => {
-                let written_items = copy_contents(BEGIN, output_result)?;
-                let current_status = StateAuthentication::Finished { descriptors: false };
-                Ok(self.pass_to(current_status, consumed_values, written_items))
+                (BEGIN, StateAuthentication::Finished { descriptors: false })
             }
-            _ => Ok(self.fail_operation(ReasonFails::ResponseUnexpected, consumed_values)),
-        }
+            _ => {
+                return Ok(self.fail_operation(ReasonFails::ResponseUnexpected, consumed_values));
+            }
+        };
+        let written_items = copy_contents(reply, output_result)?;
+        Ok(self.pass_to(next_status, consumed_values, written_items))
     }
 
     /// What is sent on receiving `OK`, and the state the client is left in.

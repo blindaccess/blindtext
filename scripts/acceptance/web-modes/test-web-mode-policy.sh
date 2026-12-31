@@ -90,7 +90,7 @@ assert "La corriente baja despacio." in said, said
 assert [phrase for phrase in said if phrase in ("Modo navegación.", "Modo foco.")] == [
     "Modo navegación.", "Modo foco.",
 ], said
-assert any("Texto abxc. Flechas de la página 0, 1, 1, 1." in phrase for phrase in said), said
+assert any("Texto abxc. Flechas de la página 0, 1, 1, 1. Con foco fijado." in phrase for phrase in said), said
 assert said[-1] == "Lector cerrado.", said
 print("\n".join(said))
 PY

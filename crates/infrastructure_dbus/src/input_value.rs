@@ -34,28 +34,55 @@ impl<'a> Reader<'a> {
     /// # Errors
     /// Any read error for the requested type.
     pub fn fetch_value(&mut self, value_type: TypeUnique<'a>) -> Result<Amount<'a>, ErrorCable> {
-        Ok(match value_type.source_code() {
-            b'y' => Amount::Byte(self.read_byte()?),
-            b'b' => Amount::Boolean(self.read_boolean()?),
-            b'n' => Amount::I16(self.read_i16()?),
-            b'q' => Amount::U16(self.read_u16()?),
-            b'i' => Amount::I32(self.read_i32()?),
-            b'u' => Amount::U32(self.read_u32()?),
-            b'x' => Amount::I64(self.read_i64()?),
-            b't' => Amount::U64(self.read_u64()?),
-            b'd' => Amount::Double(self.read_double()?),
-            b'h' => Amount::Descriptor(self.read_descriptor()?),
-            b's' => Amount::StringValue(self.read_string()?),
-            b'o' => Amount::DirectoryPath(self.read_path()?),
-            b'g' => Amount::MethodSignature(self.read_signature()?),
-            b'v' => Amount::Alternative(self.read_variant()?),
-            b'(' => Amount::Structure(self.read_structure(value_type)?),
-            b'a' if value_type.is_dictionary() => {
-                Amount::Dictionary(self.read_dictionary(value_type)?)
-            }
-            b'a' => Amount::List(self.read_list(value_type)?),
-            source_code => return Err(ErrorCable::CodeTypeInvalid { source_code }),
-        })
+        match value_type.source_code() {
+            b's' | b'o' | b'g' => self.fetch_text(value_type.source_code()),
+            b'y' | b'q' | b'u' | b't' => self.fetch_unsigned(value_type.source_code()),
+            b'n' | b'i' | b'x' => self.fetch_signed(value_type.source_code()),
+            b'b' => self.read_boolean().map(Amount::Boolean),
+            b'd' => self.read_double().map(Amount::Double),
+            b'h' => self.read_descriptor().map(Amount::Descriptor),
+            b'(' => self.read_structure(value_type).map(Amount::Structure),
+            b'v' => self.read_variant().map(Amount::Alternative),
+            b'a' => self.fetch_list(value_type),
+            source_code => Err(ErrorCable::CodeTypeInvalid { source_code }),
+        }
+    }
+
+    /// Reads a text: a string, a path or a signature.
+    fn fetch_text(&mut self, source_code: u8) -> Result<Amount<'a>, ErrorCable> {
+        match source_code {
+            b's' => self.read_string().map(Amount::StringValue),
+            b'o' => self.read_path().map(Amount::DirectoryPath),
+            _ => self.read_signature().map(Amount::MethodSignature),
+        }
+    }
+
+    /// Reads a number without sign.
+    fn fetch_unsigned(&mut self, source_code: u8) -> Result<Amount<'a>, ErrorCable> {
+        match source_code {
+            b'y' => self.read_byte().map(Amount::Byte),
+            b'q' => self.read_u16().map(Amount::U16),
+            b'u' => self.read_u32().map(Amount::U32),
+            _ => self.read_u64().map(Amount::U64),
+        }
+    }
+
+    /// Reads a number with sign.
+    fn fetch_signed(&mut self, source_code: u8) -> Result<Amount<'a>, ErrorCable> {
+        match source_code {
+            b'n' => self.read_i16().map(Amount::I16),
+            b'i' => self.read_i32().map(Amount::I32),
+            _ => self.read_i64().map(Amount::I64),
+        }
+    }
+
+    /// Reads an array, which may be a dictionary.
+    fn fetch_list(&mut self, value_type: TypeUnique<'a>) -> Result<Amount<'a>, ErrorCable> {
+        if value_type.is_dictionary() {
+            self.read_dictionary(value_type).map(Amount::Dictionary)
+        } else {
+            self.read_list(value_type).map(Amount::List)
+        }
     }
 
     /// Reads a variant without decoding its contents, and leaves the cursor after it.

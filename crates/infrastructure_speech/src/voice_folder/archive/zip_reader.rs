@@ -45,26 +45,14 @@ impl<'zip> ZipReader<'zip> {
     pub(super) fn new(zip: &'zip [u8]) -> io::Result<Self> {
         let first = zip.len().saturating_sub(LIST_END_BYTES + LONGEST_COMMENT);
         let mut places = zip[first..].windows(LIST_END.len());
-        // a comment may have the same letters, but not the size of what is left
-        let place = loop {
+        // a comment may have the same letters, even a whole end, but not of the list before it
+        loop {
             let place = places.rposition(|bytes| bytes == LIST_END);
-            let place = first + place.ok_or_else(damaged)?;
-            if ends_there(&zip[place..]) {
-                break place;
+            let (packed, end) = zip.split_at(first + place.ok_or_else(damaged)?);
+            if let Some((list, left)) = list_of(packed, end) {
+                return Ok(Self { zip, list, left });
             }
-        };
-        let (packed, end) = zip.split_at(place);
-        let (start, size) = (long(end, 16)?, long(end, 12)?);
-        // between the list and its end there could be files that neither of them counts
-        let list = packed.get(start..).filter(|list| list.len() == size);
-        if short(end, 8)? != short(end, 10)? {
-            return Err(damaged());
         }
-        Ok(Self {
-            zip,
-            list: list.ok_or_else(damaged)?,
-            left: short(end, 10)?,
-        })
     }
 
     // Read one record of the list and go to the next one.
@@ -154,6 +142,16 @@ impl<'zip> Entry<'zip> {
             .and_then(|bytes| bytes.get(..self.packed))
             .ok_or_else(damaged)
     }
+}
+
+// The list that an end says, and how many files it has. Between both there could be files that neither
+// of them counts.
+fn list_of<'zip>(packed: &'zip [u8], end: &[u8]) -> Option<(&'zip [u8], u16)> {
+    let (start, size) = (long(end, 16).ok()?, long(end, 12).ok()?);
+    let left = short(end, 10).ok()?;
+    let list = packed.get(start..).filter(|list| list.len() == size)?;
+    let is_whole = ends_there(end) && short(end, 8).ok()? == left;
+    is_whole.then_some((list, left))
 }
 
 // Whether the end of the list, with its comment, is the end of the file.

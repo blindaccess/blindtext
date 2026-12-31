@@ -1,5 +1,7 @@
 """Recoge los atributos AT-SPI del miembro virtual cuando recibe el foco."""
 
+from __future__ import annotations
+
 import json
 
 import gi
@@ -9,7 +11,7 @@ from gi.repository import Atspi
 
 
 # Stores the values the browser published for the focused object.
-def focused(event):
+def focused(event: Atspi.Event) -> None:
     source = event.source
     if event.detail1 and source.get_name() == "Valle virtual":
         print(json.dumps({"virtual": source.get_attributes()}, ensure_ascii=False), flush=True)

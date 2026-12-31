@@ -8,7 +8,7 @@ use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_COMPONENT, METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_ACCESSIBLE_AT_POINT,
     METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_EXTENTS, METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_LAYER,
 };
-use crate::session::{ErrorSession, SessionBus};
+use crate::session::{Call, ErrorSession, SessionBus};
 
 const COORDINATES_OF_WINDOW: u32 = 1;
 
@@ -39,11 +39,13 @@ pub fn read_layer(
     accessible_object: ReferenceObject<'_>,
 ) -> Result<Option<ComponentLayer>, ErrorSession> {
     bus.invoke(
-        accessible_object.sender,
-        accessible_object.path.as_bytes(),
-        INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
-        METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_LAYER,
-        b"",
+        Call {
+            destination: Some(accessible_object.sender),
+            file_path: accessible_object.path.as_bytes(),
+            interface: INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
+            member: METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_LAYER,
+            signature: b"",
+        },
         |_| Ok(()),
         |correspondence| {
             let incorrect = ErrorSession::TypeUnexpected("GetLayer");
@@ -87,11 +89,13 @@ pub fn read_center(
     accessible_object: ReferenceObject<'_>,
 ) -> Result<Option<PointWindow>, ErrorSession> {
     bus.invoke(
-        accessible_object.sender,
-        accessible_object.path.as_bytes(),
-        INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
-        METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_EXTENTS,
-        b"u",
+        Call {
+            destination: Some(accessible_object.sender),
+            file_path: accessible_object.path.as_bytes(),
+            interface: INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
+            member: METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_EXTENTS,
+            signature: b"u",
+        },
         |output_writer| output_writer.write_u32(COORDINATES_OF_WINDOW),
         |correspondence| {
             let incorrect = ErrorSession::TypeUnexpected("GetExtents");
@@ -138,11 +142,13 @@ pub fn read_path_in_point(
     point: PointWindow,
 ) -> Result<Option<String>, ErrorSession> {
     bus.invoke(
-        accessible_object.sender,
-        accessible_object.path.as_bytes(),
-        INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
-        METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_ACCESSIBLE_AT_POINT,
-        b"iiu",
+        Call {
+            destination: Some(accessible_object.sender),
+            file_path: accessible_object.path.as_bytes(),
+            interface: INTERFACE_ORG_A11Y_ATSPI_COMPONENT,
+            member: METHOD_ORG_A11Y_ATSPI_COMPONENT_GET_ACCESSIBLE_AT_POINT,
+            signature: b"iiu",
+        },
         |output_writer| {
             output_writer.write_i32(point.x)?;
             output_writer.write_i32(point.y)?;

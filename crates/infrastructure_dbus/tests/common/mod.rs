@@ -137,8 +137,13 @@ pub fn signal_state_changed(order: OrderBytes) -> Vec<u8> {
     m.raw_bytes(SIGNATURE_EVENT); // 141
     m.raw_bytes(&[0]); // 150, the fields end at 151
     m.padding(1);
+    state_changed_body(&mut m);
+    assert_eq!(m.bytes.len(), 252);
+    m.bytes
+}
 
-    // 152: body
+/// Body of the signal, from the position 152.
+fn state_changed_body(m: &mut Armed) {
     m.spoken_text("focused"); // ends at 164
     m.i32(1); // 164: detail1
     m.i32(0); // 168: detail2
@@ -155,8 +160,6 @@ pub fn signal_state_changed(order: OrderBytes) -> Vec<u8> {
     m.raw_bytes(&[1, b'u', 0]); // 244
     m.padding(1);
     m.u32(43); // 248, ends at 252
-    assert_eq!(m.bytes.len(), 252);
-    m.bytes
 }
 
 /// Reply to `Cache.GetItems` with signature `a((so)(so)(so)iiassusau)` and two nodes.
@@ -188,8 +191,14 @@ pub fn response_get_items(order: OrderBytes) -> Vec<u8> {
     // 88: body. Length of the list and padding up to the 8-byte boundary of the element.
     m.u32(440);
     m.padding(4);
+    first_node(&mut m);
+    second_node(&mut m);
+    assert_eq!(m.bytes.len(), 536);
+    m.bytes
+}
 
-    // 96: first node
+/// Node from the position 96, with interfaces and states.
+fn first_node(m: &mut Armed) {
     m.spoken_text(SENDER); // ends at 106
     m.padding(2);
     m.spoken_text(PATH_OBJECT); // 108, ends at 141
@@ -216,8 +225,10 @@ pub fn response_get_items(order: OrderBytes) -> Vec<u8> {
     m.u32(0x100); // 340
     m.u32(0x2); // 344
     m.padding(4);
+}
 
-    // 352: second node
+/// Node from the position 352, with its lists empty.
+fn second_node(m: &mut Armed) {
     m.spoken_text(SENDER); // ends at 362
     m.padding(2);
     m.spoken_text(PATH_CHILD); // 364, ends at 397
@@ -238,6 +249,4 @@ pub fn response_get_items(order: OrderBytes) -> Vec<u8> {
     m.spoken_text("Botón"); // 520, ends at 531
     m.padding(1);
     m.u32(0); // 532: empty list of states
-    assert_eq!(m.bytes.len(), 536);
-    m.bytes
 }

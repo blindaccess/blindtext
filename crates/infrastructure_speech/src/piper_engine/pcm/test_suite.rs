@@ -33,10 +33,8 @@ fn partial_reads_preserve_limit_and_wraparound_order() {
     );
 
     let mut remainder = [0.0; SAMPLES_PER_FRAME - 1];
-    assert_eq!(
-        reader.read_from(&mut remainder, mark).unwrap(),
-        remainder.len()
-    );
+    let read = reader.read_from(&mut remainder, mark).unwrap();
+    assert_eq!(read, remainder.len());
     assert_eq!(remainder, [1.0; SAMPLES_PER_FRAME - 1]);
     assert_eq!(reader.take_start(), None);
     block_segment.samples.fill(3.0);

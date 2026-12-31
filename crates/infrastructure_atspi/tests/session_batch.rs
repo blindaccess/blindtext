@@ -29,7 +29,7 @@ mod linux {
     use super::private_bus::BusPrivate;
     use infrastructure_atspi::batch::ArgumentsBatch;
     use infrastructure_atspi::session::{
-        ErrorSession, OptionsSession, REQUESTS_SESSION, RequestBatch, SessionBus,
+        Call, ErrorSession, OptionsSession, REQUESTS_SESSION, RequestBatch, SessionBus,
     };
     use infrastructure_dbus::{Amount, EndRequest, decode_response_name_has_owner};
 
@@ -46,6 +46,28 @@ mod linux {
             member: "GetId",
             call_arguments: ArgumentsBatch::NothingSelected,
         }
+    }
+
+    fn id_of_the_bus(session: &mut SessionBus) -> String {
+        session
+            .invoke(
+                Call {
+                    destination: Some(BUS),
+                    file_path: FILE_PATH,
+                    interface: BUS,
+                    member: "GetId",
+                    signature: b"",
+                },
+                |_| Ok(()),
+                |correspondence| {
+                    let Some(Ok(Amount::StringValue(id))) = correspondence.input_values().next()
+                    else {
+                        return Err(ErrorSession::TypeUnexpected("GetId"));
+                    };
+                    Ok(id.spoken_text()?.to_owned())
+                },
+            )
+            .unwrap()
     }
 
     #[test]
@@ -86,24 +108,7 @@ mod linux {
             "el id del bus no cambia"
         );
         // nothing was left in flight: a later loose request answers its own
-        let id_loose = session
-            .invoke(
-                BUS,
-                FILE_PATH,
-                BUS,
-                "GetId",
-                b"",
-                |_| Ok(()),
-                |correspondence| {
-                    let Some(Ok(Amount::StringValue(id))) = correspondence.input_values().next()
-                    else {
-                        return Err(ErrorSession::TypeUnexpected("GetId"));
-                    };
-                    Ok(id.spoken_text()?.to_owned())
-                },
-            )
-            .unwrap();
-        assert_eq!(id_loose, ids[0]);
+        assert_eq!(id_of_the_bus(&mut session), ids[0]);
         session.shut().unwrap();
     }
 

@@ -8,7 +8,7 @@ use crate::event_list::RECORD_DESTINATION;
 use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_ACCESSIBLE, METHOD_ORG_A11Y_ATSPI_ACCESSIBLE_GET_CHILDREN,
 };
-use crate::session::{ErrorSession, RequestBatch, SessionBus};
+use crate::session::{Call, ErrorSession, RequestBatch, SessionBus};
 
 use super::AccessibleObject;
 
@@ -21,11 +21,13 @@ pub fn list_applications(
 ) -> Result<Vec<AccessibleObject>, ErrorSession> {
     let request = request_applications();
     accessibility.invoke(
-        RECORD_DESTINATION,
-        request.file_path,
-        request.interface,
-        request.member,
-        request.call_arguments.signature(),
+        Call {
+            destination: Some(RECORD_DESTINATION),
+            file_path: request.file_path,
+            interface: request.interface,
+            member: request.member,
+            signature: request.call_arguments.signature(),
+        },
         |output_writer| request.call_arguments.author(output_writer),
         read_children,
     )

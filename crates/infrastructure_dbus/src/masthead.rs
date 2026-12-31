@@ -1,12 +1,16 @@
 //! Decode header fields and their extensions without reading the body.
 //! Socket input validates names before dispatch.
 
+mod fixed;
+
+pub(crate) use fixed::validate_long_total;
+pub use fixed::{Flags, HeaderFixed, TypeMessage};
+
 use crate::alignment::Alignment;
 use crate::faults::ErrorCable;
 use crate::input_value::Values;
 use crate::names::{validate_interface, validate_member, validate_name_bus, validate_name_error};
-use crate::order::OrderBytes;
-use crate::screen_reader::{LONG_MAXIMUM_LIST, Reader};
+use crate::screen_reader::Reader;
 use crate::signature::{MethodSignature, TypeUnique};
 use crate::string::{DirectoryPath, StringValue};
 use crate::validation::DescriptorRange;
@@ -32,146 +36,6 @@ pub(crate) const FIELD_DESTINATION: u8 = 6;
 pub(crate) const FIELD_SENDER: u8 = 7;
 pub(crate) const FIELD_SIGNATURE: u8 = 8;
 pub(crate) const FIELD_DESCRIPTORS: u8 = 9;
-
-/// Message type. An unknown one is ignored, but it must be well formed.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum TypeMessage {
-    CallMethod,
-    ReturnMethod,
-    Error,
-    Signal,
-    Unknown(u8),
-}
-
-impl TypeMessage {
-    /// Interprets the second byte of the message.
-    ///
-    /// # Errors
-    /// [`ErrorCable::TypeMessageInvalid`] si es 0.
-    pub const fn from_byte(byte: u8) -> Result<Self, ErrorCable> {
-        match byte {
-            0 => Err(ErrorCable::TypeMessageInvalid),
-            1 => Ok(Self::CallMethod),
-            2 => Ok(Self::ReturnMethod),
-            3 => Ok(Self::Error),
-            4 => Ok(Self::Signal),
-            other_item => Ok(Self::Unknown(other_item)),
-        }
-    }
-
-    /// The byte that represents this type on the wire.
-    #[must_use]
-    pub const fn byte(self) -> u8 {
-        match self {
-            Self::CallMethod => 1,
-            Self::ReturnMethod => 2,
-            Self::Error => 3,
-            Self::Signal => 4,
-            Self::Unknown(other_item) => other_item,
-        }
-    }
-}
-
-/// Message flags. Unknown ones are kept and ignored.
-#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
-pub struct Flags(pub u8);
-
-impl Flags {
-    /// `NO_REPLY_EXPECTED`.
-    pub const WITHOUT_RESPONSE: Self = Self(0x1);
-    /// `NO_AUTO_START`.
-    pub const WITHOUT_STARTUP: Self = Self(0x2);
-    /// `ALLOW_INTERACTIVE_AUTHORIZATION`.
-    pub const AUTHORIZATION_INTERACTIVE: Self = Self(0x4);
-
-    /// `true` if all the flags in `other_items` are set.
-    #[must_use]
-    pub const fn includes(self, other_items: Self) -> bool {
-        self.0 & other_items.0 == other_items.0
-    }
-}
-
-/// The first 16 bytes of the message, with the lengths already checked against the limits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HeaderFixed {
-    pub order: OrderBytes,
-    pub value_type: TypeMessage,
-    pub option_flags: Flags,
-    pub long_body: usize,
-    pub serial: u32,
-    /// Where the body starts, counted from the start of the message.
-    pub start_body: usize,
-    /// How large the whole message is.
-    pub long_total: usize,
-}
-
-impl HeaderFixed {
-    /// Reads and checks the fixed part. 16 bytes is enough, and that is enough to know how many
-    /// more are needed.
-    ///
-    /// # Errors
-    /// [`ErrorCable::MessageIncomplete`] with fewer than 16 bytes, or the violated rule.
-    pub fn read_from(project_data: &[u8]) -> Result<Self, ErrorCable> {
-        let fixed = project_data
-            .get(..LONG_HEADER_FIXED)
-            .ok_or(ErrorCable::MessageIncomplete {
-                necessary: LONG_HEADER_FIXED,
-                available_item: project_data.len(),
-            })?;
-        let mut reader = Reader::of_message(fixed)?;
-        reader.read_byte()?;
-        let value_type = TypeMessage::from_byte(reader.read_byte()?)?;
-        let option_flags = Flags(reader.read_byte()?);
-        let version = reader.read_byte()?;
-        if version != VERSION_PROTOCOL {
-            return Err(ErrorCable::VersionInvalidates { version });
-        }
-        let long_body = reader.read_long()?;
-        let serial = reader.read_u32()?;
-        if serial == 0 {
-            return Err(ErrorCable::SerialZero);
-        }
-        let long_fields = reader.read_long()?;
-        if long_fields > LONG_MAXIMUM_LIST {
-            return Err(ErrorCable::ListTooMuchLong {
-                length: long_fields,
-            });
-        }
-        let start_body = calculate_start_body(long_fields)?;
-        let long_total = validate_long_total(start_body, long_body)?;
-        Ok(Self {
-            order: reader.order(),
-            value_type,
-            option_flags,
-            long_body,
-            serial,
-            start_body,
-            long_total,
-        })
-    }
-}
-
-/// The header ends at a boundary of 8, after the padding of the fields.
-pub(crate) fn calculate_start_body(long_fields: usize) -> Result<usize, ErrorCable> {
-    LONG_HEADER_FIXED
-        .checked_add(long_fields)
-        .and_then(|end_point| end_point.checked_add(Alignment::Eight.padding(end_point)))
-        .ok_or(ErrorCable::MessageTooMuchLong { length: usize::MAX })
-}
-
-/// Adds the header and the body, and checks the message limit.
-pub(crate) fn validate_long_total(
-    start_body: usize,
-    long_body: usize,
-) -> Result<usize, ErrorCable> {
-    let length = start_body
-        .checked_add(long_body)
-        .ok_or(ErrorCable::MessageTooMuchLong { length: usize::MAX })?;
-    if length > LONG_MAXIMUM_MESSAGE {
-        return Err(ErrorCable::MessageTooMuchLong { length });
-    }
-    Ok(length)
-}
 
 /// The header fields. They serve equally for reading and for building a message.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -293,6 +157,18 @@ impl<'a> DataFields<'a> {
         Ok(data_fields)
     }
 
+    /// The place of a field that is a string.
+    fn string_slot(&mut self, source_code: u8) -> Option<&mut Option<StringValue<'a>>> {
+        match source_code {
+            FIELD_INTERFACE => Some(&mut self.interface),
+            FIELD_MEMBER => Some(&mut self.member),
+            FIELD_NAME_ERROR => Some(&mut self.name_error),
+            FIELD_DESTINATION => Some(&mut self.destination),
+            FIELD_SENDER => Some(&mut self.sender),
+            _ => None,
+        }
+    }
+
     fn read_field(
         &mut self,
         source_code: u8,
@@ -300,47 +176,35 @@ impl<'a> DataFields<'a> {
         input_value: &mut Reader<'a>,
         indices: &mut DescriptorRange,
     ) -> Result<(), ErrorCable> {
+        if let Some(slot) = self.string_slot(source_code) {
+            return read_string(slot, source_code, value_type, input_value);
+        }
         let type_required = |anticipated| require_type(source_code, value_type, anticipated);
         match source_code {
             FIELD_INVALID => Err(ErrorCable::FieldInvalid),
-            FIELD_PATH => {
-                type_required(b'o')?;
-                set_item(&mut self.file_path, source_code, input_value.read_path()?)
-            }
-            FIELD_INTERFACE => {
-                read_string(&mut self.interface, source_code, value_type, input_value)
-            }
-            FIELD_MEMBER => read_string(&mut self.member, source_code, value_type, input_value),
-            FIELD_NAME_ERROR => {
-                read_string(&mut self.name_error, source_code, value_type, input_value)
-            }
-            FIELD_DESTINATION => {
-                read_string(&mut self.destination, source_code, value_type, input_value)
-            }
-            FIELD_SENDER => read_string(&mut self.sender, source_code, value_type, input_value),
-            FIELD_SERIAL_RESPONSE => {
-                type_required(b'u')?;
-                let serial = input_value.read_u32()?;
-                if serial == 0 {
-                    return Err(ErrorCable::SerialResponseZero);
-                }
-                set_item(&mut self.serial_response, source_code, serial)
-            }
-            FIELD_SIGNATURE => {
-                type_required(b'g')?;
-                set_item(
-                    &mut self.signature,
-                    source_code,
-                    input_value.read_signature()?,
-                )
-            }
-            FIELD_DESCRIPTORS => {
-                type_required(b'u')?;
-                set_item(&mut self.descriptors, source_code, input_value.read_u32()?)
-            }
+            FIELD_PATH => type_required(b'o')
+                .and_then(|()| input_value.read_path())
+                .and_then(|path| set_item(&mut self.file_path, source_code, path)),
+            FIELD_SERIAL_RESPONSE => type_required(b'u')
+                .and_then(|()| read_serial_response(input_value))
+                .and_then(|serial| set_item(&mut self.serial_response, source_code, serial)),
+            FIELD_SIGNATURE => type_required(b'g')
+                .and_then(|()| input_value.read_signature())
+                .and_then(|signature| set_item(&mut self.signature, source_code, signature)),
+            FIELD_DESCRIPTORS => type_required(b'u')
+                .and_then(|()| input_value.read_u32())
+                .and_then(|amount| set_item(&mut self.descriptors, source_code, amount)),
             // Check extension values even when their fields are ignored.
             _ => input_value.validate_value(value_type, indices),
         }
+    }
+}
+
+/// Reads the serial that a reply answers, which is never zero.
+fn read_serial_response(reader: &mut Reader<'_>) -> Result<u32, ErrorCable> {
+    match reader.read_u32()? {
+        0 => Err(ErrorCable::SerialResponseZero),
+        serial => Ok(serial),
     }
 }
 
@@ -488,6 +352,7 @@ impl<'a> MessageText<'a> {
 mod test_suite {
     use super::*;
     use crate::input_value::Amount;
+    use crate::order::OrderBytes;
 
     /// Adds a `(yv)` field with a value of 4-byte alignment, in little-endian order.
     fn data_field(

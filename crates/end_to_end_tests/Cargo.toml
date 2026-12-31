@@ -41,3 +41,23 @@ test = true
 name = "output_null"
 test = true
 harness = true
+
+[[example]]
+name = "output_awake"
+test = true
+
+[[example]]
+name = "output_fade"
+test = true
+
+[[example]]
+name = "output_mix"
+test = true
+
+[[example]]
+name = "stereo_output"
+test = true
+
+[[example]]
+name = "voice_output"
+test = true

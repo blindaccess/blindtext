@@ -47,6 +47,8 @@ mod io_socket;
 pub use io_socket::{InterestSocket, bytes_queued, receive_bytes, send_bytes, wait_socket};
 
 #[cfg(target_os = "linux")]
+mod counter_descriptor;
+#[cfg(target_os = "linux")]
 mod wait_events;
 
 #[cfg(target_os = "linux")]

@@ -1,11 +1,13 @@
 //! Writer over a buffer preallocated by the caller. It never grows: if it does not fit, it fails.
 
+mod containers;
+mod values;
+
+pub use containers::MarkList;
+
 use crate::alignment::Alignment;
 use crate::faults::ErrorCable;
 use crate::order::{Number, OrderBytes};
-use crate::screen_reader::LONG_MAXIMUM_LIST;
-use crate::signature::{DEPTH_MAXIMUM_TOTAL, MethodSignature, TypeUnique};
-use crate::string::DirectoryPath;
 
 /// Write cursor. Position 0 is always the first byte of the message.
 ///
@@ -18,27 +20,6 @@ pub struct Writer<'a> {
     order: OrderBytes,
     // Containers that are open, also through variants.
     depth: u8,
-}
-
-/// Open array. It is handed to [`Writer::close_list`], which fills in its length.
-#[derive(Debug)]
-#[must_use]
-pub struct MarkList {
-    position_long: usize,
-    start_elements: usize,
-}
-
-/// Generates the public writes of numbers, all with the same form.
-macro_rules! writes_numeric {
-    ($($object_name:ident, $value_type:ty;)*) => {$(
-        /// Aligns and writes a number in the message's byte order.
-        ///
-        /// # Errors
-        /// [`ErrorCable::BufferInsufficient`] if it does not fit.
-        pub fn $object_name(&mut self, input_value: $value_type) -> Result<(), ErrorCable> {
-            self.write_number(input_value)
-        }
-    )*};
 }
 
 impl<'a> Writer<'a> {
@@ -93,68 +74,6 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    /// writes a byte.
-    ///
-    /// # Errors
-    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
-    pub fn write_byte(&mut self, input_value: u8) -> Result<(), ErrorCable> {
-        self.book(1)?.fill(input_value);
-        Ok(())
-    }
-
-    writes_numeric! {
-        write_i16, i16;
-        write_u16, u16;
-        write_i32, i32;
-        write_u32, u32;
-        write_i64, i64;
-        write_u64, u64;
-        write_double, f64;
-    }
-
-    /// Aligns and writes a descriptor index, which travels as a `UINT32`.
-    ///
-    /// # Errors
-    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
-    pub fn write_descriptor(&mut self, item_index: u32) -> Result<(), ErrorCable> {
-        self.write_number(item_index)
-    }
-
-    /// Aligns and writes a boolean: 32 bits that are 0 or 1.
-    ///
-    /// # Errors
-    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
-    pub fn write_boolean(&mut self, input_value: bool) -> Result<(), ErrorCable> {
-        self.write_number(u32::from(input_value))
-    }
-
-    /// Writes a `STRING`. The text is already valid UTF-8, but it cannot contain a NUL inside.
-    ///
-    /// # Errors
-    /// [`ErrorCable::NulInString`] o [`ErrorCable::BufferInsufficient`].
-    pub fn write_string(&mut self, spoken_text: &str) -> Result<(), ErrorCable> {
-        if spoken_text.as_bytes().contains(&0) {
-            return Err(ErrorCable::NulInString);
-        }
-        self.write_text_with_long_u32(spoken_text.as_bytes())
-    }
-
-    /// escribe un `OBJECT_PATH`.
-    ///
-    /// # Errors
-    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
-    pub fn write_path(&mut self, file_path: DirectoryPath<'_>) -> Result<(), ErrorCable> {
-        self.write_text_with_long_u32(file_path.bytes())
-    }
-
-    /// Writes a `SIGNATURE`.
-    ///
-    /// # Errors
-    /// [`ErrorCable::BufferInsufficient`] if it does not fit.
-    pub fn write_signature(&mut self, signature: MethodSignature<'_>) -> Result<(), ErrorCable> {
-        self.write_signature_raw(signature.bytes())
-    }
-
     /// Writes bytes as they are, without aligning. Useful for the contents of an `ay`.
     ///
     /// # Errors
@@ -162,71 +81,6 @@ impl<'a> Writer<'a> {
     pub fn emit_bytes(&mut self, bytes: &[u8]) -> Result<(), ErrorCable> {
         self.book(bytes.len())?.copy_from_slice(bytes);
         Ok(())
-    }
-
-    /// Opens an array of elements of the requested type: writes the provisional length and the
-    /// padding of the element, which is written even if the array ends up empty.
-    ///
-    /// # Errors
-    /// [`ErrorCable::DepthTotalExceeded`] o [`ErrorCable::BufferInsufficient`].
-    pub fn open_list(&mut self, element: TypeUnique<'_>) -> Result<MarkList, ErrorCable> {
-        self.raise_depth()?;
-        self.write_number(0_u32)?;
-        // The length has just been written: it is always 4 bytes before.
-        let position_long = self.item_position.saturating_sub(size_of::<u32>());
-        self.line_up(element.alignment())?;
-        Ok(MarkList {
-            position_long,
-            start_elements: self.item_position,
-        })
-    }
-
-    /// Closes an array and fills in its length, which does not count the initial padding.
-    ///
-    /// # Errors
-    /// [`ErrorCable::ListTooMuchLong`] if the limit is exceeded.
-    pub fn close_list(
-        &mut self,
-        MarkList {
-            position_long,
-            start_elements,
-        }: MarkList,
-    ) -> Result<(), ErrorCable> {
-        let length = self.item_position.saturating_sub(start_elements);
-        if length > LONG_MAXIMUM_LIST {
-            return Err(ErrorCable::ListTooMuchLong { length });
-        }
-        self.patch_long(position_long, length)?;
-        self.lower_depth();
-        Ok(())
-    }
-
-    /// Opens a struct or a dictionary entry, which are written the same way.
-    ///
-    /// # Errors
-    /// [`ErrorCable::DepthTotalExceeded`] o [`ErrorCable::BufferInsufficient`].
-    pub fn open_structure(&mut self) -> Result<(), ErrorCable> {
-        self.raise_depth()?;
-        self.line_up(Alignment::Eight)
-    }
-
-    /// Closes a struct or a dictionary entry.
-    pub fn close_structure(&mut self) {
-        self.lower_depth();
-    }
-
-    /// Opens a variant of the requested type: writes its signature. The value follows.
-    ///
-    /// # Errors
-    /// [`ErrorCable::DepthTotalExceeded`] o [`ErrorCable::BufferInsufficient`].
-    pub fn open_variant(&mut self, value_type: TypeUnique<'_>) -> Result<(), ErrorCable> {
-        self.raise_depth()?;
-        self.write_signature_raw(value_type.bytes())
-    }
-
-    /// Closes a variant.
-    pub fn close_variant(&mut self) {
-        self.lower_depth();
     }
 
     /// escribe length, text and nul.
@@ -273,18 +127,6 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    fn raise_depth(&mut self) -> Result<(), ErrorCable> {
-        if self.depth >= DEPTH_MAXIMUM_TOTAL {
-            return Err(ErrorCable::DepthTotalExceeded);
-        }
-        self.depth = self.depth.saturating_add(1);
-        Ok(())
-    }
-
-    fn lower_depth(&mut self) {
-        self.depth = self.depth.saturating_sub(1);
-    }
-
     fn write_number<T: Number>(&mut self, input_value: T) -> Result<(), ErrorCable> {
         self.line_up(T::ALIGNMENT)?;
         self.emit_bytes(input_value.a_bytes(self.order).as_ref())
@@ -309,7 +151,9 @@ impl<'a> Writer<'a> {
 #[cfg(test)]
 mod test_suite {
     use super::*;
+    use crate::screen_reader::LONG_MAXIMUM_LIST;
     use crate::screen_reader::Reader;
+    use crate::signature::TypeUnique;
 
     #[test]
     fn aligns_like_reader_in_both_byte_orders() {

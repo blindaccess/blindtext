@@ -3,7 +3,7 @@
 use thiserror::Error;
 
 use crate::faults::ErrorCable;
-use crate::masthead::{MessageText, TypeMessage};
+use crate::masthead::{Header, MessageText, TypeMessage};
 use crate::string::{DirectoryPath, StringValue};
 
 const INTERFACE_BUS: &[u8] = b"org.freedesktop.DBus";
@@ -31,6 +31,16 @@ pub enum ErrorOwner {
     DataLeftovers { remaining_excess: usize },
 }
 
+/// Whether the bus itself sent this message as an owner change.
+fn is_change_owner(masthead: &Header<'_>) -> bool {
+    let data_fields = &masthead.data_fields;
+    masthead.fixed.value_type == TypeMessage::Signal
+        && data_fields.file_path.map(DirectoryPath::bytes) == Some(PATH_BUS)
+        && data_fields.interface.map(StringValue::bytes) == Some(INTERFACE_BUS)
+        && data_fields.member.map(StringValue::bytes) == Some(MEMBER_CHANGE_OWNER)
+        && data_fields.sender.map(StringValue::bytes) == Some(SENDER_BUS)
+}
+
 /// Returns the three borrowed names if the message is `NameOwnerChanged`.
 ///
 /// Signals of another type, interface or member are considered foreign and return `Ok(None)`. Only
@@ -43,12 +53,7 @@ pub fn decode_change_owner<'a>(
     correspondence: &MessageText<'a>,
 ) -> Result<Option<ChangeOwner<'a>>, ErrorOwner> {
     let masthead = correspondence.masthead();
-    if masthead.fixed.value_type != TypeMessage::Signal
-        || masthead.data_fields.file_path.map(DirectoryPath::bytes) != Some(PATH_BUS)
-        || masthead.data_fields.interface.map(StringValue::bytes) != Some(INTERFACE_BUS)
-        || masthead.data_fields.member.map(StringValue::bytes) != Some(MEMBER_CHANGE_OWNER)
-        || masthead.data_fields.sender.map(StringValue::bytes) != Some(SENDER_BUS)
-    {
+    if !is_change_owner(masthead) {
         return Ok(None);
     }
     if masthead.data_fields.signature_body().bytes() != SIGNATURE_CHANGE_OWNER {

@@ -13,6 +13,8 @@ pub enum ErrorWarmupPiper {
     Encoder(#[from] ErrorEncoderPiper),
     #[error(transparent)]
     Decoder(#[from] ErrorDecoderPiper),
+    #[error("piper.calentamiento_sin_sonidos")]
+    WithoutSounds,
     #[error("piper.calentamiento_pcm_vacio")]
     PcmEmpty,
     #[error("piper.calentamiento_pcm_no_finito")]
@@ -21,7 +23,7 @@ pub enum ErrorWarmupPiper {
     PcmSilent,
 }
 
-/// Warms up the prepared Daniela sessions with the phoneme "a".
+/// Warms up the prepared Daniela sessions with one sound of the voice.
 ///
 /// Uses the scales from the encoder configuration and checks the PCM of the whole latent. Discards
 /// the samples without sending them to a device. The ID area and the latent space belong to the
@@ -38,7 +40,10 @@ pub fn warm_daniela(
     area: &mut AreaEncodingPiper<'_>,
     space_latent: &mut [f32],
 ) -> Result<CostPiper, ErrorWarmupPiper> {
-    let latent = serializer.serialize("a", area)?;
+    let sound = serializer
+        .trial_sound()
+        .ok_or(ErrorWarmupPiper::WithoutSounds)?;
+    let latent = serializer.serialize(sound, area)?;
     message_decoder.rehearse(&latent, space_latent, validate_pcm)
 }
 

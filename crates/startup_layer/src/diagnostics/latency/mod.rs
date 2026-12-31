@@ -225,6 +225,7 @@ fn extras_and_types(
                 cuts: reading.cuts,
                 policy: reading.policy_audio.as_ref(),
                 discarded_overload: reading.discarded_overload,
+                unattributed: reading.unattributed,
             },
             report::TYPES_FOCUS,
         ),

@@ -24,6 +24,7 @@ pub struct Extras<'a> {
     pub cuts: Option<CutsAudio>,
     pub policy: Option<&'a PolicyRead>,
     pub discarded_overload: Option<u64>,
+    pub unattributed: u64,
 }
 
 /// the line types of a report: that of focus or that of the cut.

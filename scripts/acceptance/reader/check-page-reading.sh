@@ -111,10 +111,11 @@ driver = import_module("drive-text")
 
 
 # Press the keys, or load the page again with F5 and let it be read. Close the reader at the end.
-def steps(fifo, _steps_file, _interval_ms):
+def steps(fifo, steps_file, _interval_ms):
     keys = os.environ["PAGE_KEYS"].split()
     driver.wait_until_ready(11000)
     for key in keys or ["FFC2"]:
+        driver.note(steps_file, "keys" if keys else "reload")
         *modifiers, last = key.split("+")
         for modifier in modifiers:
             driver.transmit_message(fifo, f"pulsar {modifier}")

@@ -25,7 +25,18 @@ fn real_espeak_outputs_pcm_on_pull_and_accepts_next_announcement_after_cancel() 
         .launch("segundo anuncio", Priority::Interrupt)
         .unwrap();
     consume(&mut engine);
-    // External cut while the worker produces PCM; only the frontend consumes.
+    cut_from_another_thread(&mut engine);
+    engine
+        .launch("voz nueva despues del corte externo", Priority::Removal)
+        .unwrap();
+    consume(&mut engine);
+    check_parameters_in_live(&mut engine);
+    check_keys_in_live(&mut engine);
+    // drop/join happens on this test's control thread.
+}
+
+// External cut while the worker produces PCM; only the frontend consumes.
+fn cut_from_another_thread(engine: &mut Espeak) {
     engine
         .launch(
             "este anuncio prolongado queda invalidado por otra entrada",
@@ -63,13 +74,6 @@ fn real_espeak_outputs_pcm_on_pull_and_accepts_next_announcement_after_cancel() 
         }
         std::thread::park_timeout(Duration::from_millis(1));
     }
-    engine
-        .launch("voz nueva despues del corte externo", Priority::Removal)
-        .unwrap();
-    consume(&mut engine);
-    check_parameters_in_live(&mut engine);
-    check_keys_in_live(&mut engine);
-    // drop/join happens on this test's control thread.
 }
 
 fn consume(engine: &mut Espeak) -> usize {

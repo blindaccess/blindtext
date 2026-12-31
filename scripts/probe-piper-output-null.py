@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import TextIO
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent
@@ -56,42 +57,51 @@ def require_session_private() -> None:
         raise RuntimeError("Se requiere el grupo privado de audio-null.sh.")
 
 
-def links_monitor(object_graph: list[dict]) -> bool:
-    nodes = {}
-    ports = {}
-    links = []
+# El único nodo con ese nombre y esa clase, si hay uno solo.
+def only_node(object_graph: list[dict], name: str, media_class: str) -> int | None:
+    found = []
     for accessible_object in object_graph:
-        info = accessible_object.get("info", {})
-        properties = info.get("props", {})
-        value_type = accessible_object.get("type")
-        if value_type == "PipeWire:Interface:Node":
-            object_name = properties.get("node.name")
-            if object_name == SINK and properties.get("media.class") == "Audio/Sink":
-                nodes.setdefault(SINK, []).append(accessible_object["id"])
-            if object_name == RECORDER and properties.get("media.class") == "Stream/Input/Audio":
-                nodes.setdefault(RECORDER, []).append(accessible_object["id"])
-        elif value_type == "PipeWire:Interface:Port":
-            ports[accessible_object["id"]] = properties
-        elif value_type == "PipeWire:Interface:Link":
-            links.append(info)
-    if any(len(nodes.get(object_name, [])) != 1 for object_name in (SINK, RECORDER)):
+        properties = accessible_object.get("info", {}).get("props", {})
+        described = (properties.get("node.name"), properties.get("media.class"))
+        is_node = accessible_object.get("type") == "PipeWire:Interface:Node"
+        if is_node and described == (name, media_class):
+            found.append(accessible_object["id"])
+    return found[0] if len(found) == 1 else None
+
+
+# El canal de un enlace del monitor al grabador, o nada si une otra cosa.
+def channel_of_link(hyperlink: dict, output_sink: int, ports: dict[int, dict]) -> str | None:
+    output_result = ports.get(hyperlink.get("output-port-id"), {})
+    input_entry = ports.get(hyperlink.get("input-port-id"), {})
+    audio_channel = output_result.get("audio.channel")
+    is_monitor = (
+        hyperlink.get("output-node-id") == output_sink
+        and output_result.get("port.monitor") in (True, "true")
+        and audio_channel == input_entry.get("audio.channel")
+    )
+    return audio_channel if is_monitor else None
+
+
+def links_monitor(object_graph: list[dict]) -> bool:
+    output_sink = only_node(object_graph, SINK, "Audio/Sink")
+    recorder = only_node(object_graph, RECORDER, "Stream/Input/Audio")
+    if output_sink is None or recorder is None:
         return False
-    output_sink, = nodes[SINK]
-    recorder, = nodes[RECORDER]
-    channels = []
-    for hyperlink in links:
-        if hyperlink.get("input-node-id") != recorder or hyperlink.get("state") != "active":
-            continue
-        output_result = ports.get(hyperlink.get("output-port-id"), {})
-        input_entry = ports.get(hyperlink.get("input-port-id"), {})
-        audio_channel = output_result.get("audio.channel")
-        if (
-            hyperlink.get("output-node-id") != output_sink
-            or output_result.get("port.monitor") not in (True, "true")
-            or audio_channel != input_entry.get("audio.channel")
-        ):
-            return False
-        channels.append(audio_channel)
+    ports = {
+        item["id"]: item.get("info", {}).get("props", {})
+        for item in object_graph
+        if item.get("type") == "PipeWire:Interface:Port"
+    }
+    links = [
+        item.get("info", {})
+        for item in object_graph
+        if item.get("type") == "PipeWire:Interface:Link"
+    ]
+    channels = [
+        channel_of_link(hyperlink, output_sink, ports)
+        for hyperlink in links
+        if hyperlink.get("input-node-id") == recorder and hyperlink.get("state") == "active"
+    ]
     return len(channels) == len(CHANNELS) and set(channels) == set(CHANNELS)
 
 
@@ -103,7 +113,9 @@ def verify_links(file_path: Path) -> bool:
     return links_monitor(json.loads(file_path.read_bytes()))
 
 
-def wait_recorder(destination: Path, recorder, wireplumber) -> None:
+def wait_recorder(
+    destination: Path, recorder: subprocess.Popen[bytes], wireplumber: subprocess.Popen[bytes]
+) -> None:
     upper_bound = time.monotonic() + TIMEOUT_MONITOR
     while time.monotonic() < upper_bound:
         if recorder.poll() is not None or wireplumber.poll() is not None:
@@ -145,7 +157,7 @@ def measure_monitor(file_path: Path) -> dict:
     }
 
 
-def halt(procedure) -> int:
+def halt(procedure: subprocess.Popen[bytes]) -> int:
     procedure.terminate()
     try:
         return procedure.wait(timeout=4)
@@ -155,25 +167,36 @@ def halt(procedure) -> int:
         raise
 
 
-def capture_record(destination: Path, order: list[str], current_status) -> dict:
+def capture_record(destination: Path, order: list[str], current_status: TextIO) -> dict:
     raw_bytes = destination / "monitor.pcm"
     with (destination / "reloj.log").open("xb") as clock:
         subprocess.run(
             ["pw-metadata", "-n", "settings", "0", "clock.force-rate", str(FREQUENCY)],
-            stdout=clock, stderr=subprocess.STDOUT, timeout=3, check=True,
+            stdout=clock,
+            stderr=subprocess.STDOUT,
+            timeout=3,
+            check=True,
         )
     with (destination / "wireplumber.log").open("xb") as registration:
         wireplumber = subprocess.Popen(
-            ["wireplumber", "--profile=policy"], stdout=registration, stderr=subprocess.STDOUT,
+            ["wireplumber", "--profile=policy"],
+            stdout=registration,
+            stderr=subprocess.STDOUT,
         )
     try:
         with (destination / "grabador.log").open("xb") as registration:
             recorder = subprocess.Popen(
                 [
-                    sys.executable, "-B", str(RECORDER_SCRIPT),
-                    str(destination / "monitor.bloques"), "--crudo", str(raw_bytes), "--cierre-estricto",
+                    sys.executable,
+                    "-B",
+                    str(RECORDER_SCRIPT),
+                    str(destination / "monitor.bloques"),
+                    "--crudo",
+                    str(raw_bytes),
+                    "--cierre-estricto",
                 ],
-                stdout=registration, stderr=subprocess.STDOUT,
+                stdout=registration,
+                stderr=subprocess.STDOUT,
             )
         try:
             current_status.write("esperando_monitor\n")
@@ -181,7 +204,11 @@ def capture_record(destination: Path, order: list[str], current_status) -> dict:
             current_status.write("monitor_listo\n")
             with (destination / "piper.log").open("xb") as registration:
                 piper = subprocess.run(
-                    order, stdout=registration, stderr=subprocess.STDOUT, timeout=TIMEOUT_PIPER,
+                    order,
+                    stdout=registration,
+                    stderr=subprocess.STDOUT,
+                    timeout=TIMEOUT_PIPER,
+                    check=False,
                     # The producer keeps the manual link of its two channels.
                     env=dict(os.environ, PIPEWIRE_AUTOCONNECT="0"),
                 )
@@ -200,7 +227,7 @@ def capture_record(destination: Path, order: list[str], current_status) -> dict:
     return measure_monitor(raw_bytes)
 
 
-def prepare(args) -> None:
+def prepare(args: argparse.Namespace) -> None:
     tools = ("timeout", "wireplumber", "pw-cat", "pw-cli", "pw-dump", "pw-link", "pw-metadata")
     for tool in tools:
         if shutil.which(tool) is None:
@@ -220,36 +247,65 @@ def prepare(args) -> None:
     resource.setrlimit(resource.RLIMIT_FSIZE, (upper_bound, hard))
     environment = dict(os.environ, ORT_DISABLE_TELEMETRY="1")
     for keycode in (
-        *REMOTE_VARIABLES, "PIPEWIRE_CONFIG_DIR", "PIPEWIRE_CONFIG_NAME", "PIPEWIRE_CONFIG_PREFIX",
+        *REMOTE_VARIABLES,
+        "PIPEWIRE_CONFIG_DIR",
+        "PIPEWIRE_CONFIG_NAME",
+        "PIPEWIRE_CONFIG_PREFIX",
         "PIPEWIRE_DEBUG",
-        "PIPEWIRE_NODE", "PIPEWIRE_AUTOCONNECT", "PIPEWIRE_QUANTUM", "PIPEWIRE_RATE",
-        "PIPEWIRE_LATENCY", "WIREPLUMBER_CONFIG_DIR", "WIREPLUMBER_DEBUG",
-        "XDG_CONFIG_DIRS", "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES",
+        "PIPEWIRE_NODE",
+        "PIPEWIRE_AUTOCONNECT",
+        "PIPEWIRE_QUANTUM",
+        "PIPEWIRE_RATE",
+        "PIPEWIRE_LATENCY",
+        "WIREPLUMBER_CONFIG_DIR",
+        "WIREPLUMBER_DEBUG",
+        "XDG_CONFIG_DIRS",
+        "LISTEN_PID",
+        "LISTEN_FDS",
+        "LISTEN_FDNAMES",
     ):
         environment.pop(keycode, None)
     order = [
-        "timeout", "--foreground", "-k", "10s", "135s", str(SCRIPTS / "audio-null.sh"), "--",
-        sys.executable, "-B", str(Path(__file__).resolve()), "--interno",
-        "--binario", str(binary), "--", str(destination), *(str(file_path) for file_path in models),
+        "timeout",
+        "--foreground",
+        "-k",
+        "10s",
+        "135s",
+        str(SCRIPTS / "audio-null.sh"),
+        "--",
+        sys.executable,
+        "-B",
+        str(Path(__file__).resolve()),
+        "--interno",
+        "--binario",
+        str(binary),
+        "--",
+        str(destination),
+        *(str(file_path) for file_path in models),
     ]
     if args.spoken_text is not None:
         order.append(args.spoken_text)
-    os.execvpe(order[0], order, environment)
+    os.execvpe(order[0], order, environment)  # noqa: S606 # this program becomes the other one
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", metavar="DIRECTORIO_NUEVO", type=Path)
-    parser.add_argument("library", type=Path, help="biblioteca ONNX Runtime", metavar='biblioteca')
+    parser.add_argument("library", type=Path, help="biblioteca ONNX Runtime", metavar="biblioteca")
     parser.add_argument("json", type=Path, help="configuración de Daniela High")
-    parser.add_argument("serializer", type=Path, help="codificador ONNX", metavar='codificador')
-    parser.add_argument("message_decoder", type=Path, help="decodificador ONNX", metavar='decodificador')
-    parser.add_argument("spoken_text", nargs="?", metavar='texto')
+    parser.add_argument("serializer", type=Path, help="codificador ONNX", metavar="codificador")
     parser.add_argument(
-        "--binario", type=Path, default=ROOT / "target/release/examples/piper_output_null",
+        "message_decoder", type=Path, help="decodificador ONNX", metavar="decodificador"
+    )
+    parser.add_argument("spoken_text", nargs="?", metavar="texto")
+    parser.add_argument(
+        "--binario",
+        type=Path,
+        default=ROOT / "target/release/examples/piper_output_null",
         help="ejecutable de la sonda piper_output_null",
-     dest='binary')
-    parser.add_argument("--interno", action="store_true", help=argparse.SUPPRESS, dest='internal')
+        dest="binary",
+    )
+    parser.add_argument("--interno", action="store_true", help=argparse.SUPPRESS, dest="internal")
     args = parser.parse_args()
     args.models = (args.library, args.json, args.serializer, args.message_decoder)
     if sys.platform != "linux":
@@ -261,7 +317,9 @@ def main() -> int:
         order = [str(args.binary), *(str(file_path) for file_path in args.models)]
         if args.spoken_text is not None:
             order.append(args.spoken_text)
-        with (args.evidence / "estados.log").open("x", buffering=1, encoding="utf-8") as current_status:
+        with (args.evidence / "estados.log").open(
+            "x", buffering=1, encoding="utf-8"
+        ) as current_status:
             try:
                 summary = capture_record(args.evidence, order, current_status)
                 spoken_text = json.dumps(summary, ensure_ascii=False, allow_nan=False)

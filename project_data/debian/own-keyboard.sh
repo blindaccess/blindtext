@@ -146,7 +146,10 @@ take_back_keyboard() { # CHANGES
       esac
       ;;
   esac
-  [ -e "$keyboard_rule" ] || return 0
+  if [ ! -e "$keyboard_rule" ]; then
+    forget_keyboard_rule
+    return
+  fi
   case " $changed " in
     *" rule "* | *" prepared "*) adopt_keyboard_rule || return 1 ;;
   esac
@@ -168,6 +171,12 @@ remove_keyboard_rule() {
     accounts=$(getent passwd) || return 1
     ! printf '%s\n' "$accounts" | cut -d: -f4 | grep -qxF -- "$number" || return 0
   fi
-  sudo rm -f -- /etc/udev/rules.d/90-blindtext-input.rules && sudo rm -f -- "${keyboard_rule_note:?}" &&
-    sudo udevadm control --reload-rules
+  sudo rm -f -- /etc/udev/rules.d/90-blindtext-input.rules && forget_keyboard_rule
+}
+
+# Make the system forget a rule that is already deleted. Its note goes last, so that a step that fails is
+# tried again by the next removal.
+forget_keyboard_rule() {
+  [ ! -e "${keyboard_rule_note:?}" ] ||
+    { sudo udevadm control --reload-rules && sudo rm -f -- "$keyboard_rule_note"; }
 }

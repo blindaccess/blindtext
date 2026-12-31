@@ -66,6 +66,10 @@ impl ReaderLoop {
         page.defer_others(
             changes_of_document(&self.events),
             current_item.and_then(|document| mirror.reference(document)),
+            |origin| {
+                let document = mirror.id_of(origin.sender, origin.path);
+                document.is_some_and(|document| web_document(mirror, document) == Some(document))
+            },
             Instant::now(),
         );
         let changes = changes.filter_map(|(origin_state, change_event)| {

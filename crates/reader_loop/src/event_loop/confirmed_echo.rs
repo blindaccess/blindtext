@@ -51,6 +51,7 @@ impl ConfirmedEcho {
             hour,
             arrival_ns,
             travels,
+            fields_left: 0,
         });
     }
 

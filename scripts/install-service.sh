@@ -96,7 +96,7 @@ if [ "$recompile" -eq 1 ]; then
   (cd "$root" && flock -o "$HOME/verificar.cerrojo" nice -n 19 cargo build --release -p startup_layer \
     --bin blindtext --locked) || { echo "error: falló la compilación" >&2; exit 1; }
 fi
-[ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo o usá --recompilar" >&2; exit 2; }
+[ -f "$binary" ] && [ -x "$binary" ] || { echo "error: falta el binario $binary; compilalo o usá --recompilar" >&2; exit 2; }
 
 mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user" "${installed_files%/*}" || exit 1
 # Only files and links are backed up: the copy of a pipe would wait for who writes it.

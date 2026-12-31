@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import json
+from typing import Any
 
 import gi
 
@@ -7,7 +10,7 @@ from gi.repository import Atspi, GLib
 
 
 # Records the box the provider offers for the test text.
-def component_bounds(accessible):
+def component_bounds(accessible: Atspi.Accessible) -> list[Any] | None:
     component = accessible.get_component_iface()
     if component is None:
         return None
@@ -16,18 +19,21 @@ def component_bounds(accessible):
 
 
 # Records the indices the provider assigns to its object characters.
-def embedded_offsets(accessible, text):
+def embedded_offsets(accessible: Atspi.Accessible, text: str | None) -> list[list[int]]:
     if not text or "\ufffc" not in text:
         return []
     hypertext = accessible.get_hypertext_iface()
     if hypertext is None:
         return []
-    return [[index, Atspi.Hypertext.get_link_index(hypertext, index)]
-            for index, character in enumerate(text) if character == "\ufffc"]
+    return [
+        [index, Atspi.Hypertext.get_link_index(hypertext, index)]
+        for index, character in enumerate(text)
+        if character == "\ufffc"
+    ]
 
 
 # Describes the text exposed by the bench's small document.
-def document_tree(accessible, depth=0):
+def document_tree(accessible: Atspi.Accessible, depth: int = 0) -> dict[str, Any] | None:
     if depth == 8:
         return None
     role = accessible.get_role()
@@ -38,8 +44,10 @@ def document_tree(accessible, depth=0):
     if text is not None:
         count = Atspi.Text.get_character_count(text)
         value = Atspi.Text.get_text(text, 0, min(count, 160)) if count > 0 else ""
-    children = (accessible.get_child_at_index(index)
-                for index in range(min(accessible.get_child_count(), 20)))
+    children = (
+        accessible.get_child_at_index(index)
+        for index in range(min(accessible.get_child_count(), 20))
+    )
     return {
         "role": accessible.get_role_name(),
         "name": accessible.get_name(),
@@ -51,7 +59,7 @@ def document_tree(accessible, depth=0):
 
 
 # Tells whether every text of the tree has its place in the window.
-def is_placed(tree):
+def is_placed(tree: dict[str, Any] | None) -> bool:
     if tree is None:
         return True
     bounds = tree.get("bounds")
@@ -60,7 +68,7 @@ def is_placed(tree):
 
 
 # Records the tree once the browser has given its places, or as it is after a while without them.
-def record(source, attempts):
+def record(source: Atspi.Accessible, attempts: int) -> bool:
     try:
         tree = document_tree(source)
         if attempts > 0 and not is_placed(tree):
@@ -73,7 +81,7 @@ def record(source, attempts):
 
 
 # Records the page tree when focusing its home button.
-def focused(event):
+def focused(event: Atspi.Event) -> None:
     try:
         source = event.source
         if not event.detail1 or source.get_name() != "Comenzar la revisión":

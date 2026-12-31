@@ -26,45 +26,54 @@ pub fn read_source_energy_in(file_path: &Path) -> io::Result<SourceEnergy> {
         }
         Err(error) => return Err(error),
     };
-    let mut external_entity = false;
-    let mut battery = false;
-    for input_entry in entries {
-        let input_entry = input_entry?;
-        let directory = input_entry.path();
-        // Batteries built into peripherals (mouse, headphones) do not power the system. Reading
-        // scope first keeps their broken attributes from hiding the main battery.
-        if read_data(&directory.join("scope"))?.as_deref() == Some("Device") {
-            continue;
-        }
-        let Some(value_type) = read_data(&directory.join("type"))? else {
-            continue;
-        };
-        if value_type == "Battery" {
-            if read_battery(&directory)? {
-                battery = true;
-            }
-        } else if is_source_external(&value_type)
-            && let Some(online) = read_data(&directory.join("online"))?
-        {
-            match online.as_str() {
-                "1" => external_entity = true,
-                "0" => {}
-                _ => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "energia.online_invalido",
-                    ));
-                }
-            }
-        }
+    let mut found = SourceEnergy::Unrecognized;
+    for entry in entries {
+        found = strongest(found, read_supply(&entry?.path())?);
     }
-    Ok(if external_entity {
-        SourceEnergy::External
-    } else if battery {
-        SourceEnergy::Battery
-    } else {
-        SourceEnergy::Unrecognized
-    })
+    Ok(found)
+}
+
+/// An external source counts more than a battery, and a battery more than nothing.
+const fn strongest(one: SourceEnergy, other: SourceEnergy) -> SourceEnergy {
+    match (one, other) {
+        (SourceEnergy::External, _) | (_, SourceEnergy::External) => SourceEnergy::External,
+        (SourceEnergy::Battery, _) | (_, SourceEnergy::Battery) => SourceEnergy::Battery,
+        _ => SourceEnergy::Unrecognized,
+    }
+}
+
+/// Reads what one supply gives to the system now; unrecognized if it gives nothing.
+fn read_supply(directory: &Path) -> io::Result<SourceEnergy> {
+    // Batteries built into peripherals (mouse, headphones) do not power the system. Reading
+    // scope first keeps their broken attributes from hiding the main battery.
+    if read_data(&directory.join("scope"))?.as_deref() == Some("Device") {
+        return Ok(SourceEnergy::Unrecognized);
+    }
+    read_source(directory)
+}
+
+/// Reads the kind of a supply of the system and whether it works.
+fn read_source(directory: &Path) -> io::Result<SourceEnergy> {
+    let source = match read_data(&directory.join("type"))?.as_deref() {
+        Some("Battery") if read_battery(directory)? => SourceEnergy::Battery,
+        Some(supply) if is_source_external(supply) && is_online(directory)? => {
+            SourceEnergy::External
+        }
+        _ => SourceEnergy::Unrecognized,
+    };
+    Ok(source)
+}
+
+/// Whether an external source is plugged in; without the attribute it is not.
+fn is_online(directory: &Path) -> io::Result<bool> {
+    match read_data(&directory.join("online"))?.as_deref() {
+        Some("1") => Ok(true),
+        Some("0") | None => Ok(false),
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "energia.online_invalido",
+        )),
+    }
 }
 
 fn is_source_external(value_type: &str) -> bool {

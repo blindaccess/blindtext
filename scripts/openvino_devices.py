@@ -1,8 +1,9 @@
 """Find the OpenVINO devices that this machine could use for Daniela."""
 
-from pathlib import Path
 import re
-
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
 
 INTEL = "0x8086"
 # Intel graphics inside the processor always have this PCI address.
@@ -13,9 +14,16 @@ DRIVER_LIBRARIES = (
 )
 PREFERENCES = {"openvino-cpu": "cpu", "openvino-gpu": "gpu", "openvino-npu": "npu"}
 
+# The kinds of device that each reserved name can be in a profile.
+KINDS = {
+    "openvino-cpu": ("cpu",),
+    "openvino-gpu": ("integrated-gpu", "discrete-gpu"),
+    "openvino-npu": ("npu",),
+}
+
 
 # List the Intel devices behind one class of kernel nodes.
-def intel_devices(system, pattern):
+def intel_devices(system: Path, pattern: str) -> Iterator[Any]:
     for node in sorted((system / "class").glob(pattern)):
         vendor = node / "device/vendor"
         if vendor.is_file() and vendor.read_text(encoding="ascii").strip() == INTEL:
@@ -23,13 +31,15 @@ def intel_devices(system, pattern):
 
 
 # Name the versions of the user-space drivers without recording their paths.
-def driver_identity(preference, libraries):
+def driver_identity(preference: str, libraries: tuple[Path, ...]) -> str:
     versions = [library.resolve().name for library in libraries if library.exists()]
     return re.sub(r"[^A-Za-z0-9._-]", "_", "-".join([preference, *versions]))[:96]
 
 
 # Return the preference name, the profile's kind of device and the driver of each candidate.
-def openvino_devices(system=Path("/sys"), libraries=DRIVER_LIBRARIES):
+def openvino_devices(
+    system: Path = Path("/sys"), libraries: tuple[Path, ...] = DRIVER_LIBRARIES
+) -> list[tuple[Any, Any, Any]]:
     found = [("openvino-cpu", "cpu")]
     graphics = list(intel_devices(system, "drm/renderD*"))
     if graphics:

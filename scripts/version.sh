@@ -71,16 +71,21 @@ new_instance=$(printf '%d.%02d.%02d' "$x" "$yy" "$zz")
 
 if [ "$operation_mode" != "ver" ]; then
   cargo_file="$root/Cargo.toml"
-  tmp="$cargo_file.tmp.$$"
-  before="$cargo_file.before.$$"
-  tmp_version="$file_item.tmp.$$"
+  # a folder that is only of this run, where nothing of others can have these names
+  reserved=$(mktemp -d "$root/.version.XXXXXX") || exit 1
+  tmp="$reserved/manifest"
+  before="$reserved/before"
+  tmp_version="$reserved/version"
   is_saved=0
   # Both files change or none does: a manifest whose version could not follow goes back.
   give_back() {
     if [ "$is_saved" -eq 1 ] && [ -f "$tmp_version" ]; then
-      mv -f -- "$before" "$cargo_file"
+      mv -f -- "$before" "$cargo_file" || {
+        echo "error: el manifiesto anterior quedó en $before" >&2
+        return
+      }
     fi
-    rm -f -- "$tmp" "$before" "$tmp_version"
+    rm -rf -- "$reserved"
   }
   trap give_back EXIT
   trap 'exit 143' HUP INT TERM

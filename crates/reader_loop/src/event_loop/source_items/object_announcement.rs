@@ -35,7 +35,9 @@ impl ReaderLoop {
             .told()
             .filter(|(event, _)| allows_provider_text(mirror, event.source))
             .filter_map(|(event, _)| {
-                announcement_text(&event, announcement_class(&event)?, language)
+                let (told, class) =
+                    announcement_text(&event, announcement_class(&event)?, language)?;
+                Some(((told, false), class))
             });
         // Keep explicit announcements ahead of desktop labels.
         let labels = self
@@ -43,19 +45,22 @@ impl ReaderLoop {
             .told()
             .filter(|(event, _)| allows_provider_text(mirror, event.source))
             .filter_map(|(event, _)| {
-                announcement_text(
-                    &event,
-                    desktop_label_class(&event, mirror, focus)?,
-                    language,
-                )
+                let class = desktop_label_class(&event, mirror, focus)?;
+                let (told, class) = announcement_text(&event, class, language)?;
+                // the label of a dialog is only for who is in it
+                Some(((told, event.source.sender == focus.sender), class))
             });
         for announcement in announcements.chain(labels) {
             lost += u32::from(!take_place(&mut found, announcement));
         }
         self.counters.rejections_queue += lost;
         self.hold_unknown_announcements();
-        for ((source, phrase), class_kind) in found.iter().flatten() {
-            self.speak_told(source, phrase.as_str(), *class_kind)?;
+        for (((source, phrase), is_of_dialog), class_kind) in found.iter().flatten() {
+            if *is_of_dialog {
+                self.speak_shown(source, phrase.as_str(), *class_kind)?;
+            } else {
+                self.speak_told(source, phrase.as_str(), *class_kind)?;
+            }
         }
         Ok(())
     }

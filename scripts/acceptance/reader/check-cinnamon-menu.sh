@@ -58,7 +58,8 @@ for k in $KEYS; do
     sleep "$GAP"
 done
 sleep 4
-kill $r; sleep 1; kill $m $w $x
+# How the reader ends is judged too.
+kill $r; wait $r; echo $? >"$O/menu.estado"; kill $m $w $x
 # Everything that Cinnamon started is in its group.
 echo 1 | sudo -n tee "$G/cgroup.kill" >/dev/null; sleep 1
 exit "$failed"

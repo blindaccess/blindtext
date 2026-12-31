@@ -83,12 +83,16 @@ def execute_divisor(divisor: Path, model: Path) -> None:
         ) from error
     except subprocess.CalledProcessError as error:
         raise ErrorPreparation(f"El divisor falló con estado {error.returncode}.") from error
+
+
 # End of execute_divisor.
 
 
 def has_data_external(correspondence: Message, type_tensor: type[onnx.TensorProto]) -> bool:
     if isinstance(correspondence, type_tensor):
-        return correspondence.data_location == type_tensor.EXTERNAL or bool(correspondence.external_data)
+        return correspondence.data_location == type_tensor.EXTERNAL or bool(
+            correspondence.external_data
+        )
 
     for data_field, input_value in correspondence.ListFields():
         if data_field.message_type is None:
@@ -97,6 +101,8 @@ def has_data_external(correspondence: Message, type_tensor: type[onnx.TensorProt
         if any(has_data_external(child, type_tensor) for child in children):
             return True
     return False
+
+
 # End of has_data_external.
 
 
@@ -116,6 +122,8 @@ def load_model_validated(file_path: Path) -> onnx.ModelProto:
     except (DecodeError, onnx.checker.ValidationError) as error:
         raise ErrorPreparation(f"Grafo ONNX inválido en {file_path.name}: {error}") from error
     return model
+
+
 # End of load_model_validated.
 
 
@@ -146,6 +154,8 @@ def validate_pair(folder: Path) -> None:
         or len(latent.tensor_type.shape.dim) != 3
     ):
         raise ErrorPreparation("El tensor z debe ser compatible y tener tres dimensiones float32.")
+
+
 # End of validate_pair.
 
 
@@ -168,6 +178,8 @@ def prepare(divisor: Path, folder: Path) -> Path:
         validate_pair(output_result)
         publish_directory(output_result, destination)
     return destination
+
+
 # End of preparar.
 
 
@@ -197,6 +209,8 @@ def main(call_arguments: Sequence[str] | None = None) -> int:
         return 1
     print(f"Modelos de transmisión de Daniela High instalados en {destination}.")
     return 0
+
+
 # End of main.
 
 

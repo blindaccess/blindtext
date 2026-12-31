@@ -1,12 +1,16 @@
 //! Reads real AT-SPI messages, built by hand in `common`, in both byte orders.
 
+#![allow(clippy::unwrap_used)]
+
 mod common;
 
 use common::{
     PATH_OBJECT, PATH_PARENT, SENDER, SIGNATURE_EVENT, SIGNATURE_GET_ITEMS, response_get_items,
     signal_state_changed, traversal::traverse,
 };
-use infrastructure_dbus::{Alternative, Amount, Flags, MessageText, OrderBytes, TypeMessage};
+use infrastructure_dbus::{
+    Alternative, Amount, Flags, Header, MessageText, OrderBytes, TypeMessage,
+};
 
 fn wait_string(input_value: Option<Result<Amount<'_>, infrastructure_dbus::ErrorCable>>) -> String {
     match input_value {
@@ -50,67 +54,72 @@ fn state_changed_decodes_in_both_orders() {
     for order in [OrderBytes::Small, OrderBytes::Large] {
         let project_data = signal_state_changed(order);
         let correspondence = MessageText::decode_message(&project_data).unwrap();
-        let masthead = correspondence.masthead();
-
-        assert_eq!(masthead.fixed.order, order);
-        assert_eq!(masthead.fixed.value_type, TypeMessage::Signal);
-        assert!(
-            masthead
-                .fixed
-                .option_flags
-                .includes(Flags::WITHOUT_RESPONSE)
-        );
-        assert_eq!(masthead.fixed.serial, 77);
-        assert_eq!(masthead.fixed.start_body, 152);
-        assert_eq!(masthead.fixed.long_body, 100);
-        assert_eq!(
-            masthead.data_fields.file_path.unwrap().spoken_text(),
-            PATH_OBJECT
-        );
-        assert_eq!(
-            masthead.data_fields.interface.unwrap().bytes(),
-            b"org.a11y.atspi.Event.Object"
-        );
-        assert_eq!(
-            masthead.data_fields.member.unwrap().bytes(),
-            b"StateChanged"
-        );
-        assert_eq!(
-            masthead.data_fields.sender.unwrap().spoken_text(),
-            Ok(SENDER)
-        );
-        assert_eq!(
-            masthead.data_fields.signature_body().bytes(),
-            SIGNATURE_EVENT
-        );
-        assert!(masthead.data_fields.validate_names().is_ok());
-
-        let mut input_values = correspondence.input_values();
-        assert_eq!(wait_string(input_values.next()), "focused");
-        assert_eq!(wait_i32(input_values.next()), 1);
-        assert_eq!(wait_i32(input_values.next()), 0);
-        let variant = contents_value(input_values.next().unwrap());
-        assert_eq!(variant.value_type().bytes(), b"i");
-        assert!(matches!(variant.input_value(), Ok(Amount::I32(0))));
-
-        let Some(Ok(Amount::Dictionary(mut properties))) = input_values.next() else {
-            panic!("se esperaba el diccionario de propiedades");
-        };
-        let (keycode, input_value) = properties.next().unwrap().unwrap();
-        assert_eq!(wait_string(Some(Ok(keycode))), "accessible-name");
-        assert_eq!(
-            wait_string(Some(contents_value(Ok(input_value)).input_value())),
-            "Aceptar"
-        );
-        let (keycode, input_value) = properties.next().unwrap().unwrap();
-        assert_eq!(wait_string(Some(Ok(keycode))), "accessible-role");
-        assert_eq!(
-            wait_u32(Some(contents_value(Ok(input_value)).input_value())),
-            43
-        );
-        assert!(properties.next().is_none());
-        assert!(input_values.next().is_none());
+        assert_eq!(correspondence.masthead().fixed.order, order);
+        check_state_changed_header(correspondence.masthead());
+        check_state_changed_body(&correspondence);
     }
+}
+
+fn check_state_changed_header(masthead: &Header<'_>) {
+    assert_eq!(masthead.fixed.value_type, TypeMessage::Signal);
+    assert!(
+        masthead
+            .fixed
+            .option_flags
+            .includes(Flags::WITHOUT_RESPONSE)
+    );
+    assert_eq!(masthead.fixed.serial, 77);
+    assert_eq!(masthead.fixed.start_body, 152);
+    assert_eq!(masthead.fixed.long_body, 100);
+    assert_eq!(
+        masthead.data_fields.file_path.unwrap().spoken_text(),
+        PATH_OBJECT
+    );
+    assert_eq!(
+        masthead.data_fields.interface.unwrap().bytes(),
+        b"org.a11y.atspi.Event.Object"
+    );
+    assert_eq!(
+        masthead.data_fields.member.unwrap().bytes(),
+        b"StateChanged"
+    );
+    assert_eq!(
+        masthead.data_fields.sender.unwrap().spoken_text(),
+        Ok(SENDER)
+    );
+    assert_eq!(
+        masthead.data_fields.signature_body().bytes(),
+        SIGNATURE_EVENT
+    );
+    assert!(masthead.data_fields.validate_names().is_ok());
+}
+
+fn check_state_changed_body(correspondence: &MessageText<'_>) {
+    let mut input_values = correspondence.input_values();
+    assert_eq!(wait_string(input_values.next()), "focused");
+    assert_eq!(wait_i32(input_values.next()), 1);
+    assert_eq!(wait_i32(input_values.next()), 0);
+    let variant = contents_value(input_values.next().unwrap());
+    assert_eq!(variant.value_type().bytes(), b"i");
+    assert!(matches!(variant.input_value(), Ok(Amount::I32(0))));
+
+    let Some(Ok(Amount::Dictionary(mut properties))) = input_values.next() else {
+        panic!("se esperaba el diccionario de propiedades");
+    };
+    let (keycode, input_value) = properties.next().unwrap().unwrap();
+    assert_eq!(wait_string(Some(Ok(keycode))), "accessible-name");
+    assert_eq!(
+        wait_string(Some(contents_value(Ok(input_value)).input_value())),
+        "Aceptar"
+    );
+    let (keycode, input_value) = properties.next().unwrap().unwrap();
+    assert_eq!(wait_string(Some(Ok(keycode))), "accessible-role");
+    assert_eq!(
+        wait_u32(Some(contents_value(Ok(input_value)).input_value())),
+        43
+    );
+    assert!(properties.next().is_none());
+    assert!(input_values.next().is_none());
 }
 
 #[test]
@@ -148,51 +157,54 @@ fn get_items_decodes_both_orders() {
         };
         assert_eq!(nodes.bytes_remaining(), 440);
 
-        let Some(Ok(Amount::Structure(mut node))) = nodes.next() else {
-            panic!("se esperaba el primer nodo");
-        };
-        let Some(Ok(Amount::Structure(mut reference))) = node.next() else {
-            panic!("se esperaba la referencia del objeto");
-        };
-        assert_eq!(wait_string(reference.next()), SENDER);
-        assert_eq!(wait_path(reference.next()), PATH_OBJECT);
-        assert!(reference.next().is_none());
-        assert_eq!(node.bypass(), Some(Ok(())));
-        let Some(Ok(Amount::Structure(mut parent_node))) = node.next() else {
-            panic!("se esperaba la referencia del padre");
-        };
-        assert_eq!(parent_node.bypass(), Some(Ok(())));
-        assert_eq!(wait_path(parent_node.next()), PATH_PARENT);
-        assert_eq!(wait_i32(node.next()), 0);
-        assert_eq!(wait_i32(node.next()), 3);
-        let Some(Ok(Amount::List(interfaces))) = node.next() else {
-            panic!("se esperaba la lista de interfaces");
-        };
-        let interfaces: Vec<String> = interfaces
-            .map(|interface| wait_string(Some(interface)))
-            .collect();
-        assert_eq!(
-            interfaces,
-            ["org.a11y.atspi.Accessible", "org.a11y.atspi.Action"]
-        );
-        assert_eq!(wait_string(node.next()), "Aceptar");
-        assert_eq!(wait_u32(node.next()), 43);
-        assert_eq!(wait_string(node.next()), "");
-        let Some(Ok(Amount::List(states))) = node.next() else {
-            panic!("se esperaba la lista de estados");
-        };
-        let states: Vec<u32> = states
-            .map(|current_status| wait_u32(Some(current_status)))
-            .collect();
-        assert_eq!(states, [0x100, 0x2]);
-        assert!(node.next().is_none());
-
+        check_first_node(nodes.next());
         let second_item = nodes.next().unwrap().unwrap();
         // The node, three references of three values, and seven more fields.
         assert_eq!(traverse(second_item).unwrap(), 1 + 3 * 3 + 7);
         assert!(nodes.next().is_none());
         assert!(input_values.next().is_none());
     }
+}
+
+fn check_first_node(node: Option<Result<Amount<'_>, infrastructure_dbus::ErrorCable>>) {
+    let Some(Ok(Amount::Structure(mut node))) = node else {
+        panic!("se esperaba el primer nodo");
+    };
+    let Some(Ok(Amount::Structure(mut reference))) = node.next() else {
+        panic!("se esperaba la referencia del objeto");
+    };
+    assert_eq!(wait_string(reference.next()), SENDER);
+    assert_eq!(wait_path(reference.next()), PATH_OBJECT);
+    assert!(reference.next().is_none());
+    assert_eq!(node.bypass(), Some(Ok(())));
+    let Some(Ok(Amount::Structure(mut parent_node))) = node.next() else {
+        panic!("se esperaba la referencia del padre");
+    };
+    assert_eq!(parent_node.bypass(), Some(Ok(())));
+    assert_eq!(wait_path(parent_node.next()), PATH_PARENT);
+    assert_eq!(wait_i32(node.next()), 0);
+    assert_eq!(wait_i32(node.next()), 3);
+    let Some(Ok(Amount::List(interfaces))) = node.next() else {
+        panic!("se esperaba la lista de interfaces");
+    };
+    let interfaces: Vec<String> = interfaces
+        .map(|interface| wait_string(Some(interface)))
+        .collect();
+    assert_eq!(
+        interfaces,
+        ["org.a11y.atspi.Accessible", "org.a11y.atspi.Action"]
+    );
+    assert_eq!(wait_string(node.next()), "Aceptar");
+    assert_eq!(wait_u32(node.next()), 43);
+    assert_eq!(wait_string(node.next()), "");
+    let Some(Ok(Amount::List(states))) = node.next() else {
+        panic!("se esperaba la lista de estados");
+    };
+    let states: Vec<u32> = states
+        .map(|current_status| wait_u32(Some(current_status)))
+        .collect();
+    assert_eq!(states, [0x100, 0x2]);
+    assert!(node.next().is_none());
 }
 
 #[test]

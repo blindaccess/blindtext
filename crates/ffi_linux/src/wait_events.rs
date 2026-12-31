@@ -11,6 +11,8 @@ use rustix::event::epoll::{self, CreateFlags, Event, EventData, EventFlags};
 use rustix::event::{EventfdFlags, Timespec, eventfd};
 use rustix::io::Errno;
 
+use crate::counter_descriptor::take_counter;
+
 /// How many events a wait returns at most.
 pub const MAX_EVENTS: usize = 16;
 
@@ -49,15 +51,7 @@ impl Alarm {
     /// # Errors
     /// system errors other than `EAGAIN` and `EINTR`.
     pub fn consume(&self) -> rustix::io::Result<bool> {
-        let mut counter = [0_u8; 8];
-        loop {
-            match rustix::io::read(&self.descriptor, &mut counter) {
-                Ok(_) => return Ok(true),
-                Err(Errno::AGAIN) => return Ok(false),
-                Err(Errno::INTR) => {}
-                Err(error) => return Err(error),
-            }
-        }
+        take_counter(&self.descriptor)
     }
 }
 

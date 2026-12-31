@@ -66,11 +66,10 @@ impl Probe {
         let direction_value = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
         let upper_bound = Instant::now() + Duration::from_secs(70);
         let audio = AudioLearning::new()?;
-        let monitor = MonitorKeyboard::open_with_shortcuts_exact(
+        let monitor = MonitorKeyboard::open_with_shortcuts(
             &direction_value,
             ConfigurationMonitor::default(),
-            &[0xff63],
-            &[],
+            infrastructure_wayland::shortcuts::Shortcuts::exact(&[0xff63], &[]),
             upper_bound,
         )?;
         let processor = ProcessorShortcuts::new(

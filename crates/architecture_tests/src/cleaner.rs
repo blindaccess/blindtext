@@ -56,18 +56,20 @@ fn end_string(c: &[char], i: usize) -> usize {
     c.len()
 }
 
+/// whether the `r` of a raw string can be here: it is not the end of an identifier, and `b` and `c`
+/// before it are prefixes.
+fn starts_word_r(c: &[char], i: usize) -> bool {
+    c[i] == 'r'
+        && match i.checked_sub(1).map(|k| c[k]) {
+            None => true,
+            Some('b' | 'c') => i < 2 || !is_identifier(c[i - 2]),
+            Some(previous) => !is_identifier(previous),
+        }
+}
+
 /// raw string `r"..."`, `r#"..."#`, and the byte or C strings (`br`, `cr`), which start at the `r`.
 fn end_string_raw(c: &[char], i: usize) -> Option<usize> {
-    if c[i] != 'r' {
-        return None;
-    }
-    // the `r` cannot be the end of an identifier; `b` and `c` before it are prefixes
-    let releases = match i.checked_sub(1).map(|k| c[k]) {
-        None => true,
-        Some('b' | 'c') => i < 2 || !is_identifier(c[i - 2]),
-        Some(previous) => !is_identifier(previous),
-    };
-    if !releases {
+    if !starts_word_r(c, i) {
         return None;
     }
     let mut j = i + 1;

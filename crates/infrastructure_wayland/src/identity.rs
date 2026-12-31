@@ -66,30 +66,11 @@ impl CheckCompositor {
             return Err(ErrorIdentityCompositor::PidInvalid);
         }
         check_uid(uid_bus, uid_expected)?;
+        // Keeping the directory pins the process for later queries.
         let procedure =
             File::open(format!("/proc/{pid}")).map_err(ErrorIdentityCompositor::Process)?;
-        check_uid(
-            procedure
-                .metadata()
-                .map_err(ErrorIdentityCompositor::Process)?
-                .uid(),
-            uid_expected,
-        )?;
-        // Keeping the directory pins the process for later queries.
-        let mut explicit_chords = false;
-        let (runnable, allowed_item) = match open_executable(&procedure) {
-            Ok(runnable) => {
-                let (file_path, allowed_item) = find_allowed(&runnable)?;
-                explicit_chords = file_path == EXPLICIT_CHORDS;
-                (Some(runnable), allowed_item)
-            }
-            Err(error) if hidden_executable(&error) => {
-                privileged::check_process(&procedure)?;
-                let file_path = Path::new(privileged::PRIVILEGED_COMPOSITOR);
-                (None, open_allowed(file_path)?)
-            }
-            Err(error) => return Err(error),
-        };
+        check_owner(&procedure, uid_expected)?;
+        let (runnable, allowed_item, explicit_chords) = find_program(&procedure)?;
         let outcome = Self {
             procedure,
             runnable,
@@ -107,43 +88,26 @@ impl CheckCompositor {
     }
 
     pub(crate) fn revalidate(&self) -> Result<(), ErrorIdentityCompositor> {
-        check_uid(
-            self.procedure
-                .metadata()
-                .map_err(ErrorIdentityCompositor::Process)?
-                .uid(),
-            self.uid,
-        )?;
+        check_owner(&self.procedure, self.uid)?;
         let Some(runnable) = &self.runnable else {
             return self.revalidate_privileged();
         };
-        let currently = open_executable(&self.procedure)?
-            .metadata()
-            .map_err(ErrorIdentityCompositor::Executable)?;
-        let assigned_value = runnable
-            .metadata()
-            .map_err(ErrorIdentityCompositor::Executable)?;
-        let allowed_item = self
-            .allowed_item
-            .metadata()
-            .map_err(ErrorIdentityCompositor::Executable)?;
-        if !file_trusted(&currently)
-            || !file_trusted(&assigned_value)
-            || !file_trusted(&allowed_item)
-            || !same_object(&currently, &assigned_value)
-            || !same_object(&assigned_value, &allowed_item)
-        {
-            return Err(ErrorIdentityCompositor::ProcessChanged);
+        let files = [
+            metadata_of(&open_executable(&self.procedure)?)?,
+            metadata_of(runnable)?,
+            metadata_of(&self.allowed_item)?,
+        ];
+        let is_same = files.windows(2).all(|pair| same_object(&pair[0], &pair[1]));
+        if is_same && files.iter().all(file_trusted) {
+            Ok(())
+        } else {
+            Err(ErrorIdentityCompositor::ProcessChanged)
         }
-        Ok(())
     }
 
     // Repeat the checks that replace the hidden executable.
     fn revalidate_privileged(&self) -> Result<(), ErrorIdentityCompositor> {
-        let allowed_item = self
-            .allowed_item
-            .metadata()
-            .map_err(ErrorIdentityCompositor::Executable)?;
+        let allowed_item = metadata_of(&self.allowed_item)?;
         if !file_trusted(&allowed_item) {
             return Err(ErrorIdentityCompositor::ProcessChanged);
         }
@@ -151,11 +115,38 @@ impl CheckCompositor {
     }
 }
 
+fn metadata_of(file: &File) -> Result<Metadata, ErrorIdentityCompositor> {
+    file.metadata().map_err(ErrorIdentityCompositor::Executable)
+}
+
+fn check_owner(procedure: &File, uid: u32) -> Result<(), ErrorIdentityCompositor> {
+    let owner = procedure
+        .metadata()
+        .map_err(ErrorIdentityCompositor::Process)?
+        .uid();
+    check_uid(owner, uid)
+}
+
+// The running executable, if the kernel shows it, the installed one that it has to be, and whether it
+// needs every chord.
+fn find_program(procedure: &File) -> Result<(Option<File>, File, bool), ErrorIdentityCompositor> {
+    match open_executable(procedure) {
+        Ok(runnable) => {
+            let (file_path, allowed_item) = find_allowed(&runnable)?;
+            Ok((Some(runnable), allowed_item, file_path == EXPLICIT_CHORDS))
+        }
+        Err(error) if hidden_executable(&error) => {
+            privileged::check_process(procedure)?;
+            let file_path = Path::new(privileged::PRIVILEGED_COMPOSITOR);
+            Ok((None, open_allowed(file_path)?, false))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 // Find the installed compositor that matches the running executable.
 fn find_allowed(runnable: &File) -> Result<(&'static str, File), ErrorIdentityCompositor> {
-    let current_item = runnable
-        .metadata()
-        .map_err(ErrorIdentityCompositor::Executable)?;
+    let current_item = metadata_of(runnable)?;
     // An update removes the file that the session still runs.
     if current_item.nlink() == 0 {
         return Err(ErrorIdentityCompositor::Replaced);
@@ -167,9 +158,7 @@ fn find_allowed(runnable: &File) -> Result<(&'static str, File), ErrorIdentityCo
         let Ok(file_item) = open_allowed(Path::new(file_path)) else {
             continue;
         };
-        let auxiliary_data = file_item
-            .metadata()
-            .map_err(ErrorIdentityCompositor::Executable)?;
+        let auxiliary_data = metadata_of(&file_item)?;
         if same_object(&current_item, &auxiliary_data) {
             return Ok((file_path, file_item));
         }
@@ -235,11 +224,7 @@ fn open_allowed(file_path: &Path) -> Result<File, ErrorIdentityCompositor> {
         }
     }
     let file_item = File::open(&canonical_form).map_err(ErrorIdentityCompositor::Executable)?;
-    if !file_trusted(
-        &file_item
-            .metadata()
-            .map_err(ErrorIdentityCompositor::Executable)?,
-    ) {
+    if !file_trusted(&metadata_of(&file_item)?) {
         return Err(ErrorIdentityCompositor::NoAllowed);
     }
     Ok(file_item)

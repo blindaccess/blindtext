@@ -20,7 +20,7 @@ use crate::generated::requests::{
     write_request_org_a11y_atspi_registry_register_event,
 };
 #[cfg(target_os = "linux")]
-use crate::session::{ErrorSession, RequestBatch, SessionBus};
+use crate::session::{Call, ErrorSession, RequestBatch, SessionBus};
 #[cfg(target_os = "linux")]
 use infrastructure_dbus::decode_response_empties;
 use infrastructure_dbus::{ErrorCable, TypeUnique, Writer};
@@ -47,11 +47,13 @@ pub(crate) const fn request_register_event(input_event: &str) -> RequestBatch<'_
 pub(crate) fn register_event(bus: &mut SessionBus, event: &str) -> Result<String, ErrorSession> {
     let request = request_register_event(event);
     bus.invoke(
-        RECORD_DESTINATION,
-        request.file_path,
-        request.interface,
-        request.member,
-        request.call_arguments.signature(),
+        Call {
+            destination: Some(RECORD_DESTINATION),
+            file_path: request.file_path,
+            interface: request.interface,
+            member: request.member,
+            signature: request.call_arguments.signature(),
+        },
         |output_writer| request.call_arguments.author(output_writer),
         |correspondence| {
             decode_response_empties(correspondence)?;

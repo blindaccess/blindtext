@@ -75,6 +75,9 @@ test_operation() {
   # at most one synthesis started per focus: the new focus cuts the previous one, it does not queue
   # it.
   [ "$sayings" -le "$focuses" ] || { echo "error: $accessible_label: dichos=$sayings supera los focos=$focuses" >&2; exit 1; }
+  # and never two for the same one, which would hide a focus that was not said.
+  repeated=$(sed -n 's/^dicho: causa=\([1-9][0-9]*\).*/\1/p' "$output_result" | sort | uniq -d | tr '\n' ' ')
+  [ -z "$repeated" ] || { echo "error: $accessible_label: se dijeron dos veces los focos $repeated" >&2; exit 1; }
   [ "$declined_items" = "0" ] || { echo "error: $accessible_label: el motor rechazó $declined_items frases" >&2; exit 1; }
   [ "$failed_items" = "0" ] || { echo "error: $accessible_label: $failed_items lotes fallaron" >&2; exit 1; }
   [ "$audible_events" -le "$sayings" ] || { echo "error: $accessible_label: audibles=$audible_events supera dichos=$sayings" >&2; exit 1; }

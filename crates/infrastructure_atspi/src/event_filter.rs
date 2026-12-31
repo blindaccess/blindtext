@@ -56,10 +56,8 @@ mod test_suite {
     #[test]
     fn active_application_event_is_decoded() {
         let bytes = input_event(
-            "Object",
-            ":1.7",
-            "/org/a11y/atspi/accessible/3",
-            "StateChanged",
+            ["Object", "StateChanged"],
+            [":1.7", "/org/a11y/atspi/accessible/3"],
             "focused",
             1,
             None,
@@ -73,10 +71,8 @@ mod test_suite {
     #[test]
     fn event_from_inactive_application_is_discarded() {
         let bytes = input_event(
-            "Object",
-            ":1.8",
-            "/org/a11y/atspi/accessible/3",
-            "StateChanged",
+            ["Object", "StateChanged"],
+            [":1.8", "/org/a11y/atspi/accessible/3"],
             "focused",
             1,
             None,

@@ -204,6 +204,21 @@ mod linux {
         }
     }
 
+    fn assert_attempts_wait_longer(live: &mut Service, lost: Instant) {
+        // each attempt waits twice as much as the one before, up to 200 ms
+        for (attempt, least) in (1..).zip([50, 150, 350, 550, 750]) {
+            while live.service_ref().summary_statistics().reconnections_failed < attempt {
+                assert!(
+                    lost.elapsed() < Duration::from_secs(20),
+                    "it does not try again"
+                );
+                assert_eq!(live.manage(Instant::now()), None);
+                live.wait_until_ready(Instant::now() + Duration::from_millis(20));
+            }
+            assert!(lost.elapsed() >= Duration::from_millis(least), "{attempt}");
+        }
+    }
+
     #[test]
     fn service_reconnects_to_new_address_and_clears_mirror() {
         let mut first_element = BusPrivate::new();
@@ -226,18 +241,7 @@ mod linux {
         let lost = Instant::now();
         assert_eq!(until_notice(&mut live, &mut events), Some(NoticeBus::Lost));
         assert_eq!(live.current_status(), BusState::Lost);
-        // each attempt waits twice as much as the one before, up to 200 ms
-        for (attempt, least) in (1..).zip([50, 150, 350, 550, 750]) {
-            while live.service_ref().summary_statistics().reconnections_failed < attempt {
-                assert!(
-                    lost.elapsed() < Duration::from_secs(20),
-                    "it does not try again"
-                );
-                assert_eq!(live.manage(Instant::now()), None);
-                live.wait_until_ready(Instant::now() + Duration::from_millis(20));
-            }
-            assert!(lost.elapsed() >= Duration::from_millis(least), "{attempt}");
-        }
+        assert_attempts_wait_longer(&mut live, lost);
 
         // the bus returns with another address
         let second_item = BusPrivate::new();

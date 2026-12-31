@@ -46,19 +46,18 @@ def steps(fifo, output, _interval_ms):
     for category, key, list_moves in (
         ("heading", "h", 1), ("link", "k", 1), ("form", "f", 2), ("table", "t", 1)
     ):
-        driver.note(output, category)
-        for _ in range(2):
-            driver.transmit_message(fifo, f"tecla {ord(key):X}")
-            driver.wait_until_ready(1100)
-        driver.combination(fifo, 0xFFE1, ord(key))
-        driver.wait_until_ready(1100)
-        driver.transmit_message(fifo, "tecla 6F")
-        driver.wait_until_ready(1200)
-        for _ in range(list_moves):
-            driver.transmit_message(fifo, "tecla FF54")
-            driver.wait_until_ready(1100)
-        driver.transmit_message(fifo, "tecla 6F")
-        driver.wait_until_ready(1000)
+        letter = f"tecla {ord(key):X}"
+        plan = [(f"next-{number}", letter, 1100) for number in (1, 2)]
+        plan += [("previous", "", 1100), ("list", "tecla 6F", 1200)]
+        plan += [(f"down-{number}", "tecla FF54", 1100) for number in range(1, list_moves + 1)]
+        plan.append(("close", "tecla 6F", 1000))
+        for step, order, delay in plan:
+            driver.note(output, f"{category}-{step}")
+            if order:
+                driver.transmit_message(fifo, order)
+            else:
+                driver.combination(fifo, 0xFFE1, ord(key))
+            driver.wait_until_ready(delay)
     driver.with_reader(fifo, driver.KEY_Q)
     driver.wait_until_ready(1600)
 
@@ -75,21 +74,5 @@ grep -Fxq 0 "$output/categories.estado"
 grep -Fq '"GET /structural-categories.html HTTP/1.1" 200' "$output/categories.app.log"
 
 # Require individual jumps and ordered list positions for each category.
-python3 - "$BLINDTEXT_REGISTRAR_DICHOS" <<'PY'
-from pathlib import Path
-import sys
-
-said = [line.split("\t", 1)[1] for line in Path(sys.argv[1]).read_text().splitlines()]
-remaining = iter(said)
-for first, second, count in (
-    ("First heading, título", "Second heading, título", 2),
-    ("First link, enlace", "Second link, enlace", 2),
-    ("First field, campo de texto", "Second field, campo de texto", 3),
-    ("First timetable, tabla", "Second timetable, tabla", 2),
-):
-    for expected in (first, second, first, f"{first}, {count - 1} de {count}",
-                     f"{second}, {count} de {count}", "Lista del documento cerrada."):
-        assert any(phrase == expected for phrase in remaining), (expected, said)
-assert said[-1] == "Lector cerrado.", said
-print("\n".join(said))
-PY
+cut -f2- "$BLINDTEXT_REGISTRAR_DICHOS"
+python3 -I "$code/scripts/acceptance/lib/judge.py" web-categories "$BLINDTEXT_REGISTRAR_DICHOS" "$output/categories"

@@ -3,8 +3,10 @@
 
 import importlib.util
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location(
     "speed", Path(__file__).with_name("compare-with-previous.py")
@@ -46,6 +48,18 @@ class ComparesReaders(unittest.TestCase):
         """Two runs count from one, and their answers are not mixed."""
         both = "\n".join(speed.renumbered(self.OLD, turn) for turn in range(2))
         self.assertEqual(len(speed.stage_times(both, 1, 5)), 200)
+
+    def test_a_program_is_not_compared_with_itself(self) -> None:
+        """Its marks would be the same twice, and any speed would pass."""
+        with tempfile.TemporaryDirectory() as folder:
+            reader, link = Path(folder) / "reader", Path(folder) / "link"
+            reader.write_text("")
+            link.symlink_to(reader)
+            for other in (reader, link):
+                arguments = ["compare", str(reader), str(other)]
+                with patch.object(sys, "argv", arguments), patch.object(speed, "run") as run:
+                    self.assertEqual(speed.main(), 2)
+                run.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -111,6 +111,62 @@ fn reason_code(layer_source: Layer, layer_destination: Layer) -> String {
     format!("la capa {layer_source} no puede depender de otro crate de la capa {layer_source}")
 }
 
+/// a dependency that the layer does not allow, and where it was found.
+fn write_layer(
+    f: &mut fmt::Formatter<'_>,
+    [origin_state, destination]: [&str; 2],
+    reason_code: &str,
+    provenance: &Provenance,
+) -> fmt::Result {
+    match provenance {
+        Provenance::Manifest(TypeDependency::Normal) => {
+            write!(
+                f,
+                "sobra la dependencia {destination} en {origin_state}: {reason_code}"
+            )
+        }
+        Provenance::Manifest(value_type) => write!(
+            f,
+            "sobra la dependencia {} {destination} en {origin_state}: {reason_code}",
+            value_type.explain()
+        ),
+        Provenance::TextContent {
+            file_path,
+            text_line,
+        } => write!(
+            f,
+            "sobra la dependencia {destination} en {origin_state}: {reason_code} \
+             (nombrado en {file_path}:{text_line})"
+        ),
+    }
+}
+
+/// a dependency of the forbidden list, with the path by which it arrives.
+fn write_forbidden(
+    f: &mut fmt::Formatter<'_>,
+    [origin_state, barred]: [&str; 2],
+    pathway: &[String],
+    explanation: ReasonProhibition,
+) -> fmt::Result {
+    write!(f, "sobra la dependencia {barred} en {origin_state}: ")?;
+    match explanation {
+        ReasonProhibition::LayerInternal(layer) => write!(
+            f,
+            "la capa {layer} no puede depender de {barred}, que está en la lista prohibida"
+        )?,
+        ReasonProhibition::RuntimeAsynchronous => write!(
+            f,
+            "ningún crate de producción puede depender de {barred}, un runtime \
+             asíncrono (decisión d02)"
+        )?,
+    }
+    // if it is not direct, shows how it arrives
+    if pathway.len() > 2 {
+        write!(f, " (camino: {})", pathway.join(" -> "))?;
+    }
+    Ok(())
+}
+
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -125,54 +181,18 @@ impl fmt::Display for Violation {
                 layer_source,
                 layer_destination,
                 provenance,
-            } => {
-                let reason_code = reason_code(*layer_source, *layer_destination);
-                match provenance {
-                    Provenance::Manifest(TypeDependency::Normal) => {
-                        write!(
-                            f,
-                            "sobra la dependencia {destination} en {origin_state}: {reason_code}"
-                        )
-                    }
-                    Provenance::Manifest(value_type) => write!(
-                        f,
-                        "sobra la dependencia {} {destination} en {origin_state}: {reason_code}",
-                        value_type.explain()
-                    ),
-                    Provenance::TextContent {
-                        file_path,
-                        text_line,
-                    } => write!(
-                        f,
-                        "sobra la dependencia {destination} en {origin_state}: {reason_code} \
-                         (nombrado en {file_path}:{text_line})"
-                    ),
-                }
-            }
+            } => write_layer(
+                f,
+                [origin_state, destination],
+                &reason_code(*layer_source, *layer_destination),
+                provenance,
+            ),
             Self::DependencyForbidden {
                 origin_state,
                 barred,
                 pathway,
                 explanation,
-            } => {
-                write!(f, "sobra la dependencia {barred} en {origin_state}: ")?;
-                match explanation {
-                    ReasonProhibition::LayerInternal(layer) => write!(
-                        f,
-                        "la capa {layer} no puede depender de {barred}, que está en la lista prohibida"
-                    )?,
-                    ReasonProhibition::RuntimeAsynchronous => write!(
-                        f,
-                        "ningún crate de producción puede depender de {barred}, un runtime \
-                         asíncrono (decisión d02)"
-                    )?,
-                }
-                // if it is not direct, shows how it arrives
-                if pathway.len() > 2 {
-                    write!(f, " (camino: {})", pathway.join(" -> "))?;
-                }
-                Ok(())
-            }
+            } => write_forbidden(f, [origin_state, barred], pathway, *explanation),
             Self::UnsafeInCrateSafe {
                 object_name,
                 file_path,

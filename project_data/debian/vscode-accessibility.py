@@ -20,7 +20,9 @@ import shutil
 import stat
 import sys
 import tempfile
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 # Editor command, argv.json folder and settings folder, relative to the home folder.
 EDITORS = (
@@ -40,37 +42,37 @@ TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\n]*|/\*.*?\*/|.', re.DOTALL)
 
 
 # Blanks comments and trailing commas without moving anything, so JSONC reads as JSON.
-def plain_json(text):
+def plain_json(text: str) -> str:
     result, comma = list(text), None
     for match in TOKEN.finditer(text):
         token = match[0]
         if token.startswith(("//", "/*")):
             result[match.start() : match.end()] = re.sub(r"[^\n]", " ", token)
-        elif token == ",":
+        elif token == ",":  # noqa: S105 # a piece of the text, not a secret
             comma = match.start()
         elif not token.isspace():
-            if token in "}]" and comma is not None:
+            if token in "}]" and comma is not None:  # noqa: S105 # a piece of the text, not a secret
                 result[comma] = " "
             comma = None
     return "".join(result)
 
 
 # Reads a JSONC object; an empty file is an empty object.
-def read_object(text):
+def read_object(text: str) -> dict[Any, Any]:
     current = json.loads(plain_json(text) if text.strip() else "{}")
     if not isinstance(current, dict):
-        raise ValueError("not an object")
+        raise ValueError("not an object")  # noqa: TRY004 # who calls it expects this one
     return current
 
 
 # Finds where a top-level key starts and where its value starts and ends.
-def find_property(plain, key):
+def find_property(plain: str, key: str) -> tuple[Any, Any, Any]:
     depth = 0
     for match in TOKEN.finditer(plain):
         token = match[0]
-        if token in "{[":
+        if token in "{[":  # noqa: S105 # a piece of the text, not a secret
             depth += 1
-        elif token in "}]":
+        elif token in "}]":  # noqa: S105 # a piece of the text, not a secret
             depth -= 1
         elif depth == 1 and token == json.dumps(key):
             colon = re.compile(r"\s*:\s*").match(plain, match.end())
@@ -81,14 +83,14 @@ def find_property(plain, key):
 
 
 # Checks that an edit changed one key and nothing else.
-def checked(text, expected):
+def checked(text: str, expected: dict[Any, Any]) -> str:
     if read_object(text) != expected:
         raise ValueError("unexpected result")
     return text
 
 
 # Sets one top-level key in a JSONC object, keeping comments and the rest of the text.
-def set_key(text, key, value):
+def set_key(text: str, key: str, value: bool | str) -> str:
     text = text if text.strip() else "{\n}\n"
     current, plain, encoded = read_object(text), plain_json(text), json.dumps(value)
     if key in current:
@@ -104,7 +106,7 @@ def set_key(text, key, value):
 
 
 # Removes one top-level key with its comma, keeping comments and the rest of the text.
-def remove_key(text, key):
+def remove_key(text: str, key: str) -> str:
     current, plain = read_object(text), plain_json(text)
     start, _, end = find_property(plain, key)
     following = re.compile(r"\s*,").match(plain, end)
@@ -120,15 +122,15 @@ def remove_key(text, key):
 
 
 # Reads a file with its own line endings. A pipe or a device would wait for ever.
-def read(path):
-    with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as source:
+def read(path: Path) -> str:
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise OSError(f"{path} is not a file")
         return source.read().decode("utf-8")
 
 
 # Gives the permissions of a file, or those of a new one.
-def permissions(path):
+def permissions(path: Path) -> int:
     if path.exists():
         return path.stat().st_mode & 0o7777
     mask = os.umask(0)
@@ -137,23 +139,28 @@ def permissions(path):
 
 
 # Replaces a file at once, keeping its permissions and a link that leads to it.
-def write(path, text, mode=None):
+def write(path: Path, text: str, mode: int | None = None) -> None:
     target = path.resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=target.name + ".", dir=target.parent)
     try:
-        with open(descriptor, "wb") as output:
+        with os.fdopen(descriptor, "wb") as output:
             os.fchmod(output.fileno(), permissions(target) if mode is None else mode)
             output.write(text.encode("utf-8"))
-        os.replace(temporary, target)
+        Path(temporary).replace(target)
     except OSError:
-        os.unlink(temporary)
+        Path(temporary).unlink()
         raise
 
 
+# Tells whether the file was already changed, and how it was is kept.
+def has_copy(backup: Path) -> bool:
+    return backup.exists() or Path(str(backup) + ABSENT).exists()
+
+
 # Saves the file as it was, once, so restore can put it back.
-def back_up(path, backup, text):
-    if backup.exists() or Path(str(backup) + ABSENT).exists():
+def back_up(path: Path, backup: Path, text: str) -> None:
+    if has_copy(backup):
         return
     backup.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
@@ -165,7 +172,7 @@ def back_up(path, backup, text):
 
 
 # Writes the key in one editor file, after saving how it was.
-def enable_file(path, backup, key, value):
+def enable_file(path: Path, backup: Path, key: str, value: bool | str) -> bool:
     text = read(path) if path.exists() else ""
     changed = set_key(text, key, value)
     if changed == text:
@@ -176,22 +183,20 @@ def enable_file(path, backup, key, value):
 
 
 # Tells whether a link leads now to another file, which is not the one that was changed. The older
-# notes of a file that was created do not say where it was, and those of another one do not exist.
-def leads_elsewhere(path: Path, backup: Path) -> bool:
+# notes do not say where it was, or do not exist: then any link may have changed.
+def leads_elsewhere(path: Path, backup: Path, home: Path) -> bool:
     absent, target = Path(str(backup) + ABSENT), Path(str(backup) + TARGET)
     note = absent if absent.exists() else target
-    if not note.exists():
-        return False
-    changed = read(note)
-    return str(path.resolve()) != changed if changed else path.is_symlink()
+    changed = read(note) if note.exists() else ""
+    return path.resolve() != Path(changed or home.resolve() / path.relative_to(home))
 
 
 # Takes back what `enable` did in one file and tells what happened, or nothing to tell.
-def restore_file(path, backup, key, value):
+def restore_file(path: Path, backup: Path, home: Path, key: str, value: bool | str) -> str | None:
     absent = Path(str(backup) + ABSENT)
-    if not path.exists() or not (backup.exists() or absent.exists()):
+    if not path.exists() or not has_copy(backup):
         return None
-    if leads_elsewhere(path, backup):
+    if leads_elsewhere(path, backup, home):
         return MOVED
     original = "" if absent.exists() else read(backup)
     text = read(path)
@@ -208,12 +213,12 @@ def restore_file(path, backup, key, value):
 
 # Tells whether an editor is installed, or was used in this account. One that nobody has opened yet
 # has no folders, and its first window would say nothing.
-def is_used(home, name, settings):
+def is_used(home: Path, name: str, settings: str) -> bool:
     return (home / settings).is_dir() or find_command(name) is not None
 
 
 # Lists the files of the editors that are accepted; the saved copies have the same paths.
-def targets(accepts):
+def targets(accepts: Callable[..., Any]) -> Iterator[Any]:
     seen = set()
     for name, data, settings in EDITORS:
         for relative, key, value in (
@@ -225,14 +230,16 @@ def targets(accepts):
                 yield name, relative, key, value
 
 
-def enable(home, state):
+def enable(home: Path, state: Path) -> int:
     failed = 0
     for name, relative, key, value in targets(
         lambda name, _, settings: is_used(home, name, settings)
     ):
         path = home / relative
         try:
-            if enable_file(path, state / relative, key, value):
+            if has_copy(state / relative) and leads_elsewhere(path, state / relative, home):
+                print(f"En {name}, {path.name} {MOVED}. Activá ahí la accesibilidad si la querés.")
+            elif enable_file(path, state / relative, key, value):
                 print(f"Activé la accesibilidad en {name}: {path.name}.")
         except (OSError, ValueError):
             print(f"No pude cambiar {path}; lo dejo como estaba.")
@@ -241,7 +248,7 @@ def enable(home, state):
 
 
 # Deletes a saved copy that is no longer needed, and the folders that it leaves empty.
-def forget(backup, state):
+def forget(backup: Path, state: Path) -> None:
     for saved in (backup, Path(str(backup) + ABSENT), Path(str(backup) + TARGET)):
         saved.unlink(missing_ok=True)
     for folder in backup.parents:
@@ -252,7 +259,7 @@ def forget(backup, state):
             return
 
 
-def restore(home, state):
+def restore(home: Path, state: Path) -> int:
     failed = 0
     for name, relative, key, value in targets(lambda *editor: True):
         path, backup = home / relative, state / relative
@@ -260,7 +267,7 @@ def restore(home, state):
             print(f"{path} no está. Si vuelve, la copia de antes está en {backup}.")
             continue
         try:
-            outcome = restore_file(path, backup, key, value)
+            outcome = restore_file(path, backup, home, key, value)
             if outcome:
                 print(f"En {name}, {path.name} {outcome}.")
             if outcome == MOVED and backup.exists():
@@ -273,7 +280,7 @@ def restore(home, state):
     return failed
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", maxsplit=1)[0])
     parser.add_argument("action", choices=("enable", "restore"))
     parser.add_argument("--home", type=Path, default=Path.home())

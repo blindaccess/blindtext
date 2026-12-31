@@ -184,10 +184,13 @@ mod test_suite {
         fs::create_dir_all(folder.path().join(INPUT)).unwrap();
         let thing = AutostartOrcaXdg::with_folders(vec![folder.path()]);
         assert!(thing.orca_would_launch());
-        // nor can one that is too long
-        let folder = FileFolder::new();
-        folder.put(&format!("Hidden=true\n{}", "#".repeat(1 << 16)));
-        let thing = AutostartOrcaXdg::with_folders(vec![folder.path()]);
-        assert!(thing.orca_would_launch());
+        // nor can one that is too long, although what it says would hide it
+        let hidden = "[Desktop Entry]\nHidden=true\n";
+        for (length, would_launch) in [(1 << 16, false), ((1 << 16) + 1, true)] {
+            let folder = FileFolder::new();
+            folder.put(&format!("{hidden}{}", "#".repeat(length - hidden.len())));
+            let thing = AutostartOrcaXdg::with_folders(vec![folder.path()]);
+            assert_eq!(thing.orca_would_launch(), would_launch);
+        }
     }
 }

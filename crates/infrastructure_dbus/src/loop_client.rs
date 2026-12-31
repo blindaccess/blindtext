@@ -10,6 +10,10 @@
 
 mod pickup;
 
+mod request_checks;
+
+use request_checks::{expiry_of, written_length};
+
 use std::collections::VecDeque;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::Arc;
@@ -165,11 +169,7 @@ impl ClientLoop {
         deadline: Option<Duration>,
         author: impl FnOnce(&mut [u8], u32) -> Result<usize, ErrorCable>,
     ) -> Result<IdentifierRequest, ErrorLoop> {
-        let expiry = deadline
-            .map(|deadline| Instant::now().checked_add(deadline))
-            .map_or(Ok(None), |instant| {
-                instant.map(Some).ok_or(ErrorLoop::TimeoutInvalid)
-            })?;
+        let expiry = expiry_of(deadline)?;
         let (item_index, identifier) = self.take_slot().ok_or(ErrorLoop::RequestsInFlight)?;
         let Some(mut buffer_data) = self
             .slots
@@ -180,37 +180,41 @@ impl ClientLoop {
             self.emitter.release_input(item_index);
             return Err(ErrorLoop::ClosedState);
         };
-        let length = match author(&mut buffer_data, identifier.serial()) {
-            Ok(length) if length <= buffer_data.len() => length,
-            outcome => {
-                self.retrieve(item_index, buffer_data);
-                return Err(match outcome {
-                    Err(ErrorCable::BufferInsufficient { .. }) | Ok(_) => ErrorLoop::CallLarge,
-                    Err(error) => ErrorLoop::Cable(error),
-                });
-            }
-        };
-        let order = Order::Dispatch(RequestSent {
+        let length =
+            match written_length(author(&mut buffer_data, identifier.serial()), &buffer_data) {
+                Ok(length) => length,
+                Err(error) => {
+                    self.retrieve(item_index, buffer_data);
+                    return Err(error);
+                }
+            };
+        let request = RequestSent {
             serial: identifier.serial(),
             context,
             expiry,
             length,
             buffer_data,
-        });
-        if let Err(error) = self.orders.transmit_message(order) {
-            let closed_state = matches!(error, ErrorSending::ConsumerClosed(_));
-            match error.in_element() {
-                Order::Dispatch(request) => self.retrieve(item_index, request.buffer_data),
-                Order::Cancel(_) | Order::Close => self.emitter.release_input(item_index),
-            }
-            return Err(if closed_state {
-                ErrorLoop::ClosedState
-            } else {
-                ErrorLoop::CommandsFull
-            });
-        }
+        };
+        self.order_sending(item_index, request)?;
         self.notify_loop();
         Ok(identifier)
+    }
+
+    /// Leaves the call in the ring; if it does not enter, the slot is free again.
+    fn order_sending(&mut self, item_index: usize, request: RequestSent) -> Result<(), ErrorLoop> {
+        let Err(error) = self.orders.transmit_message(Order::Dispatch(request)) else {
+            return Ok(());
+        };
+        let closed_state = matches!(error, ErrorSending::ConsumerClosed(_));
+        match error.in_element() {
+            Order::Dispatch(request) => self.retrieve(item_index, request.buffer_data),
+            Order::Cancel(_) | Order::Close => self.emitter.release_input(item_index),
+        }
+        Err(if closed_state {
+            ErrorLoop::ClosedState
+        } else {
+            ErrorLoop::CommandsFull
+        })
     }
 
     /// Asks to cancel a request: its later reply is ignored. The request ends anyway, once: with

@@ -20,6 +20,17 @@ pub struct ReviewBookmark {
     row: usize,
     offset: usize,
     fingerprint: u64,
+    /// The lines before and after it, which tell equal ones apart.
+    around: [Option<u64>; 2],
+}
+
+impl ReviewBookmark {
+    // Count the neighbors that a line has in common with the one that was saved.
+    fn neighbors_kept(&self, rows: &ReviewRows, row: usize) -> usize {
+        let around = fingerprints_around(rows, row);
+        let pairs = self.around.iter().zip(around);
+        pairs.filter(|(before, now)| **before == *now).count()
+    }
 }
 
 #[derive(Clone, Default)]
@@ -48,29 +59,33 @@ impl ReviewCursor {
             row: self.row,
             offset: self.offset,
             fingerprint: line_fingerprint(rows.get(self.row)?),
+            around: fingerprints_around(rows, self.row),
         })
     }
 
-    // Restore a matching line after the provider rebuilt its objects.
+    // Restore a matching line after the provider rebuilt its objects. Among equal lines it is the one
+    // that keeps its neighbors, and without them nobody knows which one it was.
     pub fn locate_bookmark(&mut self, rows: &ReviewRows, bookmark: ReviewBookmark) -> bool {
         let matches = |text: &str| {
             text.is_char_boundary(bookmark.offset) && line_fingerprint(text) == bookmark.fingerprint
         };
-        let row = if rows.get(bookmark.row).is_some_and(matches) {
-            bookmark.row
-        } else {
-            let mut candidates = rows
-                .0
-                .iter()
-                .enumerate()
-                .filter(|(_, row)| matches(&row.text));
-            let Some((index, _)) = candidates.next() else {
-                return false;
-            };
-            if candidates.next().is_some() {
-                return false;
-            }
-            index
+        let equal_lines = rows.0.iter().enumerate();
+        let candidates: Vec<_> = equal_lines
+            .filter(|(_, row)| matches(&row.text))
+            .map(|(index, _)| (bookmark.neighbors_kept(rows, index), index))
+            .collect();
+        let Some(&(most, _)) = candidates.iter().max() else {
+            return false;
+        };
+        let mut best = candidates.iter().filter(|(kept, _)| *kept == most);
+        let row = match (candidates.len(), best.clone().count()) {
+            (1, _) | (_, 1) => best.next().map(|&(_, index)| index),
+            _ => best
+                .find(|&&(kept, index)| kept > 0 && index == bookmark.row)
+                .map(|&(_, index)| index),
+        };
+        let Some(row) = row else {
+            return false;
         };
         self.row = row;
         self.offset = bookmark.offset;
@@ -212,6 +227,15 @@ impl ReviewRows {
     }
 }
 
+// Fingerprint the lines before and after this one.
+fn fingerprints_around(rows: &ReviewRows, row: usize) -> [Option<u64>; 2] {
+    [row.checked_sub(1), row.checked_add(1)].map(|index| {
+        index
+            .and_then(|index| rows.get(index))
+            .map(line_fingerprint)
+    })
+}
+
 // Fingerprint a line without retaining its contents.
 fn line_fingerprint(text: &str) -> u64 {
     let mut fingerprint = DefaultHasher::new();
@@ -298,6 +322,27 @@ mod tests {
                 cursor.step(&rows, ReviewUnit::Word, Next),
                 expected != "three"
             );
+        }
+    }
+
+    // An equal line that takes the place of the saved one is told apart by its neighbors.
+    #[test]
+    fn a_repeated_line_is_found_by_its_neighbors() {
+        let page = |lines: &str| ReviewRows::from_fragments([fragment(lines, None, point(1, 0))]);
+        let mut cursor = ReviewCursor::default();
+        let before = page("A\nMás\nB");
+        assert!(cursor.step(&before, ReviewUnit::Line, Next));
+        let bookmark = cursor.bookmark(&before).unwrap();
+        for (lines, expected) in [
+            ("A\nMás\nB", Some(1)),
+            ("X\nMás\nA\nMás\nB", Some(3)),
+            ("X\nMás\nY\nMás\nZ", None),
+            ("X\nMás\nY", Some(1)),
+        ] {
+            let now = page(lines);
+            let mut cursor = ReviewCursor::default();
+            let found = cursor.locate_bookmark(&now, bookmark);
+            assert_eq!(found.then_some(cursor.row), expected, "{lines}");
         }
     }
 

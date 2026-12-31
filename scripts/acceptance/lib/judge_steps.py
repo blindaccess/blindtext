@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from itertools import pairwise
 
-from heard import CLOSED, Session, require
+from heard import CLOSED, Session, expect, require
 
 
 # Every step brings its phrases, which may be in one answer or in several, and in their order.
@@ -34,6 +34,36 @@ def active_descendant(session: Session) -> None:
     hidden = [text for text in session.texts() if "Adorno oculto" in text]
     require(not hidden, f"a hidden object was said: {hidden}")
     closes(session)
+
+
+# Two lines change many times at once, and each arrow reads what its line says at the end.
+def chromium_burst(session: Session) -> None:
+    expect(session, "line-before", "Old route")
+    expect(session, "route", "Forest route")
+    expect(session, "stop", "Lake station")
+    expect(session, "focus", "Confirm trip, botón")
+
+
+# Each change of a region is said when it comes, and each key of the history has its own answer.
+def live_regions(session: Session) -> None:
+    replaced, added = "Este reemplazo no se añade.", "Llegó una ficha nueva."
+    expected = {
+        "polite": ("Entrega confirmada.",),
+        "duplicate": ("Pago recibido.",),
+        "urgent": ("Atención inmediata.",),
+        "atomic": ("Saldo disponible: cinco pesos",),
+        "off": (),
+        "replacement": ("Ficha pendiente.",),
+        "removal": (replaced,),
+        "addition": (added,),
+        "notice": ("Aviso explícito del documento.",),
+        "last": (added,),
+        "previous": (replaced,),
+        "next": (added,),
+    }
+    for step, phrases in expected.items():
+        said = tuple(session.answers(step))
+        require(said == phrases, f"{step}: {said}")
 
 
 # Each kind of change of a text has its name and its role.
@@ -145,6 +175,16 @@ def pass_through(session: Session) -> None:
     closes(session)
 
 
+# Whatever the moment in which a button changes its name, the user ends up knowing the last one, and
+# hears it once.
+def renamed_focus(session: Session) -> None:
+    for number in range(1, 13):
+        said = "\n".join(session.during(f"button-{number}"))
+        times = said.count(f"Entrega {number}")
+        require(times == 1, f"button-{number}: its last name was said {times} times: {said!r}")
+    closes(session)
+
+
 # Every selection is said once, with the late movement of the cursor in the middle of the question.
 def late_cursor(session: Session) -> None:
     marks = [step for step in session.steps if step.text != "late-cursor"]
@@ -155,21 +195,24 @@ def late_cursor(session: Session) -> None:
             continue
         selections += 1
         end = following.at if following else sys.maxsize
-        said = [phrase.text for phrase in session.phrases if mark.at <= phrase.at < end]
-        named = [text for text in said if text.endswith("Seleccionado, hola mundo")]
-        require(len(named) == 1, f"{mark.text}: {said}")
-        moved = [at for at in late if mark.at <= at < end]
-        require(moved, f"{mark.text}: the cursor did not move late")
+        said = [phrase for phrase in session.phrases if mark.at <= phrase.at < end]
+        named = [phrase.at for phrase in said if phrase.text.endswith("Seleccionado, hola mundo")]
+        require(len(named) == 1, f"{mark.text}: {[phrase.text for phrase in said]}")
+        moved = [at for at in late if mark.at <= at < named[0]]
+        require(moved, f"{mark.text}: the cursor did not move before the answer")
     require(selections == 10, f"there were {selections} selections")
 
 
 CHECKS = {
     "active-descendant": active_descendant,
+    "chromium-burst": chromium_burst,
     "fragment-links": fragment_links,
     "late-cursor": late_cursor,
+    "live-regions": live_regions,
     "modal-review": modal_review,
     "pass-through": pass_through,
     "popup": popup,
+    "renamed-focus": renamed_focus,
     "selection-changed": selection_changed,
     "web-edit": web_edit,
     "web-metadata": web_metadata,

@@ -32,6 +32,8 @@ pub struct TypedKey {
     pub arrival_ns: Option<u64>,
     /// The key may be for the next focus: the reader knew that the field of now is public.
     pub travels: bool,
+    /// The fields that lost the focus since then.
+    pub fields_left: u8,
 }
 
 impl TypedKey {
@@ -50,7 +52,11 @@ impl TypedKey {
                 .is_some_and(|wait| u128::from(wait) <= VALIDITY.as_nanos())
         };
         later.duration_since(earlier) <= VALIDITY
-            && insertion.character.is_none_or(|letter| self.writes(letter))
+            && insertion.character.map_or(
+                // what does not say its letter is of the field of its key, or of the next one
+                self.fields_left < 2,
+                |letter| self.writes(letter),
+            )
             && insertion.replaced_ns.is_none_or(is_after_key)
     }
 }
@@ -167,7 +173,10 @@ impl PendingLetters {
     pub fn leave_field(&mut self, keeps_travelling_keys: bool) {
         self.insertions.clear();
         self.erased = None;
-        self.keys.retain(|key| keeps_travelling_keys && key.travels);
+        self.keys.retain_mut(|key| {
+            key.fields_left = key.fields_left.saturating_add(1);
+            keeps_travelling_keys && key.travels
+        });
     }
 
     /// Drops the keys that nothing can confirm any more. A burst of events may still be behind them.
@@ -295,6 +304,7 @@ pub(super) const fn typed(character: char, cause: u32, hour: Instant) -> TypedKe
         hour,
         arrival_ns: None,
         travels: false,
+        fields_left: 0,
     }
 }
 

@@ -28,7 +28,22 @@ pkg-config --atleast-version=2.62 glib-2.0 || {
 
 name_prefix="$HOME/.local/opt/blindtext"
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/blindtext-accesibilidad.XXXXXX")
-trap 'rm -rf "$temporary"' EXIT
+# What was installed before, until both programs of this version are in its place.
+previous=
+finish() {
+  status=$?
+  if [ -n "$previous" ]; then
+    rm -rf -- "$name_prefix"
+    if [ -d "$previous/prefix" ] && ! mv -- "$previous/prefix" "$name_prefix"; then
+      echo "error: lo que estaba instalado quedó en $previous/prefix" >&2
+    else
+      rm -rf -- "$previous"
+    fi
+  fi
+  rm -rf "$temporary"
+  exit "$status"
+}
+trap finish EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -74,6 +89,12 @@ verify_download \
   "https://download.gnome.org/sources/orca/51/orca-51.1.tar.xz" \
   "https://download.gnome.org/sources/orca/51/orca-51.1.sha256sum"
 
+mkdir -p "$(dirname -- "$name_prefix")"
+copy=$(mktemp -d "$name_prefix.previous.XXXXXX")
+if [ -d "$name_prefix" ]; then
+  cp -a -- "$name_prefix" "$copy/prefix" || { rm -rf -- "$copy"; exit 1; }
+fi
+previous=$copy
 mkdir -p "$name_prefix"
 meson setup "$temporary/build-atspi" "$temporary/at-spi2-core-2.62.0" \
   --prefix="$name_prefix" --libdir=lib --buildtype=release --wrap-mode=nodownload \
@@ -95,6 +116,8 @@ meson setup "$temporary/build-orca" "$temporary/orca-51.1" \
   -Dmathcat=false
 meson compile -C "$temporary/build-orca"
 meson install -C "$temporary/build-orca"
+previous=
+rm -rf -- "$copy"
 
 echo "accesibilidad instalada en: $name_prefix"
 echo "versiones: at-spi2-core 2.62.0, orca 51.1"

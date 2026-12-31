@@ -49,6 +49,23 @@ fn connect_pair() -> Outcome<(ConnectionUnix, UnixStream)> {
     Ok((connection, peer))
 }
 
+/// Waits until the results descriptor wakes up, and nothing else does.
+fn wait_results(wait_period: &mut WaitEpoll) -> Outcome<()> {
+    let limit = Instant::now() + TIMEOUT;
+    loop {
+        let left = limit
+            .checked_duration_since(Instant::now())
+            .ok_or_else(|| std::io::Error::other("dbus.test_cierre_sin_aviso"))?;
+        let ready = wait_period.wait_until_ready(Some(left))?;
+        // epoll may return empty due to an interruption: the absolute limit is never renewed.
+        if !ready.is_empty() {
+            assert!(ready.iter().all(|event| event.token == TOKEN_RESULTS));
+            assert!(ready.iter().any(|event| event.reading));
+            return Ok(());
+        }
+    }
+}
+
 #[test]
 fn shutdown_without_requests_wakes_clean_result_descriptor() -> Outcome<()> {
     let (connection, peer) = connect_pair()?;
@@ -76,25 +93,8 @@ fn shutdown_without_requests_wakes_clean_result_descriptor() -> Outcome<()> {
     assert!(!starting.closed_item);
     assert_eq!(wait_period.wait_until_ready(Some(Duration::ZERO))?, []);
 
-    let upper_bound = Instant::now() + TIMEOUT;
     drop(peer);
-    loop {
-        let remaining = upper_bound
-            .checked_duration_since(Instant::now())
-            .ok_or_else(|| std::io::Error::other("dbus.test_cierre_sin_aviso"))?;
-        let ready_items = wait_period.wait_until_ready(Some(remaining))?;
-        // epoll may return empty due to an interruption: the absolute limit is never renewed.
-        if ready_items.is_empty() {
-            continue;
-        }
-        assert!(
-            ready_items
-                .iter()
-                .all(|input_event| input_event.token == TOKEN_RESULTS)
-        );
-        assert!(ready_items.iter().any(|input_event| input_event.reading));
-        break;
-    }
+    wait_results(&mut wait_period)?;
 
     // clean up before collecting, as the descriptor_resultados contract requires.
     assert!(client.consume_notice()?);

@@ -346,25 +346,12 @@ mod sockets {
 
     #[test]
     fn production_message_read_and_delivery_with_fds_does_not_reserve() {
-        use std::os::unix::net::UnixListener;
-
         use infrastructure_dbus::{
-            ConnectionUnix, DataFields, DirectoryPath, Flags, InputConnection, MethodSignature,
-            OrderBytes, Reading, Reception, TypeMessage, WriterMessage,
+            DataFields, DirectoryPath, Flags, InputConnection, MethodSignature, OrderBytes,
+            Reading, Reception, TypeMessage, WriterMessage,
         };
 
-        let folder = tempfile::tempdir().unwrap();
-        let file_path = folder.path().join("reservations.sock");
-        let server = UnixListener::bind(&file_path).unwrap();
-        let direction_value = crate::common::address::unix_path_address(&file_path);
-        let mut connection = ConnectionUnix::establish_connection(
-            &direction_value,
-            Instant::now() + Duration::from_secs(2),
-        )
-        .unwrap();
-        let (peer, _) = server.accept().unwrap();
-        assert!(connection.confirm_connection().unwrap());
-        std::fs::remove_file(&file_path).unwrap();
+        let (connection, peer) = crate::connected_pair();
 
         let mut buffer_data = [0_u8; 256];
         let mut data_fields = DataFields::call_method(
@@ -405,6 +392,26 @@ mod sockets {
     }
 }
 
+/// A connection of the crate and the other end of its socket.
+#[cfg(target_os = "linux")]
+#[allow(clippy::unwrap_used)]
+fn connected_pair() -> (
+    infrastructure_dbus::ConnectionUnix,
+    std::os::unix::net::UnixStream,
+) {
+    let folder = tempfile::tempdir().unwrap();
+    let file_path = folder.path().join("pair.sock");
+    let server = std::os::unix::net::UnixListener::bind(&file_path).unwrap();
+    let mut connection = infrastructure_dbus::ConnectionUnix::establish_connection(
+        &common::address::unix_path_address(&file_path),
+        std::time::Instant::now() + std::time::Duration::from_secs(2),
+    )
+    .unwrap();
+    let (peer, _) = server.accept().unwrap();
+    assert!(connection.confirm_connection().unwrap());
+    (connection, peer)
+}
+
 /// The normal path of a request in the loop: send, receive a signal and the reply, match them and
 /// deliver the result. The client and the loop each run on their own thread, measured separately,
 /// against a fake server in a third one.
@@ -412,7 +419,7 @@ mod sockets {
 mod event_loop {
     use std::error::Error;
     use std::io::{Read, Write};
-    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::os::unix::net::UnixStream;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
@@ -420,7 +427,7 @@ mod event_loop {
 
     use ffi_linux::count_reservations;
     use infrastructure_dbus::{
-        ConfigurationLoop, ConnectionUnix, DataFields, DirectoryPath, EndRequest, Flags,
+        ClientLoop, ConfigurationLoop, DataFields, DirectoryPath, EndRequest, ErrorCable, Flags,
         InputConnection, LoopDbus, MessageText, MethodSignature, ObjectDiagnostic, OrderBytes,
         ReasonEnd, Reception, StringValue, TypeMessage, WriterMessage,
     };
@@ -442,10 +449,8 @@ mod event_loop {
         }
     }
 
-    /// Fake server: reads the call, sends a signal and then the reply, and waits for the close.
-    fn manage(mut couple: UnixStream) -> Result<(), Box<dyn Error + Send + Sync>> {
-        let serial = serial_of_the_call(&mut couple)?;
-        let mut buffer_data = [0_u8; 512];
+    /// A signal and, after it, the reply to the call.
+    fn event_and_reply(serial: u32) -> Result<Vec<u8>, ErrorCable> {
         let mut event_signal = DataFields::event_signal(
             DirectoryPath::new(b"/org/blindtext")?,
             "org.blindtext.Test",
@@ -453,49 +458,56 @@ mod event_loop {
             MethodSignature::EMPTIES,
         );
         event_signal.sender = Some(StringValue::of_text(":1.1"));
-        let bytes = WriterMessage::new(
-            &mut buffer_data,
-            OrderBytes::Small,
-            (TypeMessage::Signal, Flags::default()),
-            1,
-            &event_signal,
-        )?
-        .complete()?;
-        couple.write_all(bytes)?;
         let response = DataFields {
             serial_response: Some(serial),
             signature: Some(MethodSignature::EMPTIES),
             ..DataFields::default()
         };
-        let bytes = WriterMessage::new(
-            &mut buffer_data,
-            OrderBytes::Small,
-            (TypeMessage::ReturnMethod, Flags::default()),
-            2,
-            &response,
-        )?
-        .complete()?;
-        couple.write_all(bytes)?;
+        let mut both = Vec::new();
+        for (own_serial, kind, data_fields) in [
+            (1, TypeMessage::Signal, &event_signal),
+            (2, TypeMessage::ReturnMethod, &response),
+        ] {
+            let mut buffer_data = [0_u8; 512];
+            let message = WriterMessage::new(
+                &mut buffer_data,
+                OrderBytes::Small,
+                (kind, Flags::default()),
+                own_serial,
+                data_fields,
+            )?;
+            both.extend_from_slice(message.complete()?);
+        }
+        Ok(both)
+    }
+
+    /// Fake server: reads the call, sends a signal and then the reply, and waits for the close.
+    fn manage(mut couple: UnixStream) -> Result<(), Box<dyn Error + Send + Sync>> {
+        let serial = serial_of_the_call(&mut couple)?;
+        couple.write_all(&event_and_reply(serial)?)?;
         // The socket stays open until the loop stops and closes it.
         let mut remainder = [0_u8; 64];
         while couple.read(&mut remainder)? > 0 {}
         Ok(())
     }
 
+    /// How the only request ended, or `None` if it did not in time.
+    fn first_result(client: &mut ClientLoop) -> Option<EndRequest> {
+        let upper_bound = Instant::now() + Duration::from_secs(5);
+        let mut end_point = None;
+        loop {
+            let pickup =
+                client.gather(|completed_record| end_point = Some(completed_record.end_point()));
+            let waits = end_point.is_none() && !pickup.closed_item;
+            if !waits || !client.wait_results(upper_bound).unwrap_or(false) {
+                return end_point;
+            }
+        }
+    }
+
     #[test]
     fn signal_reply_request_reserves_neither_thread() {
-        let folder = tempfile::tempdir().unwrap();
-        let file_path = folder.path().join("reply.sock");
-        let server = UnixListener::bind(&file_path).unwrap();
-        let direction_value = crate::common::address::unix_path_address(&file_path);
-        let mut connection = ConnectionUnix::establish_connection(
-            &direction_value,
-            Instant::now() + Duration::from_secs(2),
-        )
-        .unwrap();
-        let (couple, _) = server.accept().unwrap();
-        assert!(connection.confirm_connection().unwrap());
-        std::fs::remove_file(&file_path).unwrap();
+        let (connection, couple) = crate::connected_pair();
 
         let false_value = thread::spawn(move || manage(couple));
 
@@ -527,18 +539,7 @@ mod event_loop {
                         .map(<[u8]>::len)
                 })
                 .is_ok();
-            let upper_bound = Instant::now() + Duration::from_secs(5);
-            let mut end_point = None;
-            loop {
-                let pickup = client
-                    .gather(|completed_record| end_point = Some(completed_record.end_point()));
-                if end_point.is_some() || pickup.closed_item {
-                    break;
-                }
-                if !client.wait_results(upper_bound).unwrap_or(false) {
-                    break;
-                }
-            }
+            let end_point = first_result(&mut client);
             (client.shut().is_ok() && delivered_message, end_point)
         });
         let (reason_code, reservations_loop) = thread_loop.join().unwrap();

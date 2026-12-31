@@ -8,9 +8,11 @@ cierre de `hablar-foco`, los aciertos del espejo del toolkit, de la tecla al pri
 medido desde afuera (tramos del sumidero) y de evento recibido a primer cuadro audible medido por
 las marcas internas; para orca, solo la medición externa. Los percentiles usan el rango más cercano.
 """
+
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -24,9 +26,18 @@ class MissingMeasure(Exception):
     """Una corrida no tiene la medición que se pidió."""
 
 
+# An analysis takes a few seconds. One that hangs does not hide the other runs.
+ANALYSIS_SECONDS = int(os.environ.get("BLINDTEXT_ANALYSIS_SECONDS", "120"))
+
+
 # Runs an analyzer and gives its output only if it ended well.
 def analyzed(command: list[str]) -> str:
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, check=False, timeout=ANALYSIS_SECONDS
+        )
+    except subprocess.TimeoutExpired as error:
+        raise MissingMeasure(f"el analizador no terminó en {ANALYSIS_SECONDS} s") from error
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         raise MissingMeasure(f"el analizador salió con {result.returncode}: {detail}")
@@ -34,15 +45,28 @@ def analyzed(command: list[str]) -> str:
 
 
 def external_item(name_prefix: Path, traversal: str) -> str:
-    output = analyzed([sys.executable, "-I", str(ANALYZER), "--escenario", traversal, f"x={name_prefix}",
-                       "--calibracion-ms", "0", "--json"])
+    output = analyzed(
+        [
+            sys.executable,
+            "-I",
+            str(ANALYZER),
+            "--escenario",
+            traversal,
+            f"x={name_prefix}",
+            "--calibracion-ms",
+            "0",
+            "--json",
+        ]
+    )
     # A series that nobody heard is not a measure, although the analyzer ends well.
     try:
         figures = json.loads(output)["sujetos"]["x"]
         if figures["n"] <= 0:
             raise MissingMeasure("la medición externa no tiene ninguna muestra")
-        return ("n={n} p50 {p50_ms:.2f} p95 {p95_ms:.2f} p99 {p99_ms:.2f} "
-                "max {max_ms:.2f} min {min_ms:.2f} (ms)").format_map(figures)
+        return (
+            "n={n} p50 {p50_ms:.2f} p95 {p95_ms:.2f} p99 {p99_ms:.2f} "
+            "max {max_ms:.2f} min {min_ms:.2f} (ms)"
+        ).format_map(figures)
     except (KeyError, TypeError, ValueError) as error:
         raise MissingMeasure("la medición externa no dio un informe legible") from error
 
@@ -60,8 +84,10 @@ def internal(name_prefix: Path, binary: str | None) -> list[str]:
         raise MissingMeasure("falta el cierre de hablar-foco")
     data_fields = dict(re.findall(r"(\w+)=(\S+)", end_point.group(0)))
     outcome = [
-        f"focos={data_fields.get('focos', '?')} viajes={data_fields.get('viajes', '?')} "
-        f"lotes_cancelados={data_fields.get('lotes_cancelados', '?')}"
+        (
+            f"focos={data_fields.get('focos', '?')} viajes={data_fields.get('viajes', '?')} "
+            f"lotes_cancelados={data_fields.get('lotes_cancelados', '?')}"
+        )
     ]
     outcome += [line for line in spoken_text.splitlines() if line.startswith("aciertos_espejo:")]
     if binary:
@@ -113,7 +139,11 @@ def main() -> int:
         print(__doc__)
         return 2
     directory = Path(call_arguments[0])
-    binary = call_arguments[2] if len(call_arguments) >= 3 and call_arguments[1] == "--blindtext" else None
+    binary = (
+        call_arguments[2]
+        if len(call_arguments) >= 3 and call_arguments[1] == "--blindtext"
+        else None
+    )
     runs, failures = completed_runs(directory), told_failures(directory)
     for failure in failures:
         print(f"error: {failure}", file=sys.stderr)

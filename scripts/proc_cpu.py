@@ -1,4 +1,5 @@
 """Lectura acotada de /proc/PID/stat y cálculo de CPU de un proceso."""
+
 from typing import NamedTuple
 
 MAX_STAT_BYTES = 64 * 1024
@@ -43,15 +44,15 @@ def analyze_stat(spoken_text: str, pid_expected: int) -> StatProcess:
     return StatProcess(pid, current_status, utime, stime, starttime)
 
 
-def delta_cpu(before: StatProcess, after: StatProcess,
-              elapsed_ns: int, clk_tck: int) -> dict[str, float]:
+def delta_cpu(
+    before: StatProcess, after: StatProcess, elapsed_ns: int, clk_tck: int
+) -> dict[str, float]:
     """Devuelve porcentaje de un núcleo, tiempos y error máximo de cuantización."""
     if before.current_status in "ZXx" or after.current_status in "ZXx":
         raise ValueError("proceso terminado")
     if before.pid != after.pid or before.starttime != after.starttime:
         raise ValueError("proceso reciclado")
-    if (after.utime < before.utime or after.stime < before.stime
-            or elapsed_ns <= 0 or clk_tck <= 0):
+    if after.utime < before.utime or after.stime < before.stime or elapsed_ns <= 0 or clk_tck <= 0:
         raise ValueError("delta o resolución inválida")
     seconds = elapsed_ns / 1_000_000_000
     user = (after.utime - before.utime) / clk_tck

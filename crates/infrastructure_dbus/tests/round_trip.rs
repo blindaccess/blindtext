@@ -3,13 +3,13 @@
 mod common;
 
 use common::generators::{
-    Data, Kind, author, coincides, data_deep, data_record, depth, fits_signature, signature_of,
-    type_deep, value_type,
+    Data, Kind, Simple, SimpleData, author, coincides, data_deep, data_record, depth,
+    fits_signature, signature_of, type_deep, value_type,
 };
 use common::{response_get_items, signal_state_changed};
 use infrastructure_dbus::{
     DataFields, DirectoryPath, ErrorCable, Flags, MessageText, MethodSignature, OrderBytes,
-    TypeMessage, TypeUnique, WriterMessage,
+    TypeMessage, TypeUnique, Writer, WriterMessage,
 };
 use proptest::prelude::*;
 
@@ -119,17 +119,17 @@ fn body_deep() -> impl Strategy<Value = (String, Data)> {
 // Four levels of structures of four bytes each: the depth is allowed and the signature is not.
 #[test]
 fn a_type_that_does_not_fit_in_a_signature_is_not_a_variant_content() {
-    let mut tree = Kind::Byte;
+    let mut tree = Kind::Simple(Simple::Byte);
     for _ in 0..4 {
         tree = Kind::Structure(vec![tree; 4]);
     }
     assert_eq!(tree.signature_text().len(), 256 + 170);
     assert!(!fits_signature(&tree));
     // 253 bytes and their two parentheses
-    let longest = Kind::Structure(vec![Kind::Byte; 253]);
+    let longest = Kind::Structure(vec![Kind::Simple(Simple::Byte); 253]);
     assert_eq!(longest.signature_text().len(), 255);
     assert!(fits_signature(&longest));
-    let value = Data::Structure(vec![Data::Byte(1); 253]);
+    let value = Data::Structure(vec![Data::Simple(SimpleData::Byte(1)); 253]);
     let variant = Data::Alternative(longest, Box::new(value));
     inspect_state("v", core::slice::from_ref(&variant)).unwrap();
 }
@@ -174,8 +174,8 @@ proptest! {
 #[test]
 fn exact_depth_64_round_trips() {
     // 32 lists and 32 structures with an integer at the bottom.
-    let mut project_data = Data::I32(5);
-    let mut type_current = Kind::I32;
+    let mut project_data = Data::Simple(SimpleData::I32(5));
+    let mut type_current = Kind::Simple(Simple::I32);
     for _ in 0..32 {
         type_current = Kind::Structure(vec![type_current]);
         project_data = Data::Structure(vec![project_data]);
@@ -210,36 +210,7 @@ fn written_state_changed_matches_manually_built_message() {
             &data_fields,
         )
         .unwrap();
-        let message_body = correspondence.message_body();
-        message_body.write_string("focused").unwrap();
-        message_body.write_i32(1).unwrap();
-        message_body.write_i32(0).unwrap();
-        message_body
-            .open_variant(TypeUnique::new(b"i").unwrap())
-            .unwrap();
-        message_body.write_i32(0).unwrap();
-        message_body.close_variant();
-        let dictionary = TypeUnique::new(b"a{sv}").unwrap();
-        let listing = message_body
-            .open_list(dictionary.element().unwrap())
-            .unwrap();
-        message_body.open_structure().unwrap();
-        message_body.write_string("accessible-name").unwrap();
-        message_body
-            .open_variant(TypeUnique::new(b"s").unwrap())
-            .unwrap();
-        message_body.write_string("Aceptar").unwrap();
-        message_body.close_variant();
-        message_body.close_structure();
-        message_body.open_structure().unwrap();
-        message_body.write_string("accessible-role").unwrap();
-        message_body
-            .open_variant(TypeUnique::new(b"u").unwrap())
-            .unwrap();
-        message_body.write_u32(43).unwrap();
-        message_body.close_variant();
-        message_body.close_structure();
-        message_body.close_list(listing).unwrap();
+        write_state_changed(correspondence.message_body()).unwrap();
         assert_eq!(
             correspondence.complete().unwrap(),
             signal_state_changed(order)
@@ -247,9 +218,37 @@ fn written_state_changed_matches_manually_built_message() {
     }
 }
 
+/// Writes the body of the signal: `siiva{sv}`.
+fn write_state_changed(message_body: &mut Writer<'_>) -> Result<(), ErrorCable> {
+    message_body.write_string("focused")?;
+    message_body.write_i32(1)?;
+    message_body.write_i32(0)?;
+    message_body.open_variant(TypeUnique::new(b"i")?)?;
+    message_body.write_i32(0)?;
+    message_body.close_variant();
+    let properties = [
+        (
+            "accessible-name",
+            SimpleData::StringValue("Aceptar".to_owned()),
+            Simple::StringValue,
+        ),
+        ("accessible-role", SimpleData::U32(43), Simple::U32),
+    ]
+    .map(|(name, value, kind)| {
+        let name = Data::Simple(SimpleData::StringValue(name.to_owned()));
+        let value = Data::Alternative(Kind::Simple(kind), Box::new(Data::Simple(value)));
+        (name, value)
+    });
+    let kinds = (Kind::Simple(Simple::StringValue), Kind::Alternative);
+    author(
+        &Data::Dictionary(kinds.0, kinds.1, properties.to_vec()),
+        message_body,
+    )
+}
+
 /// Writes a `(so)` reference.
 fn reference(
-    message_body: &mut infrastructure_dbus::Writer<'_>,
+    message_body: &mut Writer<'_>,
     object_name: &str,
     file_path: &str,
 ) -> Result<(), ErrorCable> {
@@ -260,37 +259,78 @@ fn reference(
     Ok(())
 }
 
-/// Writes a `Cache.GetItems` node.
-fn node(
-    message_body: &mut infrastructure_dbus::Writer<'_>,
-    routes: [&str; 3],
-    numbers: [i32; 2],
-    interfaces: &[&str],
-    texts: (&str, u32, &str),
-    states: &[u32],
-) -> Result<(), ErrorCable> {
-    message_body.open_structure()?;
-    for file_path in routes {
-        reference(message_body, common::SENDER, file_path)?;
-    }
-    message_body.write_i32(numbers[0])?;
-    message_body.write_i32(numbers[1])?;
-    let listing = message_body.open_list(TypeUnique::new(b"s")?)?;
-    for interface in interfaces {
-        message_body.write_string(interface)?;
-    }
-    message_body.close_list(listing)?;
-    message_body.write_string(texts.0)?;
-    message_body.write_u32(texts.1)?;
-    message_body.write_string(texts.2)?;
-    let listing = message_body.open_list(TypeUnique::new(b"u")?)?;
-    for current_status in states {
-        message_body.write_u32(*current_status)?;
-    }
-    message_body.close_list(listing)?;
-    message_body.close_structure();
-    Ok(())
+/// A `Cache.GetItems` node.
+struct Node<'a> {
+    routes: [&'a str; 3],
+    index_and_children: [i32; 2],
+    interfaces: &'a [&'a str],
+    name: &'a str,
+    role: u32,
+    description: &'a str,
+    states: &'a [u32],
 }
+
+impl Node<'_> {
+    fn write(&self, message_body: &mut Writer<'_>) -> Result<(), ErrorCable> {
+        message_body.open_structure()?;
+        for file_path in self.routes {
+            reference(message_body, common::SENDER, file_path)?;
+        }
+        for number in self.index_and_children {
+            message_body.write_i32(number)?;
+        }
+        write_all(message_body, b"s", self.interfaces, |body, name| {
+            body.write_string(name)
+        })?;
+        self.write_texts(message_body)?;
+        write_all(message_body, b"u", self.states, |body, state| {
+            body.write_u32(*state)
+        })?;
+        message_body.close_structure();
+        Ok(())
+    }
+    /// Writes the name, the role and the description.
+    fn write_texts(&self, message_body: &mut Writer<'_>) -> Result<(), ErrorCable> {
+        message_body.write_string(self.name)?;
+        message_body.write_u32(self.role)?;
+        message_body.write_string(self.description)
+    }
+}
+
+/// Writes an array with the elements of a slice.
+fn write_all<T>(
+    message_body: &mut Writer<'_>,
+    signature: &[u8],
+    elements: &[T],
+    write: impl Fn(&mut Writer<'_>, &T) -> Result<(), ErrorCable>,
+) -> Result<(), ErrorCable> {
+    let listing = message_body.open_list(TypeUnique::new(signature)?)?;
+    for element in elements {
+        write(message_body, element)?;
+    }
+    message_body.close_list(listing)
+}
+
+const NODES: [Node<'static>; 2] = [
+    Node {
+        routes: [common::PATH_OBJECT, common::PATH_ROOT, common::PATH_PARENT],
+        index_and_children: [0, 3],
+        interfaces: &["org.a11y.atspi.Accessible", "org.a11y.atspi.Action"],
+        name: "Aceptar",
+        role: 43,
+        description: "",
+        states: &[0x100, 0x2],
+    },
+    Node {
+        routes: [common::PATH_CHILD, common::PATH_ROOT, common::PATH_OBJECT],
+        index_and_children: [1, 0],
+        interfaces: &[],
+        name: "",
+        role: 7,
+        description: "Botón",
+        states: &[],
+    },
+];
 
 #[test]
 fn written_get_items_matches_hand_built_message() {
@@ -320,24 +360,9 @@ fn written_get_items_matches_hand_built_message() {
             .and_then(TypeUnique::element)
             .unwrap();
         let listing = message_body.open_list(element).unwrap();
-        node(
-            message_body,
-            [common::PATH_OBJECT, common::PATH_ROOT, common::PATH_PARENT],
-            [0, 3],
-            &["org.a11y.atspi.Accessible", "org.a11y.atspi.Action"],
-            ("Aceptar", 43, ""),
-            &[0x100, 0x2],
-        )
-        .unwrap();
-        node(
-            message_body,
-            [common::PATH_CHILD, common::PATH_ROOT, common::PATH_OBJECT],
-            [1, 0],
-            &[],
-            ("", 7, "Botón"),
-            &[],
-        )
-        .unwrap();
+        for node in &NODES {
+            node.write(message_body).unwrap();
+        }
         message_body.close_list(listing).unwrap();
         assert_eq!(
             correspondence.complete().unwrap(),

@@ -11,44 +11,46 @@ use std::io::{Cursor, Write};
 #[global_allocator]
 static ALLOCATOR: AllocatorCounter = AllocatorCounter;
 
+// Each input and what it is said as; what is not an amount stays as it was.
+const CASES: [(&str, &str); 16] = [
+    (
+        "1kg 21km 101g",
+        "un kilogramo veintiún kilómetros ciento un gramos",
+    ),
+    (
+        "0m -1cm +2mm",
+        "cero metros menos un centímetro más dos milímetros",
+    ),
+    ("1000000kg", "un millón de kilogramos"),
+    ("1Kg 1.5m 01mm", "1Kg 1.5m 01mm"),
+    ("1kg😀", "un kilogramo cara sonriendo"),
+    (
+        "1 kg 21\u{a0}km 2\u{202f}g",
+        "un kilogramo veintiún\u{a0}kilómetros dos\u{202f}gramos",
+    ),
+    ("1000000\u{202f}m", "un millón de\u{202f}metros"),
+    ("01 kg 1\tmm", "cero uno kg uno\tmm"),
+    ("1,50kg", "uno coma cinco cero kilogramos"),
+    ("-1,00\u{a0}m", "menos uno coma cero cero\u{a0}metro"),
+    ("+0,00 mm", "más cero coma cero cero milímetros"),
+    (
+        "21,01\u{202f}km",
+        "veintiuno coma cero uno\u{202f}kilómetros",
+    ),
+    ("1000000,5g", "un millón coma cinco gramos"),
+    ("1,5kg😀", "uno coma cinco kilogramos cara sonriendo"),
+    ("1,,5kg 1,5,0 kg 01,5m", "1,,5kg 1,5,0 kg 01,5m"),
+    ("1,5\tkg 1.5 m", "1,5\tkg 1.5 m"),
+];
+
 #[test]
 fn quantities_and_rejections_do_not_reserve_prepared_destination() {
     let (_, control) = count_reservations(|| black_box(vec![0_u8; 1024]));
     assert!(control > 0);
-    let cases = [
-        (
-            "1kg 21km 101g",
-            "un kilogramo veintiún kilómetros ciento un gramos",
-        ),
-        (
-            "0m -1cm +2mm",
-            "cero metros menos un centímetro más dos milímetros",
-        ),
-        ("1000000kg", "un millón de kilogramos"),
-        ("1Kg 1.5m 01mm", "1Kg 1.5m 01mm"),
-        ("1kg😀", "un kilogramo cara sonriendo"),
-        (
-            "1 kg 21\u{a0}km 2\u{202f}g",
-            "un kilogramo veintiún\u{a0}kilómetros dos\u{202f}gramos",
-        ),
-        ("1000000\u{202f}m", "un millón de\u{202f}metros"),
-        ("01 kg 1\tmm", "cero uno kg uno\tmm"),
-        ("1,50kg", "uno coma cinco cero kilogramos"),
-        ("-1,00\u{a0}m", "menos uno coma cero cero\u{a0}metro"),
-        ("+0,00 mm", "más cero coma cero cero milímetros"),
-        (
-            "21,01\u{202f}km",
-            "veintiuno coma cero uno\u{202f}kilómetros",
-        ),
-        ("1000000,5g", "un millón coma cinco gramos"),
-        ("1,5kg😀", "uno coma cinco kilogramos cara sonriendo"),
-        ("1,,5kg 1,5,0 kg 01,5m", "1,,5kg 1,5,0 kg 01,5m"),
-        ("1,5\tkg 1.5 m", "1,5\tkg 1.5 m"),
-    ];
     let mut output_result = String::with_capacity(1024);
     let (correct, reservations) = count_reservations(|| {
         let mut correct = true;
-        for (input_entry, anticipated) in cases {
+        for (input_entry, anticipated) in CASES {
             output_result.clear();
             correct &= normalize(
                 input_entry,

@@ -87,6 +87,30 @@ fn a_letter_typed_before_the_focus_arrives_is_not_lost() {
     assert!(echo.take_next(now).is_none());
 }
 
+// A key that wrote nothing two fields ago does not take what another key writes now.
+#[test]
+fn a_change_without_its_letter_is_of_a_near_key() {
+    let now = Instant::now();
+    for (fields, expected) in [(1, 'q'), (2, 'w')] {
+        let mut echo = PendingLetters::default();
+        echo.save_key(TypedKey {
+            travels: true,
+            ..typed('q', 1, now)
+        });
+        for _ in 0..fields {
+            echo.leave_field(true);
+        }
+        echo.save_key(typed('w', 2, now));
+        let unread = WrittenChange {
+            text: None,
+            ..change("/third", ChangeText::Insertion, "w")
+        };
+        echo.save_change(unread, Author::Known, (now, 0));
+        let letter = echo.take_next(now).map(|letter| letter.character);
+        assert_eq!(letter, Some(expected), "{fields}");
+    }
+}
+
 // A key without its letter leaves the memory by itself.
 #[test]
 fn a_key_that_wrote_nothing_is_forgotten() {

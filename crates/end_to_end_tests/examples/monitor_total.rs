@@ -1,11 +1,7 @@
 //! Manual Linux probe for full keyboard capture.
 
-// Inline errors in control and getter; do not introduce a box inside the measured zones.
-#![allow(clippy::result_large_err)]
-
 #[cfg(target_os = "linux")]
 #[path = "keyboard_common/mod.rs"]
-#[allow(dead_code)]
 mod keyboard_common;
 
 #[cfg(target_os = "linux")]
@@ -13,284 +9,226 @@ mod keyboard_common;
 static ALLOCATOR: ffi_linux::AllocatorCounter = ffi_linux::AllocatorCounter;
 
 #[cfg(target_os = "linux")]
-#[allow(clippy::result_large_err)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use infrastructure_wayland::{ConfigurationMonitor, MonitorKeyboard};
-    use std::io::Write;
-    use std::time::{Duration, Instant};
-
-    let operation_mode = OperatingMode::from_environment()?;
-    let runtime = keyboard_common::validate_session_private()?;
-    let direction_value = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
-    let upper_bound = Instant::now() + Duration::from_secs(30);
-    let capacity = match operation_mode {
-        OperatingMode::Overrun => 1,
-        _ => 256,
-    };
-    let configuration = ConfigurationMonitor::with_capacity(capacity);
-    let mut monitor = MonitorKeyboard::open_with_shortcuts_exact(
-        &direction_value,
-        configuration,
-        &[],
-        &[(97, 0)],
-        upper_bound,
-    )?;
-    keyboard_common::control_positive();
-    schedule_capture(&mut monitor, true)?;
-    let first_sending = manage(&mut monitor)?;
-    if first_sending.sent_items != 1
-        || first_sending.in_flight
-            != Some(infrastructure_wayland::OperationControlKeyboard::CaptureTotal(true))
-    {
-        return Err(keyboard_common::failure("teclado.captura_no_enviada").into());
-    }
-    wait_confirmation(&mut monitor, true, 1, upper_bound)?;
-    println!("preparado");
-    std::io::stdout().flush()?;
-
-    if operation_mode == OperatingMode::Overrun {
-        wait_overflow(monitor, &runtime, upper_bound)?;
-        println!("total desbordada");
-        return Ok(());
-    }
-
-    read_pair(&mut monitor, 97, upper_bound)?;
-    println!("a total");
-    std::io::stdout().flush()?;
-    read_pair(&mut monitor, 98, upper_bound)?;
-    println!("b total");
-    std::io::stdout().flush()?;
-
-    if operation_mode == OperatingMode::Kill {
-        wait_while_captured(&mut monitor, &runtime, "permitir-cierre")?;
-        return Ok(());
-    }
-
-    wait_while_captured(&mut monitor, &runtime, "permitir-liberar")?;
-    schedule_capture(&mut monitor, false)?;
-    let second_sending = manage(&mut monitor)?;
-    if second_sending.sent_items != 2
-        || second_sending.in_flight
-            != Some(infrastructure_wayland::OperationControlKeyboard::CaptureTotal(false))
-    {
-        return Err(keyboard_common::failure("teclado.liberacion_no_enviada").into());
-    }
-    wait_confirmation(&mut monitor, false, 2, upper_bound)?;
-    println!("total liberada");
-    std::io::stdout().flush()?;
-
-    read_pair(&mut monitor, 97, upper_bound)?;
-    println!("atajo vigente");
-    std::io::stdout().flush()?;
-    read_pair(&mut monitor, 98, upper_bound)?;
-    println!("b libre");
-    std::io::stdout().flush()?;
-    keyboard_common::wait_marker(&runtime, "permitir-cierre")?;
-    monitor.shut()?;
-    println!("total cerrada");
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OperatingMode {
-    ShutdownEvent,
-    Kill,
-    Overrun,
-}
-
-#[cfg(target_os = "linux")]
-impl OperatingMode {
-    fn from_environment() -> Result<Self, std::io::Error> {
-        match std::env::var("BLINDTEXT_PRUEBA_CAPTURA").as_deref() {
-            Ok("total-cierre") => Ok(Self::ShutdownEvent),
-            Ok("total-matar") => Ok(Self::Kill),
-            Ok("total-desbordar") => Ok(Self::Overrun),
-            _ => Err(keyboard_common::failure("teclado.modo_invalido")),
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn schedule_capture(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    activate: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let (outcome, reservations) =
-        ffi_linux::count_reservations(|| monitor.schedule_capture_total(activate));
-    if reservations != 0 {
-        return Err(keyboard_common::failure("teclado.programar_captura_reservo").into());
-    }
-    outcome?;
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn manage(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-) -> Result<infrastructure_wayland::StateControlKeyboard, Box<dyn std::error::Error>> {
-    let (outcome, reservations) = ffi_linux::count_reservations(|| {
-        monitor.handle_control(std::time::Instant::now(), std::time::Duration::from_secs(2))
-    });
-    if reservations != 0 {
-        return Err(keyboard_common::failure("teclado.atender_control_reservo").into());
-    }
-    Ok(outcome?)
-}
-
-#[cfg(target_os = "linux")]
-fn state_control_measured(
-    monitor: &infrastructure_wayland::MonitorKeyboard,
-) -> Result<infrastructure_wayland::StateControlKeyboard, std::io::Error> {
-    let (current_status, reservations) = ffi_linux::count_reservations(|| monitor.state_control());
-    if reservations != 0 {
-        return Err(keyboard_common::failure("teclado.estado_control_reservo"));
-    }
-    Ok(current_status)
-}
-
-#[cfg(target_os = "linux")]
-fn wait_confirmation(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    activate: bool,
-    quantity: u64,
-    upper_bound: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    while std::time::Instant::now() < upper_bound {
-        if keyboard_common::next_event_measured(monitor)?.is_some() {
-            return Err(keyboard_common::failure("teclado.evento_inesperado_en_control").into());
-        }
-        let current_status = state_control_measured(monitor)?;
-        if current_status.confirmed_items == quantity
-            && current_status.sent_items == quantity
-            && current_status.in_flight.is_none()
-            && current_status.capture.confirmed_item == activate
-            && current_status.capture.goal == activate
-            && !current_status.capture.in_flight
-            && current_status.shortcuts.sent_items == 0
-            && current_status.shortcuts.confirmed_items == 0
-        {
-            return Ok(());
-        }
-        keyboard_common::wait_a_millisecond(upper_bound);
-    }
-    Err(keyboard_common::failure("teclado.confirmacion_vencida").into())
-}
-
-#[cfg(target_os = "linux")]
-fn wait_overflow(
-    monitor: infrastructure_wayland::MonitorKeyboard,
-    runtime: &std::path::Path,
-    upper_bound: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    // Renewed until the overflow. Then the monitor is closed at once: its deadline would pass while the
-    // script looks at the keyboard, and hide why it ended.
-    let mut active = Some(monitor);
-    keyboard_common::wait_marker_with(runtime, "permitir-lectura", || {
-        let Some(monitor) = active.as_mut() else {
-            return Ok(());
-        };
-        match monitor.renew_capture_total() {
-            Ok(()) => Ok(()),
-            Err(error) if is_overflow(&error) => active.take().map_or(Ok(()), |monitor| {
-                monitor
-                    .shut()
-                    .map_err(|_| keyboard_common::failure("teclado.cierre"))
-            }),
-            Err(_) => Err(keyboard_common::failure("teclado.renovacion")),
-        }
-    })?;
-    let Some(mut monitor) = active else {
-        return Ok(());
-    };
-    while std::time::Instant::now() < upper_bound {
-        match keyboard_common::next_event_measured(&mut monitor) {
-            Err(error) if is_overflow(&error) => return Ok(monitor.shut()?),
-            Err(error) => return Err(error.into()),
-            Ok(Some(_)) => {
-                return Err(
-                    keyboard_common::failure("teclado.evento_antes_del_desbordamiento").into(),
-                );
-            }
-            Ok(None) => keyboard_common::wait_a_millisecond(upper_bound),
-        }
-    }
-    Err(keyboard_common::failure("teclado.desbordamiento_vencido").into())
-}
-
-// Whether more keys came than the monitor can keep.
-#[cfg(target_os = "linux")]
-const fn is_overflow(error: &infrastructure_wayland::ErrorMonitorKeyboard) -> bool {
-    matches!(
-        error,
-        infrastructure_wayland::ErrorMonitorKeyboard::Reception(
-            infrastructure_wayland::ErrorReceptionMonitor::Overflowed
-        )
-    )
-}
-
-// Wait for the script without losing the capture, which ends five seconds after its last renewal.
-#[cfg(target_os = "linux")]
-fn wait_while_captured(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    runtime: &std::path::Path,
-    marker: &str,
-) -> Result<(), std::io::Error> {
-    keyboard_common::wait_marker_with(runtime, marker, || {
-        monitor
-            .renew_capture_total()
-            .map_err(|_| keyboard_common::failure("teclado.renovacion"))
-    })
-}
-
-// Renew a capture that is about to end; a released one has nothing to renew.
-#[cfg(target_os = "linux")]
-fn renew_if_due(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    renewed: &mut std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    if renewed.elapsed() >= std::time::Duration::from_secs(1)
-        && monitor.state_control().capture.confirmed_item
-    {
-        monitor.renew_capture_total()?;
-        *renewed = std::time::Instant::now();
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn read_pair(
-    monitor: &mut infrastructure_wayland::MonitorKeyboard,
-    symbol: u32,
-    upper_bound: std::time::Instant,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut quantity = 0_u8;
-    let mut source_code = 0_u16;
-    let mut current_status = 0_u32;
-    let mut renewed = std::time::Instant::now();
-    while quantity < 2 && std::time::Instant::now() < upper_bound {
-        renew_if_due(monitor, &mut renewed)?;
-        if let Some(input_event) = keyboard_common::next_event_measured(monitor)? {
-            if input_event.symbol != symbol {
-                return Err(keyboard_common::failure("teclado.simbolo_no_esperado").into());
-            }
-            keyboard_common::validate_event(
-                input_event,
-                quantity,
-                symbol,
-                &mut source_code,
-                &mut current_status,
-            )?;
-            quantity += 1;
-        } else {
-            keyboard_common::wait_a_millisecond(upper_bound);
-        }
-    }
-    if quantity != 2 {
-        return Err(keyboard_common::failure("teclado.falta_pareja").into());
-    }
-    Ok(())
+    linux::execute()
 }
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
+
+#[cfg(target_os = "linux")]
+#[allow(clippy::result_large_err)] // keeps the errors of the monitor inline.
+mod linux {
+    use crate::keyboard_common::{self as common, Outcome};
+    use domain::KeyEvent;
+    use infrastructure_wayland::shortcuts::Shortcuts;
+    use infrastructure_wayland::{
+        ConfigurationMonitor, ErrorMonitorKeyboard, MonitorKeyboard, OperationControlKeyboard,
+        StateControlKeyboard,
+    };
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum OperatingMode {
+        ShutdownEvent,
+        Kill,
+        Overrun,
+    }
+
+    impl OperatingMode {
+        fn from_environment() -> Result<Self, std::io::Error> {
+            match std::env::var("BLINDTEXT_PRUEBA_CAPTURA").as_deref() {
+                Ok("total-cierre") => Ok(Self::ShutdownEvent),
+                Ok("total-matar") => Ok(Self::Kill),
+                Ok("total-desbordar") => Ok(Self::Overrun),
+                _ => Err(common::failure("teclado.modo_invalido")),
+            }
+        }
+    }
+
+    pub(super) fn execute() -> Outcome {
+        let mode = OperatingMode::from_environment()?;
+        let runtime = common::validate_session_private()?;
+        let limit = Instant::now() + Duration::from_secs(30);
+        let mut monitor = open_capturing(mode, limit)?;
+        if mode == OperatingMode::Overrun {
+            wait_overflow(monitor, &runtime, limit)?;
+            return Ok(common::say("total desbordada")?);
+        }
+        read_both(&mut monitor, ["a total", "b total"], limit)?;
+        // With the capture still held, the script kills this process.
+        if mode == OperatingMode::Kill {
+            wait_while_captured(&mut monitor, &runtime, "permitir-cierre")?;
+            return Ok(());
+        }
+        check_release(monitor, &runtime, limit)
+    }
+
+    /// A monitor that already has the whole keyboard; one that must overrun keeps a single event.
+    fn open_capturing(mode: OperatingMode, limit: Instant) -> Outcome<MonitorKeyboard> {
+        let capacity = if mode == OperatingMode::Overrun {
+            1
+        } else {
+            256
+        };
+        let mut monitor = MonitorKeyboard::open_with_shortcuts(
+            &std::env::var("DBUS_SESSION_BUS_ADDRESS")?,
+            ConfigurationMonitor::with_capacity(capacity),
+            Shortcuts::exact(&[], &[(97, 0)]),
+            limit,
+        )?;
+        common::control_positive();
+        change_capture(&mut monitor, true, 1, limit)?;
+        common::say("preparado")?;
+        Ok(monitor)
+    }
+
+    /// Without the full capture only the shortcut keeps its key.
+    fn check_release(mut monitor: MonitorKeyboard, runtime: &Path, limit: Instant) -> Outcome {
+        wait_while_captured(&mut monitor, runtime, "permitir-liberar")?;
+        change_capture(&mut monitor, false, 2, limit)?;
+        common::say("total liberada")?;
+        read_both(&mut monitor, ["atajo vigente", "b libre"], limit)?;
+        common::close(monitor, runtime, "total cerrada")
+    }
+
+    /// Turns the full capture on or off, and waits for its confirmation.
+    fn change_capture(
+        monitor: &mut MonitorKeyboard,
+        activate: bool,
+        quantity: u64,
+        limit: Instant,
+    ) -> Outcome {
+        common::without_reserving("teclado.programar_captura_reservo", || {
+            monitor.schedule_capture_total(activate)
+        })??;
+        let sent = common::without_reserving("teclado.atender_control_reservo", || {
+            monitor.handle_control(Instant::now(), Duration::from_secs(2))
+        })??;
+        let expected = Some(OperationControlKeyboard::CaptureTotal(activate));
+        let is_sent = sent.sent_items == quantity && sent.in_flight == expected;
+        common::require(is_sent, "teclado.captura_no_enviada")?;
+        wait_confirmation(monitor, activate, quantity, limit)
+    }
+
+    fn wait_confirmation(
+        monitor: &mut MonitorKeyboard,
+        activate: bool,
+        quantity: u64,
+        limit: Instant,
+    ) -> Outcome {
+        while Instant::now() < limit {
+            let event = common::next_event_measured(monitor)?;
+            common::require(event.is_none(), "teclado.evento_inesperado_en_control")?;
+            let state = common::without_reserving("teclado.estado_control_reservo", || {
+                monitor.state_control()
+            })?;
+            if is_confirmed(&state, activate, quantity) {
+                return Ok(());
+            }
+            common::wait_a_millisecond(limit);
+        }
+        Err(common::failure("teclado.confirmacion_vencida").into())
+    }
+
+    /// The capture is the only operation sent, and nothing is left on its way.
+    fn is_confirmed(state: &StateControlKeyboard, activate: bool, quantity: u64) -> bool {
+        let shortcuts_untouched =
+            state.shortcuts.sent_items == 0 && state.shortcuts.confirmed_items == 0;
+        let capture_done = state.capture.confirmed_item == activate
+            && state.capture.goal == activate
+            && !state.capture.in_flight;
+        shortcuts_untouched
+            && capture_done
+            && state.confirmed_items == quantity
+            && state.sent_items == quantity
+            && state.in_flight.is_none()
+    }
+
+    fn wait_overflow(monitor: MonitorKeyboard, runtime: &Path, limit: Instant) -> Outcome {
+        // Renewed until the overflow. Then the monitor is closed at once: its deadline would pass
+        // while the script looks at the keyboard, and hide why it ended.
+        let mut active = Some(monitor);
+        common::wait_marker_with(runtime, "permitir-lectura", || {
+            let Some(monitor) = active.as_mut() else {
+                return Ok(());
+            };
+            match monitor.renew_capture_total() {
+                Ok(()) => Ok(()),
+                Err(error) if common::is_overflow(&error) => active
+                    .take()
+                    .map_or(Ok(()), MonitorKeyboard::shut)
+                    .map_err(|_| common::failure("teclado.cierre")),
+                Err(_) => Err(common::failure("teclado.renovacion")),
+            }
+        })?;
+        active.map_or(Ok(()), |monitor| read_overflow(monitor, limit))
+    }
+
+    /// The first thing read from a full monitor is its overflow.
+    fn read_overflow(mut monitor: MonitorKeyboard, limit: Instant) -> Outcome {
+        while Instant::now() < limit {
+            match common::next_event_measured(&mut monitor) {
+                Err(error) if common::is_overflow(&error) => return Ok(monitor.shut()?),
+                Err(error) => return Err(error.into()),
+                Ok(Some(_)) => {
+                    return Err(common::failure("teclado.evento_antes_del_desbordamiento").into());
+                }
+                Ok(None) => common::wait_a_millisecond(limit),
+            }
+        }
+        Err(common::failure("teclado.desbordamiento_vencido").into())
+    }
+
+    /// Waits for the script without losing the capture, which ends five seconds after its last
+    /// renewal.
+    fn wait_while_captured(
+        monitor: &mut MonitorKeyboard,
+        runtime: &Path,
+        marker: &str,
+    ) -> Result<(), std::io::Error> {
+        common::wait_marker_with(runtime, marker, || {
+            monitor
+                .renew_capture_total()
+                .map_err(|_| common::failure("teclado.renovacion"))
+        })
+    }
+
+    fn read_both(monitor: &mut MonitorKeyboard, stages: [&str; 2], limit: Instant) -> Outcome {
+        for (symbol, stage) in [97, 98].into_iter().zip(stages) {
+            let mut renewed = Instant::now();
+            common::check_pair(symbol, || wait_event_renewing(monitor, &mut renewed, limit))?;
+            common::say(stage)?;
+        }
+        Ok(())
+    }
+
+    fn wait_event_renewing(
+        monitor: &mut MonitorKeyboard,
+        renewed: &mut Instant,
+        limit: Instant,
+    ) -> Outcome<KeyEvent> {
+        while Instant::now() < limit {
+            renew_if_due(monitor, renewed)?;
+            if let Some(event) = common::next_event_measured(monitor)? {
+                return Ok(event);
+            }
+            common::wait_a_millisecond(limit);
+        }
+        Err(common::failure("teclado.falta_pareja").into())
+    }
+
+    /// Renews a capture that is about to end; a released one has nothing to renew.
+    fn renew_if_due(
+        monitor: &mut MonitorKeyboard,
+        renewed: &mut Instant,
+    ) -> Result<(), ErrorMonitorKeyboard> {
+        let is_due = renewed.elapsed() >= Duration::from_secs(1);
+        if is_due && monitor.state_control().capture.confirmed_item {
+            monitor.renew_capture_total()?;
+            *renewed = Instant::now();
+        }
+        Ok(())
+    }
+}

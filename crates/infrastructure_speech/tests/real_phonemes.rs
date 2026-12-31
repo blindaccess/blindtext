@@ -30,50 +30,11 @@ fn real_phonemes_do_not_block_frontend_or_invalidate_speech() {
     assert!(phrase > lexical_item);
     assert!(std::str::from_utf8(&destination[..phrase]).is_ok());
     let id = engine.request_phonemes("hola", deadline()).unwrap();
-    assert_eq!(
-        gather(&mut engine, id, &mut destination).unwrap(),
-        lexical_item
-    );
-    assert_eq!(&destination[..lexical_item], preceding);
+    let again = gather(&mut engine, id, &mut destination).unwrap();
+    assert_eq!(&destination[..again], preceding);
 
-    let id = engine.request_phonemes("", deadline()).unwrap();
-    assert_eq!(gather(&mut engine, id, &mut []).unwrap(), 0);
-    assert!(
-        engine
-            .request_phonemes("texto\0inválido", deadline())
-            .is_err()
-    );
-    assert!(
-        engine
-            .request_phonemes(&"a".repeat(4097), deadline())
-            .is_err()
-    );
-
-    // The voice occupies the worker; the service is still queryable through control.
-    begin_speech_long(&mut engine);
-    let id = engine
-        .request_phonemes(
-            "vencer en cola",
-            Instant::now() + Duration::from_millis(100),
-        )
-        .unwrap();
-    std::thread::sleep(Duration::from_millis(150));
-    assert!(matches!(
-        engine.collect_phonemes(id, &mut destination),
-        Err(ErrorPhonemes::Expired)
-    ));
-    consume_speech(&mut engine);
-
-    begin_speech_long(&mut engine);
-    let id = engine
-        .request_phonemes("cancelar en cola", deadline())
-        .unwrap();
-    engine.cancel_phonemes(id).unwrap();
-    assert!(matches!(
-        engine.collect_phonemes(id, &mut destination),
-        Err(ErrorPhonemes::CancelledItem)
-    ));
-    consume_speech(&mut engine);
+    check_edges_of_the_text(&mut engine);
+    check_requests_behind_a_long_voice(&mut engine);
 
     // An already computed result also does not survive the external cut of its epoch.
     let id = engine
@@ -97,6 +58,50 @@ fn real_phonemes_do_not_block_frontend_or_invalidate_speech() {
     println!(
         "servicio fonemas comprobado palabra {lexical_item} frase {phrase}; reintento, vencimiento, cancelación y voz posterior"
     );
+}
+
+fn check_edges_of_the_text(engine: &mut Espeak) {
+    let id = engine.request_phonemes("", deadline()).unwrap();
+    assert_eq!(gather(engine, id, &mut []).unwrap(), 0);
+    assert!(
+        engine
+            .request_phonemes("texto\0inválido", deadline())
+            .is_err()
+    );
+    assert!(
+        engine
+            .request_phonemes(&"a".repeat(4097), deadline())
+            .is_err()
+    );
+}
+
+// The voice occupies the worker; the service is still queryable through control.
+fn check_requests_behind_a_long_voice(engine: &mut Espeak) {
+    let mut destination = [0; 16_384];
+    begin_speech_long(engine);
+    let id = engine
+        .request_phonemes(
+            "vencer en cola",
+            Instant::now() + Duration::from_millis(100),
+        )
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(matches!(
+        engine.collect_phonemes(id, &mut destination),
+        Err(ErrorPhonemes::Expired)
+    ));
+    consume_speech(engine);
+
+    begin_speech_long(engine);
+    let id = engine
+        .request_phonemes("cancelar en cola", deadline())
+        .unwrap();
+    engine.cancel_phonemes(id).unwrap();
+    assert!(matches!(
+        engine.collect_phonemes(id, &mut destination),
+        Err(ErrorPhonemes::CancelledItem)
+    ));
+    consume_speech(engine);
 }
 
 fn prepare_and_check_ipa() -> Espeak {

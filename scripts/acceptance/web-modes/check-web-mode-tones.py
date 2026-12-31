@@ -32,6 +32,10 @@ def match(tones: list[tuple[int, int]], keys: dict[str, int]) -> list[dict[str, 
         if not times:
             message = f"the tone of {step} did not sound: {tones}"
             raise SystemExit(message)
+        others = [tone for tone in tones if tone[0] != frequency and start <= tone[1] < end]
+        if others:
+            message = f"{step} also had the tone of the other mode: {others}"
+            raise SystemExit(message)
         found.append({"paso": step, "frecuencia_hz": frequency, "ns": times[0]})
     return found
 

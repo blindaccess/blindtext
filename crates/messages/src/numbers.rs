@@ -123,6 +123,30 @@ enum Form {
     Feminine,
 }
 
+impl Form {
+    /// Chooses the word that agrees with this form.
+    const fn choose(
+        self,
+        masculine: &'static str,
+        feminine: &'static str,
+        separated: &'static str,
+    ) -> &'static str {
+        match self {
+            Self::Masculine => masculine,
+            Self::Feminine => feminine,
+            Self::Separated => separated,
+        }
+    }
+
+    /// The form of what goes before «mil».
+    const fn before_noun(self) -> Self {
+        match self {
+            Self::Feminine => Self::Feminine,
+            Self::Masculine | Self::Separated => Self::Masculine,
+        }
+    }
+}
+
 fn write_cardinal_u64(mut number: u64, form: Form, destination: &mut impl Write) -> fmt::Result {
     let scales = [
         (
@@ -175,165 +199,126 @@ fn write_group(
 }
 
 fn write_until_million(number: u64, form: Form, destination: &mut impl Write) -> fmt::Result {
-    if number == 0 {
-        return destination.write_str("cero");
-    }
-
-    let thousands = number / 1_000;
     let remainder = number % 1_000;
-    if thousands > 0 {
-        if thousands == 1 {
-            destination.write_str("mil")?;
-        } else {
-            write_until_thousand(
-                thousands,
-                if form == Form::Feminine {
-                    Form::Feminine
-                } else {
-                    Form::Masculine
-                },
-                destination,
-            )?;
+    match number / 1_000 {
+        0 => return write_until_thousand(remainder, form, destination),
+        1 => destination.write_str("mil")?,
+        thousands => {
+            write_until_thousand(thousands, form.before_noun(), destination)?;
             destination.write_str(" mil")?;
         }
     }
-    if remainder > 0 {
-        if thousands > 0 {
-            destination.write_char(' ')?;
-        }
-        write_until_thousand(remainder, form, destination)?;
+    if remainder == 0 {
+        return Ok(());
     }
-    Ok(())
+    destination.write_char(' ')?;
+    write_until_thousand(remainder, form, destination)
 }
 
-fn write_until_thousand(number: u64, form: Form, destination: &mut impl Write) -> fmt::Result {
-    if number == 0 {
-        return destination.write_str("cero");
-    }
+/// Each hundred, masculine and feminine. The first one depends on what goes after it.
+const HUNDREDS: [(&str, &str); 10] = [
+    ("", ""),
+    ("ciento", "ciento"),
+    ("doscientos", "doscientas"),
+    ("trescientos", "trescientas"),
+    ("cuatrocientos", "cuatrocientas"),
+    ("quinientos", "quinientas"),
+    ("seiscientos", "seiscientas"),
+    ("setecientos", "setecientas"),
+    ("ochocientos", "ochocientas"),
+    ("novecientos", "novecientas"),
+];
 
-    let hundreds = number / 100;
+/// Writes a number below a thousand.
+fn write_until_thousand(number: u64, form: Form, destination: &mut impl Write) -> fmt::Result {
     let remainder = number % 100;
-    if hundreds > 0 {
-        let lexical_item = match hundreds {
-            1 if remainder == 0 => "cien",
-            1 => "ciento",
-            2 if form == Form::Feminine => "doscientas",
-            2 => "doscientos",
-            3 if form == Form::Feminine => "trescientas",
-            3 => "trescientos",
-            4 if form == Form::Feminine => "cuatrocientas",
-            4 => "cuatrocientos",
-            5 if form == Form::Feminine => "quinientas",
-            5 => "quinientos",
-            6 if form == Form::Feminine => "seiscientas",
-            6 => "seiscientos",
-            7 if form == Form::Feminine => "setecientas",
-            7 => "setecientos",
-            8 if form == Form::Feminine => "ochocientas",
-            8 => "ochocientos",
-            9 if form == Form::Feminine => "novecientas",
-            9 => "novecientos",
-            _ => return Ok(()),
-        };
-        destination.write_str(lexical_item)?;
+    if number == 100 {
+        return destination.write_str("cien");
+    }
+    if number > 100 {
+        let (masculine, feminine) = entry(&HUNDREDS, number / 100);
+        destination.write_str(form.choose(masculine, feminine, masculine))?;
         if remainder == 0 {
             return Ok(());
         }
         destination.write_char(' ')?;
     }
-
-    write_until_one_hundred(
-        remainder.max(if hundreds == 0 { number } else { 0 }),
-        form,
-        destination,
-    )
+    write_until_one_hundred(remainder, form, destination)
 }
 
-fn write_until_one_hundred(number: u64, form: Form, destination: &mut impl Write) -> fmt::Result {
-    let lexical_item = match number {
-        0 => "cero",
-        1 => match form {
-            Form::Masculine => "un",
-            Form::Feminine => "una",
-            Form::Separated => "uno",
-        },
-        2 => "dos",
-        3 => "tres",
-        4 => "cuatro",
-        5 => "cinco",
-        6 => "seis",
-        7 => "siete",
-        8 => "ocho",
-        9 => "nueve",
-        10 => "diez",
-        11 => "once",
-        12 => "doce",
-        13 => "trece",
-        14 => "catorce",
-        15 => "quince",
-        16 => "dieciséis",
-        17 => "diecisiete",
-        18 => "dieciocho",
-        19 => "diecinueve",
-        20 => "veinte",
-        21 => match form {
-            Form::Masculine => "veintiún",
-            Form::Feminine => "veintiuna",
-            Form::Separated => "veintiuno",
-        },
-        22 => "veintidós",
-        23 => "veintitrés",
-        24 => "veinticuatro",
-        25 => "veinticinco",
-        26 => "veintiséis",
-        27 => "veintisiete",
-        28 => "veintiocho",
-        29 => "veintinueve",
-        _ => "",
-    };
-    if !lexical_item.is_empty() {
-        return destination.write_str(lexical_item);
-    }
+/// The numbers with a word of their own. One and twenty-one also have a gender.
+const UNTIL_THIRTY: [&str; 30] = [
+    "cero",
+    "uno",
+    "dos",
+    "tres",
+    "cuatro",
+    "cinco",
+    "seis",
+    "siete",
+    "ocho",
+    "nueve",
+    "diez",
+    "once",
+    "doce",
+    "trece",
+    "catorce",
+    "quince",
+    "dieciséis",
+    "diecisiete",
+    "dieciocho",
+    "diecinueve",
+    "veinte",
+    "veintiuno",
+    "veintidós",
+    "veintitrés",
+    "veinticuatro",
+    "veinticinco",
+    "veintiséis",
+    "veintisiete",
+    "veintiocho",
+    "veintinueve",
+];
 
-    let ten = number / 10;
-    let unit = number % 10;
-    let word_ten = match ten {
-        3 => "treinta",
-        4 => "cuarenta",
-        5 => "cincuenta",
-        6 => "sesenta",
-        7 => "setenta",
-        8 => "ochenta",
-        9 => "noventa",
-        _ => return Ok(()),
-    };
-    destination.write_str(word_ten)?;
-    if unit > 0 {
-        destination.write_str(if unit == 1 {
-            match form {
-                Form::Masculine => " y un",
-                Form::Feminine => " y una",
-                Form::Separated => " y uno",
-            }
-        } else {
-            " y "
-        })?;
-        if unit != 1 {
-            let word_unit = match unit {
-                2 => "dos",
-                3 => "tres",
-                4 => "cuatro",
-                5 => "cinco",
-                6 => "seis",
-                7 => "siete",
-                8 => "ocho",
-                9 => "nueve",
-                _ => return Ok(()),
-            };
-            destination.write_str(word_unit)?;
+/// The tens that join their unit with «y».
+const TENS: [&str; 10] = [
+    "",
+    "",
+    "",
+    "treinta",
+    "cuarenta",
+    "cincuenta",
+    "sesenta",
+    "setenta",
+    "ochenta",
+    "noventa",
+];
+
+/// Entry of a table of words; empty past its end.
+fn entry<T: Copy + Default>(table: &[T], number: u64) -> T {
+    usize::try_from(number)
+        .ok()
+        .and_then(|position| table.get(position))
+        .copied()
+        .unwrap_or_default()
+}
+
+/// Writes a number below a hundred.
+fn write_until_one_hundred(number: u64, form: Form, destination: &mut impl Write) -> fmt::Result {
+    match number {
+        1 => return destination.write_str(form.choose("un", "una", "uno")),
+        21 => return destination.write_str(form.choose("veintiún", "veintiuna", "veintiuno")),
+        0..30 => return destination.write_str(entry(&UNTIL_THIRTY, number)),
+        _ => destination.write_str(entry(&TENS, number / 10))?,
+    }
+    match number % 10 {
+        0 => Ok(()),
+        1 => destination.write_str(form.choose(" y un", " y una", " y uno")),
+        unit => {
+            destination.write_str(" y ")?;
+            destination.write_str(entry(&UNTIL_THIRTY, unit))
         }
     }
-    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -524,7 +509,8 @@ mod test_suite {
     #![allow(clippy::unwrap_used)]
 
     use super::{ErrorOrdinal, write_cardinal, write_ordinal, write_ordinal_feminine};
-    use std::fmt::{self, Write};
+    use crate::limited_writer::WriterLimited;
+    use std::fmt;
 
     fn cardinal(number: i64) -> String {
         let mut spoken_text = String::new();
@@ -542,25 +528,6 @@ mod test_suite {
         let mut spoken_text = String::new();
         write_ordinal_feminine(number, &mut spoken_text).unwrap();
         spoken_text
-    }
-
-    struct WriterLimited<'a> {
-        buffer: &'a mut [u8],
-        written_items: usize,
-    }
-
-    impl Write for WriterLimited<'_> {
-        fn write_str(&mut self, spoken_text: &str) -> fmt::Result {
-            let Some(end_point) = self.written_items.checked_add(spoken_text.len()) else {
-                return Err(fmt::Error);
-            };
-            if end_point > self.buffer.len() {
-                return Err(fmt::Error);
-            }
-            self.buffer[self.written_items..end_point].copy_from_slice(spoken_text.as_bytes());
-            self.written_items = end_point;
-            Ok(())
-        }
     }
 
     #[test]

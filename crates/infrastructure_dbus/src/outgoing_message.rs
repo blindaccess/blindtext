@@ -10,8 +10,8 @@ use crate::masthead::{
 };
 use crate::order::OrderBytes;
 use crate::output_writer::Writer;
-use crate::signature::TypeUnique;
-use crate::string::StringValue;
+use crate::signature::{MethodSignature, TypeUnique};
+use crate::string::{DirectoryPath, StringValue};
 
 /// Position of the `UINT32` with the body length.
 const POSITION_LONG_BODY: usize = 4;
@@ -145,10 +145,7 @@ fn write_fields(
     output_writer: &mut Writer<'_>,
     data_fields: &DataFields<'_>,
 ) -> Result<(), ErrorCable> {
-    if let Some(file_path) = data_fields.file_path {
-        open_field(output_writer, FIELD_PATH, b'o')?;
-        output_writer.write_path(file_path)?;
-    }
+    write_field_path(output_writer, data_fields.file_path)?;
     write_field_string(output_writer, FIELD_INTERFACE, data_fields.interface)?;
     write_field_string(output_writer, FIELD_MEMBER, data_fields.member)?;
     write_field_string(output_writer, FIELD_NAME_ERROR, data_fields.name_error)?;
@@ -159,12 +156,30 @@ fn write_fields(
     )?;
     write_field_string(output_writer, FIELD_DESTINATION, data_fields.destination)?;
     write_field_string(output_writer, FIELD_SENDER, data_fields.sender)?;
-    let signature = data_fields.signature_body();
-    if !signature.is_empties() {
-        open_field(output_writer, FIELD_SIGNATURE, b'g')?;
-        output_writer.write_signature(signature)?;
-    }
+    write_field_signature(output_writer, data_fields.signature_body())?;
     write_field_u32(output_writer, FIELD_DESCRIPTORS, data_fields.descriptors)
+}
+
+fn write_field_path(
+    output_writer: &mut Writer<'_>,
+    file_path: Option<DirectoryPath<'_>>,
+) -> Result<(), ErrorCable> {
+    file_path.map_or(Ok(()), |file_path| {
+        open_field(output_writer, FIELD_PATH, b'o')?;
+        output_writer.write_path(file_path)
+    })
+}
+
+/// Writes the signature of the body; an empty one goes without a field.
+fn write_field_signature(
+    output_writer: &mut Writer<'_>,
+    signature: MethodSignature<'_>,
+) -> Result<(), ErrorCable> {
+    if signature.is_empties() {
+        return Ok(());
+    }
+    open_field(output_writer, FIELD_SIGNATURE, b'g')?;
+    output_writer.write_signature(signature)
 }
 
 /// Writes the code and the variant of a field: `(yv)` with a single-code type.
@@ -204,8 +219,6 @@ fn write_field_u32(
 mod test_suite {
     use super::*;
     use crate::masthead::{LONG_MAXIMUM_MESSAGE, MessageText};
-    use crate::signature::MethodSignature;
-    use crate::string::DirectoryPath;
 
     fn fields_call(signature: &[u8]) -> DataFields<'_> {
         DataFields::call_method(

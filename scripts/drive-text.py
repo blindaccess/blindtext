@@ -34,6 +34,7 @@ decir todo, KP_Enter para dónde estoy e Insert+Q para salir.
 corta para que suene la primera línea, una flecha sola que lo corta y otra pausa. cada corte deja
 sus marcas internas (tecla, generación subida y primer cuadro tras el corte) en el interno.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -86,11 +87,11 @@ def combination(fifo: str, modifier: int, key_button: int) -> None:
         transmit_message(fifo, order)
 
 
-def note(file_item, object_name: str) -> None:
+def note(file_item: Path, object_name: str) -> None:
     """anota la hora monotónica y el nombre del paso, si se pidió archivo."""
     if file_item is None:
         return
-    with open(file_item, "a", encoding="utf-8") as output_result:
+    with Path(file_item).open("a", encoding="utf-8") as output_result:
         output_result.write(f"{time.monotonic_ns()} {object_name}\n")
 
 
@@ -98,7 +99,7 @@ def wait_until_ready(ms: int) -> None:
     time.sleep(ms / 1000)
 
 
-def steps(fifo: str, file_item, interval_ms: int) -> None:
+def steps(fifo: str, file_item: Path, interval_ms: int) -> None:
     """la secuencia del escenario de pasos, con una pausa entre teclas."""
     sequence_chain = [
         ("bajar-a-vacia", ["tecla FF54"]),
@@ -129,7 +130,7 @@ def steps(fifo: str, file_item, interval_ms: int) -> None:
         wait_until_ready(interval_ms)
 
 
-def arrows(fifo: str, file_item, repetitions: int, interval_ms: int) -> None:
+def arrows(fifo: str, file_item: Path, repetitions: int, interval_ms: int) -> None:
     """baja de línea varias veces, una por repetición, para medir la latencia."""
     for number in range(1, repetitions + 1):
         note(file_item, f"flecha-{number}")
@@ -153,7 +154,7 @@ def touch_simple(fifo: str) -> None:
     transmit_message(fifo, f"soltar {READER:X}")
 
 
-def shortcuts(fifo: str, file_item, interval_ms: int, reader: int = 0) -> None:
+def shortcuts(fifo: str, file_item: Path, interval_ms: int, reader: int = 0) -> None:
     """el guion de los atajos del lector, con una pausa entre pasos."""
     steps = [
         ("decir-todo", lambda: with_reader(fifo, DOWN)),
@@ -205,7 +206,7 @@ def wait_end(process: int, limit_s: float = 10.0) -> None:
     raise RuntimeError("el lector no cerró a tiempo")
 
 
-def shortcuts_orca(fifo: str, file_item, interval_ms: int) -> None:
+def shortcuts_orca(fifo: str, file_item: Path, interval_ms: int) -> None:
     """el mismo guion de atajos, con la distribución de portátil de orca.
 
     las teclas sin modificador del perfil de escritorio (KP_Add para decir todo,
@@ -237,7 +238,7 @@ def shortcuts_orca(fifo: str, file_item, interval_ms: int) -> None:
     wait_until_ready(interval_ms)
 
 
-def where_i_am(fifo: str, file_item, repetitions: int, interval_ms: int) -> None:
+def where_i_am(fifo: str, file_item: Path, repetitions: int, interval_ms: int) -> None:
     """repite lector+Tab para medir la latencia del atajo."""
     for number in range(1, repetitions + 1):
         note(file_item, f"donde-estoy-{number}")
@@ -245,7 +246,7 @@ def where_i_am(fifo: str, file_item, repetitions: int, interval_ms: int) -> None
         wait_until_ready(interval_ms)
 
 
-def cutoff_say_all(fifo: str, file_item, repetitions: int, interval_ms: int) -> None:
+def cutoff_say_all(fifo: str, file_item: Path, repetitions: int, interval_ms: int) -> None:
     """arranca decir todo, lo deja sonar un momento y lo corta con una flecha sola."""
     for number in range(1, repetitions + 1):
         note(file_item, f"decir-todo-{number}")
@@ -256,12 +257,12 @@ def cutoff_say_all(fifo: str, file_item, repetitions: int, interval_ms: int) -> 
         wait_until_ready(interval_ms)
 
 
-def query_relations(fifo: str, file_item, provider: str) -> None:
+def query_relations(fifo: str, file_item: Path, provider: str) -> None:
     """Pide Dónde estoy después de cada foco y deja que el cuarto cierre el lector."""
     for number in range(1, 5):
         name_prefix = f"emitido: causa={number} "
         for _ in range(150):
-            with open(provider, encoding="utf-8") as events:
+            with Path(provider).open(encoding="utf-8") as events:
                 if any(text_line.startswith(name_prefix) for text_line in events):
                     break
             wait_until_ready(50)
@@ -276,15 +277,28 @@ def query_relations(fifo: str, file_item, provider: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("fifo")
-    parser.add_argument("steps", nargs="?", default=None, metavar='pasos')
+    parser.add_argument("steps", nargs="?", default=None, metavar="pasos")
     parser.add_argument(
         "--modo",
-        choices=("pasos", "flecha", "atajos", "atajos-orca", "donde-estoy", "corte-decirtodo", "flujo", "control-relacion", "salir"),
+        choices=(
+            "pasos",
+            "flecha",
+            "atajos",
+            "atajos-orca",
+            "donde-estoy",
+            "corte-decirtodo",
+            "flujo",
+            "control-relacion",
+            "salir",
+        ),
         default="pasos",
-     dest='operation_mode')
-    parser.add_argument("--tecla-lector", choices=("insert", "caps"), default="insert", dest='key_reader')
-    parser.add_argument("--repeticiones", type=int, default=32, dest='repetitions')
-    parser.add_argument("--intervalo-ms", type=int, default=700, dest='interval_ms')
+        dest="operation_mode",
+    )
+    parser.add_argument(
+        "--tecla-lector", choices=("insert", "caps"), default="insert", dest="key_reader"
+    )
+    parser.add_argument("--repeticiones", type=int, default=32, dest="repetitions")
+    parser.add_argument("--intervalo-ms", type=int, default=700, dest="interval_ms")
     parser.add_argument("--lector-pid", type=int, default=0, dest="reader")
     options = parser.parse_args()
     global READER
@@ -298,9 +312,7 @@ def main() -> int:
     elif options.operation_mode == "atajos-orca":
         shortcuts_orca(options.fifo, options.steps, options.interval_ms)
     elif options.operation_mode == "donde-estoy":
-        where_i_am(
-            options.fifo, options.steps, options.repetitions, options.interval_ms
-        )
+        where_i_am(options.fifo, options.steps, options.repetitions, options.interval_ms)
     elif options.operation_mode == "control-relacion":
         query_relations(options.fifo, options.steps, os.environ["BLINDTEXT_FOCOS_BANCO"])
     elif options.operation_mode == "flujo":
@@ -308,9 +320,7 @@ def main() -> int:
         with_reader(options.fifo, DOWN)
         wait_until_ready(options.interval_ms)
     elif options.operation_mode == "corte-decirtodo":
-        cutoff_say_all(
-            options.fifo, options.steps, options.repetitions, options.interval_ms
-        )
+        cutoff_say_all(options.fifo, options.steps, options.repetitions, options.interval_ms)
     else:
         steps(options.fifo, options.steps, options.interval_ms)
     return 0

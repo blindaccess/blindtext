@@ -149,6 +149,18 @@ pub struct SessionBus {
     batch_next: u64,
 }
 
+/// Which method is called, and with which arguments.
+#[derive(Clone, Copy, Debug)]
+pub struct Call<'a> {
+    /// Name of the application; a direct connection has none.
+    pub destination: Option<&'a str>,
+    pub file_path: &'a [u8],
+    pub interface: &'a str,
+    pub member: &'a str,
+    /// Signature of the body of the call.
+    pub signature: &'a [u8],
+}
+
 impl SessionBus {
     /// the unique name the bus gave this connection; empty on a direct connection.
     #[must_use]
@@ -179,49 +191,23 @@ impl SessionBus {
 
     /// calls a method of an object, writes its arguments and waits for the reply.
     ///
-    /// `signature` is that of the call body. `read_from` receives the reply message borrowed and returns an
-    /// own result.
+    /// `read_from` receives the reply message borrowed and returns an own result.
     ///
     /// # Errors
     /// failure of the request, remote error, expired deadline or invalid reading.
-    #[allow(clippy::too_many_arguments)]
     pub fn invoke<R>(
         &mut self,
-        destination: &str,
-        file_path: &[u8],
-        interface: &str,
-        member: &str,
-        signature: &[u8],
+        call: Call<'_>,
         author: impl FnOnce(&mut Writer<'_>) -> Result<(), ErrorCable>,
         read_from: impl FnOnce(&MessageText<'_>) -> Result<R, ErrorSession>,
     ) -> Result<R, ErrorSession> {
-        self.call_to(
-            Some(destination),
+        let Call {
+            destination,
             file_path,
             interface,
             member,
             signature,
-            author,
-            read_from,
-        )
-    }
-
-    /// same as [`invoke`](Self::invoke), with the destination optional: on a direct connection to
-    /// an application there is no bus name.
-    ///
-    /// # Errors
-    /// failure of the request, remote error, expired deadline or invalid reading.
-    #[allow(clippy::too_many_arguments)]
-    pub fn call_to<R>(
-        &mut self,
-        destination: Option<&str>,
-        file_path: &[u8],
-        interface: &str,
-        member: &str,
-        signature: &[u8],
-        author: impl FnOnce(&mut Writer<'_>) -> Result<(), ErrorCable>,
-        read_from: impl FnOnce(&MessageText<'_>) -> Result<R, ErrorSession>,
-    ) -> Result<R, ErrorSession> {
+        } = call;
         let file_path = DirectoryPath::new(file_path)?;
         let signature = MethodSignature::new(signature)?;
         self.wait_until_ready(

@@ -4,13 +4,16 @@
 uso: benchmark-fake-application.py [--eventos N] [--pausa-ms MS] [--jitter-ms MS] [--objetos N]
                                [--escenario caliente|frio|relaciones|control-relacion] [--semilla N]
 
-se conecta al bus que dice `AT_SPI_BUS_ADDRESS` (un `dbus-daemon` privado, nunca el de la sesión) con
-dos conexiones: una toma `org.a11y.atspi.Registry` (acepta `RegisterEvent` y lista la aplicación) y la
+se conecta al bus que dice `AT_SPI_BUS_ADDRESS` (un `dbus-daemon` privado, nunca el de la
+sesión) con
+dos conexiones: una toma `org.a11y.atspi.Registry` (acepta `RegisterEvent` y lista la aplicación)
+y la
 otra es la aplicación (un marco con botones, el caché `GetItems` y las interfaces `Accessible` y
 `Application` que consulta el espejo de blindtext). sin escritorio, sin gtk y sin compositor.
 
 imprime `listo:` cuando todo está publicado. al recibir SIGUSR1 empieza a emitir, cada pausa más un
-jitter con semilla fija, `object:state-changed:focused` sobre el objeto siguiente, y cada emisión deja
+jitter con semilla fija, `object:state-changed:focused` sobre el objeto siguiente, y cada emisión
+deja
 una línea `emitido: causa=N objeto=RUTA nanos=T` con la hora de `CLOCK_MONOTONIC` justo antes de
 mandar la señal. termina con `fin:` cuando se lo piden con SIGTERM o pasado un plazo del último.
 
@@ -18,17 +21,22 @@ escenarios: `caliente` enfoca los botones que el caché ya trajo (el espejo los 
 `frio` enfoca un botón distinto por evento que el caché no trae, así que blindtext hace su lote de
 foco (un viaje por objeto).
 """
+
+from __future__ import annotations
+
 import argparse
 import os
 import random
 import signal
 import sys
 import time
+from dataclasses import dataclass
+from typing import Any
 
 import gi
 
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib  # noqa: E402
+from gi.repository import Gio, GLib
 
 ROOT = "/org/a11y/atspi/accessible/root"
 NULL = "/org/a11y/atspi/null"
@@ -88,49 +96,68 @@ XML_RECORD = """<node><interface name="org.a11y.atspi.Registry">
 </interface></node>"""
 XML_TEXT = """<node><interface name="org.a11y.atspi.Text">
 <method name="GetStringAtOffset"><arg type="i" direction="in"/><arg type="u" direction="in"/>
-<arg type="s" direction="out"/><arg type="i" direction="out"/><arg type="i" direction="out"/></method>
+<arg type="s" direction="out"/>
+    <arg type="i" direction="out"/><arg type="i" direction="out"/></method>
 </interface></node>"""
 
 
-def inform(text_line):
+# Los escenarios en que un objeto dice su nivel dentro de otro.
+LOGICAL_LEVELS = (
+    "nivel-logico",
+    "raiz-logica",
+    "raiz-logica-incompleta",
+    "referencia-ausente",
+    "ciclo-logico",
+    "ambiguo-logico",
+    "cancelacion-logica",
+)
+
+
+def inform(text_line: str) -> None:
     """una línea a la salida estándar, sin demora: otros procesos la esperan."""
     print(text_line, flush=True)
 
 
+@dataclass
 class Object:
     """un objeto accesible de la aplicación falsa."""
 
-    def __init__(self, file_path, object_name, role, parent_node, item_index, children):
-        self.file_path = file_path
-        self.object_name = object_name
-        self.details = ""
-        self.states_extra = 0
-        self.role = role
-        self.parent_node = parent_node
-        self.item_index = item_index
-        self.children = children
+    file_path: str
+    object_name: str
+    role: int
+    parent_node: str | None
+    item_index: int
+    children: int
+    details: str = ""
+    states_extra: int = 0
 
 
-def assemble_objects(quantity, cold):
+def assemble_objects(quantity: int, cold: int) -> list[Object]:
     """el marco, `cantidad` botones que el caché trae y `frios` que no trae."""
     window_frame = Object(ROOT + "/1", "Banco de latencia", ROLE_FRAME, ROOT, 0, quantity + cold)
     root = Object(ROOT, "banco-aplicacion-falsa", ROLE_APPLICATION, None, 0, 1)
     objects = [root, window_frame]
     for n in range(quantity + cold):
         object_name = NAMES[n % len(NAMES)] if n < quantity else f"Objeto {n - quantity + 1}"
-        objects.append(Object(f"{ROOT}/{n + 2}", object_name, ROLE_BUTTON, window_frame.file_path, n, 0))
+        objects.append(
+            Object(f"{ROOT}/{n + 2}", object_name, ROLE_BUTTON, window_frame.file_path, n, 0)
+        )
     return objects
 
 
 class ApplicationFalse:
-    def __init__(self, direction_value, call_arguments):
+    def __init__(self, direction_value: str, call_arguments: argparse.Namespace) -> None:
         self.call_arguments = call_arguments
         option_flags = (
             Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
             | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
         )
-        self.registration = Gio.DBusConnection.new_for_address_sync(direction_value, option_flags, None, None)
-        self.application_layer = Gio.DBusConnection.new_for_address_sync(direction_value, option_flags, None, None)
+        self.registration = Gio.DBusConnection.new_for_address_sync(
+            direction_value, option_flags, None, None
+        )
+        self.application_layer = Gio.DBusConnection.new_for_address_sync(
+            direction_value, option_flags, None, None
+        )
         self.name_app = self.application_layer.get_unique_name()
         self.objects = assemble_objects(call_arguments.objects, self.cold())
         self.texts = {}
@@ -143,7 +170,9 @@ class ApplicationFalse:
             and os.environ.get("BLINDTEXT_PRUEBA_FOCO_LEGADO") == "1"
         )
         self.focus_legacy_registered = False
-        self.per_path = {accessible_object.file_path: accessible_object for accessible_object in self.objects}
+        self.per_path = {
+            accessible_object.file_path: accessible_object for accessible_object in self.objects
+        }
         self.focusable = self.choose_focusable()
         if call_arguments.scenario == "atributos-cambiados":
             self.focusable = self.focusable[:1]
@@ -153,49 +182,47 @@ class ApplicationFalse:
         self.path_container_normal = None
         self.path_child_normal = None
         self.path_child_virtual = None
-        if call_arguments.scenario == "descendientes-virtuales":
-            self.prepare_descendants_virtual()
-        if call_arguments.scenario == "control-relacion":
-            family = os.environ.get("BLINDTEXT_CONTEXTO_RELACIONES")
-            if family == "auxiliares":
-                self.prepare_context_related()
-            elif family == "ventanas":
-                self.prepare_context_windows()
-            elif family == "ayuda":
-                self.prepare_help_popup()
-            elif family == "armado":
-                self.prepare_activation()
-            else:
-                self.prepare_control_relation()
-        if call_arguments.scenario in ("relaciones", "error-relacion"):
-            self.prepare_relations()
-        if call_arguments.scenario == "flujo-inverso":
-            self.prepare_stream_reverse()
-        if call_arguments.scenario == "etiqueta-inversa":
-            self.prepare_label_inverse()
-        if call_arguments.scenario == "grupo-relacion":
-            self.prepare_group()
         self.ancestors_outside_of_cache = ()
-        if call_arguments.scenario in (
-            "nivel-logico", "raiz-logica", "raiz-logica-incompleta", "referencia-ausente",
-            "ciclo-logico", "ambiguo-logico", "cancelacion-logica"
-        ):
-            self.prepare_level_logical()
+        self.prepare_scenario(call_arguments.scenario)
         self.change_pending = None
         self.dispatched = 0
-        self.randomness = random.Random(call_arguments.seed)
+        self.randomness = random.Random(call_arguments.seed)  # noqa: S311 # it only chooses what to change
         self.iteration_loop = GLib.MainLoop()
 
-    def cold(self):
+    # Arma los objetos y las relaciones que pide cada escenario.
+    def prepare_scenario(self, scenario: str) -> None:
+        if scenario in LOGICAL_LEVELS:
+            self.prepare_level_logical()
+            return
+        families = {
+            "auxiliares": self.prepare_context_related,
+            "ventanas": self.prepare_context_windows,
+            "ayuda": self.prepare_help_popup,
+            "armado": self.prepare_activation,
+        }
+        family = os.environ.get("BLINDTEXT_CONTEXTO_RELACIONES", "")
+        preparations = {
+            "descendientes-virtuales": self.prepare_descendants_virtual,
+            "control-relacion": families.get(family, self.prepare_control_relation),
+            "relaciones": self.prepare_relations,
+            "error-relacion": self.prepare_relations,
+            "flujo-inverso": self.prepare_stream_reverse,
+            "etiqueta-inversa": self.prepare_label_inverse,
+            "grupo-relacion": self.prepare_group,
+        }
+        if scenario in preparations:
+            preparations[scenario]()
+
+    def cold(self) -> int:
         return self.call_arguments.events if self.call_arguments.scenario == "frio" else 0
 
-    def choose_focusable(self):
+    def choose_focusable(self) -> list[Object]:
         buttons = [o for o in self.objects if o.role == ROLE_BUTTON]
         if self.call_arguments.scenario == "frio":
             return buttons[self.call_arguments.objects :]
         return buttons[: self.call_arguments.objects]
 
-    def prepare_relations(self):
+    def prepare_relations(self) -> None:
         first_element, second_item, third = self.focusable
         first_element.object_name = ""
         for origin_state, value_type, object_name in (
@@ -211,7 +238,7 @@ class ApplicationFalse:
         if self.call_arguments.scenario == "relaciones":
             self.malformed_state.add(third.file_path)
 
-    def prepare_control_relation(self):
+    def prepare_control_relation(self) -> None:
         """Dos controles se relacionan de forma recíproca; el tercero queda independiente."""
         controller, controlled, _independent = self.focusable
         controller.object_name = "Ajustar volumen"
@@ -222,7 +249,7 @@ class ApplicationFalse:
         self.relations[controller.file_path] = [(3, destinations)]
         self.relations[controlled.file_path] = [(4, [(self.name_app, controller.file_path)])]
 
-    def prepare_context_related(self):
+    def prepare_context_related(self) -> None:
         guide, mail, detail = self.focusable
         guide.object_name = "Guía de acceso"
         mail.object_name = "Correo"
@@ -243,7 +270,7 @@ class ApplicationFalse:
             (22, [(self.name_app, reiterate.file_path)]),
         ]
 
-    def prepare_help_popup(self):
+    def prepare_help_popup(self) -> None:
         with_notice, described, without_help = self.focusable
         with_notice.object_name = "Destino"
         with_notice.states_extra = 1 << 13
@@ -252,7 +279,7 @@ class ApplicationFalse:
         described.states_extra = 1 << 13
         without_help.object_name = "Enviar"
 
-    def prepare_activation(self):
+    def prepare_activation(self) -> None:
         ready_to_start, pressed, normal = self.focusable
         ready_to_start.object_name = "Confirmar"
         ready_to_start.states_extra = 1 << 2
@@ -260,7 +287,7 @@ class ApplicationFalse:
         pressed.states_extra = (1 << 2) | (1 << 20)
         normal.object_name = "Cancelar"
 
-    def prepare_context_windows(self):
+    def prepare_context_windows(self) -> None:
         menu, editor, document_value = self.focusable
         menu.object_name = "Menú de edición"
         editor.object_name = "Editor"
@@ -284,7 +311,7 @@ class ApplicationFalse:
             (9, [(self.name_app, actions.file_path)]),
         ]
 
-    def prepare_descendants_virtual(self):
+    def prepare_descendants_virtual(self) -> None:
         virtualized, decoy, container = self.focusable
         window_frame = self.per_path[virtualized.parent_node]
         virtualized.object_name = "Contenedor virtualizado"
@@ -308,18 +335,28 @@ class ApplicationFalse:
         self.path_child_normal = child.file_path
         self.path_child_virtual = decoy.file_path
 
-    def prepare_simulation_filters(self, container):
-        for item_index, (segment_section, object_name) in enumerate((
-            ("deshabilitado", "Deshabilitado"),
-            ("fuera_de_pantalla", "Fuera de pantalla"),
-            ("oculto", "Oculto"),
-        ), start=1):
-            child = Object(f"{ROOT}/{segment_section}", object_name, ROLE_BUTTON, container.file_path, item_index, 0)
+    def prepare_simulation_filters(self, container: Object) -> None:
+        for item_index, (segment_section, object_name) in enumerate(
+            (
+                ("deshabilitado", "Deshabilitado"),
+                ("fuera_de_pantalla", "Fuera de pantalla"),
+                ("oculto", "Oculto"),
+            ),
+            start=1,
+        ):
+            child = Object(
+                f"{ROOT}/{segment_section}",
+                object_name,
+                ROLE_BUTTON,
+                container.file_path,
+                item_index,
+                0,
+            )
             self.objects.append(child)
             self.per_path[child.file_path] = child
             container.children += 1
 
-    def prepare_stream_reverse(self):
+    def prepare_stream_reverse(self) -> None:
         """A y B son hermanos: solo B publica FlujoDesde(A); C publica un señuelo FlujoHacia."""
         a, b, c = self.focusable
         for accessible_object, object_name, spoken_text in (
@@ -343,7 +380,7 @@ class ApplicationFalse:
         elif range_segment == "contrasena":
             b.role = ROLE_PASSWORD
 
-    def prepare_label_inverse(self):
+    def prepare_label_inverse(self) -> None:
         accessible_label, control, other_item = self.focusable
         accessible_label.object_name = "Nombre por etiqueta inversa"
         accessible_label.role = ROLE_LABEL
@@ -352,26 +389,34 @@ class ApplicationFalse:
         self.relations[accessible_label.file_path] = [(1, [(self.name_app, labeled.file_path)])]
         self.focusable = [control, other_item]
 
-    def invalidate_focus(self, file_path):
+    def invalidate_focus(self, file_path: str) -> bool:
         self.malformed_state.add(file_path)
         message_body = GLib.Variant(
-            "(siiva{sv})", ("invalid-entry", 1, 0, GLib.Variant("i", 0), {}))
+            "(siiva{sv})", ("invalid-entry", 1, 0, GLib.Variant("i", 0), {})
+        )
         self.application_layer.emit_signal(
-            None, file_path, "org.a11y.atspi.Event.Object", "StateChanged", message_body)
+            None, file_path, "org.a11y.atspi.Event.Object", "StateChanged", message_body
+        )
         self.application_layer.flush_sync(None)
         inform(f"invalidado: objeto={file_path}")
         return GLib.SOURCE_REMOVE
 
-    def prepare_group(self):
-        object_group = [(self.name_app, accessible_object.file_path) for accessible_object in self.focusable]
+    def prepare_group(self) -> None:
+        object_group = [
+            (self.name_app, accessible_object.file_path) for accessible_object in self.focusable
+        ]
         for accessible_object in self.focusable:
             accessible_object.role = ROLE_OPTION
             accessible_object.item_index = -1
             self.relations[accessible_object.file_path] = [(5, object_group)]
 
-    def prepare_level_logical(self):
+    def prepare_level_logical(self) -> None:
         root, branch, sheet = self.focusable
-        for accessible_object, object_name in ((root, "Raíz lógica"), (branch, "Rama lógica"), (sheet, "Hoja lógica")):
+        for accessible_object, object_name in (
+            (root, "Raíz lógica"),
+            (branch, "Rama lógica"),
+            (sheet, "Hoja lógica"),
+        ):
             accessible_object.role = ROLE_ELEMENT_TREE
             accessible_object.object_name = object_name
         self.ancestors_outside_of_cache = (root.file_path, branch.file_path)
@@ -395,7 +440,7 @@ class ApplicationFalse:
             self.relations[branch.file_path] = [(7, [(self.name_app, root.file_path)])]
         self.focusable = [sheet, root]
 
-    def states_of(self, accessible_object):
+    def states_of(self, accessible_object: Object) -> list[int]:
         if self.call_arguments.scenario == "descendientes-virtuales":
             return self.states_descendants(accessible_object.file_path)
         if accessible_object.role == ROLE_ANIMATION:
@@ -404,7 +449,10 @@ class ApplicationFalse:
             return [STATES_BUTTON[0], high]
         if accessible_object.file_path in self.texts:
             single = (1 << 26) if os.environ.get("BLINDTEXT_PRUEBA_LINEA_UNICA") == "1" else 0
-            if self.call_arguments.scenario == "flujo-inverso" and accessible_object is self.focusable[0]:
+            if (
+                self.call_arguments.scenario == "flujo-inverso"
+                and accessible_object is self.focusable[0]
+            ):
                 use_case = os.environ.get("BLINDTEXT_FLUJO_LECTURA")
                 if use_case in ("seleccionable", "estatico", "contrasena"):
                     selectable = (1 << (38 - 32)) if use_case != "estatico" else 0
@@ -414,11 +462,15 @@ class ApplicationFalse:
             return [STATES_BUTTON[0], 1 << (36 - 32)]
         if accessible_object.states_extra:
             return [STATES_BUTTON[0] | accessible_object.states_extra, STATES_BUTTON[1]]
-        return STATES_BUTTON if accessible_object.role in (ROLE_BUTTON, ROLE_OPTION, ROLE_ELEMENT_TREE) else [0, 0]
+        return (
+            STATES_BUTTON
+            if accessible_object.role in (ROLE_BUTTON, ROLE_OPTION, ROLE_ELEMENT_TREE)
+            else [0, 0]
+        )
 
     # --- publication
 
-    def states_descendants(self, file_path):
+    def states_descendants(self, file_path: str) -> list[int]:
         bits_missing = {
             f"{ROOT}/deshabilitado": 8,
             f"{ROOT}/fuera_de_pantalla": 25,
@@ -438,11 +490,17 @@ class ApplicationFalse:
             return [1 << 12, 0]
         return [0, 0]
 
-    def publish_value(self):
+    def publish_value(self) -> None:
         outcome = self.registration.call_sync(
-            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-            "RequestName", GLib.Variant("(su)", (NAME_RECORD, 4)),
-            None, Gio.DBusCallFlags.NONE, -1, None,
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "RequestName",
+            GLib.Variant("(su)", (NAME_RECORD, 4)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            -1,
+            None,
         )
         if outcome.unpack()[0] not in (1, 4):
             sys.exit("error: no se pudo tomar org.a11y.atspi.Registry")
@@ -451,23 +509,39 @@ class ApplicationFalse:
         application_layer = Gio.DBusNodeInfo.new_for_xml(XML_APPLICATION).interfaces[0]
         cache = Gio.DBusNodeInfo.new_for_xml(XML_CACHE).interfaces[0]
         registration = Gio.DBusNodeInfo.new_for_xml(XML_RECORD).interfaces[0]
+        self.registration.register_object(RECORD_PATH, registration, self.method_record, None, None)
         self.registration.register_object(
-            RECORD_PATH, registration, self.method_record, None, None)
-        self.registration.register_object(
-            ROOT, accessible, self.method_root_record, self.property_root_record, None)
-        self.application_layer.register_object(
-            CACHE_PATH, cache, self.method_cache, None, None)
+            ROOT, accessible, self.method_root_record, self.property_root_record, None
+        )
+        self.application_layer.register_object(CACHE_PATH, cache, self.method_cache, None, None)
         for accessible_object in self.objects:
             self.application_layer.register_object(
-                accessible_object.file_path, accessible, self.method_accessible, self.property_accessible, None)
+                accessible_object.file_path,
+                accessible,
+                self.method_accessible,
+                self.property_accessible,
+                None,
+            )
             if accessible_object.file_path in self.texts:
-                self.application_layer.register_object(accessible_object.file_path, spoken_text, self.method_text, None, None)
+                self.application_layer.register_object(
+                    accessible_object.file_path, spoken_text, self.method_text, None, None
+                )
         self.application_layer.register_object(
-            ROOT, application_layer, None, self.property_application, None)
+            ROOT, application_layer, None, self.property_application, None
+        )
 
     # --- registro
 
-    def method_record(self, _connection, _sender, _path, _interface, method, parameters, return_code):
+    def method_record(
+        self,
+        _connection: Gio.DBusConnection,
+        _sender: str,
+        _path: str,
+        _interface: str,
+        method: str,
+        parameters: GLib.Variant,
+        return_code: Gio.DBusMethodInvocation,
+    ) -> None:
         if method == "RegisterEvent" and self.call_arguments.scenario == "atributos-cambiados":
             input_event = parameters.get_child_value(0).get_string()
             if input_event == "object:attributes-changed":
@@ -480,7 +554,10 @@ class ApplicationFalse:
                 inform(f"registro: evento={input_event}")
         if method == "RegisterEvent":
             input_event = parameters.get_child_value(0).get_string()
-            if self.call_arguments.scenario == "cambios-pagina" and input_event == "document:page-changed":
+            if (
+                self.call_arguments.scenario == "cambios-pagina"
+                and input_event == "document:page-changed"
+            ):
                 self.change_page_registered = True
                 inform(f"registro: evento={input_event}")
             if self.focus_legacy and input_event == "focus:":
@@ -491,14 +568,25 @@ class ApplicationFalse:
         else:
             return_code.return_value(None)
 
-    def method_root_record(self, _c, _r, _path, _i, method, _p, return_code):
+    def method_root_record(
+        self,
+        _c: Gio.DBusConnection,
+        _r: str,
+        _path: str,
+        _i: str,
+        method: str,
+        _p: GLib.Variant,
+        return_code: Gio.DBusMethodInvocation,
+    ) -> None:
         if method == "GetChildren":
             children = [(self.name_app, ROOT)]
             return_code.return_value(GLib.Variant("(a(so))", (children,)))
         else:
             return_code.return_error_literal(Gio.dbus_error_quark(), 0, "no implementado")
 
-    def property_root_record(self, _c, _r, _path, _i, property):
+    def property_root_record(
+        self, _c: Gio.DBusConnection, _r: str, _path: str, _i: str, property: str
+    ) -> GLib.Variant | None:
         input_values = {
             "Name": GLib.Variant("s", "main"),
             "Description": GLib.Variant("s", ""),
@@ -509,27 +597,44 @@ class ApplicationFalse:
 
     # --- application
 
-    def parent_of(self, accessible_object):
+    def parent_of(self, accessible_object: Object) -> tuple[Any, Any]:
         if accessible_object.parent_node is None:
             return (NAME_RECORD, ROOT)
         return (self.name_app, accessible_object.parent_node)
 
-    def method_accessible(self, _c, _r, file_path, _i, method, _p, return_code):
+    def method_accessible(
+        self,
+        _c: Gio.DBusConnection,
+        _r: str,
+        file_path: str,
+        _i: str,
+        method: str,
+        _p: GLib.Variant,
+        return_code: Gio.DBusMethodInvocation,
+    ) -> None:
         accessible_object = self.per_path[file_path]
         if method == "GetAttributes" and self.call_arguments.scenario == "atributos-cambiados":
             inform(f"GetAttributes: objeto={file_path} clase={self.class_attributes}")
             return_code.return_value(GLib.Variant("(a{ss})", ({"class": self.class_attributes},)))
             return
-        if method == "GetChildren" and file_path in (self.path_virtualized, self.path_container_normal):
+        if method == "GetChildren" and file_path in (
+            self.path_virtualized,
+            self.path_container_normal,
+        ):
             inform(f"GetChildren: objeto={file_path}")
         if (
             method == "GetState"
-            and file_path is not None and file_path == self.path_virtualized
+            and file_path is not None
+            and file_path == self.path_virtualized
             and os.environ.get("BLINDTEXT_ESTADOS_AUSENTES") == "1"
         ):
-            return_code.return_dbus_error("org.a11y.atspi.Error.Failed", "GetState no está disponible")
+            return_code.return_dbus_error(
+                "org.a11y.atspi.Error.Failed", "GetState no está disponible"
+            )
             return
-        children = [(self.name_app, o.file_path) for o in self.objects if o.parent_node == file_path]
+        children = [
+            (self.name_app, o.file_path) for o in self.objects if o.parent_node == file_path
+        ]
         responses = {
             "GetChildren": GLib.Variant("(a(so))", (children,)),
             "GetIndexInParent": GLib.Variant("(i)", (accessible_object.item_index,)),
@@ -553,7 +658,16 @@ class ApplicationFalse:
             return
         return_code.return_value(responses[method])
 
-    def method_text(self, _c, _r, file_path, _i, method, parameters, return_code):
+    def method_text(
+        self,
+        _c: Gio.DBusConnection,
+        _r: str,
+        file_path: str,
+        _i: str,
+        method: str,
+        parameters: GLib.Variant,
+        return_code: Gio.DBusMethodInvocation,
+    ) -> None:
         if method != "GetStringAtOffset":
             return_code.return_error_literal(Gio.dbus_error_quark(), 0, "no implementado")
             return
@@ -563,7 +677,9 @@ class ApplicationFalse:
         spoken_text = self.texts[file_path]
         # Granularity 3 = line. At EOF offset, an empty string and EOF offsets are returned.
         if offset < 0 or offset >= len(spoken_text):
-            return_code.return_value(GLib.Variant("(sii)", ("", len(spoken_text), len(spoken_text))))
+            return_code.return_value(
+                GLib.Variant("(sii)", ("", len(spoken_text), len(spoken_text)))
+            )
             return
         if granularity == 3:
             startup_state = spoken_text.rfind("\n", 0, offset) + 1
@@ -571,13 +687,17 @@ class ApplicationFalse:
             end_point = len(spoken_text) if end_point < 0 else end_point + 1
         else:
             startup_state, end_point = offset, offset + 1
-        return_code.return_value(GLib.Variant("(sii)", (spoken_text[startup_state:end_point], startup_state, end_point)))
+        return_code.return_value(
+            GLib.Variant("(sii)", (spoken_text[startup_state:end_point], startup_state, end_point))
+        )
 
-    def respond_after(self, return_code, response):
+    def respond_after(self, return_code: Gio.DBusMethodInvocation, response: GLib.Variant) -> bool:
         return_code.return_value(response)
         return GLib.SOURCE_REMOVE
 
-    def property_accessible(self, _c, _r, file_path, _i, property):
+    def property_accessible(
+        self, _c: Gio.DBusConnection, _r: str, file_path: str, _i: str, property: str
+    ) -> GLib.Variant | None:
         accessible_object = self.per_path[file_path]
         input_values = {
             "Name": GLib.Variant("s", accessible_object.object_name),
@@ -587,9 +707,13 @@ class ApplicationFalse:
         }
         return input_values.get(property)
 
-    def property_application(self, _c, _r, _path, _i, property):
+    def property_application(
+        self, _c: Gio.DBusConnection, _r: str, _path: str, _i: str, property: str
+    ) -> GLib.Variant | None:
         input_values = {
-            "ToolkitName": GLib.Variant("s", "Qt" if os.environ.get("BLINDTEXT_PRUEBA_QT") == "1" else "banco"),
+            "ToolkitName": GLib.Variant(
+                "s", "Qt" if os.environ.get("BLINDTEXT_PRUEBA_QT") == "1" else "banco"
+            ),
             "ToolkitVersion": GLib.Variant("s", "1"),
             "Version": GLib.Variant("s", "1"),
             "AtspiVersion": GLib.Variant("s", "2.1"),
@@ -597,28 +721,55 @@ class ApplicationFalse:
         }
         return input_values.get(property)
 
-    def interfaces_de(self, file_path):
+    def interfaces_de(self, file_path: str) -> list[str]:
         interfaces = ["org.a11y.atspi.Accessible"]
         if file_path in self.texts:
             interfaces.append("org.a11y.atspi.Text")
         return interfaces
 
-    def index_card(self, accessible_object):
+    def index_card(
+        self, accessible_object: Object
+    ) -> tuple[Any, tuple[Any, Any], Any, Any, Any, Any, Any, Any, Any, Any]:
         reference = (self.name_app, accessible_object.file_path)
         parent_node = self.parent_of(accessible_object)
         states = self.states_of(accessible_object)
         return (
-            reference, (self.name_app, ROOT), parent_node, accessible_object.item_index, accessible_object.children,
+            reference,
+            (self.name_app, ROOT),
+            parent_node,
+            accessible_object.item_index,
+            accessible_object.children,
             self.interfaces_de(accessible_object.file_path),
-            accessible_object.object_name, accessible_object.role, accessible_object.details, states,
+            accessible_object.object_name,
+            accessible_object.role,
+            accessible_object.details,
+            states,
         )
 
-    def method_cache(self, _c, _r, _path, _i, _method, _p, return_code):
+    def method_cache(
+        self,
+        _c: Gio.DBusConnection,
+        _r: str,
+        _path: str,
+        _i: str,
+        _method: str,
+        _p: GLib.Variant,
+        return_code: Gio.DBusMethodInvocation,
+    ) -> None:
         """el caché trae la raíz, el marco y los botones calientes, no los fríos."""
-        brings = self.call_arguments.objects if self.call_arguments.scenario in (
-            "caliente", "flujo-inverso", "etiqueta-inversa", "control-relacion",
-            "descendientes-virtuales", "atributos-cambiados",
-        ) else 0
+        brings = (
+            self.call_arguments.objects
+            if self.call_arguments.scenario
+            in (
+                "caliente",
+                "flujo-inverso",
+                "etiqueta-inversa",
+                "control-relacion",
+                "descendientes-virtuales",
+                "atributos-cambiados",
+            )
+            else 0
+        )
         cards = []
         for accessible_object in self.objects:
             if accessible_object.file_path in self.ancestors_outside_of_cache:
@@ -629,13 +780,12 @@ class ApplicationFalse:
                 or accessible_object.item_index < brings
             ):
                 cards.append(self.index_card(accessible_object))
-        return_code.return_value(
-            GLib.Variant("(a((so)(so)(so)iiassusau))", (cards,)))
+        return_code.return_value(GLib.Variant("(a((so)(so)(so)iiassusau))", (cards,)))
 
     # --- eventos
 
-    def begin_state(self):
-        self.randomness = random.Random(self.call_arguments.seed)
+    def begin_state(self) -> bool:
+        self.randomness = random.Random(self.call_arguments.seed)  # noqa: S311 # it only chooses what to change
         if self.call_arguments.scenario == "flujo-inverso":
             if self.focus_legacy:
                 self.emit_focus_legacy()
@@ -644,19 +794,27 @@ class ApplicationFalse:
             self.schedule()
         return GLib.SOURCE_CONTINUE
 
-    def schedule(self):
-        wait_period = self.call_arguments.pause_ms + self.randomness.randint(0, self.call_arguments.jitter_ms)
+    def schedule(self) -> None:
+        wait_period = self.call_arguments.pause_ms + self.randomness.randint(
+            0, self.call_arguments.jitter_ms
+        )
         GLib.timeout_add(wait_period, self.emit)
 
-    def invalidate_name_of_controlled(self):
+    def invalidate_name_of_controlled(self) -> None:
         destination = self.focusable[1]
         message_body = GLib.Variant(
-            "(siiva{sv})", ("accessible-name", 0, 0, GLib.Variant("i", 0), {}))
+            "(siiva{sv})", ("accessible-name", 0, 0, GLib.Variant("i", 0), {})
+        )
         self.application_layer.emit_signal(
-            None, destination.file_path, "org.a11y.atspi.Event.Object", "PropertyChange", message_body)
+            None,
+            destination.file_path,
+            "org.a11y.atspi.Event.Object",
+            "PropertyChange",
+            message_body,
+        )
         inform(f"nombre-obsoleto: objeto={destination.file_path}")
 
-    def change_page(self):
+    def change_page(self) -> bool:
         if not self.change_page_registered:
             inform("error: falta suscripción al cambio de página")
             return GLib.SOURCE_REMOVE
@@ -664,23 +822,25 @@ class ApplicationFalse:
         for page in (3, 4):
             message_body = GLib.Variant("(siiva{sv})", ("", page, 0, GLib.Variant("i", 0), {}))
             self.application_layer.emit_signal(
-                None, file_path, "org.a11y.atspi.Event.Document", "PageChanged", message_body)
+                None, file_path, "org.a11y.atspi.Event.Document", "PageChanged", message_body
+            )
             inform(f"PageChanged: objeto={file_path} pagina={page}")
         self.application_layer.flush_sync(None)
         return GLib.SOURCE_REMOVE
 
-    def emit_focus_legacy(self):
+    def emit_focus_legacy(self) -> None:
         if not self.focus_legacy_registered:
             inform("error: falta suscripción al foco legado")
             return
         file_path = self.focusable[2].file_path
         message_body = GLib.Variant("(siiva{sv})", ("", 0, 0, GLib.Variant("i", 0), {}))
         self.application_layer.emit_signal(
-            None, file_path, "org.a11y.atspi.Event.Focus", "Focus", message_body)
+            None, file_path, "org.a11y.atspi.Event.Focus", "Focus", message_body
+        )
         self.application_layer.flush_sync(None)
         inform(f"Focus: objeto={file_path}")
 
-    def change_table(self):
+    def change_table(self) -> bool:
         if self.registered_table != EVENTS_TABLE.keys():
             inform("error: faltan suscripciones a cambios de tabla")
             return GLib.SOURCE_REMOVE
@@ -689,73 +849,85 @@ class ApplicationFalse:
         for value_type in EVENTS_TABLE.values():
             for _ in range(2):
                 self.application_layer.emit_signal(
-                    None, file_path, "org.a11y.atspi.Event.Object", value_type, message_body)
+                    None, file_path, "org.a11y.atspi.Event.Object", value_type, message_body
+                )
         self.application_layer.flush_sync(None)
         inform(f"cambios-tabla: objeto={file_path} señales={2 * len(EVENTS_TABLE)}")
         return GLib.SOURCE_REMOVE
 
-    def change_attributes(self):
+    def change_attributes(self) -> bool:
         if not self.change_attributes_registered:
             inform("error: sin suscripción al cambio de atributos")
             return GLib.SOURCE_REMOVE
         file_path = self.focusable[0].file_path
         self.class_attributes = "después"
         message_body = GLib.Variant(
-            "(siiva{sv})", ("class", 0, 0, GLib.Variant("s", self.class_attributes), {}))
+            "(siiva{sv})", ("class", 0, 0, GLib.Variant("s", self.class_attributes), {})
+        )
         for _ in range(4):
             self.application_layer.emit_signal(
-                None, file_path, "org.a11y.atspi.Event.Object", "AttributesChanged", message_body)
+                None, file_path, "org.a11y.atspi.Event.Object", "AttributesChanged", message_body
+            )
         self.application_layer.flush_sync(None)
         inform(f"AttributesChanged: objeto={file_path} repetidos=4")
         return GLib.SOURCE_REMOVE
 
-    def emit(self):
+    def emit(self) -> bool:
+        scenario = self.call_arguments.scenario
         if (
-            self.call_arguments.scenario == "control-relacion"
+            scenario == "control-relacion"
             and self.dispatched == 0
             and os.environ.get("BLINDTEXT_CONTROL_NOMBRE_OBSOLETO") == "1"
         ):
             self.invalidate_name_of_controlled()
         accessible_object = self.focusable[self.dispatched % len(self.focusable)]
-        message_body = GLib.Variant(
-            "(siiva{sv})", ("focused", 1, 0, GLib.Variant("i", 0), {}))
+        message_body = GLib.Variant("(siiva{sv})", ("focused", 1, 0, GLib.Variant("i", 0), {}))
         self.dispatched += 1
         t0 = time.monotonic_ns()
         self.application_layer.emit_signal(
-            None, accessible_object.file_path, "org.a11y.atspi.Event.Object", "StateChanged", message_body)
+            None,
+            accessible_object.file_path,
+            "org.a11y.atspi.Event.Object",
+            "StateChanged",
+            message_body,
+        )
         self.application_layer.flush_sync(None)
         inform(f"emitido: causa={self.dispatched} objeto={accessible_object.file_path} nanos={t0}")
-        if self.call_arguments.scenario == "cambios-pagina" and self.dispatched == 1:
-            GLib.timeout_add(300, self.change_page)
-        if self.call_arguments.scenario == "cambios-tabla" and self.dispatched == 1:
-            GLib.timeout_add(300, self.change_table)
-        if self.call_arguments.scenario == "atributos-cambiados" and self.dispatched == 1:
-            GLib.timeout_add(300, self.change_attributes)
-        if self.call_arguments.scenario == "error-relacion" and self.dispatched == 3:
+        # what each scenario changes after its first focus
+        changes = {
+            "cambios-pagina": self.change_page,
+            "cambios-tabla": self.change_table,
+            "atributos-cambiados": self.change_attributes,
+        }
+        if scenario in changes and self.dispatched == 1:
+            GLib.timeout_add(300, changes[scenario])
+        if scenario == "error-relacion" and self.dispatched == 3:
             GLib.timeout_add(250, self.invalidate_focus, accessible_object.file_path)
-        if self.dispatched >= self.call_arguments.events:
-            if self.call_arguments.scenario in ("atributos-cambiados", "cambios-tabla", "cambios-pagina"):
-                return GLib.SOURCE_REMOVE
-            if self.call_arguments.scenario == "flujo-inverso":
-                GLib.timeout_add(1000, self.complete)
-                return GLib.SOURCE_REMOVE
+        if self.dispatched < self.call_arguments.events:
+            self.schedule_next(scenario)
+        elif scenario == "flujo-inverso":
+            GLib.timeout_add(1000, self.complete)
+        elif scenario not in changes:
             # The reader still asks about the last object, whatever the pace was. The bench ends the
             # application when the reader has ended, and this deadline is for whoever does not.
             GLib.timeout_add(max(self.call_arguments.pause_ms, LAST_ANSWER_MS), self.complete)
-        elif self.call_arguments.scenario == "flujo-inverso":
+        return GLib.SOURCE_REMOVE
+
+    # Programa el foco que sigue, al ritmo de cada escenario.
+    def schedule_next(self, scenario: str) -> None:
+        if scenario == "flujo-inverso":
             GLib.timeout_add(13500 if self.dispatched == 1 else 1000, self.emit)
-        elif self.call_arguments.scenario == "cancelacion-logica" and self.dispatched == 1:
+        elif scenario == "cancelacion-logica" and self.dispatched == 1:
             self.change_pending = GLib.timeout_add(1000, self.emit)
         else:
             self.schedule()
-        return GLib.SOURCE_REMOVE
 
-    def complete(self):
+    def complete(self) -> bool:
         inform(f"fin: eventos={self.dispatched}")
         self.iteration_loop.quit()
         return GLib.SOURCE_REMOVE
 
-    def run_command(self):
+    def run_command(self) -> None:
         self.publish_value()
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self.begin_state)
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.complete)
@@ -763,36 +935,57 @@ class ApplicationFalse:
         self.iteration_loop.run()
 
 
-def read_arguments():
+def read_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", maxsplit=1)[0])
-    parser.add_argument("--eventos", type=int, default=60, dest='events')
-    parser.add_argument("--pausa-ms", type=int, default=400, dest='pause_ms')
+    parser.add_argument("--eventos", type=int, default=60, dest="events")
+    parser.add_argument("--pausa-ms", type=int, default=400, dest="pause_ms")
     parser.add_argument("--jitter-ms", type=int, default=300)
-    parser.add_argument("--objetos", type=int, default=3, dest='objects')
+    parser.add_argument("--objetos", type=int, default=3, dest="objects")
     parser.add_argument(
         "--escenario",
         choices=(
-            "caliente", "frio", "relaciones", "grupo-relacion", "error-relacion", "control-relacion",
-            "nivel-logico", "raiz-logica", "raiz-logica-incompleta", "referencia-ausente",
-            "ciclo-logico", "ambiguo-logico", "cancelacion-logica",
-            "flujo-inverso", "etiqueta-inversa", "descendientes-virtuales", "atributos-cambiados",
-            "cambios-tabla", "cambios-pagina",
+            "caliente",
+            "frio",
+            "relaciones",
+            "grupo-relacion",
+            "error-relacion",
+            "control-relacion",
+            "nivel-logico",
+            "raiz-logica",
+            "raiz-logica-incompleta",
+            "referencia-ausente",
+            "ciclo-logico",
+            "ambiguo-logico",
+            "cancelacion-logica",
+            "flujo-inverso",
+            "etiqueta-inversa",
+            "descendientes-virtuales",
+            "atributos-cambiados",
+            "cambios-tabla",
+            "cambios-pagina",
         ),
-        default="caliente", dest='scenario')
-    parser.add_argument("--semilla", type=int, default=1, dest='seed')
+        default="caliente",
+        dest="scenario",
+    )
+    parser.add_argument("--semilla", type=int, default=1, dest="seed")
     call_arguments = parser.parse_args()
     if call_arguments.events < 1 or call_arguments.objects < 1:
         sys.exit("error: --eventos y --objetos piden enteros positivos")
-    if call_arguments.scenario in ("flujo-inverso", "etiqueta-inversa") and call_arguments.objects != 3:
+    if (
+        call_arguments.scenario in ("flujo-inverso", "etiqueta-inversa")
+        and call_arguments.objects != 3
+    ):
         parser.error("el banco inverso usa tres objetos")
-    if call_arguments.scenario in (
-        "relaciones", "error-relacion", "control-relacion", "descendientes-virtuales"
-    ) and call_arguments.objects != 3:
+    if (
+        call_arguments.scenario
+        in ("relaciones", "error-relacion", "control-relacion", "descendientes-virtuales")
+        and call_arguments.objects != 3
+    ):
         parser.error("el escenario usa exactamente tres objetos de prueba")
     return call_arguments
 
 
-def main():
+def main() -> None:
     direction_value = os.environ.get("AT_SPI_BUS_ADDRESS")
     if not direction_value:
         sys.exit("error: falta AT_SPI_BUS_ADDRESS (la dirección del bus privado)")

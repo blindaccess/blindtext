@@ -245,7 +245,8 @@ impl NavigationGrabs {
             } else {
                 now
             };
-            monitor.schedule_shortcuts(modifiers, keys, None, start)?;
+            monitor
+                .schedule_shortcuts(crate::shortcuts::Shortcuts::exact(modifiers, keys), start)?;
             self.pending = Some((requested, state.confirmed_items.saturating_add(1)));
         }
         self.in_force = self.active;

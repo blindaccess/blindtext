@@ -36,8 +36,13 @@ def main(call_arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=f"Extrae las bibliotecas de ONNX Runtime {VERSION} para Debian 13."
     )
-    parser.add_argument("wheel", type=Path, help="Ruta a la rueda oficial fijada.", metavar='rueda')
-    parser.add_argument("destination", type=Path, help="Directorio nuevo bajo un padre existente.", metavar='destino')
+    parser.add_argument("wheel", type=Path, help="Ruta a la rueda oficial fijada.", metavar="rueda")
+    parser.add_argument(
+        "destination",
+        type=Path,
+        help="Directorio nuevo bajo un padre existente.",
+        metavar="destino",
+    )
     args = parser.parse_args(call_arguments)
     try:
         prepare(args.wheel, args.destination)
@@ -52,6 +57,8 @@ def main(call_arguments: Sequence[str] | None = None) -> int:
         return 1
     print(f"ONNX Runtime {VERSION} preparado en {args.destination}.")
     return 0
+
+
 # End of main.
 
 

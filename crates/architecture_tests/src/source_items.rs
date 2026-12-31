@@ -62,16 +62,22 @@ fn kind_of(entry: &fs::DirEntry) -> Result<fs::FileType, ErrorSources> {
     Ok(kind)
 }
 
+/// the entries of a folder; none if it does not exist.
+fn entries_of(folder: &Path) -> Result<Vec<fs::DirEntry>, ErrorSources> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(cause) => return Err(error_of(folder, &cause)),
+    };
+    entries
+        .collect::<Result<_, _>>()
+        .map_err(|cause| error_of(folder, &cause))
+}
+
 /// collects all the `.rs` files under `folder`, recursively. A folder that does not exist is not
 /// an error.
 fn traverse(folder: &Path, located_state: &mut Vec<PathBuf>) -> Result<(), ErrorSources> {
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(cause) => return Err(error_of(folder, &cause)),
-    };
-    for input_entry in entries {
-        let input_entry = input_entry.map_err(|cause| error_of(folder, &cause))?;
+    for input_entry in entries_of(folder)? {
         let file_path = input_entry.path();
         let value_type = kind_of(&input_entry)?;
         if value_type.is_dir() {

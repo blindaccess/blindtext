@@ -16,7 +16,9 @@ use crate::cache::ItemsCache;
 use crate::generated::constants::{
     INTERFACE_ORG_A11Y_ATSPI_CACHE, METHOD_ORG_A11Y_ATSPI_CACHE_GET_ITEMS,
 };
-use crate::session::{BYTES_MESSAGE_SESSION, ErrorSession, RequestBatch, RequestLoose, SessionBus};
+use crate::session::{
+    BYTES_MESSAGE_SESSION, Call, ErrorSession, RequestBatch, RequestLoose, SessionBus,
+};
 
 use super::{ErrorAtspi, ReportLoad, ServiceMirror};
 
@@ -145,11 +147,13 @@ impl ServiceMirror {
         let request = request_cache(bus);
         self.summary_statistics.load_counts += 1;
         let response = self.bus.invoke(
-            bus,
-            request.file_path,
-            request.interface,
-            request.member,
-            request.call_arguments.signature(),
+            Call {
+                destination: Some(bus),
+                file_path: request.file_path,
+                interface: request.interface,
+                member: request.member,
+                signature: request.call_arguments.signature(),
+            },
             |output_writer| request.call_arguments.author(output_writer),
             |correspondence| read_cache(&mut self.mirror, bus, startup_state, correspondence),
         );

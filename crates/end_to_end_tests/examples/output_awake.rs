@@ -5,21 +5,29 @@
 mod callback_measurement;
 
 #[cfg(target_os = "linux")]
+#[path = "support/native_output.rs"]
+mod native_output;
+
+#[cfg(target_os = "linux")]
 mod linux {
-    use std::error::Error;
-    use std::io::Write;
-    use std::path::PathBuf;
+    use crate::callback_measurement::MeasurementCallback;
+    use crate::native_output::{
+        Life, Outcome, check_running, close_output, new_gate, open_output, private_runtime,
+        require, run_cycles, say, until,
+    };
+    use domain::{PolicyOutputAwake, SourceEnergy};
+    use ffi_linux::AllocatorCounter;
+    use ffi_pipewire::{
+        ConfigurationOutput, ErrorStream, LibraryPipewire, ProcessAudio, StreamOutput,
+    };
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::thread::{self, ThreadId};
     use std::time::{Duration, Instant};
 
-    use super::callback_measurement::{MeasurementCallback, ResultMeasurement};
-    use domain::{PolicyOutputAwake, SourceEnergy};
-    use ffi_linux::AllocatorCounter;
-    use ffi_pipewire::{
-        ConfigurationOutput, ErrorStream, LibraryPipewire, ProcessAudio, StateOutput, StreamOutput,
-    };
+    const WINDOWS: u8 = 5;
+    const WINDOW: Duration = Duration::from_millis(100);
 
     #[global_allocator]
     static ALLOCATOR: AllocatorCounter = AllocatorCounter;
@@ -67,11 +75,8 @@ mod linux {
     struct Counters {
         seconds: Seconds,
         enabled: AtomicBool,
-        callbacks: AtomicU64,
         samples: AtomicU64,
-        destroyed: AtomicU64,
-        destructor_other_thread: AtomicBool,
-        measurement: ResultMeasurement,
+        life: Life,
     }
 
     struct Recipient {
@@ -90,196 +95,285 @@ mod linux {
             }
             _guard_measurement = self
                 .measurement
-                .before_of_process(&self.counters.measurement, self.positive);
-            self.counters
-                .samples
-                .fetch_add(output_result.len() as u64, Ordering::Relaxed);
+                .before_of_process(&self.counters.life.measurement, self.positive);
+            let samples = output_result.len() as u64;
+            self.counters.samples.fetch_add(samples, Ordering::Relaxed);
             self.counters.seconds.note();
-            self.counters.callbacks.fetch_add(1, Ordering::Release);
+            self.counters.life.note_callback();
         }
     }
 
     impl Drop for Recipient {
         fn drop(&mut self) {
-            self.counters.destructor_other_thread.store(
-                thread::current().id() != self.thread_control,
-                Ordering::Release,
-            );
-            self.counters.destroyed.fetch_add(1, Ordering::Release);
+            self.counters.life.note_drop(self.thread_control);
         }
     }
 
-    pub fn execute() -> Result<(), Box<dyn Error>> {
-        let energy_observed = infrastructure_system::read_source_energy()?;
-        let object_name = match energy_observed {
+    /// What is asked from the probe: whether each cycle keeps the output awake, and what more it
+    /// checks.
+    struct Request {
+        actives: [bool; 2],
+        consumption: bool,
+        battery: bool,
+        time: bool,
+    }
+
+    impl Request {
+        fn from_environment() -> Outcome<Self> {
+            let is_asked = |name| std::env::var(name).is_ok_and(|value| value == "1");
+            let consumption = is_asked("BLINDTEXT_MEDIR_CONSUMO");
+            let battery = is_asked("BLINDTEXT_PROBAR_BATERIA");
+            let is_possible = !(battery && consumption);
+            require(is_possible, "audio.bateria_y_consumo_excluyentes")?;
+            let order = std::env::var("BLINDTEXT_ORDEN_CONSUMO").ok();
+            Ok(Self {
+                actives: read_order(consumption, order.as_deref())?,
+                consumption,
+                battery,
+                time: is_asked("BLINDTEXT_MEDIR_TIEMPO"),
+            })
+        }
+    }
+
+    pub fn execute() -> Outcome {
+        let observed = match infrastructure_system::read_source_energy()? {
             SourceEnergy::External => "externa",
             SourceEnergy::Battery => "bateria",
             SourceEnergy::Unrecognized => "desconocida",
         };
-        println!("energia sistema observada {object_name}");
-        let consumption = std::env::var("BLINDTEXT_MEDIR_CONSUMO").is_ok_and(|v| v == "1");
-        let battery = std::env::var("BLINDTEXT_PROBAR_BATERIA").is_ok_and(|v| v == "1");
-        if battery && consumption {
-            return Err(std::io::Error::other("audio.bateria_y_consumo_excluyentes").into());
-        }
-        let actives = read_order(
-            consumption,
-            std::env::var("BLINDTEXT_ORDEN_CONSUMO").ok().as_deref(),
-        )?;
-        let library = LibraryPipewire::load_data()?;
-        for cycle in 1..=2 {
-            check_cycle(
-                library,
-                cycle,
-                actives[usize::from(cycle - 1)],
-                consumption,
-                battery,
-            )?;
-        }
-        println!(
-            "salida nula comprobada ciclos 2; reservas rust medidas, sin latencia ni malloc c"
-        );
-        Ok(())
+        println!("energia sistema observada {observed}");
+        let request = Request::from_environment()?;
+        run_cycles(|library, cycle| check_cycle(library, cycle, &request))
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn check_cycle(
-        library: LibraryPipewire,
-        cycle: u8,
-        active: bool,
-        consumption: bool,
-        battery: bool,
-    ) -> Result<(), Box<dyn Error>> {
+    fn check_cycle(library: LibraryPipewire, cycle: u8, request: &Request) -> Outcome {
         let counters = Arc::new(Counters::default());
-        let gate = prepare_gates(cycle)?;
+        let gates = Gates::new(cycle)?;
         let receiver = Recipient {
             counters: Arc::clone(&counters),
             thread_control: thread::current().id(),
             positive: cycle == 1,
             measurement: MeasurementCallback::default(),
         };
+        let active = request.actives[usize::from(cycle - 1)];
         let config = ConfigurationOutput::new(48_000, 128 * u32::from(cycle), 4096)?
             .with_maintain_awake(active);
-        let mut audio_stream = StreamOutput::new(&library, config, receiver)?;
-        println!("salida preparada pid {} ciclo {cycle}", std::process::id());
-        std::io::stdout().flush()?;
-
-        wait_link_and_callbacks(&gate.hyperlink, &counters)?;
-        if std::env::var("BLINDTEXT_MEDIR_TIEMPO").is_ok_and(|v| v == "1") {
-            let mut previous = None;
-            for item_index in 1..=5 {
-                let time_elapsed = audio_stream.time_elapsed()?;
-                if time_elapsed.now <= 0
-                    || time_elapsed.rate_num == 0
-                    || time_elapsed.rate_denom == 0
-                    || previous.is_some_and(|t| time_elapsed.now < t)
-                {
-                    return Err(std::io::Error::other("audio.tiempo_nativo_invalido").into());
-                }
-                previous = Some(time_elapsed.now);
-                println!(
-                    "tiempo nativo ciclo {cycle} indice {item_index} now {} num {} denom {} ticks {} delay {} queued {} buffered {} queued_buffers {} avail_buffers {} size {}",
-                    time_elapsed.now,
-                    time_elapsed.rate_num,
-                    time_elapsed.rate_denom,
-                    time_elapsed.ticks,
-                    time_elapsed.delay,
-                    time_elapsed.queued,
-                    time_elapsed.buffered,
-                    time_elapsed.queued_buffers,
-                    time_elapsed.avail_buffers,
-                    time_elapsed.size
-                );
-                std::io::stdout().flush()?;
-                thread::sleep(Duration::from_millis(10));
-            }
-        }
-        println!("despierta quitar enlaces ciclo {cycle}");
-        std::io::stdout().flush()?;
-        wait_gate(&gate.unlinked)?;
-        let (panes, increment) = measure_windows(&audio_stream, cycle, active)?;
-        println!(
-            "despierta nativa comprobada ciclo {cycle} activa {} ventanas {panes} incremento {increment}",
-            u8::from(active)
-        );
-        std::io::stdout().flush()?;
-
-        if consumption {
-            check_consumption(&audio_stream, &counters.seconds, cycle, active)?;
-        }
-
-        if battery {
-            check_policy_battery(&mut audio_stream, cycle)?;
-        }
-
-        let processed_items = audio_stream.processed_items();
-        audio_stream.shut()?;
-        audio_stream.shut()?;
-        let callbacks_closed = counters.callbacks.load(Ordering::Acquire);
-        thread::sleep(Duration::from_millis(20));
-        if counters.callbacks.load(Ordering::Acquire) != callbacks_closed {
-            return Err(std::io::Error::other("audio.callback_despues_del_cierre").into());
-        }
-        drop(audio_stream);
-        if counters.destroyed.load(Ordering::Acquire) != 1
-            || counters.destructor_other_thread.load(Ordering::Acquire)
-            || counters
-                .measurement
-                .error_measurement
-                .load(Ordering::Acquire)
-            || !counters
-                .measurement
-                .measurement_finished
-                .load(Ordering::Acquire)
-        {
-            return Err(std::io::Error::other("audio.cierre_o_medicion_invalido").into());
-        }
-        let reservations = counters
-            .measurement
-            .reservations_rust
-            .load(Ordering::Acquire);
-        if (cycle == 1 && reservations == 0) || (cycle == 2 && reservations != 0) {
-            return Err(std::io::Error::other("audio.reservas_rust_inesperadas").into());
-        }
-        println!("reservas ciclo {cycle} rust {reservations} callbacks_completos 2");
-        println!(
-            "salida cerrada ciclo {cycle} callbacks {callbacks_closed} procesadas {processed_items} muestras {}",
-            counters.samples.load(Ordering::Acquire)
-        );
-        std::io::stdout().flush()?;
-        Ok(())
+        let mut probe = Probe {
+            stream: open_output(library, config, receiver, cycle)?,
+            counters: Arc::clone(&counters),
+            cycle,
+        };
+        probe.check(&gates, request, active)?;
+        let closed = close_output(probe.stream, &counters.life)?;
+        Ok(closed.finish(cycle, &counters.life, &counters.samples)?)
     }
 
-    // Wait for the control to measure, and check that the output kept doing what was measured.
-    fn check_consumption(
-        audio_stream: &StreamOutput<Recipient>,
-        seconds: &Seconds,
+    /// The files with which the script says that it linked the stream, and that it unlinked it.
+    struct Gates {
+        linked: PathBuf,
+        unlinked: PathBuf,
+    }
+
+    impl Gates {
+        fn new(cycle: u8) -> Outcome<Self> {
+            let runtime = private_runtime()?;
+            Ok(Self {
+                linked: new_gate(&runtime, &format!("salida-enlazada-{cycle}"))?,
+                unlinked: new_gate(&runtime, &format!("salida-desenlazada-{cycle}"))?,
+            })
+        }
+    }
+
+    /// An open output, and the cycle it belongs to.
+    struct Probe {
+        stream: StreamOutput<Recipient>,
+        counters: Arc<Counters>,
         cycle: u8,
-        active: bool,
-    ) -> Result<(), Box<dyn Error>> {
-        let before = audio_stream.processed_items();
-        // The control waits on the pipe: it adds no periodic wakeups to the measurement.
-        println!("consumo listo ciclo {cycle} activa {}", u8::from(active));
-        std::io::stdout().flush()?;
-        let mut response = String::new();
-        std::io::stdin().read_line(&mut response)?;
-        let told = seconds.begun.elapsed();
-        let [from, to] = read_interval(&response, cycle)
-            .ok_or_else(|| std::io::Error::other("audio.confirmacion_consumo_invalida"))?
-            .map(|ago| told.saturating_sub(ago));
-        // what moved before and after says nothing of the interval itself
-        if !seconds.kept(active, from, to) {
-            return Err(std::io::Error::other("audio.consumo_medido_en_otro_estado").into());
+    }
+
+    impl Probe {
+        /// Without links, the output goes on or stops as it was asked.
+        fn check(&mut self, gates: &Gates, request: &Request, active: bool) -> Outcome {
+            self.wait_link_and_callbacks(&gates.linked)?;
+            if request.time {
+                self.check_time()?;
+            }
+            self.check_unlinked(&gates.unlinked, active)?;
+            if request.consumption {
+                self.check_consumption(active)?;
+            }
+            if request.battery {
+                self.check_policy_battery()?;
+            }
+            Ok(())
         }
-        check_state(audio_stream)?;
-        let at_end = audio_stream.processed_items();
-        // an output that stopped during the interval does not advance after it either
-        thread::sleep(Duration::from_millis(100));
-        check_state(audio_stream)?;
-        if !consumption_held(active, [before, at_end, audio_stream.processed_items()]) {
-            return Err(std::io::Error::other("audio.consumo_medido_en_otro_estado").into());
+
+        fn check_unlinked(&self, unlinked: &Path, active: bool) -> Outcome {
+            say(&format!("despierta quitar enlaces ciclo {}", self.cycle))?;
+            wait_gate(unlinked)?;
+            self.check_windows(active, "despierta nativa comprobada", "")
         }
-        Ok(())
+
+        fn wait_link_and_callbacks(&self, linked: &Path) -> Outcome {
+            let limit = Instant::now() + Duration::from_secs(10);
+            let (counters, pause) = (&self.counters, Duration::from_millis(10));
+            until(
+                limit,
+                pause,
+                "audio.enlace_o_callbacks_sin_progreso",
+                || {
+                    let is_linked = linked.is_file();
+                    if is_linked {
+                        counters.enabled.store(true, Ordering::Release);
+                    }
+                    let is_measured = counters.life.callbacks() >= 4 && counters.life.is_measured();
+                    Ok((is_linked && is_measured).then_some(()))
+                },
+            )
+        }
+
+        /// Five readings of the time of the stream, which never goes back.
+        fn check_time(&mut self) -> Outcome {
+            let mut previous = 0;
+            for index in 1..=5 {
+                let time = self.stream.time_elapsed()?;
+                let is_valid = time.now > 0
+                    && time.now >= previous
+                    && time.rate_num != 0
+                    && time.rate_denom != 0;
+                require(is_valid, "audio.tiempo_nativo_invalido")?;
+                previous = time.now;
+                say(&format!(
+                    "tiempo nativo ciclo {} indice {index} now {} num {} denom {} ticks {} delay {} queued {} buffered {} queued_buffers {} avail_buffers {} size {}",
+                    self.cycle,
+                    time.now,
+                    time.rate_num,
+                    time.rate_denom,
+                    time.ticks,
+                    time.delay,
+                    time.queued,
+                    time.buffered,
+                    time.queued_buffers,
+                    time.avail_buffers,
+                    time.size
+                ))?;
+                thread::sleep(Duration::from_millis(10));
+            }
+            Ok(())
+        }
+
+        /// Waits for the control to measure, and checks that the output kept doing what was
+        /// measured.
+        fn check_consumption(&self, active: bool) -> Outcome {
+            let (cycle, seconds) = (self.cycle, &self.counters.seconds);
+            let before = self.stream.processed_items();
+            // The control waits on the pipe: it adds no periodic wakeups to the measurement.
+            say(&format!(
+                "consumo listo ciclo {cycle} activa {}",
+                u8::from(active)
+            ))?;
+            let mut response = String::new();
+            std::io::stdin().read_line(&mut response)?;
+            let told = seconds.begun.elapsed();
+            let interval = read_interval(&response, cycle);
+            require(interval.is_some(), "audio.confirmacion_consumo_invalida")?;
+            let [from, to] = interval
+                .unwrap_or_default()
+                .map(|ago| told.saturating_sub(ago));
+            check_running(&self.stream)?;
+            let at_end = self.stream.processed_items();
+            // an output that stopped during the interval does not advance after it either
+            thread::sleep(WINDOW);
+            check_running(&self.stream)?;
+            let advance = [before, at_end, self.stream.processed_items()];
+            // what moved before and after says nothing of the interval itself
+            let is_held = seconds.kept(active, from, to) && consumption_held(active, advance);
+            Ok(require(is_held, "audio.consumo_medido_en_otro_estado")?)
+        }
+
+        /// Checks five windows, and tells their sum with the words of each test.
+        fn check_windows(&self, active: bool, what: &str, step: &str) -> Outcome {
+            if !active {
+                self.wait_steady()?;
+            }
+            let base = self.stream.processed_items();
+            for index in 1..=WINDOWS {
+                self.check_window(index, active)?;
+            }
+            let increment = self.stream.processed_items().saturating_sub(base);
+            Ok(say(&format!(
+                "{what} ciclo {}{step} activa {} ventanas {WINDOWS} incremento {increment}",
+                self.cycle,
+                u8::from(active)
+            ))?)
+        }
+
+        /// An output that goes to sleep takes a moment to stop.
+        fn wait_steady(&self) -> Outcome {
+            let limit = Instant::now() + Duration::from_secs(2);
+            let mut previous = self.stream.processed_items();
+            let mut steady = 0;
+            thread::sleep(WINDOW);
+            until(limit, WINDOW, "audio.salida_no_se_estabilizo", || {
+                check_running(&self.stream)?;
+                let now = self.stream.processed_items();
+                steady = if now == previous { steady + 1 } else { 0 };
+                previous = now;
+                Ok((steady >= 3).then_some(()))
+            })
+        }
+
+        /// The output advances in the window only if it is awake.
+        fn check_window(&self, index: u8, active: bool) -> Outcome {
+            let start = Instant::now();
+            let before = self.stream.processed_items();
+            thread::sleep(WINDOW);
+            check_running(&self.stream)?;
+            let increment = self.stream.processed_items().saturating_sub(before);
+            println!(
+                "despierta ventana ciclo {} indice {index} transcurrido_ns {} incremento {increment}",
+                self.cycle,
+                start.elapsed().as_nanos()
+            );
+            let code = if active {
+                "audio.salida_activa_sin_avance"
+            } else {
+                "audio.salida_inactiva_con_avance"
+            };
+            Ok(require((increment > 0) == active, code)?)
+        }
+
+        /// The output follows the source of energy, in each cycle from another one.
+        fn check_policy_battery(&mut self) -> Outcome {
+            let cycle = self.cycle;
+            let sources = if cycle == 1 {
+                [SourceEnergy::Battery, SourceEnergy::External]
+            } else {
+                [SourceEnergy::External, SourceEnergy::Battery]
+            };
+            let runtime = private_runtime()?;
+            for (source, step) in sources.into_iter().zip(1..) {
+                let active = PolicyOutputAwake::PluggedIn.maintain_awake(source);
+                let gate = new_gate(&runtime, &format!("bateria-propiedad-{cycle}-{step}"))?;
+                change_awake(&mut self.stream, active)?;
+                say(&format!(
+                    "bateria cambio solicitado ciclo {cycle} paso {step} activa {}",
+                    u8::from(active)
+                ))?;
+                wait_gate(&gate)?;
+                let step = format!(" paso {step}");
+                self.check_windows(active, "bateria nativa comprobada", &step)?;
+            }
+            Ok(())
+        }
+    }
+
+    fn wait_gate(gate: &Path) -> Outcome {
+        let limit = Instant::now() + Duration::from_secs(10);
+        let pause = Duration::from_millis(10);
+        until(limit, pause, "audio.gate_desenlace_vencido", || {
+            Ok(gate.is_file().then_some(()))
+        })
     }
 
     // How long ago the measured interval began and ended, which the control tells with its confirmation.
@@ -299,53 +393,6 @@ mod linux {
         }
     }
 
-    fn measure_windows(
-        audio_stream: &StreamOutput<Recipient>,
-        cycle: u8,
-        active: bool,
-    ) -> Result<(u8, u64), Box<dyn Error>> {
-        if !active {
-            let upper_bound = Instant::now() + Duration::from_secs(2);
-            let mut steady_state = 0;
-            let mut previous = audio_stream.processed_items();
-            while Instant::now() < upper_bound && steady_state < 3 {
-                thread::sleep(Duration::from_millis(100));
-                check_state(audio_stream)?;
-                let current_item = audio_stream.processed_items();
-                if current_item == previous {
-                    steady_state += 1;
-                } else {
-                    steady_state = 0;
-                    previous = current_item;
-                }
-            }
-            if steady_state < 3 {
-                return Err(std::io::Error::other("audio.salida_no_se_estabilizo").into());
-            }
-        }
-        let base = audio_stream.processed_items();
-        let mut increment_total = 0;
-        for item_index in 1..=5 {
-            let startup_state = Instant::now();
-            thread::sleep(Duration::from_millis(100));
-            check_state(audio_stream)?;
-            let currently = audio_stream.processed_items();
-            let increment = currently.saturating_sub(increment_total + base);
-            if active && increment == 0 {
-                return Err(std::io::Error::other("audio.salida_activa_sin_avance").into());
-            }
-            if !active && currently != base + increment_total {
-                return Err(std::io::Error::other("audio.salida_inactiva_con_avance").into());
-            }
-            println!(
-                "despierta ventana ciclo {cycle} indice {item_index} transcurrido_ns {} incremento {increment}",
-                startup_state.elapsed().as_nanos()
-            );
-            increment_total = currently.saturating_sub(base);
-        }
-        Ok((5, increment_total))
-    }
-
     // The queues hold only silence, so the pause loses nothing.
     fn change_awake(
         audio_stream: &mut StreamOutput<Recipient>,
@@ -354,41 +401,6 @@ mod linux {
         audio_stream.set_active(false)?;
         audio_stream.maintain_awake(active)?;
         audio_stream.set_active(true)
-    }
-
-    fn check_policy_battery(
-        audio_stream: &mut StreamOutput<Recipient>,
-        cycle: u8,
-    ) -> Result<(), Box<dyn Error>> {
-        let policy = PolicyOutputAwake::PluggedIn;
-        let source_items = if cycle == 1 {
-            [SourceEnergy::Battery, SourceEnergy::External]
-        } else {
-            [SourceEnergy::External, SourceEnergy::Battery]
-        };
-        let runtime = PathBuf::from(std::env::var("XDG_RUNTIME_DIR")?);
-        for (item_index, source_object) in source_items.into_iter().enumerate() {
-            let step = item_index + 1;
-            let active = policy.maintain_awake(source_object);
-            let gate = runtime.join(format!("bateria-propiedad-{cycle}-{step}"));
-            if gate.exists() {
-                return Err(std::io::Error::other("audio.gate_bateria_preexistente").into());
-            }
-            change_awake(audio_stream, active)?;
-            println!(
-                "bateria cambio solicitado ciclo {cycle} paso {step} activa {}",
-                u8::from(active)
-            );
-            std::io::stdout().flush()?;
-            wait_gate(&gate)?;
-            let (panes, increment) = measure_windows(audio_stream, cycle, active)?;
-            println!(
-                "bateria nativa comprobada ciclo {cycle} paso {step} activa {} ventanas {panes} incremento {increment}",
-                u8::from(active)
-            );
-            std::io::stdout().flush()?;
-        }
-        Ok(())
     }
 
     fn read_order(consumption: bool, order: Option<&str>) -> Result<[bool; 2], std::io::Error> {
@@ -459,81 +471,6 @@ mod linux {
                 assert!(read_order(true, Some(order)).is_err());
             }
         }
-    }
-
-    fn check_state(audio_stream: &StreamOutput<Recipient>) -> Result<(), Box<dyn Error>> {
-        if matches!(
-            audio_stream.current_status(),
-            StateOutput::Error | StateOutput::ClosedItem
-        ) {
-            return Err(std::io::Error::other("audio.flujo_despierto_detenido").into());
-        }
-        Ok(())
-    }
-
-    struct Gates {
-        hyperlink: PathBuf,
-        unlinked: PathBuf,
-    }
-
-    fn prepare_gates(cycle: u8) -> Result<Gates, Box<dyn Error>> {
-        let runtime = PathBuf::from(std::env::var("XDG_RUNTIME_DIR")?);
-        let private = runtime
-            .parent()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("blindtext-sesion-audio."));
-        if !runtime.is_absolute()
-            || !runtime.is_dir()
-            || runtime.file_name().is_none_or(|n| n != "runtime")
-            || !private
-        {
-            return Err(std::io::Error::other("audio.runtime_no_privado").into());
-        }
-        let gates = Gates {
-            hyperlink: runtime.join(format!("salida-enlazada-{cycle}")),
-            unlinked: runtime.join(format!("salida-desenlazada-{cycle}")),
-        };
-        if gates.hyperlink.exists() || gates.unlinked.exists() {
-            return Err(std::io::Error::other("audio.gate_preexistente").into());
-        }
-        Ok(gates)
-    }
-
-    fn wait_link_and_callbacks(
-        gate: &std::path::Path,
-        counters: &Counters,
-    ) -> Result<(), Box<dyn Error>> {
-        let upper_bound = Instant::now() + Duration::from_secs(10);
-        loop {
-            if gate.is_file() {
-                counters.enabled.store(true, Ordering::Release);
-            }
-            if gate.is_file()
-                && counters.callbacks.load(Ordering::Acquire) >= 4
-                && counters
-                    .measurement
-                    .measurement_finished
-                    .load(Ordering::Acquire)
-            {
-                return Ok(());
-            }
-            if Instant::now() >= upper_bound {
-                return Err(std::io::Error::other("audio.enlace_o_callbacks_sin_progreso").into());
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn wait_gate(gate: &std::path::Path) -> Result<(), Box<dyn Error>> {
-        let upper_bound = Instant::now() + Duration::from_secs(10);
-        while !gate.is_file() {
-            if Instant::now() >= upper_bound {
-                return Err(std::io::Error::other("audio.gate_desenlace_vencido").into());
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        Ok(())
     }
 }
 

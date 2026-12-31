@@ -672,6 +672,12 @@ fn children_changed_updates_count_and_marks_indices() {
                 .with(item_index, ValueEvent::Reference(BUS, path_child)),
         )
     };
+    let count = |mirror: &Mirror| {
+        mirror
+            .accessible_object(window_frame)
+            .unwrap()
+            .amount_children
+    };
     // A child that the cache already had only gets its index.
     let effect = apply(&mut mirror, &change_event("add", 2, "/nuevo"));
     assert_eq!(effect, Effect::Updated(window_frame));
@@ -681,49 +687,25 @@ fn children_changed_updates_count_and_marks_indices() {
     // the one that was there before is not counted again
     let effect = apply(&mut mirror, &change_event("add", 1, "/boton"));
     assert_eq!(effect, Effect::Updated(window_frame));
-    assert_eq!(
-        mirror
-            .accessible_object(window_frame)
-            .unwrap()
-            .amount_children,
-        Some(3)
-    );
+    assert_eq!(count(&mirror), Some(3));
     assert_eq!(
         mirror.accessible_object(button).unwrap().index_in_parent,
         Some(1)
     );
     // when removed, the known child leaves the mirror and subtracts
     apply(&mut mirror, &change_event("remove", 1, "/boton"));
-    assert_eq!(
-        mirror
-            .accessible_object(window_frame)
-            .unwrap()
-            .amount_children,
-        Some(2)
-    );
+    assert_eq!(count(&mirror), Some(2));
     assert!(mirror.accessible_object(button).is_none());
     // nobody knows whether a child that the mirror never saw was counted
     apply(&mut mirror, &change_event("remove", 0, "/noexiste"));
-    assert_eq!(
-        mirror
-            .accessible_object(window_frame)
-            .unwrap()
-            .amount_children,
-        None
-    );
+    assert_eq!(count(&mirror), None);
     // an odd detail leaves the list stale without touching the count
     let rare = armed::input_event(
         &EventTest::accessible_object("/marco", "Object", "ChildrenChanged", "otra-cosa")
             .with(0, ValueEvent::Integer(0)),
     );
     assert_eq!(apply(&mut mirror, &rare), Effect::Stale(window_frame));
-    assert_eq!(
-        mirror
-            .accessible_object(window_frame)
-            .unwrap()
-            .amount_children,
-        None
-    );
+    assert_eq!(count(&mirror), None);
 }
 
 #[test]

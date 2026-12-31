@@ -1,6 +1,7 @@
 """Estadísticas discretas compartidas por validadores de medición."""
 
 from __future__ import annotations
+
 import math
 
 

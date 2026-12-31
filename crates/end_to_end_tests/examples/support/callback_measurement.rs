@@ -64,6 +64,49 @@ impl Drop for GuardCallback {
     }
 }
 
+// Starts the interval of this thread, unless someone else owns one.
+fn start_interval() -> Option<usize> {
+    let start = |interval: &Slot| {
+        let previous = interval.take();
+        if previous.is_some() {
+            interval.set(previous);
+            return None;
+        }
+        let ticket = reserve_ticket()?;
+        let guard = ffi_linux::start_count_thread()?;
+        interval.set(Some((ticket, ManuallyDrop::new(guard))));
+        Some(ticket)
+    };
+    INTERVAL_CALLBACK.try_with(start).ok().flatten()
+}
+
+// Whether the interval of this thread is the one of the ticket.
+fn owns_interval(ticket: usize) -> bool {
+    let is_owner = |interval: &Slot| {
+        let current = interval.take();
+        let is_same = current
+            .as_ref()
+            .is_some_and(|(active, _)| *active == ticket);
+        interval.set(current);
+        is_same
+    };
+    INTERVAL_CALLBACK.try_with(is_owner).unwrap_or(false)
+}
+
+// Ends the interval of the ticket and gives its reservations; the one of someone else stays.
+fn finish_interval(ticket: usize) -> Option<usize> {
+    let finish = |interval: &Slot| match interval.take() {
+        Some((active, guard)) if active == ticket => {
+            Some(ManuallyDrop::into_inner(guard).complete())
+        }
+        other => {
+            interval.set(other);
+            None
+        }
+    };
+    INTERVAL_CALLBACK.try_with(finish).ok().flatten()
+}
+
 impl MeasurementCallback {
     pub(crate) fn guard_unwind(&self) -> GuardCallback {
         GuardCallback {
@@ -72,88 +115,46 @@ impl MeasurementCallback {
         }
     }
 
+    /// Called at the beginning of each callback: the first one starts the interval, and the
+    /// fourth one ends it.
     pub(crate) fn before_of_process(
         &mut self,
         outcome: &ResultMeasurement,
         positive: bool,
     ) -> GuardCallback {
-        let mut guard_callback = GuardCallback {
-            ticket: self.asset_owner,
-            _only_thread: std::marker::PhantomData,
-        };
-        match self.calls {
+        let mut guard_callback = self.guard_unwind();
+        let is_right = match self.calls {
             0 => {
-                self.asset_owner = INTERVAL_CALLBACK
-                    .try_with(|interval| {
-                        let previous = interval.take();
-                        if previous.is_some() {
-                            interval.set(previous);
-                            return None;
-                        }
-                        let ticket = reserve_ticket()?;
-                        let guard = ffi_linux::start_count_thread()?;
-                        interval.set(Some((ticket, ManuallyDrop::new(guard))));
-                        guard_callback.ticket = Some(ticket);
-                        Some(ticket)
-                    })
-                    .ok()
-                    .flatten();
-                if self.asset_owner.is_none() {
-                    outcome.error_measurement.store(true, Ordering::Relaxed);
-                }
+                self.asset_owner = start_interval();
+                guard_callback.ticket = self.asset_owner;
+                self.asset_owner.is_some()
             }
-            1 | 2 => {
-                let continues_in_the_thread = self.asset_owner.is_some_and(|ticket| {
-                    INTERVAL_CALLBACK
-                        .try_with(|interval| {
-                            let current_item = interval.take();
-                            let coincides = current_item
-                                .as_ref()
-                                .is_some_and(|(active_state, _)| *active_state == ticket);
-                            interval.set(current_item);
-                            coincides
-                        })
-                        .unwrap_or(false)
-                });
-                if !continues_in_the_thread {
-                    outcome.error_measurement.store(true, Ordering::Relaxed);
-                }
-            }
-            3 => {
-                let reservations = self.asset_owner.take().and_then(|ticket| {
-                    INTERVAL_CALLBACK
-                        .try_with(|interval| {
-                            let current_item = interval.take();
-                            match current_item {
-                                Some((active_state, guard)) if active_state == ticket => {
-                                    Some(ManuallyDrop::into_inner(guard).complete())
-                                }
-                                other_item => {
-                                    interval.set(other_item);
-                                    None
-                                }
-                            }
-                        })
-                        .ok()
-                        .flatten()
-                });
-                match reservations {
-                    Some(reservations) => outcome
-                        .reservations_rust
-                        .store(reservations, Ordering::Relaxed),
-                    None => outcome.error_measurement.store(true, Ordering::Relaxed),
-                }
-                outcome.measurement_finished.store(true, Ordering::Release);
-            }
-            _ => {}
+            1 | 2 => self.asset_owner.is_some_and(owns_interval),
+            3 => self.finish(outcome),
+            _ => true,
+        };
+        if !is_right {
+            outcome.error_measurement.store(true, Ordering::Relaxed);
+        }
+        if self.calls == 3 {
+            outcome.measurement_finished.store(true, Ordering::Release);
         }
         // do not contaminate someone else's interval if the start was rejected.
         if positive && self.calls == 0 && self.asset_owner.is_some() {
-            let booking = black_box(vec![0_u8; 4096]);
-            black_box(&booking);
-            drop(booking);
+            drop(black_box(vec![0_u8; 4096]));
         }
         self.calls = self.calls.saturating_add(1);
         guard_callback
+    }
+
+    // Publishes the reservations of its own interval; false when it has none.
+    fn finish(&mut self, outcome: &ResultMeasurement) -> bool {
+        let reservations = self.asset_owner.take().and_then(finish_interval);
+        if let Some(reservations) = reservations {
+            outcome
+                .reservations_rust
+                .store(reservations, Ordering::Relaxed);
+        }
+        reservations.is_some()
     }
 }

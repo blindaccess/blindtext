@@ -1,7 +1,9 @@
 //! Decoding of `KeyEvent` from `org.freedesktop.a11y.KeyboardMonitor`.
 
 use domain::KeyEvent;
-use infrastructure_dbus::{ErrorCable, MessageText, TypeMessage};
+use infrastructure_dbus::{
+    DirectoryPath, ErrorCable, Header, MessageText, StringValue, TypeMessage,
+};
 use thiserror::Error;
 
 pub const PATH_MONITOR_KEYBOARD: &str = "/org/freedesktop/a11y/Manager";
@@ -30,6 +32,17 @@ pub enum ErrorEventKeyboard {
     ),
 }
 
+/// Whether this is the key signal of the owner, by its path, its interface and its sender.
+fn is_key_event(masthead: &Header<'_>, asset_owner: &str) -> bool {
+    let data_fields = &masthead.data_fields;
+    masthead.fixed.value_type == TypeMessage::Signal
+        && data_fields.file_path.map(DirectoryPath::spoken_text) == Some(PATH_MONITOR_KEYBOARD)
+        && data_fields.interface.map(StringValue::bytes)
+            == Some(INTERFACE_MONITOR_KEYBOARD.as_bytes())
+        && data_fields.member.map(StringValue::bytes) == Some(MEMBER_EVENT_KEYBOARD.as_bytes())
+        && data_fields.sender.map(StringValue::bytes) == Some(asset_owner.as_bytes())
+}
+
 /// Decodes the event if it matches the given interface, path and unique name. The name is validated
 /// before comparing the sender.
 ///
@@ -44,31 +57,18 @@ pub fn decode_message(
     {
         return Ok(None);
     }
-    let masthead = correspondence.masthead();
-    let data_fields = masthead.data_fields;
-    if masthead.fixed.value_type != TypeMessage::Signal
-        || data_fields
-            .file_path
-            .map(infrastructure_dbus::DirectoryPath::spoken_text)
-            != Some(PATH_MONITOR_KEYBOARD)
-        || data_fields
-            .interface
-            .map(infrastructure_dbus::StringValue::bytes)
-            != Some(INTERFACE_MONITOR_KEYBOARD.as_bytes())
-        || data_fields
-            .member
-            .map(infrastructure_dbus::StringValue::bytes)
-            != Some(MEMBER_EVENT_KEYBOARD.as_bytes())
-        || data_fields
-            .sender
-            .map(infrastructure_dbus::StringValue::bytes)
-            != Some(asset_owner.as_bytes())
-    {
+    if !is_key_event(correspondence.masthead(), asset_owner) {
         return Ok(None);
     }
-    if data_fields.signature_body().bytes() != SIGNATURE_EVENT_KEYBOARD {
+    let signature = correspondence.masthead().data_fields.signature_body();
+    if signature.bytes() != SIGNATURE_EVENT_KEYBOARD {
         return Err(ErrorEventKeyboard::SignatureInvalidates);
     }
+    read_event(correspondence).map(Some)
+}
+
+/// Reads the five values of the body, and nothing else.
+fn read_event(correspondence: &MessageText<'_>) -> Result<KeyEvent, ErrorEventKeyboard> {
     let mut message_body = correspondence.message_body();
     let input_event = KeyEvent {
         released_resource: message_body.read_boolean()?,
@@ -83,7 +83,7 @@ pub fn decode_message(
             remaining_excess,
         }));
     }
-    Ok(Some(input_event))
+    Ok(input_event)
 }
 
 #[cfg(test)]
@@ -93,26 +93,50 @@ mod test_suite {
     use std::num::NonZeroU32;
 
     use super::*;
-    use infrastructure_dbus::{
-        DataFields, DirectoryPath, MethodSignature, OrderBytes, StringValue, WriterMessage,
-    };
+    use infrastructure_dbus::{DataFields, MethodSignature, OrderBytes, WriterMessage};
 
     const OWNER: &str = ":1.42";
 
-    // The helper exposes the variable fields of the message to cover foreign metadata.
-    #[allow(clippy::too_many_arguments)]
-    fn correspondence(
+    /// A key signal, whose fields each test changes one by one.
+    struct Signal<'a> {
         order: OrderBytes,
-        sender: &str,
+        sender: &'a str,
         value_type: TypeMessage,
-        file_path: &str,
-        interface: &str,
-        member: &str,
-        signature: &[u8],
+        file_path: &'a str,
+        interface: &'a str,
+        member: &'a str,
+        signature: &'a [u8],
         release_resource: u32,
         unichar: u32,
-        pending_queue: &[u8],
-    ) -> Vec<u8> {
+        pending_queue: &'a [u8],
+    }
+
+    const SIGNAL: Signal<'static> = Signal {
+        order: OrderBytes::Small,
+        sender: OWNER,
+        value_type: TypeMessage::Signal,
+        file_path: PATH_MONITOR_KEYBOARD,
+        interface: INTERFACE_MONITOR_KEYBOARD,
+        member: MEMBER_EVENT_KEYBOARD,
+        signature: SIGNATURE_EVENT_KEYBOARD,
+        release_resource: 0,
+        unichar: 0,
+        pending_queue: &[],
+    };
+
+    fn correspondence(signal: &Signal<'_>) -> Vec<u8> {
+        let &Signal {
+            order,
+            sender,
+            value_type,
+            file_path,
+            interface,
+            member,
+            signature,
+            release_resource,
+            unichar,
+            pending_queue,
+        } = signal;
         let mut project_data = [0_u8; 256];
         let data_fields = DataFields {
             sender: Some(StringValue::of_text(sender)),
@@ -146,18 +170,12 @@ mod test_suite {
     fn decodes_press_and_release_in_both_orders() {
         for order in [OrderBytes::Small, OrderBytes::Large] {
             for (release_resource, pressed_key) in [(0, true), (1, false)] {
-                let bytes = correspondence(
+                let bytes = correspondence(&Signal {
                     order,
-                    OWNER,
-                    TypeMessage::Signal,
-                    PATH_MONITOR_KEYBOARD,
-                    INTERFACE_MONITOR_KEYBOARD,
-                    MEMBER_EVENT_KEYBOARD,
-                    SIGNATURE_EVENT_KEYBOARD,
                     release_resource,
-                    u32::from('A'),
-                    &[],
-                );
+                    unichar: u32::from('A'),
+                    ..SIGNAL
+                });
                 let input_event = decode_bytes(&bytes).unwrap().unwrap();
                 assert_eq!(input_event.released_resource, !pressed_key);
                 assert_eq!(input_event.pressed_key(), pressed_key);
@@ -182,18 +200,7 @@ mod test_suite {
             (0x11_0000, None),
             (0x1F600, Some('😀')),
         ] {
-            let bytes = correspondence(
-                OrderBytes::Small,
-                OWNER,
-                TypeMessage::Signal,
-                PATH_MONITOR_KEYBOARD,
-                INTERFACE_MONITOR_KEYBOARD,
-                MEMBER_EVENT_KEYBOARD,
-                SIGNATURE_EVENT_KEYBOARD,
-                0,
-                unichar,
-                &[],
-            );
+            let bytes = correspondence(&Signal { unichar, ..SIGNAL });
             let input_event = decode_bytes(&bytes).unwrap().unwrap();
             assert_eq!(input_event.unichar, unichar);
             assert_eq!(input_event.character(), anticipated);
@@ -202,73 +209,36 @@ mod test_suite {
 
     #[test]
     fn ignores_foreign_metadata_and_requires_exact_unique_sender() {
-        for (sender, value_type, file_path, interface, member) in [
-            (
-                ":1.43",
-                TypeMessage::Signal,
-                PATH_MONITOR_KEYBOARD,
-                INTERFACE_MONITOR_KEYBOARD,
-                MEMBER_EVENT_KEYBOARD,
-            ),
-            (
-                OWNER,
-                TypeMessage::CallMethod,
-                PATH_MONITOR_KEYBOARD,
-                INTERFACE_MONITOR_KEYBOARD,
-                MEMBER_EVENT_KEYBOARD,
-            ),
-            (
-                OWNER,
-                TypeMessage::Signal,
-                "/otra",
-                INTERFACE_MONITOR_KEYBOARD,
-                MEMBER_EVENT_KEYBOARD,
-            ),
-            (
-                OWNER,
-                TypeMessage::Signal,
-                PATH_MONITOR_KEYBOARD,
-                "org.otra",
-                MEMBER_EVENT_KEYBOARD,
-            ),
-            (
-                OWNER,
-                TypeMessage::Signal,
-                PATH_MONITOR_KEYBOARD,
-                INTERFACE_MONITOR_KEYBOARD,
-                "Otra",
-            ),
+        for signal in [
+            Signal {
+                sender: ":1.43",
+                ..SIGNAL
+            },
+            Signal {
+                value_type: TypeMessage::CallMethod,
+                ..SIGNAL
+            },
+            Signal {
+                file_path: "/otra",
+                ..SIGNAL
+            },
+            Signal {
+                interface: "org.otra",
+                ..SIGNAL
+            },
+            Signal {
+                member: "Otra",
+                ..SIGNAL
+            },
         ] {
-            let bytes = correspondence(
-                OrderBytes::Small,
-                sender,
-                value_type,
-                file_path,
-                interface,
-                member,
-                SIGNATURE_EVENT_KEYBOARD,
-                0,
-                0,
-                &[],
-            );
+            let bytes = correspondence(&signal);
             assert_eq!(decode_bytes(&bytes), Ok(None));
         }
     }
 
     #[test]
     fn rejects_empty_owner_or_known_name() {
-        let bytes = correspondence(
-            OrderBytes::Small,
-            OWNER,
-            TypeMessage::Signal,
-            PATH_MONITOR_KEYBOARD,
-            INTERFACE_MONITOR_KEYBOARD,
-            MEMBER_EVENT_KEYBOARD,
-            SIGNATURE_EVENT_KEYBOARD,
-            0,
-            0,
-            &[],
-        );
+        let bytes = correspondence(&SIGNAL);
         let correspondence = MessageText::decode_message(&bytes).unwrap();
         assert_eq!(decode_message(&correspondence, ""), Ok(None));
         assert_eq!(
@@ -279,35 +249,19 @@ mod test_suite {
 
     #[test]
     fn rejects_bad_signature_invalid_boolean_truncation_and_trailing_data() {
-        let poor = correspondence(
-            OrderBytes::Small,
-            OWNER,
-            TypeMessage::Signal,
-            PATH_MONITOR_KEYBOARD,
-            INTERFACE_MONITOR_KEYBOARD,
-            MEMBER_EVENT_KEYBOARD,
-            b"u",
-            0,
-            0,
-            &[],
-        );
+        let poor = correspondence(&Signal {
+            signature: b"u",
+            ..SIGNAL
+        });
         assert_eq!(
             decode_bytes(&poor),
             Err(ErrorEventKeyboard::SignatureInvalidates)
         );
 
-        let invalid_value = correspondence(
-            OrderBytes::Small,
-            OWNER,
-            TypeMessage::Signal,
-            PATH_MONITOR_KEYBOARD,
-            INTERFACE_MONITOR_KEYBOARD,
-            MEMBER_EVENT_KEYBOARD,
-            SIGNATURE_EVENT_KEYBOARD,
-            2,
-            0,
-            &[],
-        );
+        let invalid_value = correspondence(&Signal {
+            release_resource: 2,
+            ..SIGNAL
+        });
         assert!(matches!(
             decode_bytes(&invalid_value),
             Err(ErrorEventKeyboard::Cable(ErrorCable::BooleanInvalid {
@@ -315,36 +269,17 @@ mod test_suite {
             }))
         ));
 
-        let complete_state = correspondence(
-            OrderBytes::Small,
-            OWNER,
-            TypeMessage::Signal,
-            PATH_MONITOR_KEYBOARD,
-            INTERFACE_MONITOR_KEYBOARD,
-            MEMBER_EVENT_KEYBOARD,
-            SIGNATURE_EVENT_KEYBOARD,
-            0,
-            0,
-            &[],
-        );
+        let complete_state = correspondence(&SIGNAL);
         let cut_short = &complete_state[..complete_state.len() - 1];
         assert!(matches!(
             decode_bytes(cut_short),
             Err(ErrorEventKeyboard::Cable(_))
         ));
 
-        let extra_data = correspondence(
-            OrderBytes::Small,
-            OWNER,
-            TypeMessage::Signal,
-            PATH_MONITOR_KEYBOARD,
-            INTERFACE_MONITOR_KEYBOARD,
-            MEMBER_EVENT_KEYBOARD,
-            SIGNATURE_EVENT_KEYBOARD,
-            0,
-            0,
-            &[0xAA],
-        );
+        let extra_data = correspondence(&Signal {
+            pending_queue: &[0xAA],
+            ..SIGNAL
+        });
         assert!(matches!(
             decode_bytes(&extra_data),
             Err(ErrorEventKeyboard::Cable(ErrorCable::DataLeftovers {
